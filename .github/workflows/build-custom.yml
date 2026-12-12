@@ -1,0 +1,30 @@
+name: build-custom
+
+on:
+  push:
+    branches: ["custom-photo-names"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-x64:
+    runs-on: windows-latest
+    env:
+      ARKE_CHANNEL: dev
+      ARKE_RELEASES_REPO: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: custom-release-fast-x64
+      - name: Build arke.exe (release-fast)
+        run: cargo build --profile release-fast --locked --bin arke
+      - name: Upload arke.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: arke-custom-x64
+          path: target/release-fast/arke.exe
+          if-no-files-found: error
+          retention-days: 7

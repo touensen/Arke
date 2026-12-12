@@ -375,7 +375,7 @@ impl Explorer {
                     ))
                     .into_any_element(),
             ),
-            None if pictured => Some(hover_name(name, &group)),
+            None if pictured => Some(hover_name(name)),
             None => Some(tile_name(name)),
         };
         let play = (video && picture.is_some()).then(play_mark);
@@ -738,9 +738,9 @@ fn icon_body(icon: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
-/// A picture's name over its bottom while hovered, on a shade that fades in from clear above it,
+/// A picture's name over its bottom, on a shade that fades in from clear above it,
 /// so it reads as part of the picture rather than a label laid on it (the video player's scrim).
-fn hover_name(name: SharedString, group: &SharedString) -> AnyElement {
+fn hover_name(name: SharedString) -> AnyElement {
     div()
         .absolute()
         .left_0()
@@ -759,8 +759,6 @@ fn hover_name(name: SharedString, group: &SharedString) -> AnyElement {
         .text_size(theme::fs_12())
         .text_color(theme::video_ink())
         .child(div().min_w_0().truncate().child(name))
-        .invisible()
-        .group_hover(group.clone(), gpui::Styled::visible)
         .into_any_element()
 }
 
