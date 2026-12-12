@@ -104,6 +104,13 @@ impl Properties {
                 if let Some(camera) = photo.info.as_ref().and_then(|i| i.camera.clone()) {
                     parts.push(camera);
                 }
+            } else if let Some(media) = loaded.media.as_ref() {
+                if let Some((width, height)) = media.resolution() {
+                    parts.push(format!("{width} × {height}"));
+                }
+                if let Some(ms) = media.duration_ms {
+                    parts.push(arke_core::media_info::format_duration(ms));
+                }
             }
             if row.entry.is_dir_like()
                 && let Some(usage) = self.usage()
@@ -184,13 +191,35 @@ impl Properties {
                         .map_or_else(|| t!("props.calculating").into_owned(), Self::contains_text),
                 ));
             }
-            // A picture's size in pixels, which was only in the line under the name.
+            // A picture's or video's size in pixels, and a media file's length and bitrate.
             if let Some(photo) = loaded.photo.as_ref() {
                 out.push(InfoRow::plain(
                     "props-dimensions",
                     t!("preview.dimensions"),
                     format!("{} × {}", photo.width, photo.height),
                 ));
+            } else if let Some(media) = loaded.media.as_ref() {
+                if let Some((width, height)) = media.resolution() {
+                    out.push(InfoRow::plain(
+                        "props-dimensions",
+                        t!("preview.dimensions"),
+                        format!("{width} × {height}"),
+                    ));
+                }
+                if let Some(ms) = media.duration_ms {
+                    out.push(InfoRow::plain(
+                        "props-duration",
+                        t!("preview.duration"),
+                        arke_core::media_info::format_duration(ms),
+                    ));
+                }
+                if let Some(bitrate) = media.bitrate {
+                    out.push(InfoRow::plain(
+                        "props-bitrate",
+                        t!("preview.bitrate"),
+                        arke_core::media_info::format_bitrate(bitrate),
+                    ));
+                }
             }
         }
         if let Some(row) = single {

@@ -125,6 +125,8 @@ struct Loaded {
     /// The picture is of the content (a photo, a frame of a video), not an icon.
     picture: bool,
     photo: Option<PhotoMeta>,
+    /// Video/audio dimensions, duration, and bitrate from the system property store.
+    media: Option<arke_core::media_info::MediaDetails>,
     /// The file came from the internet (`Zone.Identifier`).
     blocked: bool,
     places: Vec<Place>,

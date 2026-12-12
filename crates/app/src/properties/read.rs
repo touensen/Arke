@@ -5,7 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use arke_core::dirsize;
-use arke_core::filetype::{can_thumbnail, can_video_thumbnail, wants_system_icon, wants_type_icon};
+use arke_core::filetype::{
+    FileKind, can_thumbnail, can_video_thumbnail, file_kind, maybe_transport_stream,
+    sniffed_kind, wants_system_icon, wants_type_icon,
+};
 use arke_core::{Entry, EntryKind};
 use gpui::RenderImage;
 
@@ -80,6 +83,18 @@ pub(super) fn read_items(
         }
     });
     let (icon, picture, photo) = single.map_or((None, false, None), |r| hero_of(services, r));
+    let media = single
+        .filter(|r| {
+            !r.entry.is_dir_like()
+                && !r.entry.is_cloud_placeholder()
+                && r.entry.size > 0
+                && !arke_core::remote::is_remote(&r.path)
+                && (matches!(file_kind(&r.entry), FileKind::Video | FileKind::Audio)
+                    || (maybe_transport_stream(&r.entry)
+                        && sniffed_kind(services.fs.as_ref(), &r.path, &r.entry)
+                            == FileKind::Video))
+        })
+        .and_then(|r| shell.media_details(&r.path).ok().flatten());
     // The mark is looked for on files that are here; a cloud file that is not is left alone.
     let blocked = single
         .filter(|r| !r.entry.is_dir_like() && !r.entry.is_cloud_placeholder())
@@ -101,6 +116,7 @@ pub(super) fn read_items(
         icon,
         picture,
         photo,
+        media,
         blocked,
         places,
     }
