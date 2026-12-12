@@ -268,11 +268,6 @@ impl Sidebar {
         if off || self.followed.as_ref() == Some(&key) {
             return None;
         }
-        // A favorite that is the current folder is selected as it is: nothing opens for it
-        // (#424). The folder isn't marked as followed, so unpinning it follows it.
-        if self.fav_here.get() {
-            return None;
-        }
         self.followed = Some(key);
         if let Some(cancel) = self.follow_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
@@ -331,8 +326,7 @@ impl Sidebar {
             .cue_of(path, favorite)
             .filter(|cue| cue.live_at(std::time::Instant::now()))
             .map(crate::motion::Cue::serial);
-        // A favorite that is the current folder is the selected row, not its twin under This PC.
-        let here = current == Some(path) && (favorite || !self.fav_here.get());
+        let here = current == Some(path);
         if here {
             // Where the current folder's row is, for scrolling it into view (#241).
             self.here_row.set(Some(out.len()));
@@ -1208,8 +1202,7 @@ impl Sidebar {
         places: &[Place],
         cx: &mut Context<Self>,
     ) {
-        // A favorite that is the current folder is selected as it is, nothing is to follow (#424).
-        let Some(here) = current.filter(|_| !self.fav_here.get()) else {
+        let Some(here) = current else {
             return;
         };
         let mapped = SettingsStore::global(cx)
