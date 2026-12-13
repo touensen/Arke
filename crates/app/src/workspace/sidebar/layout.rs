@@ -561,14 +561,12 @@ impl Sidebar {
             crate::scrollbar::scrollbar(self.places_scroll.clone(), Rc::clone(&self.places_bar))
                 .right(px(2.) - theme::s_8()),
         );
-        let keys_here = self.keys.focused.get();
         let sidebar = div().id("sidebar");
         // Where nothing under the pointer takes a drop in the sidebar, the drop policy says so.
         let sidebar = crate::explorer::report_nothing(sidebar, DropTarget::SidebarSpace)
             .a11y(gpui::Role::Tree, t!("a11y.sidebar"))
             .key_context("Sidebar")
-            // Only while the keyboard is here (F6): a click in the sidebar leaves it in the list.
-            .when(keys_here, |d| d.track_focus(&self.focus))
+            .track_focus(&self.focus)
             .on_action(self.on_window(Workspace::sidebar_up))
             .on_action(self.on_window(Workspace::sidebar_down))
             .on_action(self.on_window(Workspace::sidebar_first))

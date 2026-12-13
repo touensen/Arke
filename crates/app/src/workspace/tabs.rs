@@ -867,7 +867,12 @@ impl Workspace {
             let at = self.tabs.len();
             self.open_folder_tab(path, at, modifiers.shift, window, cx);
         } else {
+            let keep_sidebar = self.sidebar.read(cx).focus.is_focused(window);
             self.navigate_active(path, window, cx);
+            if keep_sidebar {
+                let focus = self.sidebar.read(cx).focus.clone();
+                window.focus(&focus, cx);
+            }
         }
     }
 

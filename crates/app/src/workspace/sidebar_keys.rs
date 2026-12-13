@@ -908,11 +908,24 @@ impl super::sidebar::Sidebar {
         if here {
             *keys.here.borrow_mut() = Some(key.clone());
         }
-        // A click on a row, for F2 in the list (#1045); the row keeps the press.
+        // A click on a row moves keyboard focus and the sidebar cursor to that row.
         let clicked = Rc::clone(&keys.clicked);
-        let el = el.capture_any_mouse_down(move |e: &gpui::MouseDownEvent, _, _| {
+        let focus = self.focus.clone();
+        let renaming = self.place_rename.is_some()
+            || self.favorite_rename.is_some()
+            || self.tab_rename.is_some();
+        let click_key = key.clone();
+        let click_ws = ws.clone();
+        let el = el.capture_any_mouse_down(move |e: &gpui::MouseDownEvent, window, cx| {
             if e.button == gpui::MouseButton::Left {
                 clicked.set(true);
+                if !renaming {
+                    let _ = click_ws.update(cx, |this, cx| {
+                        *this.sidebar.read(cx).keys.cursor.borrow_mut() = Some(click_key.clone());
+                        cx.notify();
+                    });
+                    window.focus(&focus, cx);
+                }
             }
         });
         let focused = keys.focused.get();
