@@ -418,7 +418,7 @@ fn search_mp4_udta<R: Read + Seek + ?Sized, T>(
                 return Some(hit);
             }
         } else if (fourcc[0] == 0xA9
-            || matches!(&fourcc, b"desc" | b"ldes" | b"cprt" | b"keyw" | b"prompt"))
+            || matches!(&fourcc, b"desc" | b"ldes" | b"cprt" | b"keyw"))
             && let Some(buf) = read_box_payload(reader, payload_start, box_end, budget)
         {
             let slice = if buf.len() >= 4
