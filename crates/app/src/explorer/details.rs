@@ -139,13 +139,13 @@ impl Explorer {
     /// grid and the column view, whose rows span the list). `held_name` keeps an automatic Name
     /// width as it is (see `before_render`).
     pub(super) fn compute_columns(&self, held_name: Option<Pixels>) -> Option<layout::Columns> {
-        let others: Vec<Pixels> = if self.search.mode {
+        let others: Vec<Pixels> = if self.search.mode && !self.search_grid_active() {
             vec![
                 crate::prefs::width(Col::Location),
                 crate::prefs::modified_width(),
                 crate::prefs::size_width(),
             ]
-        } else if self.view_mode == ViewMode::Details {
+        } else if !self.search.mode && self.view_mode == ViewMode::Details {
             self.detail_columns().map(crate::prefs::width).collect()
         } else {
             return None;

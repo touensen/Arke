@@ -383,7 +383,10 @@ impl Explorer {
     /// Adds `notches` to what is carried over and steps the size by the whole ones.
     fn zoom_by_notches(&mut self, notches: f32, cx: &mut Context<Self>) -> bool {
         // Quick Look covers the list and zooms its own preview.
-        if self.quick_look.open || self.search.mode || self.view_mode == ViewMode::Columns {
+        if self.quick_look.open
+            || (self.search.mode && !self.search_grid_active())
+            || self.view_mode == ViewMode::Columns
+        {
             return false;
         }
         self.icons.wheel += notches;

@@ -129,8 +129,12 @@ impl Explorer {
         cx.notify();
     }
 
+    pub(super) fn search_grid_active(&self) -> bool {
+        self.search.mode && matches!(self.view_mode, ViewMode::Icons | ViewMode::Photos)
+    }
+
     pub(super) fn grid_active(&self) -> bool {
-        self.view_mode == ViewMode::Icons && !self.search.mode
+        (self.view_mode == ViewMode::Icons && !self.search.mode) || self.search_grid_active()
     }
 
     /// Scrolls to item `ix` (converted to a row in grid view).

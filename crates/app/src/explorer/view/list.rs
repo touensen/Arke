@@ -1194,6 +1194,179 @@ impl Explorer {
         )
     }
 
+    /// Thumbnails or system icons for visible search hits, each loaded from its own parent folder.
+    fn search_media_for(
+        &mut self,
+        results: &arke_core::SearchResults,
+        range: Range<usize>,
+        cx: &mut Context<Self>,
+    ) -> Vec<Option<Arc<RenderImage>>> {
+        let thumb_px = self.display.show_thumbnails.then(|| self.thumbnail_px());
+        let icon_px =
+            crate::media::icon_source_px(f32::from(self.tile().icon), self.measured.ui_scale);
+        let key = |ix: usize| {
+            let hit = results.hits.get(ix)?;
+            let full = results.root.join(&*hit.rel);
+            let dir = full.parent().unwrap_or(&results.root);
+            let allowed = self.media_ok(dir, cx);
+            if allowed {
+                MediaKey::sized(dir, &hit.entry, thumb_px)
+            } else {
+                MediaKey::unread(dir, &hit.entry, thumb_px.is_some())
+            }
+            .map(|k| k.with_icon_px(icon_px))
+        };
+        let keys: Vec<Option<MediaKey>> = range.clone().map(key).collect();
+        let prefetch_end = (range.end + range.len()).min(results.hits.len());
+        let prefetch_start = range.start.saturating_sub(range.len());
+        let wanted: Vec<MediaKey> = keys
+            .iter()
+            .flatten()
+            .cloned()
+            .chain((range.end..prefetch_end).filter_map(key))
+            .chain((prefetch_start..range.start).rev().filter_map(key))
+            .collect();
+        let view = cx.entity_id();
+        self.media.update(cx, |m, cx| m.want(view, wanted, cx));
+        let media = self.media.read(cx);
+        keys.iter()
+            .map(|k| k.as_ref().and_then(|k| media.get_or_nearby(k)))
+            .collect()
+    }
+
+    /// Grid view for search results (when Icons or Photos layout is selected).
+    fn search_grid_list(&mut self, focused: bool, cx: &mut Context<Self>) -> AnyElement {
+        let len = self.search.results.as_ref().map_or(0, |r| r.hits.len());
+        let laid_out = self.list_bounds.get().size.width;
+        let width = if laid_out > px(0.) {
+            laid_out
+        } else {
+            self.measured.pane_width - layout::paper_margin()
+        };
+        let tile = self.tile();
+        let side = scrollbar_gutter();
+        let cols = (((width - side * 2.) / tile.w).floor() as usize).max(1);
+        self.measured.grid_cols = cols;
+        self.measured.grid_left = ((width - tile.w * cols as f32) / 2.).max(px(0.));
+        let count = len.div_ceil(cols);
+        let list = uniform_list(
+            "search-grid",
+            count + tail_items(tile.h),
+            cx.processor(move |this, range: Range<usize>, _window, cx| {
+                this.render_search_grid_rows(range, focused, cx)
+            }),
+        )
+        .track_scroll(&self.search.scroll)
+        .map(sideways_is_not_down)
+        .pt(theme::s_4())
+        .flex_1();
+        self.with_scrollbar(list, &self.search.scroll)
+    }
+
+    fn render_search_grid_rows(
+        &mut self,
+        rows: Range<usize>,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(results) = self.search.results.clone() else {
+            return Vec::new();
+        };
+        let len = results.hits.len();
+        let cols = self.measured.grid_cols.max(1);
+        let row_ranges: Vec<Range<usize>> = rows
+            .map(|r| (r * cols).min(len)..((r + 1) * cols).min(len))
+            .collect();
+        let start = row_ranges.first().map_or(0, |r| r.start).min(len);
+        let end = row_ranges.last().map_or(0, |r| r.end).min(len).max(start);
+        let images = self.search_media_for(&results, start..end, cx);
+        let cursor = self.search.cursor;
+        let single = self.search_selected_count() <= 1;
+        let tile = self.tile();
+        let left = self.measured.grid_left;
+        let shell = Arc::clone(&self.services.shell);
+        let base = self.search_in_name().map(PathBuf::from);
+        row_ranges
+            .into_iter()
+            .map(|row| {
+                let tiles: Vec<AnyElement> = (row.start..row.end.min(len))
+                    .map(|ix| {
+                        let hit = &results.hits[ix];
+                        let entry = &hit.entry;
+                        let k = ix - start;
+                        let is_selected = self.hit_selected(ix, hit);
+                        let is_cursor = cursor == Some(ix) && !(single && is_selected);
+                        let image = images.get(k).cloned().flatten();
+                        let play = self.play_mark(entry, image.as_deref(), false, tile);
+                        let drops = (self.drop_dir(ix), self.drop_program(ix));
+                        let location = hit_location(base.as_deref(), hit);
+                        let label = div()
+                            .debug_selector({
+                                let name = Arc::clone(&entry.name);
+                                move || format!("name:{name}")
+                            })
+                            .w_full()
+                            .text_center()
+                            .line_clamp(2)
+                            .text_ellipsis()
+                            .text_size(theme::fs_12())
+                            .child(self.shown_name_of(entry));
+                        Self::item_shell(ix, is_selected, is_cursor, focused, drops, cx)
+                            .a11y_item(ix, is_selected, cursor == Some(ix), || {
+                                let modified = entry.modified.map(|t| shell.format_time(t));
+                                let content = hit.snippet.as_deref().map(|line| {
+                                    t!("search.content_match", line = line).into_owned()
+                                });
+                                crate::a11y::item_label(
+                                    &entry.name,
+                                    &[
+                                        content.as_deref().unwrap_or_default(),
+                                        location.as_str(),
+                                        modified.as_deref().unwrap_or_default(),
+                                    ],
+                                )
+                            })
+                            .relative()
+                            .group(Self::check_group(ix))
+                            .w(tile.w)
+                            .h(tile.h)
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .pt(theme::s_4())
+                            .px(theme::s_4())
+                            .gap(theme::s_4())
+                            .when(entry.is_hidden(), |d| d.text_color(theme::text_subtle()))
+                            .child(
+                                div()
+                                    .debug_selector(move || format!("search-tile-visual-{ix}"))
+                                    .relative()
+                                    .size(tile.image)
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(listed_visual(
+                                        false,
+                                        entry,
+                                        None,
+                                        image,
+                                        tile.image,
+                                        tile.icon,
+                                        self.measured.ui_scale,
+                                    ))
+                                    .children(play),
+                            )
+                            .child(label)
+                            .into_any_element()
+                    })
+                    .collect();
+                div().flex().pl(left).children(tiles).into_any_element()
+            })
+            .collect()
+    }
+
     fn render_search_rows(
         &mut self,
         range: Range<usize>,
@@ -1371,6 +1544,7 @@ impl Explorer {
                 Some(r) if r.hits.is_empty() && !r.searching => {
                     self.no_match_state(t!("list.no_match").into_owned(), None, cx)
                 }
+                Some(_) if self.search_grid_active() => self.search_grid_list(focused, cx),
                 Some(_) => {
                     let list = uniform_list(
                         "search-results",

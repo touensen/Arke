@@ -336,7 +336,7 @@ impl Render for Explorer {
                                     // PC" has no results (off, no text, still building).
                                     .when(
                                         self.failed.is_none()
-                                            && (self.search.mode
+                                            && ((self.search.mode && !self.search_grid_active())
                                                 || self.view_mode == ViewMode::Details)
                                             && !(self.search.global
                                                 && self.search.results.is_none()),
