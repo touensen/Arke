@@ -19,6 +19,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: custom-release-fast-x64
+      - name: Test metadata search in arke-core
+        run: cargo test --locked -p arke-core --lib -- media_meta_text content::tests
       - name: Build arke.exe (release-fast)
         run: cargo build --profile release-fast --locked --bin arke
       - name: Upload arke.exe

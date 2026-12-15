@@ -49,7 +49,7 @@ pub const MAX_ITEMS: u64 = 2_000_000;
 /// Minimum interval between result sends.
 const SEND_INTERVAL: Duration = Duration::from_millis(60);
 /// Threads reading files for a content search (disk bound; more mostly adds seeking).
-const CONTENT_THREADS: usize = 4;
+const CONTENT_THREADS: usize = 8;
 /// Folders listed, and files read for a content search, at once on a file server: each waits on
 /// a round trip, not on a disk here. Enough to hide the latency without crowding the server.
 const NET_THREADS: usize = 8;

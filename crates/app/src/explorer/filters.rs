@@ -900,7 +900,7 @@ fn read_candidates(
     let readers = if arke_core::fs::is_network_path(dir) {
         NET_READERS
     } else {
-        1
+        4
     };
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {

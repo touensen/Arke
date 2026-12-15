@@ -69,6 +69,9 @@ pub fn worth_reading(entry: &Entry) -> bool {
     if entry.kind != EntryKind::File || entry.is_cloud_placeholder() || entry.size == 0 {
         return false;
     }
+    if crate::media_meta_text::media_meta_kind(&entry.name).is_some() {
+        return true;
+    }
     if document_kind(&entry.name).is_some() {
         return entry.size <= MAX_DOCUMENT_FILE;
     }
@@ -184,6 +187,14 @@ impl ContentMatcher {
         if let Some(kind) = path
             .file_name()
             .and_then(|n| n.to_str())
+            .and_then(crate::media_meta_text::media_meta_kind)
+        {
+            let reader = fs.open(path).ok()?;
+            return self.find_in_media_meta(reader, kind, cancel);
+        }
+        if let Some(kind) = path
+            .file_name()
+            .and_then(|n| n.to_str())
             .and_then(document_kind)
         {
             let reader = fs.open(path).ok()?;
@@ -191,6 +202,22 @@ impl ContentMatcher {
         }
         let mut reader = fs.open_sequential(path).ok()?;
         self.find(&mut reader, cancel).ok().flatten()
+    }
+
+    fn find_in_media_meta(
+        &self,
+        reader: Box<dyn crate::fs::ReadSeek>,
+        kind: crate::media_meta_text::MediaMetaKind,
+        cancel: &AtomicBool,
+    ) -> Option<String> {
+        let deadline = Instant::now() + DOCUMENT_TIME;
+        let mut stop = || cancel.load(Ordering::Relaxed) || Instant::now() >= deadline;
+        let mut found = |line: &str| self.match_line(line);
+        std::panic::catch_unwind(AssertUnwindSafe(|| {
+            crate::media_meta_text::search_text(reader, kind, &mut stop, &mut found)
+        }))
+        .ok()
+        .flatten()
     }
 
     fn find_in_document(
@@ -915,6 +942,10 @@ mod tests {
         for name in ["a.doc", "a.xls", "a.ppt", "a.odt"] {
             assert!(!worth_reading(&file(name, 10, 0)), "{name}");
         }
+        assert!(worth_reading(&file("shot.png", MAX_DOCUMENT_FILE + 1, 0)));
+        assert!(worth_reading(&file("clip.MP4", MAX_DOCUMENT_FILE + 1, 0)));
+        assert!(!worth_reading(&file("clip.mp4", 10, 0x40_0000)));
+        assert!(!worth_reading(&file("a.jpg", 10, 0)));
     }
 
     #[test]
