@@ -1204,7 +1204,7 @@ impl Explorer {
         let thumb_px = self.display.show_thumbnails.then(|| self.thumbnail_px());
         let icon_px =
             crate::media::icon_source_px(f32::from(self.tile().icon), self.measured.ui_scale);
-        let key = |ix: usize| {
+        let key = |ix: usize, cx: &Context<Self>| {
             let hit = results.hits.get(ix)?;
             let full = results.root.join(&*hit.rel);
             let dir = full.parent().unwrap_or(&results.root);
@@ -1216,15 +1216,15 @@ impl Explorer {
             }
             .map(|k| k.with_icon_px(icon_px))
         };
-        let keys: Vec<Option<MediaKey>> = range.clone().map(key).collect();
+        let keys: Vec<Option<MediaKey>> = range.clone().map(|ix| key(ix, cx)).collect();
         let prefetch_end = (range.end + range.len()).min(results.hits.len());
         let prefetch_start = range.start.saturating_sub(range.len());
         let wanted: Vec<MediaKey> = keys
             .iter()
             .flatten()
             .cloned()
-            .chain((range.end..prefetch_end).filter_map(key))
-            .chain((prefetch_start..range.start).rev().filter_map(key))
+            .chain((range.end..prefetch_end).filter_map(|ix| key(ix, cx)))
+            .chain((prefetch_start..range.start).rev().filter_map(|ix| key(ix, cx)))
             .collect();
         let view = cx.entity_id();
         self.media.update(cx, |m, cx| m.want(view, wanted, cx));
