@@ -194,6 +194,24 @@ impl Query {
         q
     }
 
+    /// Moves plain text into [`Self::content`] when no explicit `content:` term is present.
+    /// A single matching pair of outer double quotes (e.g. `"slime girl"`) is stripped so quoted
+    /// phrases match the same way as `content:"…"`. Filters stay untouched.
+    #[must_use]
+    pub fn with_implicit_content(mut self) -> Self {
+        if self.content.is_none() && !self.text.trim().is_empty() {
+            let raw = std::mem::take(&mut self.text);
+            let trimmed = raw.trim();
+            let needle = trimmed
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .filter(|inner| !inner.contains('"'))
+                .unwrap_or(trimmed);
+            self.content = Some(needle.to_owned());
+        }
+        self
+    }
+
     /// Whether any filter (extension, size, date, kind, type) is set. Content search
     /// (`content:`) is not one of them; see [`Self::content_needle`].
     pub const fn has_filters(&self) -> bool {
@@ -1122,5 +1140,44 @@ mod tests {
         // The parsed name text: filters aren't part of it.
         assert!(!has_similar(&Query::parse("ext:pdf dm:today", tw()).text));
         assert_eq!(Query::parse("report", tw()).names, NameMatch::Any);
+    }
+
+    #[test]
+    fn implicit_content_moves_plain_text_and_keeps_filters() {
+        let empty = Query::parse("   ", tw()).with_implicit_content();
+        assert!(empty.is_empty());
+        assert_eq!(empty.content, None);
+
+        let plain = Query::parse("slime girl", tw()).with_implicit_content();
+        assert_eq!(plain.text, "");
+        assert_eq!(plain.content_needle(), Some("slime girl"));
+
+        let quoted = Query::parse(r#""slime girl""#, tw()).with_implicit_content();
+        assert_eq!(quoted.text, "");
+        assert_eq!(quoted.content_needle(), Some("slime girl"));
+
+        let empty_quotes = Query::parse(r#""""#, tw()).with_implicit_content();
+        assert_eq!(empty_quotes.text, "");
+        assert_eq!(empty_quotes.content_needle(), None);
+        assert!(empty_quotes.is_empty());
+
+        let single_quote = Query::parse(r#"""#, tw()).with_implicit_content();
+        assert_eq!(single_quote.text, "");
+        assert_eq!(single_quote.content_needle(), Some("\""));
+
+        let filtered = Query::parse("*.png dm:today slime girl", tw()).with_implicit_content();
+        assert_eq!(filtered.ext, ["png"]);
+        assert!(filtered.modified.is_some());
+        assert_eq!(filtered.text, "");
+        assert_eq!(filtered.content_needle(), Some("slime girl"));
+
+        let filters_only = Query::parse("type:image dm:today", tw()).with_implicit_content();
+        assert_eq!(filters_only.types, [TypeFilter::Image]);
+        assert_eq!(filters_only.text, "");
+        assert_eq!(filters_only.content, None);
+
+        let explicit = Query::parse(r#"content:"slime girl" 202612"#, tw()).with_implicit_content();
+        assert_eq!(explicit.content_needle(), Some("slime girl"));
+        assert_eq!(explicit.text, "202612");
     }
 }

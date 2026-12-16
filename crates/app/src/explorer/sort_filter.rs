@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use arke_core::filter::filter_by_query;
-use arke_core::index_query::{Clock, Query};
+use arke_core::index_query::Clock;
 use arke_core::service::resort;
 use arke_core::{Entry, SortColumn, SortSpec};
 use gpui::{Context, Entity, Focusable, ScrollStrategy, Window};
@@ -265,7 +265,7 @@ impl Explorer {
     /// No name and no filters to search for (blank, or `content:""` still being typed).
     pub(crate) fn nothing_to_search(&self) -> bool {
         // The clock only shifts date ranges, which doesn't change whether there are any.
-        Query::parse(&self.query, Clock::default()).is_empty()
+        self.parsed_query(Clock::default()).is_empty()
     }
 
     pub(super) fn is_filtering(&self) -> bool {
@@ -283,6 +283,7 @@ impl Explorer {
             model.version,
             model.sorted_by,
             self.query.clone(),
+            self.content_mode_active(),
         );
         if self.filter.result.as_ref().is_some_and(|f| f.key == key)
             || self.filter.inflight.as_ref() == Some(&key)
@@ -290,7 +291,7 @@ impl Explorer {
             return;
         }
         let entries = Arc::clone(&model.entries);
-        let query = Query::parse(&self.query, crate::platform::sys::clock());
+        let query = self.parsed_query(crate::platform::sys::clock());
         if query.content_needle().is_some() {
             self.start_content_filter(key, entries, query, cx);
             return;
@@ -315,10 +316,15 @@ impl Explorer {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.filter.inflight = None;
-                let current = this
-                    .model
-                    .as_ref()
-                    .map(|m| (m.generation, m.version, m.sorted_by, this.query.clone()));
+                let current = this.model.as_ref().map(|m| {
+                    (
+                        m.generation,
+                        m.version,
+                        m.sorted_by,
+                        this.query.clone(),
+                        this.content_mode_active(),
+                    )
+                });
                 if this.is_filtering() && current.as_ref() == Some(&key) {
                     this.filter.result = Some(Filtered {
                         key,
@@ -442,6 +448,7 @@ impl Explorer {
         }
         self.query.clear();
         self.filter_terms.clear();
+        self.content_search = true;
         // A scope still waiting for the first character goes too, with its "Search in this
         // folder" root.
         if self.search.waiting.take().is_some() {

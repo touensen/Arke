@@ -163,6 +163,9 @@ impl Explorer {
             .when(!self.query.is_empty() && !collapsed && !in_path, |d| {
                 d.child(Self::filter_clear(cx))
             })
+            .when(!collapsed, |d| {
+                d.children(self.render_contents_chip(focused, cx))
+            })
             // Scope other than "this folder": show it on the right.
             .when(!collapsed && !in_path, |d| {
                 d.children(self.render_scope_chip(focused, false, cx))

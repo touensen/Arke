@@ -1201,7 +1201,7 @@ impl Default for Settings {
             preview_pane: false,
             external_preview: String::new(),
             external_preview_switch: String::new(),
-            search_default: crate::explorer::scope::Scope::default(),
+            search_default: crate::explorer::scope::Scope::Subfolders,
             global_search: false,
             search_network: Vec::new(),
             search_network_auto: true,

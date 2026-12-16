@@ -314,6 +314,28 @@ impl Explorer {
             + text_width(text, theme::fs_14(), gpui::FontWeight::NORMAL, window)
     }
 
+    /// Clears a pending title-bar window-drag start on the search box (used by chips inside it).
+    pub(super) fn clear_search_press(&mut self) {
+        self.top_row.search_press = None;
+    }
+
+    /// Room the contents toggle chip takes inside the search box (with its leading gap).
+    fn contents_chip_width(&self, window: &Window) -> Pixels {
+        if !self.contents_usable() {
+            return px(0.);
+        }
+        theme::s_6()
+            + theme::s_6() * 2.
+            + theme::icon_sm()
+            + theme::s_4()
+            + text_width(
+                &t!("filter.contents"),
+                theme::fs_12(),
+                gpui::FontWeight::NORMAL,
+                window,
+            )
+    }
+
     /// The search box's room outside its text and tokens: padding and border, the magnifier, the
     /// gaps between the parts, the clear button, the scope chip and room for the caret.
     pub(super) fn search_chrome_width(&self, window: &Window) -> Pixels {
@@ -332,6 +354,7 @@ impl Explorer {
             + theme::icon()
             + theme::s_6() * 3.
             + theme::s_20()
+            + self.contents_chip_width(window)
             + chip
             + theme::s_8()
     }
@@ -395,6 +418,7 @@ impl Explorer {
             + px(2.)
             + theme::icon()
             + theme::s_6() * 3.
+            + self.contents_chip_width(window)
             + theme::s_6() * 2.
             + theme::icon_sm()
             + theme::s_4()

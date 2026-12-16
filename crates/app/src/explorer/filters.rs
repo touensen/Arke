@@ -45,9 +45,9 @@ const NET_READERS: usize = 8;
 /// The dropdown filters, in panel order.
 pub(crate) const FACETS: [Facet; 3] = [Facet::Type, Facet::Size, Facet::Date];
 
-/// Inputs a filter result depends on: directory, content version, sort, query. Any change means
-/// recompute.
-pub(super) type FilterKey = (Gen, u64, SortSpec, String);
+/// Inputs a filter result depends on: directory, content version, sort, query, implicit content
+/// search mode. Any change means recompute.
+pub(super) type FilterKey = (Gen, u64, SortSpec, String, bool);
 
 /// A filter result and the inputs it was made from.
 pub(super) struct Filtered {
@@ -339,14 +339,44 @@ impl Explorer {
         self.write_query(text, None, false, window, cx);
     }
 
+    /// Implicit content search mode is active for plain text in the current scope/location.
+    pub(crate) fn content_mode_active(&self) -> bool {
+        self.content_search && self.contents_unavailable().is_none()
+    }
+
+    /// Whether content search is currently on (either by mode toggle or explicit `content:` text).
+    pub(crate) fn contents_on(&self) -> bool {
+        self.content_mode_active() || iq::has_content_term(&self.query)
+    }
+
+    /// Parses `self.query`, applying implicit content search when active.
+    pub(crate) fn parsed_query(&self, clock: iq::Clock) -> Query {
+        let q = Query::parse(&self.query, clock);
+        if self.content_mode_active() {
+            q.with_implicit_content()
+        } else {
+            q
+        }
+    }
+
     pub(crate) fn toggle_contents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let on = !iq::has_content_term(&self.query);
-        let text = iq::set_content_search(&self.query, on);
-        // Empty `content:""`: put the caret between the quotes, ready to type.
-        let empty = on && text.ends_with("\"\"");
-        let caret = empty.then(|| text.len() - 1);
+        let on = !self.contents_on();
+        self.content_search = on;
+        self.similar.close();
         self.panel.menu = None;
-        self.write_query(text, caret, empty, window, cx);
+        if !on && iq::has_content_term(&self.query) {
+            let was_open = self.panel.strip_open;
+            let text = iq::set_content_search(&self.query, false);
+            self.write_query(text, None, false, window, cx);
+            self.panel.strip_open = was_open;
+            cx.notify();
+            return;
+        }
+        self.on_query_changed(cx);
+        if !self.panel.focus.is_focused(window) {
+            self.keep_filter_focus(window, cx);
+        }
+        cx.notify();
     }
 
     /// Removes every filter (the name text stays; content text becomes name text again).
@@ -386,7 +416,7 @@ impl Explorer {
                 &iq::date_state(text, crate::platform::sys::clock()),
                 date_label,
             ),
-            Facet::Content => iq::has_content_term(text).then(|| facet_name(facet).into_owned()),
+            Facet::Content => self.contents_on().then(|| facet_name(facet).into_owned()),
         }
     }
 
@@ -702,9 +732,84 @@ impl Explorer {
         )
     }
 
+    /// Compact toggle chip inside the search box for switching content search on/off.
+    pub(super) fn render_contents_chip(
+        &self,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        use crate::workspace::TooltipBelowExt as _;
+        if !self.contents_usable() {
+            return None;
+        }
+        let on = self.contents_on();
+        Some(
+            div()
+                .id("contents-chip")
+                .a11y_button(t!("filter.contents_tip"))
+                .aria_toggled(crate::a11y::toggled(on))
+                .h(theme::s_20())
+                .px(theme::s_6())
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(theme::s_4())
+                .rounded(theme::r_4())
+                .cursor_pointer()
+                .when(on, |d| {
+                    d.bg(theme::signal_wash())
+                        .text_color(theme::text())
+                        .hover(|s| s.bg(theme::wash_strong()))
+                })
+                .when(!on, |d| {
+                    d.text_color(theme::text_muted())
+                        .hover(|s| s.bg(theme::wash_strong()))
+                })
+                .text_size(theme::fs_12())
+                .child(
+                    svg()
+                        .path(Icon::KfDocuments.path())
+                        .size(theme::icon_sm())
+                        .text_color(if on {
+                            theme::signal()
+                        } else {
+                            theme::text_subtle()
+                        }),
+                )
+                .child(t!("filter.contents").to_string())
+                .when(
+                    !(focused && (self.query.is_empty() || self.panel.strip_open)),
+                    |d| d.tooltip_below(t!("filter.contents_tip")),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        this.clear_search_press();
+                        cx.stop_propagation();
+                    }),
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if !this.contents_usable() {
+                        return;
+                    }
+                    let in_box = this
+                        .filter_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window);
+                    if let Some(wanted) = this.scope_on_entering(in_box, cx) {
+                        this.set_scope(wanted, cx);
+                    }
+                    this.toggle_contents(window, cx);
+                }))
+                .into_any_element(),
+        )
+    }
+
     /// "Search file contents" switch, with what it does or why it can't be used here.
     fn contents_row(&self, at: bool, cx: &mut Context<Self>) -> AnyElement {
-        let on = iq::has_content_term(&self.query);
+        let on = self.contents_on();
         let usable = self.contents_usable();
         let label = t!("filter.contents_tip").into_owned();
         let detail = self

@@ -951,6 +951,9 @@ pub(crate) struct Explorer {
     /// What the search box holds: its tokens, then its text (without an uncommitted IME
     /// composition).
     pub(crate) query: String,
+    /// Whether plain text in the search box searches inside file contents by default
+    /// (when content search is available for the current scope/location).
+    pub(crate) content_search: bool,
     /// The conditions shown as tokens in the search box (Type, Size, Date terms,
     /// `search_tokens.rs`); the box's text input holds the rest of the query.
     filter_terms: Vec<String>,
@@ -1337,6 +1340,7 @@ impl Explorer {
             flyout: toolbar::FlyoutKeys::new(cx.focus_handle()),
             filter_input,
             query: String::new(),
+            content_search: true,
             filter_terms: Vec::new(),
             filter: filters::ListFilter::default(),
             panel: scope::SearchPanel::new(cx.focus_handle()),
