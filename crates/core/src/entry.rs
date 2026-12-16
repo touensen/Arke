@@ -1,5 +1,6 @@
 //! Directory entries ([`Entry`]) and the process-wide rules for which ones count as hidden.
 
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
@@ -40,7 +41,7 @@ pub enum EntryKind {
     File,
     /// Symlink or junction (a Windows reparse point).
     Link {
-        /// The link target is a folder (the reparse point has the directory attribute).
+        /// The link target is a folder (Windows: the reparse point has the directory attribute).
         is_dir: bool,
     },
 }
@@ -93,6 +94,9 @@ pub enum CloudSync {
     /// A plain file the sync client hasn't converted to a placeholder: not synced yet, or held
     /// back by an error (name not allowed, too large, ...).
     NotSynced,
+    /// A folder holding something online-only. Once opened it is a folder like any other by its
+    /// attributes, whatever is in it.
+    OnlineOnly,
 }
 
 /// Cloud state of one item, as shown after its name.
@@ -215,16 +219,21 @@ impl Entry {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let meta = entry.metadata().ok()?;
-        Some(Self::from_metadata(&name, &meta))
+        Some(Self::from_metadata(&name, &meta, || entry.path()))
     }
 
-    /// Builds from metadata read without following links (`symlink_metadata`).
-    pub(crate) fn from_metadata(name: &str, meta: &std::fs::Metadata) -> Self {
+    /// Builds from metadata read without following links (`symlink_metadata`). `path` gives the
+    /// item's whole path; only a link's is asked for.
+    pub(crate) fn from_metadata(
+        name: &str,
+        meta: &std::fs::Metadata,
+        path: impl FnOnce() -> PathBuf,
+    ) -> Self {
         let attributes = attributes_of(meta);
         let ft = meta.file_type();
         let kind = if ft.is_symlink() {
             EntryKind::Link {
-                is_dir: is_dir_link(meta),
+                is_dir: is_dir_link(meta, path),
             }
         } else if ft.is_dir() {
             EntryKind::Dir
@@ -272,7 +281,22 @@ impl Entry {
         if self.is_hidden() && self.is_system() && !show_protected {
             return true;
         }
-        !show_hidden && (self.is_hidden() || (dot_hidden && self.name.starts_with('.')))
+        !show_hidden && self.counts_as_hidden(&self.name, dot_hidden)
+    }
+
+    /// Whether this entry, named `name`, is one "Show hidden items" is about.
+    fn counts_as_hidden(&self, name: &str, dot_hidden: bool) -> bool {
+        self.is_hidden() || (dot_hidden && name.starts_with('.'))
+    }
+
+    /// Whether this entry is shown only because hidden items are (see [`Self::concealed`]), so it
+    /// is drawn dimmed. Told by its own name: a nested tree row (see [`crate::tree`]) is named by
+    /// its path.
+    pub fn dimmed(&self) -> bool {
+        self.counts_as_hidden(
+            crate::tree::leaf(&self.name),
+            DOT_HIDDEN.load(Ordering::Relaxed),
+        )
     }
 
     /// Has the System attribute.
@@ -289,6 +313,18 @@ impl Entry {
                 | FILE_ATTRIBUTE_RECALL_ON_OPEN
                 | FILE_ATTRIBUTE_OFFLINE)
             != 0
+    }
+
+    /// This entry as it will be once its cloud content is downloaded: the attributes that say it
+    /// is online-only taken away. For asking what it would show (a thumbnail of what kind) without
+    /// reading it (#1317).
+    #[must_use]
+    pub fn as_downloaded(&self) -> Self {
+        let mut local = self.clone();
+        local.attributes &= !(FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_OFFLINE);
+        local
     }
 
     /// Cloud file pinned with "Always keep on this device" (attributes only).
@@ -322,6 +358,7 @@ impl Entry {
         Some(match sync {
             Some(CloudSync::Syncing) => CloudStatus::Syncing,
             Some(CloudSync::NotSynced) => CloudStatus::NotSynced,
+            Some(CloudSync::OnlineOnly) => CloudStatus::OnlineOnly,
             None if self.is_cloud_pinned() => CloudStatus::Pinned,
             None => CloudStatus::Local,
         })
@@ -461,14 +498,16 @@ fn attributes_of(_meta: &std::fs::Metadata) -> u32 {
 }
 
 #[cfg(windows)]
-fn is_dir_link(meta: &std::fs::Metadata) -> bool {
+fn is_dir_link(meta: &std::fs::Metadata, _path: impl FnOnce() -> PathBuf) -> bool {
     const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
     attributes_of(meta) & FILE_ATTRIBUTE_DIRECTORY != 0
 }
 
+/// A symlink doesn't say what it points at, so the target is asked: a second stat, for links
+/// only. One that leads nowhere (or can't be followed) is no folder.
 #[cfg(not(windows))]
-fn is_dir_link(_meta: &std::fs::Metadata) -> bool {
-    false
+fn is_dir_link(_meta: &std::fs::Metadata, path: impl FnOnce() -> PathBuf) -> bool {
+    std::fs::metadata(path()).is_ok_and(|target| target.is_dir())
 }
 
 #[cfg(test)]
@@ -538,6 +577,42 @@ mod tests {
             .find_map(|e| Entry::from_dir_entry(&e.unwrap()))
             .unwrap();
         assert_eq!(entry.attributes_shown(), "rw-r-----");
+    }
+
+    /// A symlink to a folder is a folder, listed or stat'ed, as on Windows (#1703); one to a file,
+    /// or to nothing, is not.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_a_folder_is_a_folder() {
+        use crate::filetype::{FileKind, file_kind};
+        use crate::fs::{Fs, RealFs};
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::create_dir(at("real")).unwrap();
+        std::fs::write(at("notes.txt"), b"x").unwrap();
+        symlink(at("real"), at("to-folder")).unwrap();
+        symlink("to-folder", at("to-link")).unwrap();
+        symlink("notes.txt", at("to-file")).unwrap();
+        symlink("gone", at("to-nothing")).unwrap();
+        let listed: Vec<Entry> = RealFs
+            .read_dir(dir.path())
+            .unwrap()
+            .collect::<std::io::Result<_>>()
+            .unwrap();
+        for (name, is_dir) in [
+            ("to-folder", true),
+            ("to-link", true),
+            ("to-file", false),
+            ("to-nothing", false),
+        ] {
+            let in_list = listed.iter().find(|e| &*e.name == name).unwrap();
+            let alone = RealFs.stat(&at(name)).unwrap();
+            for entry in [in_list, &alone] {
+                assert_eq!(entry.kind, EntryKind::Link { is_dir }, "{name}");
+                assert_eq!(file_kind(entry) == FileKind::Folder, is_dir, "{name}");
+            }
+        }
     }
 
     #[test]

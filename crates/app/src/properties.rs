@@ -40,6 +40,7 @@ mod count;
 mod facts;
 mod hash;
 mod read;
+mod rename;
 mod view;
 mod window;
 
@@ -169,8 +170,8 @@ enum Msg {
     },
     Renamed {
         op: FileOp,
-        to: PathBuf,
-        result: Result<Option<crate::shell::Undo>, String>,
+        end: crate::explorer::ops::RenameEnd,
+        as_admin: bool,
     },
     App(Result<Option<String>, String>),
     Native(Result<(), String>),
@@ -196,6 +197,8 @@ pub(crate) struct Properties {
     name_input: Entity<TextInput>,
     /// The name as it is on disk (what the box goes back to on Esc).
     name: String,
+    /// A rename under way, and what is asked about it.
+    rename: rename::Rename,
     space: Option<Space>,
     counting: Counting,
     cancel: Arc<AtomicBool>,
@@ -295,8 +298,8 @@ impl Properties {
             cx.subscribe_in(
                 &name_input,
                 window,
-                |this, _, event: &InputEvent, _window, cx| match event {
-                    InputEvent::Confirm => this.commit_name(cx),
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Confirm => this.commit_name(window, cx),
                     InputEvent::Cancel => this.revert_name(cx),
                     InputEvent::Changed => {
                         if this.name_error.take().is_some() {
@@ -306,7 +309,9 @@ impl Properties {
                 },
             ),
             // Clicking elsewhere applies the name, like pressing Enter.
-            cx.on_blur(&input_focus, window, |this, _, cx| this.commit_name(cx)),
+            cx.on_blur(&input_focus, window, |this, window, cx| {
+                this.commit_name(window, cx);
+            }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 crate::workspace::apply_theme(window, cx);
                 window.refresh();
@@ -335,6 +340,7 @@ impl Properties {
             loaded: None,
             name_input,
             name,
+            rename: rename::Rename::default(),
             space: None,
             counting: Counting::Running,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -454,23 +460,7 @@ impl Properties {
                     self.attr_error = Some(t!("props.attr_failed", error = error).into_owned());
                 }
             },
-            Msg::Renamed { op, to, result } => match result {
-                Ok(undo) => {
-                    self.name_error = None;
-                    if let FileOp::Rename { path, new_name } = &op {
-                        // Tabs showing the folder (or one under it) follow it (#690).
-                        crate::workspace::follow_rename_everywhere(path, &to, cx);
-                        self.renamed(to, new_name);
-                    }
-                    if let Some(undo) = undo {
-                        let redo = crate::shell::redo_of(&op, &undo);
-                        crate::explorer::UndoHistory::push(cx, op.verb(), undo, redo, true);
-                    }
-                }
-                Err(error) => {
-                    self.name_error = Some(t!("props.rename_failed", error = error).into_owned());
-                }
-            },
+            Msg::Renamed { op, end, as_admin } => self.rename_ended(op, end, as_admin, cx),
             Msg::App(result) => match result {
                 Ok(app) => {
                     self.app_error = None;

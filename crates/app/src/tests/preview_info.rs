@@ -297,6 +297,41 @@ fn a_video_previews_a_frame(cx: &mut TestAppContext) {
     assert_eq!(shown, ["1920 × 1080"], "{rows:?}");
 }
 
+/// A HEIC picture, which Arke can't decode, previews the picture Windows' provider for it makes
+/// (#1392), and shows no dimensions (the picture's size isn't the file's).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_heic_picture_previews_what_windows_makes(cx: &mut TestAppContext) {
+    let dir = r"C:\pics";
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        dir,
+        vec![Entry::new("IMG_1.heic", EntryKind::File, 4096, None, 0)],
+    );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), dir);
+    wait_until(cx, &view, "load", loaded(dir));
+    view.update(cx, |v, cx| {
+        v.display.preview_pane = true;
+        cx.notify();
+    });
+    cx.simulate_keystrokes("down");
+    wait_until_app(cx, &view, "previewed", previewed);
+    assert!(view.update(cx, |v, cx| matches!(
+        v.preview.read(cx).shown().map(|p| &p.body),
+        Some(PreviewBody::Image { .. })
+    )));
+    assert!(
+        shell
+            .video_thumbs
+            .lock()
+            .contains(&PathBuf::from(r"C:\pics\IMG_1.heic"))
+    );
+    let rows = info_rows(cx);
+    let dimensions = t!("preview.dimensions").to_string();
+    assert!(rows.iter().all(|(key, _)| *key != dimensions), "{rows:?}");
+}
+
 /// Put a video into the loading state (past the grace period) and keep the real load from
 /// replacing it.
 fn video_loading(view: &Entity<Explorer>, cx: &mut VisualTestContext) {
@@ -410,6 +445,64 @@ fn a_folder_keeps_its_details_beside_its_contents(cx: &mut TestAppContext) {
     assert_eq!(bounds(cx, "pane-info-value-0"), loading, "details stay put");
 }
 
+/// A previewed folder lists what its own listing would: dot names only while they don't count as
+/// hidden or hidden items are shown, and protected system files only with their own setting. It is
+/// listed again when the settings change.
+#[gpui::test]
+fn a_previewed_folder_hides_what_the_list_would(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\p", vec![dir("docs")]);
+    fs.insert_dir(
+        Path::new(r"C:\p").join("docs"),
+        vec![
+            file(".env", 1),
+            Entry::new("hidden.txt", EntryKind::File, 1, None, 0x2),
+            file("plain.txt", 1),
+            Entry::new("system.ini", EntryKind::File, 1, None, 0x6),
+        ],
+    );
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\p");
+    wait_until(cx, &view, "load", loaded(r"C:\p"));
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    let change = |cx: &mut VisualTestContext, show_hidden: bool, show_protected: bool| {
+        cx.update(|_, cx| {
+            crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(
+                    |st| {
+                        st.preview_pane = true;
+                        st.hide_dotfiles = true;
+                        st.show_hidden = show_hidden;
+                        st.show_protected = show_protected;
+                    },
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+    };
+    change(cx, false, false);
+    cx.simulate_keystrokes("down");
+    let listed = |v: &Explorer, cx: &App| -> Vec<String> {
+        let body = v.preview.read(cx).shown().map(|p| &p.body);
+        if let Some(PreviewBody::Folder { entries, .. }) = body {
+            entries.iter().map(|e| e.name.to_string()).collect()
+        } else {
+            Vec::new()
+        }
+    };
+    wait_until_app(cx, &view, "previewed", |v, cx| !listed(v, cx).is_empty());
+    assert_eq!(view.update(cx, |v, cx| listed(v, cx)), ["plain.txt"]);
+
+    change(cx, true, false);
+    wait_until_app(cx, &view, "hidden items shown", |v, cx| {
+        listed(v, cx) == [".env", "hidden.txt", "plain.txt"]
+    });
+    change(cx, true, true);
+    wait_until_app(cx, &view, "protected files shown", |v, cx| {
+        listed(v, cx) == [".env", "hidden.txt", "plain.txt", "system.ini"]
+    });
+}
+
 /// Waits until the Info list's row `label` says `want`.
 fn wait_info(cx: &mut VisualTestContext, label: &str, want: &str) {
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -427,10 +520,11 @@ fn wait_info(cx: &mut VisualTestContext, label: &str, want: &str) {
     }
 }
 
-/// A previewed folder's details list its size, everything inside it: "Calculating…" while it is
-/// worked out in the background for that one folder, then the total, whatever the "Calculate
-/// folder sizes" setting says. Moving on to another item stops it, and its result never reaches
-/// the item that is shown by then.
+/// A previewed folder's details list its size, everything inside it. With "Calculate folder
+/// sizes" off nothing is walked until asked (#991): the size row says "Calculate", and a click
+/// works it out in the background for that one folder, "Calculating…" meanwhile. Moving on to
+/// another item stops it, and its result never reaches the item that is shown by then. A size
+/// worked out once shows at once when the folder is previewed again.
 #[gpui::test]
 fn a_previewed_folder_lists_its_total_size(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -472,9 +566,15 @@ fn a_previewed_folder_lists_its_total_size(cx: &mut TestAppContext) {
         cx.notify();
     });
     let size = t!("col.size").to_string();
-    // The walk waits inside the subfolder.
+    let calculate = t!("sel.calculate").to_string();
     cx.simulate_keystrokes("down");
     wait_until_app(cx, &view, "previewed", previewed);
+    // Not worked out until asked: still so once everything has settled.
+    wait_info(cx, &size, &calculate);
+    cx.run_until_parked();
+    assert_eq!(info_value(cx, &size).as_deref(), Some(calculate.as_str()));
+    // The walk waits inside the subfolder.
+    click_drawn(cx, "pane-calculate-size");
     wait_info(cx, &size, &t!("props.calculating"));
     // Another item is selected: its own size shows, and the walk for the folder is dropped.
     cx.simulate_keystrokes("down");
@@ -486,7 +586,8 @@ fn a_previewed_folder_lists_its_total_size(cx: &mut TestAppContext) {
         Some(arke_core::format::format_size(7).as_str()),
         "the folder's late result doesn't land on the file"
     );
-    // Back on the folder: the total is there (the walk kept the folders it found).
+    // Back on the folder: worked out meanwhile (the list's walk, started before its sizes were
+    // turned off, went on once released), so it shows without asking.
     cx.simulate_keystrokes("up");
     wait_info(cx, &size, &arke_core::format::format_size(1005));
 }

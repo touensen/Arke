@@ -369,6 +369,45 @@ fn left_and_right_step_through_the_items_in_quick_look(cx: &mut TestAppContext) 
     assert!(view.update(cx, |v, _| v.quick_look.open));
 }
 
+/// With the preview pane open, Up and Down in Quick Look over icons step by the columns the grid
+/// has beside the pane: the pane keeps its room, so the list behind doesn't reflow wider (#1483).
+#[gpui::test]
+fn up_and_down_in_quick_look_keep_the_columns_the_pane_leaves(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\many", 300);
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\many");
+    wait_until(cx, &view, "load", loaded(r"C:\many"));
+    cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+    cx.simulate_keystrokes("ctrl-shift-3");
+    // The columns are measured as the grid is drawn: a frame first, so neither count is the one
+    // from before the change.
+    let cols = |cx: &mut VisualTestContext| {
+        for _ in 0..2 {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
+        view.update(cx, |v, _| v.measured.grid_cols)
+    };
+    let without = cols(cx);
+    view.update(cx, |v, cx| {
+        v.display.preview_pane = true;
+        cx.notify();
+    });
+    let cols = cols(cx);
+    assert!(1 < cols && cols < without, "the pane takes room: {cols}");
+    view.update(cx, |v, cx| v.select_index(0, cx));
+    cx.simulate_keystrokes("space");
+    assert!(view.update(cx, |v, _| v.quick_look.open));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down down");
+    cx.run_until_parked();
+    assert_eq!(
+        view.update(cx, |v, _| v.cursor),
+        Some(2 * cols),
+        "two rows down"
+    );
+}
+
 fn saved_look(cx: &mut VisualTestContext) -> (Option<u16>, Option<u16>) {
     cx.update(|_, cx| {
         let settings = &crate::settings::SettingsStore::global(cx).read(cx).settings;

@@ -243,7 +243,7 @@ fn category_color(category: Category) -> gpui::Rgba {
         Category::Archives => FileKind::Archive,
         Category::Other => return theme::text_subtle(),
     };
-    theme::file_glyph(kind).map_or_else(theme::text_subtle, |(_, color)| color)
+    theme::kind_color(kind)
 }
 
 fn category_name(category: Category) -> String {

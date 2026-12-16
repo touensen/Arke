@@ -10,17 +10,18 @@
 //! The old binary formats (`.doc`, `.xls`, `.ppt`) are deliberately not parsed: OLE binary
 //! formats are large to support for little gain, so they keep the kind icon like other files.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
 use arke_core::office::{
-    self, Block, Document, OfficeError, OfficeKind, Presentation, Slide, Span, Workbook,
-    column_name,
+    self, Block, CellLook, Document, HAlign, Line, LineKind, Merge, OfficeError, OfficeKind,
+    Presentation, Sheet, Slide, Span, VAlign, Workbook, column_name,
 };
 use arke_core::{Entry, Fs};
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, FontStyle, FontWeight, HighlightStyle, ObjectFit,
-    Pixels, Point, RenderImage, SharedString, div, img, point, prelude::*, px,
+    Pixels, Point, RenderImage, Rgba, SharedString, div, img, point, prelude::*, px,
 };
 use rust_i18n::t;
 
@@ -40,12 +41,22 @@ fn row_cell_h() -> gpui::Pixels {
 /// Narrowest and widest sheet column (logical pixels at 12 px text)
 const COL_MIN: f32 = 44.;
 const COL_MAX: f32 = 240.;
+/// Narrowest and widest a column the sheet sets the width of gets (logical pixels at 12 px text):
+/// a hairline column stays a hairline, but not past the pane.
+const SET_COL_MIN: f32 = 8.;
+const SET_COL_MAX: f32 = 600.;
+/// Shortest and tallest a row the sheet sets the height of gets.
+const SET_ROW_MIN: f32 = 12.;
+const SET_ROW_MAX: f32 = 200.;
 
-/// A workbook on screen: one sheet's cells, its column widths, and a sheet being loaded.
+/// A workbook on screen: one sheet's cells, its column widths and row heights, and a sheet being
+/// loaded.
 pub(crate) struct WorkbookView {
     pub(crate) book: Arc<Workbook>,
     /// Column widths at 12 px text
     widths: Arc<Vec<f32>>,
+    /// Row heights at 12 px text; `None` when the sheet sets none (every row is one height)
+    heights: Option<Arc<Vec<f32>>>,
     /// Sheet being read to replace this one
     pub(crate) pending: Option<usize>,
 }
@@ -53,12 +64,37 @@ pub(crate) struct WorkbookView {
 impl WorkbookView {
     pub(super) fn new(book: Workbook) -> Self {
         let widths = column_widths(&book);
+        let heights = row_heights(&book).map(Arc::new);
         Self {
             book: Arc::new(book),
             widths: Arc::new(widths),
+            heights,
             pending: None,
         }
     }
+}
+
+/// Logical pixels of a column width the sheet sets (hundredths of a character; a character is
+/// 7 px at 12 px text, as in Excel's own measure).
+fn set_width_px(hundredths: u32) -> f32 {
+    (hundredths as f32 / 100. * 7.).clamp(SET_COL_MIN, SET_COL_MAX)
+}
+
+/// Logical pixels of a row height the sheet sets (hundredths of a point, 96 dpi).
+fn set_height_px(hundredths: u32) -> f32 {
+    (hundredths as f32 / 100. * 96. / 72.).clamp(SET_ROW_MIN, SET_ROW_MAX)
+}
+
+/// Row heights the sheet sets (the default for rows it sets none for); `None` when it sets
+/// none at all.
+fn row_heights(book: &Workbook) -> Option<Vec<f32>> {
+    let sheet = &book.sheet;
+    sheet.row_height(0)?;
+    Some(
+        (0..sheet.rows.len())
+            .map(|r| set_height_px(sheet.row_height(r).unwrap_or(0)))
+            .collect(),
+    )
 }
 
 /// A presentation on screen: the slides, the thumbnail for the pane, and the slide Quick Look
@@ -100,15 +136,27 @@ fn text_width(text: &str) -> f32 {
         .sum()
 }
 
-/// Column widths from the widest cell of each column.
+/// Column widths: the sheet's own, or from the widest cell of each column when it sets none.
 fn column_widths(book: &Workbook) -> Vec<f32> {
     let sheet = &book.sheet;
+    // A title merged across columns is the width of them all, not of the first alone.
+    let spanning: HashSet<(usize, usize)> = sheet
+        .merges
+        .iter()
+        .filter(|m| m.cols > 1)
+        .map(|m| (m.row as usize, m.col as usize))
+        .collect();
     (0..sheet.columns())
         .map(|c| {
+            if let Some(set) = sheet.col_width(c) {
+                return set_width_px(set);
+            }
             let widest = sheet
                 .rows
                 .iter()
-                .filter_map(|row| row.get(c))
+                .enumerate()
+                .filter(|(r, _)| !spanning.contains(&(*r, c)))
+                .filter_map(|(_, row)| row.get(c))
                 .map(|cell| text_width(&cell.text))
                 .fold(0., f32::max);
             (widest + 14.).clamp(COL_MIN, COL_MAX)
@@ -549,6 +597,423 @@ pub(super) type SheetBars = (
     crate::scrollbar::ScrollbarDrag,
 );
 
+/// The cells (row, column) of rows `first..last` inside a merged range, each with its range.
+fn merges_in_view(sheet: &Sheet, first: usize, last: usize) -> HashMap<(usize, usize), Merge> {
+    let mut covered = HashMap::new();
+    for m in &sheet.merges {
+        let end = m.row as usize + m.rows as usize;
+        for r in (m.row as usize).max(first)..end.min(last) {
+            for c in m.col as usize..(m.col + m.cols) as usize {
+                covered.insert((r, c), *m);
+            }
+        }
+    }
+    covered
+}
+
+/// How much a cell's font size may scale the grid's text, so the pane stays readable.
+const FONT_SCALE: (f32, f32) = (0.75, 2.);
+/// Excel's automatic text and border color, and the white text takes on a dark fill.
+const BLACK: u32 = 0x00_0000;
+const WHITE: u32 = 0xFF_FFFF;
+/// Contrast a sheet's text color keeps in the dark theme (WCAG's level for large text, so
+/// colored text such as red stays as it is).
+const TEXT_CONTRAST: f32 = 3.;
+/// Contrast a sheet's border keeps against the dark theme's paper.
+const LINE_CONTRAST: f32 = 2.;
+
+/// Relative luminance (WCAG 2) of a color.
+fn luminance(color: Rgba) -> f32 {
+    let linear = |v: f32| {
+        if v <= 0.040_45 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+}
+
+/// Contrast ratio (1 to 21) between two luminances.
+fn contrast(a: f32, b: f32) -> f32 {
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Whether a color is a gray (black and white included): it has no hue to keep.
+fn is_gray(color: Rgba) -> bool {
+    const SAME: f32 = 0.06;
+    (color.r - color.g).abs() < SAME
+        && (color.g - color.b).abs() < SAME
+        && (color.r - color.b).abs() < SAME
+}
+
+/// `color` mixed with white in steps until it reads on a ground of luminance `ground`
+/// ([`TEXT_CONTRAST`]); white if no step does.
+fn lighter_to_read(color: Rgba, ground: f32) -> Rgba {
+    (1..=10)
+        .map(|step| {
+            let t = step as f32 / 10.;
+            let mix = |v: f32| v + (1. - v) * t;
+            Rgba {
+                r: mix(color.r),
+                g: mix(color.g),
+                b: mix(color.b),
+                a: color.a,
+            }
+        })
+        .find(|c| contrast(luminance(*c), ground) >= TEXT_CONTRAST)
+        .unwrap_or_else(|| gpui::rgb(WHITE))
+}
+
+/// One line along a cell's edge: the sheet's border, or the preview's faint gridline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Stroke {
+    width: Pixels,
+    color: Rgba,
+    kind: LineKind,
+}
+
+/// A side of a cell, in the order [`SheetPaint::edges`] gives them.
+#[derive(Clone, Copy)]
+enum Side {
+    Left,
+    Top,
+    Right,
+    Bottom,
+}
+
+/// How a sheet is drawn in one frame: what the sheet sets, and the theme's colors, read once.
+///
+/// The sheet's own colors are drawn on the theme's paper. They are chosen for white paper, which
+/// the light theme is close to, so there they are drawn as they are. In the dark theme they are
+/// kept where they still read and swapped where they would vanish: automatic, black or gray text
+/// on the paper takes the theme's text color, and colored text keeps its hue, lighter; text on a
+/// fill the sheet sets keeps its color when it
+/// reads on that fill, or else turns black or white, whichever reads; a border too dark for the
+/// paper takes a quiet theme line. Fills stay as they are, being the sheet's content like a
+/// picture's colors. Drawing every sheet as a white page instead would look more like the
+/// spreadsheet program, but would put a bright block in every dark preview, plain lists included.
+struct SheetPaint<'a> {
+    sheet: &'a Sheet,
+    /// The grid's text size, which a cell's font size scales
+    text: Pixels,
+    /// The rows are the sheet's own heights: text sits at their bottom unless the sheet says
+    /// otherwise, as in the spreadsheet (in the preview's even rows it stays in the middle)
+    sized: bool,
+    /// The faint gridlines are drawn between cells without a border or fill
+    grid: bool,
+    dark: bool,
+    /// The paper's luminance
+    paper: f32,
+    ink: Rgba,
+    gridline: Rgba,
+    /// A border the dark paper would hide
+    quiet_line: Rgba,
+}
+
+impl<'a> SheetPaint<'a> {
+    fn new(sheet: &'a Sheet, text: Pixels, sized: bool) -> Self {
+        Self {
+            sheet,
+            text,
+            sized,
+            grid: !sheet.no_gridlines,
+            dark: theme::is_dark(),
+            paper: luminance(theme::surface()),
+            ink: theme::text(),
+            gridline: theme::line(),
+            quiet_line: theme::text_subtle(),
+        }
+    }
+
+    /// The color of text the sheet colors `color` (`None`: automatic) on a cell filled `fill`.
+    fn text_color(&self, color: Option<u32>, fill: Option<u32>) -> Rgba {
+        if !self.dark {
+            return color.map_or(self.ink, gpui::rgb);
+        }
+        let ink = gpui::rgb(color.unwrap_or(BLACK));
+        let reads = |ground: f32| contrast(luminance(ink), ground) >= TEXT_CONTRAST;
+        match fill {
+            None if reads(self.paper) => ink,
+            // Text the sheet colors (dark red for a value under its limit) keeps its color's
+            // meaning: the same hue, made light enough to read on the paper.
+            None if color.is_some() && !is_gray(ink) => lighter_to_read(ink, self.paper),
+            None => self.ink,
+            Some(fill) => {
+                let ground = luminance(gpui::rgb(fill));
+                if reads(ground) {
+                    ink
+                } else if contrast(0., ground) >= contrast(1., ground) {
+                    gpui::rgb(BLACK)
+                } else {
+                    gpui::rgb(WHITE)
+                }
+            }
+        }
+    }
+
+    /// The color of a border the sheet colors `color` (`None`: automatic) along a cell filled
+    /// `fill`.
+    fn line_color(&self, color: Option<u32>, fill: Option<u32>) -> Rgba {
+        if !self.dark {
+            return color.map_or(self.ink, gpui::rgb);
+        }
+        let ink = gpui::rgb(color.unwrap_or(BLACK));
+        if fill.is_some() || contrast(luminance(ink), self.paper) >= LINE_CONTRAST {
+            ink
+        } else {
+            self.quiet_line
+        }
+    }
+
+    fn stroke(&self, line: Line, fill: Option<u32>) -> Stroke {
+        Stroke {
+            width: px(f32::from(line.width)),
+            color: self.line_color(line.color, fill),
+            kind: line.kind,
+        }
+    }
+
+    /// The line between the cell looking `here` and the one after it (`next`, to its right or
+    /// below): the border either sets for it (the heavier), or else the gridline, which a fill on
+    /// either side covers, as in the spreadsheet.
+    fn edge(&self, here: &CellLook, line: Option<Line>, next: &CellLook) -> Option<Stroke> {
+        match line {
+            Some(line) => Some(self.stroke(line, here.fill)),
+            None => (self.grid && here.fill.is_none() && next.fill.is_none()).then_some(Stroke {
+                width: px(1.),
+                color: self.gridline,
+                kind: LineKind::Solid,
+            }),
+        }
+    }
+
+    /// The lines along the cell at (`row`, `col`): left, top, right, bottom. A cell draws its left
+    /// and top only in the sheet's first column and row (elsewhere they're the right and bottom of
+    /// the cell before it); its right and bottom unless a merged range goes on past them.
+    fn edges(
+        &self,
+        (row, col): (usize, usize),
+        (right, bottom): (bool, bool),
+    ) -> [Option<Stroke>; 4] {
+        let here = self.sheet.look_at(row, col);
+        let outer = |line: Option<Line>, first: bool| {
+            line.filter(|_| first)
+                .map(|line| self.stroke(line, here.fill))
+        };
+        let right = if right {
+            let next = self.sheet.look_at(row, col + 1);
+            self.edge(
+                here,
+                Line::heavier(here.borders.right, next.borders.left),
+                next,
+            )
+        } else {
+            None
+        };
+        let bottom = if bottom {
+            let next = self.sheet.look_at(row + 1, col);
+            self.edge(
+                here,
+                Line::heavier(here.borders.bottom, next.borders.top),
+                next,
+            )
+        } else {
+            None
+        };
+        [
+            outer(here.borders.left, col == 0),
+            outer(here.borders.top, row == 0),
+            right,
+            bottom,
+        ]
+    }
+
+    /// `cell` (a flex row) with `text` in `look`: its fill, font, color, alignment and wrapping.
+    fn dressed(
+        &self,
+        cell: gpui::Div,
+        look: &CellLook,
+        text: SharedString,
+        numeric: bool,
+    ) -> gpui::Div {
+        let right = match look.horizontal {
+            HAlign::General => numeric,
+            HAlign::Right => true,
+            HAlign::Left | HAlign::Center => false,
+        };
+        let center = look.horizontal == HAlign::Center;
+        let scale = (f32::from(look.size) / 100.).clamp(FONT_SCALE.0, FONT_SCALE.1);
+        let vertical = look.vertical.unwrap_or(if self.sized {
+            VAlign::Bottom
+        } else {
+            VAlign::Center
+        });
+        let cell = cell
+            .when_some(look.fill, |d, fill| d.bg(gpui::rgb(fill)))
+            .text_color(self.text_color(look.color, look.fill))
+            .when(look.bold, |d| d.font_weight(theme::FW_STRONG))
+            .when(look.italic, Styled::italic)
+            .when(look.underline, Styled::underline)
+            .when(look.strike, Styled::line_through)
+            .when(look.size != 100, |d| d.text_size(self.text * scale))
+            .when(right, Styled::justify_end)
+            .when(center, Styled::justify_center);
+        let cell = match vertical {
+            VAlign::Top => cell.items_start().pt(theme::s_2()),
+            VAlign::Center => cell.items_center(),
+            VAlign::Bottom => cell.items_end().pb(theme::s_2()),
+        };
+        // The text has the padding, so lines laid along the cell's sides start at its edges.
+        let body = div().min_w_0().px(theme::s_6()).child(text);
+        if look.wrap {
+            cell.overflow_hidden().child(
+                body.w_full()
+                    .whitespace_normal()
+                    .when(center, Styled::text_center)
+                    .when(right, Styled::text_right),
+            )
+        } else {
+            cell.child(body.truncate())
+        }
+    }
+
+    /// The cell at (`row`, `col`) outside merged ranges, `width` wide.
+    fn cell(&self, (row, col): (usize, usize), width: Pixels) -> gpui::Div {
+        let cell = self.sheet.rows.get(row).and_then(|r| r.get(col));
+        let frame = div().w(width).h_full().flex_none().flex().relative();
+        let frame = self.dressed(
+            frame,
+            self.sheet.look_at(row, col),
+            SharedString::from(cell.map_or_default(|c| c.text.clone())),
+            cell.is_some_and(|c| c.numeric),
+        );
+        edged(frame, self.edges((row, col), (true, true)), false)
+    }
+
+    /// The cell at (`row`, `col`), inside the merged range `merge`: it has lines only at the
+    /// range's edges (its outer cells' borders), so those meet the other cells' lines whatever
+    /// the heights round to. The range's first cell from row `first` on (the first one built)
+    /// also has its text, laid out over the whole range in the top-left cell's look (`tops`:
+    /// where each row starts, and last where the sheet ends).
+    fn merged(
+        &self,
+        merge: Merge,
+        (row, col): (usize, usize),
+        first: usize,
+        widths: &[Pixels],
+        tops: &[Pixels],
+    ) -> gpui::Div {
+        let rows = tops.len().saturating_sub(1);
+        let (top, left) = (merge.row as usize, merge.col as usize);
+        let bottom = (top + merge.rows as usize).min(rows);
+        let right = (left + merge.cols as usize).min(widths.len());
+        let text = (row == top.max(first) && col == left).then(|| {
+            let cell = self.sheet.rows.get(top).and_then(|r| r.get(left));
+            let span = div()
+                .absolute()
+                .left_0()
+                .top(tops[top] - tops[row])
+                .w(widths[left..right].iter().fold(px(0.), |sum, w| sum + *w))
+                .h(tops[bottom] - tops[top])
+                .flex();
+            self.dressed(
+                span,
+                self.sheet.look_at(top, left),
+                SharedString::from(cell.map_or_default(|c| c.text.clone())),
+                cell.is_some_and(|c| c.numeric),
+            )
+        });
+        let frame = div()
+            .w(widths[col])
+            .h_full()
+            .flex_none()
+            .relative()
+            .children(text);
+        // Laid over the text, whose fill would cover the cell's own border.
+        edged(
+            frame,
+            self.edges((row, col), (col + 1 == right, row + 1 == bottom)),
+            true,
+        )
+    }
+}
+
+/// `cell` with its `edges` (left, top, right, bottom). An element has one border color and style,
+/// so the sides alike the first of them are its border, and the others (a double line always) are
+/// thin boxes laid over it, after its text; with `all_over`, all of them are.
+fn edged(cell: gpui::Div, edges: [Option<Stroke>; 4], all_over: bool) -> gpui::Div {
+    let main = if all_over {
+        None
+    } else {
+        edges
+            .iter()
+            .flatten()
+            .find(|s| s.kind != LineKind::Double)
+            .copied()
+    };
+    let mut cell = match main {
+        Some(main) => cell.border_color(main.color).when(
+            matches!(main.kind, LineKind::Dashed | LineKind::Dotted),
+            Styled::border_dashed,
+        ),
+        None => cell,
+    };
+    let mut over = Vec::new();
+    for (side, stroke) in [Side::Left, Side::Top, Side::Right, Side::Bottom]
+        .into_iter()
+        .zip(edges)
+    {
+        let Some(stroke) = stroke else {
+            continue;
+        };
+        if main == Some(stroke) {
+            cell = match side {
+                Side::Left => cell.border_l(stroke.width),
+                Side::Top => cell.border_t(stroke.width),
+                Side::Right => cell.border_r(stroke.width),
+                Side::Bottom => cell.border_b(stroke.width),
+            };
+        } else {
+            over.push(laid_line(side, stroke));
+        }
+    }
+    cell.children(over)
+}
+
+/// A line along one side of its parent, as a box of the line's width. The element's border can't
+/// dot, so dotted lines are dashed.
+fn laid_line(side: Side, stroke: Stroke) -> gpui::Div {
+    let line = div().absolute();
+    let line = match side {
+        Side::Left => line.left_0().top_0().bottom_0().w(stroke.width),
+        Side::Right => line.right_0().top_0().bottom_0().w(stroke.width),
+        Side::Top => line.top_0().left_0().right_0().h(stroke.width),
+        Side::Bottom => line.bottom_0().left_0().right_0().h(stroke.width),
+    };
+    let across = matches!(side, Side::Top | Side::Bottom);
+    match stroke.kind {
+        LineKind::Solid => line.bg(stroke.color),
+        LineKind::Dashed | LineKind::Dotted => {
+            let line = line.border_color(stroke.color).border_dashed();
+            if across {
+                line.border_t(stroke.width)
+            } else {
+                line.border_l(stroke.width)
+            }
+        }
+        // Two hairlines with a gap: the box's two long edges.
+        LineKind::Double => {
+            let line = line.border_color(stroke.color);
+            if across {
+                line.border_t_1().border_b_1()
+            } else {
+                line.border_l_1().border_r_1()
+            }
+        }
+    }
+}
+
 /// A sheet as a grid: column letters and row numbers stay in place while the cells scroll both
 /// ways. Only the rows in view are built.
 pub(super) fn sheet_grid(
@@ -594,21 +1059,35 @@ fn sheet_grid_at(
     let widths: Vec<Pixels> = view.widths.iter().map(|w| px(w * scale)).collect();
     let total_w = widths.iter().fold(px(0.), |a, w| a + *w);
     let rows = sheet.rows.len();
+    // Each row's height: the sheet's own, or one height for all when it sets none.
+    let heights: Vec<Pixels> = view.heights.as_ref().map_or_else(
+        || vec![cell_h; rows],
+        |h| h.iter().map(|h| px(h * scale)).collect(),
+    );
+    // Where each row starts (and, last, where the sheet ends).
+    let tops: Vec<Pixels> = std::iter::once(px(0.))
+        .chain(heights.iter().scan(px(0.), |top, h| {
+            *top += *h;
+            Some(*top)
+        }))
+        .collect();
     let digits = rows.to_string().len();
     let num_w = px((8. * digits as f32 + 16.) * zoom);
     let offset = scroll.offset();
     let (off_x, off_y) = ((-offset.x).max(px(0.)), (-offset.y).max(px(0.)));
     let viewport = scroll.bounds().size.height;
-    let (first, visible) = (
-        ((off_y / cell_h).floor().max(0.) as usize).min(rows),
-        if viewport > px(0.) {
-            (viewport / cell_h).ceil() as usize + 2
-        } else {
-            40
-        },
-    );
-    let last = (first + visible).min(rows);
-    let row_y = |r: usize| cell_h * r as f32;
+    let first = tops
+        .partition_point(|top| *top <= off_y)
+        .saturating_sub(1)
+        .min(rows);
+    let visible_end = if viewport > px(0.) {
+        // The rows starting above the viewport's bottom edge, and one more.
+        tops.partition_point(|top| *top < off_y + viewport) + 1
+    } else {
+        first + 40
+    };
+    let last = visible_end.min(rows);
+    let row_y = |r: usize| tops[r.min(rows)];
     let hairline = |d: gpui::Div| d.border_color(theme::line());
 
     let letters = div()
@@ -658,7 +1137,7 @@ fn sheet_grid_at(
         .children((first..last).map(|r| {
             hairline(
                 div()
-                    .h(cell_h)
+                    .h(heights[r])
                     .flex_none()
                     .flex()
                     .items_center()
@@ -680,37 +1159,30 @@ fn sheet_grid_at(
             .text_color(theme::text_subtle()),
     )
     .child(numbers);
+    let covered = merges_in_view(sheet, first, last);
+    let text_size = if large {
+        theme::fs_13()
+    } else {
+        theme::fs_12()
+    } * zoom;
+    let paint = SheetPaint::new(sheet, text_size, view.heights.is_some());
     let cells = div()
         .absolute()
         .left_0()
         .top(row_y(first))
         .flex()
         .flex_col()
-        .children(sheet.rows[first..last].iter().map(|row| {
+        .children((first..last).map(|r| {
             div()
-                .h(cell_h)
+                .h(heights[r])
                 .flex()
                 .flex_none()
                 .children(widths.iter().enumerate().map(|(c, w)| {
-                    let cell = row.get(c);
-                    hairline(
-                        div()
-                            .w(*w)
-                            .h_full()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .px(theme::s_6())
-                            .border_r_1()
-                            .border_b_1(),
-                    )
-                    .when(cell.is_some_and(|c| c.numeric), Styled::justify_end)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(SharedString::from(cell.map_or_default(|c| c.text.clone()))),
-                    )
+                    let at = (r, c);
+                    match covered.get(&at) {
+                        Some(merge) => paint.merged(*merge, at, first, &widths, &tops),
+                        None => paint.cell(at, *w),
+                    }
                 }))
         }));
     // Both axes scroll, so the plain wheel goes up and down and Shift+wheel (or a sideways swipe)
@@ -757,13 +1229,7 @@ fn sheet_grid_at(
             .border_1()
             .overflow_hidden()
             .ui_font()
-            .text_size(
-                if large {
-                    theme::fs_13()
-                } else {
-                    theme::fs_12()
-                } * zoom,
-            )
+            .text_size(text_size)
             .text_color(theme::text()),
     )
     .child(header)
@@ -1020,6 +1486,7 @@ mod tests {
         let cell = |text: &str| office::Cell {
             text: text.to_owned(),
             numeric: false,
+            look: 0,
         };
         let book = Workbook {
             names: vec!["S".into()],
@@ -1038,5 +1505,219 @@ mod tests {
         assert!((widths[1] - COL_MAX).abs() < f32::EPSILON);
         // Six wide characters measure like twelve narrow ones.
         assert!(widths[2] > text_width("abcdefghijkl"));
+    }
+
+    /// #1402: every cell of a merged range in view knows its range; a title merged across columns
+    /// doesn't widen the first one.
+    #[test]
+    fn merged_ranges_cover_their_cells() {
+        let cell = |text: &str| office::Cell {
+            text: text.to_owned(),
+            numeric: false,
+            look: 0,
+        };
+        let merge = |row, col, rows, cols| Merge {
+            row,
+            col,
+            rows,
+            cols,
+        };
+        let book = Workbook {
+            names: vec!["S".into()],
+            index: 0,
+            sheet: Sheet {
+                rows: vec![
+                    vec![cell(&"x".repeat(200)), cell(""), cell("")],
+                    vec![cell("a"), cell("b"), cell("c")],
+                    vec![cell("d"), cell("e"), cell("f")],
+                ],
+                merges: vec![merge(0, 0, 1, 3), merge(1, 2, 2, 1)],
+                ..Sheet::default()
+            },
+        };
+        assert!((column_widths(&book)[0] - COL_MIN).abs() < f32::EPSILON);
+        // Rows 2 and 3 only: the title above is out of view, the second range reaches both.
+        let side = merge(1, 2, 2, 1);
+        assert_eq!(
+            merges_in_view(&book.sheet, 1, 3),
+            HashMap::from([((1, 2), side), ((2, 2), side)])
+        );
+        // Rows 1 to 3: both.
+        assert_eq!(merges_in_view(&book.sheet, 0, 3).len(), 5);
+    }
+
+    /// #1402: a sheet's own widths and heights win over the text, with its defaults for the rest.
+    #[test]
+    fn the_sheets_own_sizes_are_used() {
+        let cell = |text: &str| office::Cell {
+            text: text.to_owned(),
+            numeric: false,
+            look: 0,
+        };
+        let mut book = Workbook {
+            names: vec!["S".into()],
+            index: 0,
+            sheet: office::Sheet {
+                rows: vec![
+                    vec![cell(&"x".repeat(200)), cell("b")],
+                    vec![cell("a"), cell("b")],
+                ],
+                ..office::Sheet::default()
+            },
+        };
+        // Sets nothing: columns follow their text and rows share one height.
+        assert!(row_heights(&book).is_none());
+        assert!(column_widths(&book)[0] > COL_MIN);
+        // The default column (9.14 characters) and a 30 pt first row.
+        book.sheet.col_widths = vec![450];
+        book.sheet.row_heights = vec![3000, 0];
+        book.sheet.default_row_height = 1500;
+        let widths = column_widths(&book);
+        assert!((widths[0] - 4.5 * 7.).abs() < 0.01, "{widths:?}");
+        assert!((widths[1] - 9.14 * 7.).abs() < 0.1, "{widths:?}");
+        let heights = row_heights(&book).unwrap();
+        assert!((heights[0] - 40.).abs() < 0.01, "{heights:?}");
+        assert!((heights[1] - 20.).abs() < 0.01, "{heights:?}");
+        // Extremes stay drawable.
+        assert!((set_width_px(1) - SET_COL_MIN).abs() < f32::EPSILON);
+        assert!((set_width_px(25_500) - SET_COL_MAX).abs() < f32::EPSILON);
+        assert!((set_height_px(100) - SET_ROW_MIN).abs() < f32::EPSILON);
+        assert!((set_height_px(40_900) - SET_ROW_MAX).abs() < f32::EPSILON);
+    }
+
+    const RED: u32 = 0xFF_0000;
+    const DARK_RED: u32 = 0xC0_0000;
+    const YELLOW: u32 = 0xFF_FF00;
+    const NAVY: u32 = 0x00_0080;
+    const GRAY: u32 = 0x80_8080;
+    const DARK_PAPER: u32 = 0x20_2020;
+    const DARK_INK: u32 = 0xF0_F0F0;
+    const LIGHT_INK: u32 = 0x1A_1A1A;
+    const GRIDLINE: u32 = 0xE0_E0E0;
+    const QUIET: u32 = 0x9A_9A9A;
+
+    /// A sheet's paint on a known paper, light or dark, without the theme.
+    fn paint(sheet: &Sheet, dark: bool) -> SheetPaint<'_> {
+        SheetPaint {
+            sheet,
+            text: px(12.),
+            sized: false,
+            grid: !sheet.no_gridlines,
+            dark,
+            paper: luminance(gpui::rgb(if dark { DARK_PAPER } else { WHITE })),
+            ink: gpui::rgb(if dark { DARK_INK } else { LIGHT_INK }),
+            gridline: gpui::rgb(GRIDLINE),
+            quiet_line: gpui::rgb(QUIET),
+        }
+    }
+
+    /// #1402: the light theme draws a sheet's colors as they are; the dark theme keeps those that
+    /// read and swaps the rest.
+    #[test]
+    fn sheet_colors_stay_readable_in_the_dark() {
+        let sheet = Sheet::default();
+        let light = paint(&sheet, false);
+        assert_eq!(light.text_color(Some(BLACK), None), gpui::rgb(BLACK));
+        assert_eq!(light.text_color(None, None), light.ink);
+        assert_eq!(light.line_color(None, None), light.ink);
+        assert_eq!(light.line_color(Some(GRAY), None), gpui::rgb(GRAY));
+        let dark = paint(&sheet, true);
+        // Black or automatic text on the dark paper: the theme's text
+        assert_eq!(dark.text_color(Some(BLACK), None), dark.ink);
+        assert_eq!(dark.text_color(None, None), dark.ink);
+        // Red reads on it and stays.
+        assert_eq!(dark.text_color(Some(RED), None), gpui::rgb(RED));
+        // Dark red doesn't: it stays red, lighter, and reads.
+        let dark_red = dark.text_color(Some(DARK_RED), None);
+        assert!(
+            dark_red.r > dark_red.g && dark_red.r > dark_red.b,
+            "{dark_red:?}"
+        );
+        assert!(contrast(luminance(dark_red), dark.paper) >= TEXT_CONTRAST);
+        assert_ne!(dark_red, gpui::rgb(DARK_RED));
+        // On a light fill automatic text is black, and white text turns black.
+        assert_eq!(dark.text_color(None, Some(YELLOW)), gpui::rgb(BLACK));
+        assert_eq!(dark.text_color(Some(WHITE), Some(YELLOW)), gpui::rgb(BLACK));
+        // On a dark fill, dark text turns white.
+        assert_eq!(dark.text_color(Some(NAVY), Some(NAVY)), gpui::rgb(WHITE));
+        // A black border gives way to a quiet line on the paper, but not on a fill; gray reads.
+        assert_eq!(dark.line_color(None, None), dark.quiet_line);
+        assert_eq!(dark.line_color(Some(BLACK), Some(YELLOW)), gpui::rgb(BLACK));
+        assert_eq!(dark.line_color(Some(GRAY), None), gpui::rgb(GRAY));
+    }
+
+    /// #1402: a cell's edges: the heavier of the borders two cells set for the edge they share,
+    /// the gridline where neither sets one (not along a fill, nor when the sheet hides them), its
+    /// left and top only in the first column and row, and nothing inside a merged range.
+    #[test]
+    fn cell_edges_follow_the_sheet() {
+        let thin = Some(Line {
+            width: 1,
+            kind: LineKind::Solid,
+            color: None,
+        });
+        let thick = Some(Line {
+            width: 3,
+            kind: LineKind::Solid,
+            color: Some(RED),
+        });
+        let boxed = CellLook {
+            borders: office::Borders {
+                left: thin,
+                right: thin,
+                top: thin,
+                bottom: thin,
+            },
+            ..CellLook::default()
+        };
+        let heavy_left = CellLook {
+            borders: office::Borders {
+                left: thick,
+                ..office::Borders::default()
+            },
+            ..CellLook::default()
+        };
+        let filled = CellLook {
+            fill: Some(YELLOW),
+            ..CellLook::default()
+        };
+        let cell = |look| office::Cell {
+            text: String::new(),
+            numeric: false,
+            look,
+        };
+        let mut sheet = Sheet {
+            rows: vec![
+                vec![cell(1), cell(2), cell(0)],
+                vec![cell(0), cell(3), cell(0)],
+            ],
+            looks: vec![CellLook::default(), boxed, heavy_left, filled],
+            ..Sheet::default()
+        };
+        let line = |width: f32, color| {
+            Some(Stroke {
+                width: px(width),
+                color,
+                kind: LineKind::Solid,
+            })
+        };
+        let p = paint(&sheet, false);
+        let [left, top, right, bottom] = p.edges((0, 0), (true, true));
+        assert_eq!(left, line(1., p.ink));
+        assert_eq!(top, line(1., p.ink));
+        // B1's thick left wins over A1's thin right.
+        assert_eq!(right, line(3., gpui::rgb(RED)));
+        assert_eq!(bottom, line(1., p.ink));
+        let [left, top, right, bottom] = p.edges((0, 1), (true, true));
+        assert_eq!((left, top), (None, None));
+        // The gridline to the plain C1, none along the filled B2
+        assert_eq!(right, line(1., p.gridline));
+        assert_eq!(bottom, None);
+        assert_eq!(p.edges((0, 1), (false, false)), [None; 4]);
+        sheet.no_gridlines = true;
+        let p = paint(&sheet, false);
+        assert_eq!(p.edges((0, 1), (true, true))[2], None);
+        // The thick border stays without gridlines.
+        assert_eq!(p.edges((0, 0), (true, true))[2], line(3., gpui::rgb(RED)));
     }
 }

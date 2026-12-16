@@ -15,6 +15,12 @@ fn open_folder(
 ) -> (Arc<FakeShell>, Entity<Explorer>, &mut VisualTestContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\p", have);
+    // A file the clipboard lists: there, so pasting it copies it (one not there takes the
+    // clipboard's data object, #678).
+    fs.insert_dir(
+        r"C:\other",
+        vec![Entry::new("x.txt", EntryKind::File, 1, None, 0)],
+    );
     let shell = Arc::new(FakeShell::default());
     *shell.clock.lock() = Some(NOW);
     apply_to_fake_fs(&fs, &shell);
@@ -136,6 +142,7 @@ fn a_taken_name_is_numbered(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn files_on_the_clipboard_still_paste_files(cx: &mut TestAppContext) {
     let (shell, view, cx) = open_folder(cx, vec![]);
     // Files and text together, as some programs copy them: the files win.
@@ -158,6 +165,42 @@ fn files_on_the_clipboard_still_paste_files(cx: &mut TestAppContext) {
         }]
     );
     assert!(filled(&shell).is_empty(), "no pasted file was made");
+}
+
+/// Pasted from a folder's own menu, the file is made in that folder, under a name free there, and
+/// its content goes into that same file.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_folders_menu_pastes_data_into_that_folder(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\p", vec![dir("sub")]);
+    fs.insert_dir(r"C:\p\sub", vec![file("Pasted 2026-12-06 153012.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    *shell.clock.lock() = Some(NOW);
+    *shell.data_clipboard.lock() = Some(ClipboardData::Text("x".into()));
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
+    wait_until(cx, &view, "load", loaded(r"C:\p"));
+
+    right_click(&view, cx, Some(0));
+    run_command(&view, cx, MenuCommand::Paste);
+    wait_until(cx, &view, "pasted", |v| {
+        v.running.count() == 0 && !shell.ops().is_empty()
+    });
+    let name = "Pasted 2026-12-06 153012 (2).txt";
+    assert_eq!(
+        shell.ops(),
+        [FileOp::NewFile {
+            parent: PathBuf::from(r"C:\p\sub"),
+            name: name.into(),
+        }]
+    );
+    assert_eq!(
+        filled(&shell),
+        [(
+            Path::new(r"C:\p\sub").join(name),
+            NewFill::Data(b"x".to_vec())
+        )]
+    );
 }
 
 #[gpui::test]

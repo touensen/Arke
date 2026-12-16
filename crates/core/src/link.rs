@@ -180,7 +180,7 @@ mod tests {
         };
         assert!(same(&link_target(&link).unwrap(), &target));
         let meta = std::fs::symlink_metadata(&link).unwrap();
-        let entry = crate::Entry::from_metadata("link", &meta);
+        let entry = crate::Entry::from_metadata("link", &meta, || link.clone());
         assert_eq!(entry.kind, crate::EntryKind::Link { is_dir: true });
         // Not a link: an error, not a guess.
         assert!(link_target(&target).is_err());
@@ -203,7 +203,7 @@ mod tests {
         };
         assert!(same(&link_target(&link).unwrap(), &target));
         let meta = std::fs::symlink_metadata(&link).unwrap();
-        let entry = crate::Entry::from_metadata("link.txt", &meta);
+        let entry = crate::Entry::from_metadata("link.txt", &meta, || link.clone());
         assert_eq!(entry.kind, crate::EntryKind::Link { is_dir: false });
     }
 }

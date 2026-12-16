@@ -294,6 +294,12 @@ pub fn sidebar_full_width() -> Pixels {
 // Width of the collapsed sidebar: a column of icons (#91).
 scaled!(rail_w, 52.);
 
+/// Where (at 100%) a drag of the sidebar's edge collapses it to its column of icons, and a drag
+/// of the column's edge expands it again (#772): halfway between the column ([`rail_w`], 52) and
+/// the narrowest sidebar, so neither is reached by a small slip, as Files' sidebar snaps to its
+/// compact pane.
+pub const SIDEBAR_COLLAPSE_BELOW: f32 = f32::midpoint(52., SIDEBAR_MIN);
+
 // --- Gaps around the paper (#429) ---
 
 /// How much room the frame leaves around the paper: 0 compact, 1 standard, 2 comfortable. Follows
@@ -491,7 +497,7 @@ pub const TILE_LARGE: Tile = Tile {
     w: px(116.),
     h: px(140.),
     image: px(88.),
-    icon: px(64.),
+    icon: px(80.),
 };
 /// Extra large icons.
 pub const TILE_XL: Tile = Tile {
@@ -817,6 +823,8 @@ static MICA: AtomicBool = AtomicBool::new(false);
 static ACRYLIC: AtomicBool = AtomicBool::new(false);
 /// The frame (sidebar, top bar) takes the paper's color, as the file list (#576).
 static FRAME_PAPER: AtomicBool = AtomicBool::new(false);
+/// The light theme's paper (the file list, the preview) is opaque white, whatever the material.
+static WHITE_PAPER: AtomicBool = AtomicBool::new(false);
 /// Bumped on every mode or accent change. Each window remembers the version it drew and repaints fully on mismatch.
 static LOOK: AtomicU32 = AtomicU32::new(0);
 
@@ -1090,6 +1098,8 @@ const TINT_CHROMA: f32 = 0.035;
 const PAPER_TINT_CHROMA: f32 = 0.016;
 /// Base color of the translucent paper under Mica in the light theme (dark: [`DarkShade`]).
 const MICA_PAPER_LIGHT: u32 = 0x00ff_ffff;
+/// The light theme's paper with "White files area" chosen: opaque, over any material.
+const WHITE: u32 = 0x00ff_ffff;
 /// Opacity of the paper over Mica: light, dark.
 const PAPER_OVER_MICA: [f32; 2] = [0.7, 0.45];
 /// Opacity of the frame over Mica in the light theme (dark: [`DarkShade`]).
@@ -1189,7 +1199,11 @@ pub fn mode_preview(dark: bool, gray: bool) -> ModePreview {
         } else {
             tinted(TINT[slot].load(Ordering::Relaxed)).unwrap_or(palette.ground)
         },
-        paper: tinted(PAPER_TINT[slot].load(Ordering::Relaxed)).unwrap_or(palette.surface),
+        paper: if !dark && WHITE_PAPER.load(Ordering::Relaxed) {
+            hex(WHITE)
+        } else {
+            tinted(PAPER_TINT[slot].load(Ordering::Relaxed)).unwrap_or(palette.surface)
+        },
         ink: alpha(palette.ink, palette.a_muted),
         ink_faint: alpha(palette.ink, palette.a_disabled),
         accent: stored(ACCENT[slot * 2].load(Ordering::Relaxed)).unwrap_or(palette.signal),
@@ -1235,6 +1249,21 @@ pub fn set_frame_paper(on: bool) -> bool {
 /// Whether the frame is drawn in the paper's color ([`set_frame_paper`]).
 pub fn frame_is_paper() -> bool {
     FRAME_PAPER.load(Ordering::Relaxed)
+}
+
+/// Draws the light theme's paper in opaque white instead of its near-white over the material;
+/// the dark theme is unchanged. Returns whether it changed.
+pub fn set_white_paper(on: bool) -> bool {
+    let changed = WHITE_PAPER.swap(on, Ordering::Relaxed) != on;
+    if changed {
+        LOOK.fetch_add(1, Ordering::Relaxed);
+    }
+    changed
+}
+
+/// The paper is opaque white now: [`set_white_paper`] in the light theme.
+fn white_paper() -> bool {
+    !is_dark() && WHITE_PAPER.load(Ordering::Relaxed)
 }
 
 /// Window ground, tinted when a background tint is set.
@@ -1356,17 +1385,42 @@ pub fn frame_solid() -> Rgba {
 
 /// The highlight of the current place in the sidebar (a favorite tile, the active tab): the
 /// paper, as if the list showed through, or the neutral selection when the frame is the paper
-/// already and the paper wouldn't show on it.
+/// already and the paper wouldn't show on it. In the dark theme the paper is only a step above
+/// the frame, so the active tab hardly stood out from the others (#1150): it is lifted a little
+/// toward the ink ([`HERE_LIFT_DARK`]), about as far as the selection is from the paper.
 pub fn here_fill() -> Rgba {
     if frame_is_paper() {
-        selection()
+        return selection();
+    }
+    let paper = paper();
+    if !is_dark() {
+        return paper;
+    }
+    Rgba {
+        a: paper.a,
+        ..mix(paper, p().ink, HERE_LIFT_DARK)
+    }
+}
+
+/// How far [`here_fill`] moves from the paper toward the ink in the dark theme: the near-black
+/// paper #18191b becomes #252628, the gray one's #272727 #353535 (the overlay's gray).
+const HERE_LIFT_DARK: f32 = 0.07;
+
+/// The edge of [`here_fill`]: the hairline in the light theme; a little stronger in the dark one
+/// (12% ink, the hairline's 8%), so the active tab's outline shows on the dark frame (#1150).
+pub fn here_line() -> Rgba {
+    if is_dark() {
+        alpha(p().ink, 0.12)
     } else {
-        paper()
+        line()
     }
 }
 
 /// Paper (list, preview): a translucent layer over the material under Mica (like WinUI's Layer), solid surface otherwise.
 pub fn paper() -> Rgba {
+    if white_paper() {
+        return hex(WHITE);
+    }
     if !mica() {
         return surface();
     }
@@ -1784,9 +1838,10 @@ fn inner_hairline(color: Rgba) -> BoxShadow {
 }
 
 /// Dark theme: the 1 px near-black outline around raised surfaces. Gray-on-gray layers need a
-/// crisp dark edge to separate (WinUI does the same); the light theme doesn't.
+/// crisp dark edge to separate (WinUI does the same); the light theme doesn't. 45%, not 60%: the
+/// darker line read as a pen stroke along the sidebar (#1147).
 fn dark_outline() -> BoxShadow {
-    hairline(alpha(hex(0x000000), 0.6))
+    hairline(alpha(hex(0x000000), 0.45))
 }
 
 /// Dark theme: the light inner edge of floating surfaces (ink at this opacity), so menus and
@@ -1823,11 +1878,17 @@ pub fn elev_1() -> Vec<BoxShadow> {
 /// dark theme the paper gets a near-black outline plus a faint inner line, except under Mica:
 /// drop shadows are painted as full rectangles under the element, and Mica paper is
 /// translucent, so a dark outline there would darken the whole sheet.
+///
+/// The drop is faint and wide (dark 18%, light 6%, 4 px down, sigma 32): the sheet lies on the
+/// frame rather than floating over it, as File Explorer's navigation pane meets its content.
+/// The old one (35% and 10%, 8 px down, sigma 24) laid a dark strip along the sidebar's side
+/// of the sheet (#1147): under the translucent paper only part of the shadow shows, so it
+/// was darker just outside the sheet's edge than under it.
 pub fn elev_2() -> Vec<BoxShadow> {
     let drop = drop_shadow(
-        alpha(p().veil, if is_dark() { 0.35 } else { 0.10 }),
-        8.,
-        24.,
+        alpha(p().veil, if is_dark() { 0.18 } else { 0.06 }),
+        4.,
+        32.,
     );
     if is_dark() && !mica() {
         vec![dark_outline(), drop, inner_hairline(line())]
@@ -2023,42 +2084,29 @@ pub const fn page_colors() -> (Rgba, Rgba) {
     (hex(0xfdfdfd), hex(0xa3a8b0))
 }
 
-/// Paper for small icons (16 px in the list). The glyph is too small to read, so the page is tinted with the type color instead.
-pub fn small_page_colors(glyph: Rgba) -> (Rgba, Rgba) {
-    let (fill, line) = page_colors();
-    (mix(fill, glyph, 0.22), mix(line, glyph, 0.45))
-}
-
-/// Neutral glyph on the file paper (text, apps, shortcuts, ...): the light theme's subtle text over
-/// white, kept opaque so the small-icon paper tint mixed from it stays opaque too.
-const PAPER_NEUTRAL: Rgba = hex(0x6f6f6f);
-
-/// Glyph and color per file type. Hues are evenly spaced with fixed lightness and chroma so no type stands out.
-/// Uncommon types and types with their own system icon use a neutral color.
-///
-/// The glyph sits on the paper, which is white in both themes ([`page_colors`]), so its colors
-/// don't follow the theme: the dark theme's light text and lighter type colors would wash out on
-/// white (a text file's lines disappeared entirely).
-pub fn file_glyph(kind: FileKind) -> Option<(Icon, Rgba)> {
+/// The color of a file kind where it is told by color alone (the space bar in Properties). Evenly
+/// spaced hues of this theme's lightness and chroma; kinds without one are neutral. The icons
+/// have colors of their own ([`crate::file_art`]).
+pub fn kind_color(kind: FileKind) -> Rgba {
     let hue = |h: f32| oklch(LIGHT.kind_l, LIGHT.kind_c, h);
-    let neutral = PAPER_NEUTRAL;
-    Some(match kind {
-        FileKind::Folder | FileKind::Other => return None,
-        FileKind::Pdf => (Icon::FtPdf, hue(25.)),
-        FileKind::Presentation => (Icon::FtSlides, hue(60.)),
-        FileKind::Archive => (Icon::FtArchive, hue(90.)),
-        FileKind::Spreadsheet => (Icon::FtSheet, hue(145.)),
-        FileKind::Audio => (Icon::FtAudio, hue(190.)),
-        FileKind::Document => (Icon::FtDoc, hue(250.)),
-        FileKind::Code => (Icon::FtCode, hue(280.)),
-        FileKind::Image => (Icon::FtImage, hue(315.)),
-        FileKind::Video => (Icon::FtVideo, hue(355.)),
-        FileKind::Text => (Icon::FtText, neutral),
-        FileKind::Executable => (Icon::FtApp, neutral),
-        FileKind::Shortcut => (Icon::FtShortcut, neutral),
-        FileKind::Font => (Icon::FtFont, neutral),
-        FileKind::DiskImage => (Icon::FtDisk, neutral),
-    })
+    match kind {
+        FileKind::Pdf => hue(25.),
+        FileKind::Presentation => hue(60.),
+        FileKind::Archive => hue(90.),
+        FileKind::Spreadsheet => hue(145.),
+        FileKind::Audio => hue(190.),
+        FileKind::Document => hue(250.),
+        FileKind::Code => hue(280.),
+        FileKind::Image => hue(315.),
+        FileKind::Video => hue(355.),
+        FileKind::Folder
+        | FileKind::Text
+        | FileKind::Executable
+        | FileKind::Shortcut
+        | FileKind::Font
+        | FileKind::DiskImage
+        | FileKind::Other => text_subtle(),
+    }
 }
 
 /// Code colors in the preview: same lightness and chroma as file types, different hues; comments use subtle text.
@@ -2074,7 +2122,7 @@ pub fn code_color(token: arke_core::highlight::Token) -> Rgba {
 }
 
 /// OKLCH to sRGB (`h` in degrees).
-fn oklch(l: f32, c: f32, h: f32) -> Rgba {
+pub(crate) fn oklch(l: f32, c: f32, h: f32) -> Rgba {
     let lin = oklch_linear(l, c, h);
     let gamma = |x: f32| {
         let x = x.clamp(0., 1.);
@@ -2121,7 +2169,7 @@ fn in_gamut(l: f32, c: f32, h: f32) -> Rgba {
 }
 
 /// sRGB to OKLCH (lightness, chroma, hue in degrees).
-fn to_oklch(color: Rgba) -> (f32, f32, f32) {
+pub(crate) fn to_oklch(color: Rgba) -> (f32, f32, f32) {
     let lin = |v: f32| {
         if v <= 0.040_45 {
             v / 12.92
@@ -2466,46 +2514,6 @@ mod tests {
         assert_eq!(font.family, ui_font());
         assert_eq!(font.features.tag_value_list(), &tnum[..]);
         assert!(font.fallbacks.is_none());
-    }
-
-    /// File type glyphs stay visible on their paper, small (tinted) and large, in either theme.
-    /// The paper is white in both, so the glyph colors must not follow the theme.
-    #[test]
-    fn file_glyphs_read_on_their_paper_in_both_themes() {
-        let kinds = [
-            FileKind::Pdf,
-            FileKind::Presentation,
-            FileKind::Archive,
-            FileKind::Spreadsheet,
-            FileKind::Audio,
-            FileKind::Document,
-            FileKind::Code,
-            FileKind::Image,
-            FileKind::Video,
-            FileKind::Text,
-            FileKind::Executable,
-            FileKind::Shortcut,
-            FileKind::Font,
-            FileKind::DiskImage,
-        ];
-        let glyphs = |dark: bool| {
-            set_dark(dark);
-            kinds.map(|k| file_glyph(k).map(|(_, color)| pack(color)))
-        };
-        // Dark first so the default light mode is restored for other tests.
-        assert_eq!(glyphs(true), glyphs(false));
-        for kind in kinds {
-            let Some((_, color)) = file_glyph(kind) else {
-                continue;
-            };
-            for paper in [page_colors().0, small_page_colors(color).0] {
-                assert!(
-                    contrast(color, paper) >= 2.5,
-                    "{kind:?} glyph on paper: {:.2}",
-                    contrast(color, paper)
-                );
-            }
-        }
     }
 
     /// Colors that already pass are untouched; others only change lightness, never hue.

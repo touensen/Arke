@@ -1,6 +1,7 @@
-# Labels an issue `linux` when its form says Linux: the Platform field, or a System version
-# field that Arke's "Report a problem" filled in on Linux (it names the kernel). Never removes a
-# label, so one set by hand stays. The issue is read from the event file, never put into a command.
+# Labels an issue `linux` when its form says Linux: the Platform field of a feature request, or a
+# bug report's System version that names Linux or a distribution (Arke's "Report a problem" names
+# the kernel). Never removes a label, so one set by hand stays. The issue is read from the event
+# file, never put into a command.
 name: issue labels
 
 on:
@@ -27,17 +28,19 @@ jobs:
           number=$(jq -r '.issue.number' "$GITHUB_EVENT_PATH")
           body=$(jq -r '.issue.body // ""' "$GITHUB_EVENT_PATH" | tr -d '\r')
           already=$(jq -r '[.issue.labels[].name] | index("linux") != null' "$GITHUB_EVENT_PATH")
-          # The first non-empty line under a form field's "### <label>" heading.
+          # The first non-empty line under a form field's "### <label>" heading; the label may go on
+          # with its Chinese, "### Platform / 系统".
           field() {
               printf '%s\n' "$body" | awk -v want="### $1" '
-                  $0 == want { inside = 1; next }
+                  $0 == want || index($0, want " / ") == 1 { inside = 1; next }
                   inside && /^### / { exit }
                   inside && NF { print; exit }'
           }
           if [ "$already" = true ]; then
               exit 0
           fi
-          if [ "$(field Platform)" = Linux ] || field "System version" | grep -qi 'kernel'; then
+          distros='kernel|linux|ubuntu|debian|fedora|mint|manjaro|opensuse|nixos|gentoo|deepin'
+          if [ "$(field Platform)" = Linux ] || field "System version" | grep -qiE "$distros"; then
               gh label create linux --color FCC624 --description 'Arke on Linux' 2>/dev/null || true
               gh issue edit "$number" --add-label linux
               echo "labeled #$number linux"

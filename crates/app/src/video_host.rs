@@ -566,6 +566,11 @@ fn start(open: &Command, spare: bool) -> Result<Host, StartError> {
         }
         Err(err) => {
             *BLOCKED_UNTIL.lock() = Some(Instant::now() + SPAWN_COOLDOWN);
+            // Once per failure: the cooldown above keeps the next tries from reaching here.
+            log::warn!(
+                "video host can't start: {err} (code {})",
+                crate::platform::os_code(&err)
+            );
             return Err(StartError::Failed(format!(
                 "the video host can't start: {err}"
             )));

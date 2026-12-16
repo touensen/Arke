@@ -60,13 +60,30 @@ pub(super) enum AreaPart {
 pub(super) struct TabLayoutCache {
     slots: HashMap<u64, Bounds<Pixels>>,
     area: HashMap<AreaPart, Bounds<Pixels>>,
+    /// [`Self::list_room`] of the last frame that drew the vertical list, kept past [`Self::clear`]:
+    /// the sidebar decides on it while the frame being drawn hasn't recorded anything yet.
+    room: Option<Pixels>,
 }
 
 impl TabLayoutCache {
     /// Forgets the last frame; the next one records what it draws.
     pub(super) fn clear(&mut self) {
+        self.room = self.drawn_room().or(self.room);
         self.slots.clear();
         self.area.clear();
+    }
+
+    /// The vertical list's room as last drawn: from under its heading to the bottom of the space
+    /// under its last tab. The same whether the tabs are listed or stacked, so the choice between
+    /// the two doesn't change what it is decided on.
+    pub(super) fn list_room(&self) -> Option<Pixels> {
+        self.drawn_room().or(self.room)
+    }
+
+    fn drawn_room(&self) -> Option<Pixels> {
+        let head = self.area.get(&AreaPart::ListHead)?;
+        let end = self.area.get(&AreaPart::ListEnd)?;
+        Some(end.bottom() - head.bottom())
     }
 
     /// The tab area: the strip, or the vertical list from its heading to the bottom.

@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use arke_core::takeover::{REPEAT_LIMIT, REPEAT_WINDOW, Repeat, Repeats, Target, target_key};
@@ -14,7 +15,7 @@ use crate::app_windows::{
 use crate::bench::Bench;
 use crate::cli::Args;
 use crate::explorer::Services;
-use crate::instance::{OpenRequest, Request};
+use crate::instance::{OpenRequest, Page, Request};
 use crate::workspace::Workspace;
 use crate::{explorer, instance, platform, settings};
 
@@ -31,16 +32,83 @@ fn instant_from_unix_ms(launched_unix_ms: u64) -> Instant {
     now.checked_sub(ago).unwrap_or(now)
 }
 
-/// What the resident Arke was asked to show from outside lately, by any way ("Open folders in
-/// Arke", the folder verb, a second `arke.exe`): to stop a loop with the shell (#913).
+/// The log line for a window or tab that came from outside Arke: `from` says how it reached this
+/// process, the rest what it asked for. What started the other program (the taskbar, a shortcut)
+/// isn't known to Arke, so a launch is described by what it carried.
+fn open_line(
+    from: &str,
+    path: Option<&Path>,
+    page: Option<Page>,
+    new_window: bool,
+    from_handler: bool,
+) -> String {
+    let what = match (page, path) {
+        (Some(Page::Home), _) => "Home".to_owned(),
+        (Some(Page::RecycleBin), _) => "the Recycle Bin".to_owned(),
+        (None, Some(path)) => path.display().to_string(),
+        (None, None) => "no folder".to_owned(),
+    };
+    let hint = match (from_handler, path.is_some() || page.is_some()) {
+        (true, _) => "a program or the shell opened a folder",
+        (false, true) => "command line, shortcut, jump list or file association",
+        (false, false) => "taskbar, Start menu or shortcut",
+    };
+    let window = if new_window { ", new window" } else { "" };
+    format!("open from {from} ({hint}): {what}{window}")
+}
+
+/// Logs a window or tab that came from outside Arke: a launch or another `arke.exe` handing over
+/// (`handle_open`), the Win+E hook, File Explorer's folders taken over, the notification area
+/// icon. Tabs opened inside Arke are not logged.
+fn note_open(
+    from: &str,
+    path: Option<&Path>,
+    page: Option<Page>,
+    new_window: bool,
+    from_handler: bool,
+) {
+    log::info!("{}", open_line(from, path, page, new_window, from_handler));
+}
+
+/// [`note_open`] for the request another `arke.exe` handed over.
+pub(crate) fn note_handed_over(open: &OpenRequest) {
+    let from = if open.from_handler {
+        "the folder handler"
+    } else {
+        "second arke.exe"
+    };
+    note_open(
+        from,
+        open.path.as_deref(),
+        open.page,
+        open.new_window,
+        open.from_handler,
+    );
+}
+
+/// [`note_open`] for this process's own launch, before its first window.
+pub(crate) fn note_launch(path: Option<&Path>, page: Option<Page>, new_window: bool) {
+    note_open("first launch", path, page, new_window, false);
+}
+
+/// Logs a window or tab Arke opens for something other than a folder, from `source`: the Win+E
+/// hook, the notification area icon, a search handed over.
+pub(crate) fn note_open_by(source: &str, what: &str) {
+    log::info!("open from {source}: {what}");
+}
+
+/// What the resident Arke was asked to show lately through the folder verb or a second `arke.exe`:
+/// to stop a loop with the shell (#913). Requests of "Open folders in Arke" aren't counted
+/// ([`answer_taken_over`]).
 #[derive(Default)]
 struct RecentRequests(Repeats);
 
 impl gpui::Global for RecentRequests {}
 
-/// Whether to act on a request from outside for `target`. One that came more than a few times
-/// within a few seconds is left alone, and logged once: Arke and the shell would otherwise hand
-/// it to each other for ever, opening a window each time (the email's `.7z`, #913).
+/// Whether to act on a request for `target` from the folder verb or a second `arke.exe`
+/// ([`handle_open`]). One that came more than a few times within a few seconds is left alone, and
+/// logged once: Arke and the shell would otherwise hand it to each other for ever, opening a
+/// window each time (the email's `.7z`, #913).
 fn act_on(cx: &mut App, target: &Target) -> bool {
     let key = target_key(target);
     let now = unix_ms_now();
@@ -92,17 +160,39 @@ pub(crate) fn hand_back(target: &str) -> Repeat {
 /// path took without looking ([`platform::takeover::OpenRequest::unchecked`]) is looked at off the
 /// UI thread first ([`open_unchecked`]) and answered once that is done; requests after it don't
 /// wait for it.
+///
+/// Every request is answered, however often the same folder comes: [`act_on`]'s count is for the
+/// folder verb, where Arke handing something to the shell can bring it straight back (#913).
+/// Nothing goes round here. Arke shows the folder (File Explorer's launcher was ended, or its
+/// window closes), or it is given back once, marked so that neither the early path nor the
+/// watcher takes it again (`given_back` and `note_reveal` in the platform's takeover). Counted,
+/// a few quick clicks on a link to a folder were answered "not opened" from the fifth on, and
+/// each of those went to File Explorer, its window in front of Arke's (#1335).
 pub(crate) fn answer_taken_over(
     cx: &mut App,
     services: &Services,
     request: platform::takeover::OpenRequest,
 ) {
-    // Answered as not opened: File Explorer keeps its window (or, from the early path, gets it
-    // back once, marked so that it isn't taken again).
-    if !act_on(cx, &request.target) {
-        let _ = request.reply.send(false);
+    // The watcher stopped waiting before this came through (Arke was busy) and showed File
+    // Explorer's window again: opened now, the folder would show twice, and File Explorer's
+    // window would stay once Arke's closes (#1336). Never set on the early path, whose launcher
+    // was ended: Arke is the only one left to show its folder, however late.
+    if request.explorer_kept.load(Ordering::SeqCst) {
+        log::info!(
+            "takeover: File Explorer kept its window on {:?} (Arke answered too late), not \
+             opening it here as well",
+            request.target
+        );
         return;
     }
+    note_open_by(
+        if request.early {
+            "File Explorer takeover (its launcher ended early)"
+        } else {
+            "File Explorer takeover (its window replaced)"
+        },
+        &format!("{:?}", request.target),
+    );
     if !request.unchecked {
         let opened = open_taken_over(cx, services, &request);
         let _ = request.reply.send(opened);
@@ -442,13 +532,35 @@ pub(crate) fn shell_window(args: &Args) -> Option<platform::takeover::ShowInFold
     // What the shell or the calling program passed, to tell "Show in folder" callers apart.
     log::info!(
         "opened with {:?}",
-        std::env::args_os().skip(1).collect::<Vec<_>>()
+        args_as_paths(
+            std::env::args_os().skip(1),
+            std::env::current_dir().ok().as_deref()
+        )
     );
     platform::takeover::catch_show_in_folder(folder.clone(), |folder, items| {
         let count = items.len();
         let outcome = instance::send(&Request::Select { folder, items }, instance::OPEN_TIMEOUT);
         log::info!("shell window: {count} selected items forwarded: {outcome:?}");
     })
+}
+
+/// The command line for the log, a relative path in it written in full from `cwd`, as Arke reads
+/// it: the report hides names only in full paths, and a folder name split at a space came through
+/// as a bare `2025\private` (#1409). Switches (`-x`, `/select,...`), addresses (`shell:`,
+/// `file:`) and full paths stay as they are.
+fn args_as_paths(
+    args: impl Iterator<Item = std::ffi::OsString>,
+    cwd: Option<&Path>,
+) -> Vec<std::ffi::OsString> {
+    args.map(|arg| {
+        let text = arg.to_string_lossy();
+        let plain = !text.is_empty() && !text.starts_with(['-', '/']) && !text.contains(':');
+        match cwd {
+            Some(cwd) if plain && Path::new(&arg).is_relative() => cwd.join(&arg).into_os_string(),
+            _ => arg,
+        }
+    })
+    .collect()
 }
 
 /// Selects `items` in the newest window that shows (or is loading) their folder, or opens one.
@@ -520,6 +632,61 @@ pub(crate) fn show_properties(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The log names a relative path in full, so the report can hide its names (#1409).
+    #[cfg(windows)]
+    #[test]
+    fn relative_args_are_logged_in_full() {
+        let cwd = Path::new(r"C:\Windows\system32");
+        let args = [
+            r"C:\t\Taxes",
+            r"2025\private",
+            "/select,C:\\a",
+            "-n",
+            "shell:Downloads",
+        ];
+        let logged = args_as_paths(args.iter().map(Into::into), Some(cwd));
+        assert_eq!(
+            logged,
+            [
+                r"C:\t\Taxes",
+                r"C:\Windows\system32\2025\private",
+                "/select,C:\\a",
+                "-n",
+                "shell:Downloads"
+            ]
+            .map(std::ffi::OsString::from)
+        );
+        // No working directory known: as passed.
+        assert_eq!(
+            args_as_paths([r"2025\private"].iter().map(Into::into), None),
+            [std::ffi::OsString::from(r"2025\private")]
+        );
+    }
+
+    #[test]
+    fn the_open_line_says_where_it_came_from() {
+        let dir = PathBuf::from(r"C:\work");
+        assert_eq!(
+            open_line("second arke.exe", None, None, false, false),
+            "open from second arke.exe (taskbar, Start menu or shortcut): no folder"
+        );
+        assert_eq!(
+            open_line("first launch", Some(&dir), None, true, false),
+            "open from first launch (command line, shortcut, jump list or file association): \
+             C:\\work, new window"
+        );
+        assert_eq!(
+            open_line(
+                "the folder handler",
+                None,
+                Some(Page::RecycleBin),
+                false,
+                true
+            ),
+            "open from the folder handler (a program or the shell opened a folder): the Recycle Bin"
+        );
+    }
 
     /// Win+E or Arke started again with a window open: the tab goes where "New windows open to"
     /// says, Home when that is the last tabs (they are open already).

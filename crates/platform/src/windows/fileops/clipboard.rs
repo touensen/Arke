@@ -28,7 +28,7 @@ use crate::types::{ClipboardData, ClipboardFiles};
 use crate::windows::long_path;
 
 /// CF_HDROP payload: a DROPFILES header plus a double-NUL-terminated list of wide paths.
-pub(crate) fn hdrop_bytes(paths: &[PathBuf]) -> Vec<u8> {
+pub fn hdrop_bytes(paths: &[PathBuf]) -> Vec<u8> {
     let header = DROPFILES {
         pFiles: size_of::<DROPFILES>() as u32,
         pt: POINT::default(),

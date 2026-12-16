@@ -8,7 +8,7 @@
 //! - Kept across restarts in `%APPDATA%\Arke\shelf.json`, read and written on background threads
 //!   only (like the folder views; see `folder_views.rs` for why it isn't in `settings.json`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -107,18 +107,32 @@ impl Shelf {
             .collect()
     }
 
-    /// Applies an existence check: `found` holds `Some(is_dir)` for items that exist. Items in
-    /// `moved` (moved out of the shelf) that are gone now leave it. Returns whether anything
-    /// changed that is stored in the file.
-    fn apply_check(&mut self, found: &[(PathBuf, Option<bool>)], moved: &HashSet<String>) -> bool {
+    /// Applies an existence check: `found` holds each checked item's key ([`folder_key`], made by
+    /// the checking thread) and `Some(is_dir)` for items that exist. Items in `moved` (moved out
+    /// of the shelf) that are gone now leave it. Returns whether anything changed that is stored
+    /// in the file.
+    ///
+    /// Runs on the UI thread, so each item's key is made once: looking items up one by one made
+    /// every other item's key again, which took half a second with a full shelf (#1648).
+    fn apply_check(&mut self, found: &[(String, Option<bool>)], moved: &HashSet<String>) -> bool {
+        let index: HashMap<String, usize> = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(ix, item)| (folder_key(&item.path), ix))
+            .collect();
+        let mut leaves = vec![false; self.items.len()];
         let mut stored_changed = false;
-        for (path, state) in found {
-            let Some(ix) = self.position(path) else {
+        for (key, state) in found {
+            let Some(&ix) = index.get(key) else {
                 continue;
             };
+            if leaves[ix] {
+                continue;
+            }
             match state {
-                None if moved.contains(&folder_key(path)) => {
-                    self.items.remove(ix);
+                None if moved.contains(key) => {
+                    leaves[ix] = true;
                     stored_changed = true;
                 }
                 None => self.items[ix].missing = true,
@@ -130,6 +144,8 @@ impl Shelf {
                 }
             }
         }
+        let mut leaves = leaves.into_iter();
+        self.items.retain(|_| !leaves.next().unwrap_or(false));
         stored_changed
     }
 }
@@ -365,11 +381,13 @@ impl ShelfStore {
         let paths: Vec<PathBuf> = self.shelf.items.iter().map(|i| i.path.clone()).collect();
         let (tx, rx) = flume::bounded(1);
         crate::explorer::spawn_thread("shelf-check", move || {
-            let found: Vec<(PathBuf, Option<bool>)> = paths
+            // The keys are made here too: they are string work, which the UI thread has no need
+            // to do for every item (#1648).
+            let found: Vec<(String, Option<bool>)> = paths
                 .into_iter()
                 .map(|p| {
                     let state = fs.stat(&p).ok().map(|e| e.is_dir_like());
-                    (p, state)
+                    (folder_key(&p), state)
                 })
                 .collect();
             let _ = tx.send(found);
@@ -382,11 +400,12 @@ impl ShelfStore {
                 let moving = store.moving.clone();
                 // A check can land while a move is still running: only moves whose items are gone
                 // are done; the rest stay pending for a later check.
-                store.moving.retain(|key| {
-                    found
-                        .iter()
-                        .any(|(p, state)| state.is_some() && folder_key(p) == *key)
-                });
+                let present: HashSet<&str> = found
+                    .iter()
+                    .filter(|(_, state)| state.is_some())
+                    .map(|(key, _)| key.as_str())
+                    .collect();
+                store.moving.retain(|key| present.contains(key.as_str()));
                 let before = store.shelf.clone();
                 if store.shelf.apply_check(&found, &moving) {
                     store.edited = true;
@@ -442,6 +461,11 @@ mod tests {
         PathBuf::from(s)
     }
 
+    /// What the checking thread hands over for one item.
+    fn checked(path: &str, state: Option<bool>) -> (String, Option<bool>) {
+        (folder_key(Path::new(path)), state)
+    }
+
     #[test]
     #[cfg_attr(not(windows), ignore = "Windows folder names ignore case")]
     fn adds_once_in_order() {
@@ -488,10 +512,10 @@ mod tests {
         let moved: HashSet<String> = [folder_key(Path::new(r"C:\moved"))].into();
         let changed = shelf.apply_check(
             &[
-                (p(r"C:\kept"), Some(false)),
-                (p(r"C:\gone"), None),
-                (p(r"C:\moved"), None),
-                (p(r"C:\now_dir"), Some(true)),
+                checked(r"C:\kept", Some(false)),
+                checked(r"C:\gone", None),
+                checked(r"C:\moved", None),
+                checked(r"C:\now_dir", Some(true)),
             ],
             &moved,
         );
@@ -511,8 +535,26 @@ mod tests {
         );
         assert_eq!(shelf.present(), [p(r"C:\kept"), p(r"C:\now_dir")]);
         // Back again: no longer missing.
-        shelf.apply_check(&[(p(r"C:\gone"), Some(false))], &HashSet::new());
+        shelf.apply_check(&[checked(r"C:\gone", Some(false))], &HashSet::new());
         assert!(!shelf.items()[1].missing);
+    }
+
+    /// #1648: a check of a full shelf took half a second on the UI thread, since every item
+    /// looked its place up by making the keys of the others again. The work has to grow with the
+    /// items, not with their square.
+    #[test]
+    fn applying_a_check_makes_each_key_a_few_times_only() {
+        const COUNT: usize = 300;
+        let mut shelf = Shelf::default();
+        shelf.add((0..COUNT).map(|n| (p(&format!(r"C:\f{n}")), false)));
+        let found: Vec<_> = (0..COUNT)
+            .map(|n| checked(&format!(r"C:\f{n}"), Some(n % 2 == 0)))
+            .collect();
+        crate::folder_views::KEY_CALLS.with(|calls| calls.set(0));
+        shelf.apply_check(&found, &HashSet::new());
+        let made = crate::folder_views::KEY_CALLS.with(std::cell::Cell::get);
+        assert!(made <= 4 * COUNT, "{made} keys for {COUNT} items");
+        assert!(shelf.items()[0].is_dir && !shelf.items()[1].is_dir);
     }
 
     #[test]

@@ -653,6 +653,11 @@ const NOT_SURFACES: &[(&str, &str)] = &[
          and End reach every picture",
     ),
     (
+        "dialog:props-rename-ask",
+        "in the Properties window too: properties_window::a_new_extension_is_asked_about answers \
+         it with the keyboard",
+    ),
+    (
         "dialog-role:properties/view.rs",
         "the Properties window, a window of its own:          properties_window::a_screen_reader_is_in_the_properties_from_the_start",
     ),

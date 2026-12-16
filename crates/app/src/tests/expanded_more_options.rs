@@ -251,6 +251,65 @@ fn the_strip_about_pins_shows_once(cx: &mut TestAppContext) {
     assert!(got_it(cx).is_none(), "never again");
 }
 
+/// Shift+right-click puts the Windows menu's items in the main menu at once, with the switch off
+/// (#885), as File Explorer shows its whole menu; the next plain right click is as it was.
+#[gpui::test]
+fn shift_right_click_shows_the_whole_windows_menu(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\x", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\x");
+    wait_until(cx, &view, "load", loaded(r"C:\x"));
+
+    cx.simulate_modifiers_change(gpui::Modifiers::shift());
+    right_click(&view, cx, Some(0));
+    whole_in(&view, cx);
+    let labels = menu_labels(&view, cx).unwrap_or_default();
+    assert!(!labels.contains(&more_row()), "{labels:?}");
+    assert!(labels.contains(&"Send to ›".to_owned()), "{labels:?}");
+    cx.simulate_keystrokes("escape");
+    cx.simulate_modifiers_change(gpui::Modifiers::default());
+    cx.run_until_parked();
+
+    right_click(&view, cx, Some(0));
+    whole_in(&view, cx);
+    let labels = menu_labels(&view, cx).unwrap_or_default();
+    assert!(labels.contains(&more_row()), "{labels:?}");
+}
+
+/// Shift+right-click also brings back the rows turned off in Settings › Context menu (#885): a
+/// plain right click leaves them out as before.
+#[gpui::test]
+fn shift_right_click_shows_the_rows_turned_off(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\x", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\x");
+    wait_until(cx, &view, "load", loaded(r"C:\x"));
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.menu_hidden = vec!["properties".into(), "more_options".into()],
+                cx,
+            );
+        });
+    });
+    let properties = t!("menu.properties").into_owned();
+
+    right_click(&view, cx, Some(0));
+    let labels = menu_labels(&view, cx).unwrap_or_default();
+    assert!(!labels.contains(&properties), "{labels:?}");
+    assert!(!labels.contains(&more_row()), "{labels:?}");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    cx.simulate_modifiers_change(gpui::Modifiers::shift());
+    right_click(&view, cx, Some(0));
+    whole_in(&view, cx);
+    let labels = menu_labels(&view, cx).unwrap_or_default();
+    assert!(labels.contains(&properties), "{labels:?}");
+}
+
 /// The old line at the end of "More options" is not there once the items are in the main menu.
 #[gpui::test]
 fn no_pin_line_without_a_more_options_row(cx: &mut TestAppContext) {

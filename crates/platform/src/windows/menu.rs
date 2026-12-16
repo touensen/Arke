@@ -42,9 +42,8 @@ use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     CMF_EXPLORE, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE, CMINVOKECOMMANDINFO,
-    CMINVOKECOMMANDINFOEX, GCS_VERBW, IContextMenu, IContextMenu2, IContextMenu3, ILClone,
-    ILFindLastID, ILFree, ILRemoveLastID, IShellExtInit, IShellFolder, SHBindToParent,
-    SHGetDesktopFolder, SHParseDisplayName,
+    CMINVOKECOMMANDINFOEX, GCS_VERBW, IContextMenu, IContextMenu2, IContextMenu3, ILFindLastID,
+    ILFree, IShellExtInit, IShellFolder, SHBindToParent, SHGetDesktopFolder, SHParseDisplayName,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
@@ -1006,8 +1005,8 @@ fn fill_timed(
 }
 
 /// One extension's menu: created and initialized the way File Explorer does it for its own
-/// menu (the folder, the selected items as a data object, the key it is registered under), then
-/// read like a whole menu.
+/// menu (the selected items as a data object, or the folder for its empty space, and the key it is
+/// registered under), then read like a whole menu.
 fn build_handler(
     paths: &[PathBuf],
     background: bool,
@@ -1028,25 +1027,16 @@ fn build_handler(
     {
         return one::send_to(paths, label, window);
     }
-    let mut pidls = parse_pidls(paths)?;
+    let pidls = parse_pidls(paths)?;
     let owner = window;
-    // The folder: the path itself for its background, otherwise the items' parent.
-    // SAFETY: pidls.0[0] is a valid absolute PIDL; the clone is owned by Pidls.
-    let folder_pidl = unsafe { ILClone(pidls.0[0]) };
-    if folder_pidl.is_null() {
-        return Err(PlatformError::MenuThreadNoReply);
-    }
-    pidls.0.push(folder_pidl);
-    let data: Option<IDataObject> = if background {
-        None
+    // Either one, never both: an extension given a folder takes it for the menu of the folder's
+    // empty space, or of a drop on it. WinMerge compared it with the items (#1368).
+    let (folder, data) = if background {
+        (Some(pidls.0[0].cast_const()), None)
     } else {
-        // Ignored: it fails only for the desktop's empty ID list, which then stays the folder.
-        // SAFETY: folder_pidl is our own copy; drop the last ID to get the parent (the first
-        // item's, for items from several folders).
-        let _ = unsafe { ILRemoveLastID(Some(folder_pidl)) };
-        Some(items_object(paths, &pidls.0[..paths.len()], owner)?)
+        (None, Some(items_object(paths, &pidls.0, owner)?))
     };
-    let menu: IContextMenu = init_extension(handler, folder_pidl, data.as_ref())?.cast()?;
+    let menu: IContextMenu = init_extension(handler, folder, data.as_ref())?.cast()?;
     // Send To: listed from its folder, not filled by the extension (`one.rs`, #278).
     if !background && handler.is_send_to() {
         let label = one::send_to_label(&menu).unwrap_or_else(|| handler.name.clone());
@@ -1082,18 +1072,19 @@ fn build_drop_handler(
     let mut all = paths.to_vec();
     all.push(folder.to_path_buf());
     let pidls = parse_pidls(&all)?;
-    let folder_pidl = pidls.0[paths.len()];
+    let folder_pidl = pidls.0[paths.len()].cast_const();
     let data: IDataObject = items_object(paths, &pidls.0[..paths.len()], window)?;
-    let menu: IContextMenu = init_extension(handler, folder_pidl, Some(&data))?.cast()?;
+    let menu: IContextMenu = init_extension(handler, Some(folder_pidl), Some(&data))?.cast()?;
     // A drop menu is asked for with no flags, as the shell's drop target asks for it.
     fill(menu, window, pidls, wide(folder.as_os_str()), CMF_NORMAL)
 }
 
-/// Creates extension `handler` and initializes it as File Explorer does: with `folder`, `data`
-/// (the items, `None` for a folder's empty space) and the key it is registered under.
+/// Creates extension `handler` and initializes it as File Explorer does: with `data` (the selected
+/// items), `folder` for its empty space, or both for a drop on it, and the key it is registered
+/// under.
 fn init_extension(
     handler: &MenuHandler,
-    folder: *mut ITEMIDLIST,
+    folder: Option<*const ITEMIDLIST>,
     data: Option<&IDataObject>,
 ) -> Result<IShellExtInit, PlatformError> {
     let clsid_text = wide(&handler.clsid);
@@ -1119,8 +1110,7 @@ fn init_extension(
     let key = opened.then(|| unsafe { Owned::new(key) });
     // SAFETY: folder and data are valid for the call (the caller holds them); the key only
     // while it is open.
-    let initialized =
-        unsafe { init.Initialize(Some(folder.cast_const()), data, key.as_deref().copied()) };
+    let initialized = unsafe { init.Initialize(folder, data, key.as_deref().copied()) };
     // Closed right away; extensions that keep the key duplicate it.
     drop(key);
     initialized?;
@@ -2052,6 +2042,153 @@ mod tests {
         }
     }
     use stub::{SlowToFill, Stub};
+
+    /// An extension that only notes what it is initialized with, made by this process.
+    #[expect(
+        clippy::inline_always,
+        clippy::ref_as_ptr,
+        reason = "code generated by windows' implement macro"
+    )]
+    mod noting {
+        use std::cell::RefCell;
+        use std::path::PathBuf;
+
+        use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl, IDataObject};
+        use windows::Win32::System::Registry::HKEY;
+        use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+        use windows::Win32::UI::Shell::{
+            CMINVOKECOMMANDINFO, IContextMenu, IContextMenu_Impl, IShellExtInit,
+            IShellExtInit_Impl, SHGetPathFromIDListEx,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::HMENU;
+        use windows::core::{BOOL, GUID, HRESULT, IUnknown, Interface, PSTR, Ref};
+
+        thread_local! {
+            /// The folder it was given, and whether it was given items.
+            pub(super) static GIVEN: RefCell<Vec<(Option<PathBuf>, bool)>> = const { RefCell::new(Vec::new()) };
+        }
+
+        #[windows::core::implement(IShellExtInit, IContextMenu)]
+        struct Noting;
+
+        impl IShellExtInit_Impl for Noting_Impl {
+            fn Initialize(
+                &self,
+                folder: *const ITEMIDLIST,
+                items: Ref<IDataObject>,
+                _: HKEY,
+            ) -> windows::core::Result<()> {
+                let folder = (!folder.is_null()).then(|| {
+                    let mut path = [0u16; 1024];
+                    // SAFETY: a valid absolute ID list, and a buffer of that many units.
+                    let _ = unsafe {
+                        SHGetPathFromIDListEx(
+                            folder,
+                            &mut path,
+                            windows::Win32::UI::Shell::GPFIDL_DEFAULT,
+                        )
+                    };
+                    let end = path.iter().position(|&c| c == 0).unwrap_or(path.len());
+                    PathBuf::from(String::from_utf16_lossy(&path[..end]))
+                });
+                GIVEN.with(|given| given.borrow_mut().push((folder, items.is_some())));
+                Ok(())
+            }
+        }
+
+        impl IContextMenu_Impl for Noting_Impl {
+            fn QueryContextMenu(&self, _: HMENU, _: u32, _: u32, _: u32, _: u32) -> HRESULT {
+                HRESULT(0)
+            }
+            fn InvokeCommand(&self, _: *const CMINVOKECOMMANDINFO) -> windows::core::Result<()> {
+                Ok(())
+            }
+            fn GetCommandString(
+                &self,
+                _: usize,
+                _: u32,
+                _: *const u32,
+                _: PSTR,
+                _: u32,
+            ) -> windows::core::Result<()> {
+                Err(windows::Win32::Foundation::E_NOTIMPL.into())
+            }
+        }
+
+        #[windows::core::implement(IClassFactory)]
+        pub(super) struct Factory;
+
+        impl IClassFactory_Impl for Factory_Impl {
+            fn CreateInstance(
+                &self,
+                _: Ref<IUnknown>,
+                iid: *const GUID,
+                object: *mut *mut core::ffi::c_void,
+            ) -> windows::core::Result<()> {
+                let made: IUnknown = Noting.into();
+                // SAFETY: COM's own pointers for this call.
+                unsafe { made.query(iid, object) }.ok()
+            }
+            fn LockServer(&self, _: BOOL) -> windows::core::Result<()> {
+                Ok(())
+            }
+        }
+    }
+
+    /// An extension's own menu is initialized as File Explorer does it: with the selected items and
+    /// no folder, with the folder alone for its empty space, with both for a drop. Given the folder
+    /// with the items, WinMerge compared three folders for two selected ones (#1368).
+    #[test]
+    fn an_extension_gets_the_folder_only_for_its_empty_space_or_a_drop() {
+        use windows::Win32::System::Com::{
+            CoRegisterClassObject, CoRevokeClassObject, IClassFactory, REGCLS_MULTIPLEUSE,
+        };
+        let class = windows::core::GUID::from_u128(0x5c2a7c11_7d5e_4b7b_9c55_0a1b2c3d4e5f);
+        let handler = MenuHandler {
+            key: "Directory".to_owned(),
+            clsid: format!("{{{class:?}}}"),
+            name: "noting".to_owned(),
+            kind: HandlerKind::Extension,
+            parent: None,
+        };
+        let tmp = crate::windows::long_tempdir("arke-ext-init-");
+        let dir = tmp.path().to_path_buf();
+        let items = [dir.join("one"), dir.join("two")];
+        for item in &items {
+            std::fs::create_dir(item).unwrap();
+        }
+        let given = std::thread::spawn(move || {
+            // SAFETY: per-thread init, paired with OleUninitialize via OleGuard.
+            unsafe { OleInitialize(None) }.unwrap();
+            let _ole = OleGuard;
+            let factory: IClassFactory = noting::Factory.into();
+            // SAFETY: the factory lives until it is revoked below, on this thread.
+            let registered = unsafe {
+                CoRegisterClassObject(
+                    &raw const class,
+                    &factory,
+                    CLSCTX_INPROC_SERVER,
+                    REGCLS_MULTIPLEUSE,
+                )
+            }
+            .unwrap();
+            let none = HWND::default();
+            build_handler(&items, false, false, &handler, none).unwrap();
+            build_handler(std::slice::from_ref(&dir), true, false, &handler, none).unwrap();
+            build_drop_handler(&items, &dir, &handler, none).unwrap();
+            CURRENT.with(|c| c.borrow_mut().take());
+            // SAFETY: what was registered above.
+            unsafe { CoRevokeClassObject(registered) }.unwrap();
+            (dir, noting::GIVEN.with(|given| given.borrow().clone()))
+        })
+        .join()
+        .unwrap();
+        let (dir, given) = given;
+        assert_eq!(
+            given,
+            [(None, true), (Some(dir.clone()), false), (Some(dir), true)]
+        );
+    }
 
     /// How long [`SlowToFill`] takes to fill a submenu.
     const SLOW_TO_FILL: Duration = Duration::from_millis(150);

@@ -283,6 +283,23 @@ mod tests {
         );
     }
 
+    /// #1254: the folder's filter takes Explorer wildcards (they are filters of the query).
+    #[test]
+    fn wildcards_filter_whole_names() {
+        let list: Vec<Entry> = ["Cargo.toml", "a.PNG", "b.png", "src", "ab"]
+            .iter()
+            .map(|n| Entry::new(*n, EntryKind::File, 0, None, 0))
+            .collect();
+        let run = |text: &str| {
+            let query = Query::parse(text, crate::index_query::Clock::default());
+            filter_by_query(&list, &query).unwrap_or_default()
+        };
+        assert_eq!(run("*.*").len(), 5);
+        assert_eq!(names(&run("*.png")), ["a.PNG", "b.png"]);
+        assert_eq!(names(&run("?.png")), ["a.PNG", "b.png"]);
+        assert_eq!(names(&run("a*b")), ["ab"]);
+    }
+
     #[test]
     fn fuzzy_keeps_order_and_supports_syntax() {
         let list: Vec<Entry> = [

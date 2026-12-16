@@ -157,13 +157,14 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
 
 /// A folder argument as the shell passes it. The registered command is `"arke.exe" "%1"`, and for a
 /// drive root `%1` ends in a backslash (`"C:\"`), which the command line rules read as an escaped
-/// quote: the argument arrives as `C:"`. The quote is the leftover of that, so it goes and the
-/// backslash comes back.
+/// quote: the argument arrives as `C:"`, with whatever came after it on the line (PowerShell's
+/// `Start-Process` leaves a space there). No path has a quote in it, so it goes with the rest, and
+/// the backslash comes back.
 #[cfg(windows)]
 fn path_arg(arg: &std::ffi::OsStr) -> PathBuf {
     let mut units: Vec<u16> = platform::sys::os_str_to_wide(arg);
-    if units.last() == Some(&u16::from(b'"')) {
-        units.pop();
+    if let Some(quote) = units.iter().position(|&u| u == u16::from(b'"')) {
+        units.truncate(quote);
         if units.last() != Some(&u16::from(b'\\')) {
             units.push(u16::from(b'\\'));
         }
@@ -242,6 +243,8 @@ mod arg_tests {
     fn the_shells_drive_root_argument_gets_its_backslash_back() {
         // `"arke.exe" "C:\"` arrives as `C:"`.
         assert_eq!(parse(&["C:\""]).path, Some(PathBuf::from(r"C:\")));
+        // From PowerShell's `Start-Process`, which ends the line with a space.
+        assert_eq!(parse(&["C:\" "]).path, Some(PathBuf::from(r"C:\")));
         assert_eq!(
             parse(&[r#"D:\my docs""#]).path,
             Some(PathBuf::from(r"D:\my docs\"))

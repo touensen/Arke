@@ -9,7 +9,13 @@ GPU-gerendert, in Rust geschrieben, eine kleine exe.</p>
   <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=version&color=c2410c" alt="Neueste Version"></a>
   <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?style=flat&label=stars&color=c2410c" alt="GitHub-Sterne"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-c2410c" alt="Windows 10 und 11">
+  <a href="#linux-vorschau"><img src="https://img.shields.io/badge/Linux-beta-c2410c" alt="Linux (Beta)"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-c2410c" alt="AGPL-3.0"></a>
+</p>
+
+<p align="center">
+  <a href="https://trendshift.io/repositories/358399"><picture><source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/358399/daily?language=Rust&theme=dark"><img src="https://trendshift.io/api/badge/trendshift/repositories/358399/daily?language=Rust" width="250" height="55" alt="Trendshift: Platz 1 der Rust-Repositorys des Tages"></picture></a>
+  <a href="https://upstar.dev/r/Koimsurai/Arke"><picture><source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/Koimsurai/Arke/award/windows-dark.svg"><img src="https://upstar.dev/badge/Koimsurai/Arke/award/windows.svg" width="250" height="55" alt="Upstar, Windows: Aufsteiger der Woche, Platz 1"></picture></a>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <b>Deutsch</b> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.ru.md">Русский</a> · <a href="README.fr.md">Français</a> · <a href="README.ko.md">한국어</a></p>
@@ -28,7 +34,9 @@ GPU-gerendert, in Rust geschrieben, eine kleine exe.</p>
 | **Installer** | [arke-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe) | [arke-arm64-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64-setup.exe) |
 | **Portabel** | [arke.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke.exe) | [arke-arm64.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64.exe) |
 
-[Alle Releases](https://github.com/Koimsurai/Arke/releases) · [Scoop](#installation)
+Nicht sicher, welche Version? Die meisten PCs sind x64.
+
+[Alle Releases](https://github.com/Koimsurai/Arke/releases) · [Scoop](#installation) · [Linux-Vorschau](#linux-vorschau)
 
 </div>
 
@@ -80,10 +88,12 @@ Wenn Arke Ihnen nützt, hilft ein ⭐ auf GitHub anderen, es zu finden.
 
 - **Suche**: schon während der Eingabe, in einem Ordner oder auf dem ganzen Computer, mit Filtern für
   Typ, Größe und Datum und auch in Dateien ([Suchsyntax](docs/search.md), auf Englisch).
-- **Dateien**: eine Warteschlange, die sich anhalten lässt, Rückgängig und Wiederholen, Stapelumbenennung
-  und eine Ablage zum Sammeln von Dateien.
-- **Orte**: Netzwerkfreigaben, die schnell fehlschlagen, wenn sie offline sind, OneDrive-Status,
-  Smartphones, SFTP und WebDAV (experimentell) sowie zip-, 7z-, tar- und RAR-Archive.
+- **Ansichten**: Details, Liste, Symbole, Spalten und Fotos. Jeder Ordner merkt sich Ansicht,
+  Sortierung, Gruppierung und Spalten.
+- **Dateien**: Vorgänge, die sich einzeln anhalten lassen, Rückgängig und Wiederholen,
+  Stapelumbenennung und eine Ablage zum Sammeln von Dateien.
+- **Orte**: Netzwerkfreigaben, die schnell fehlschlagen, wenn sie offline sind, und viele kleine
+  Dateien gleichzeitig annehmen, OneDrive-Status, Smartphones, SFTP und WebDAV (experimentell) sowie zip-, 7z-, tar- und RAR-Archive.
 - **Windows**: öffnet auf Wunsch Ordner statt des Datei-Explorers, und Skripte und Launcher können mit
   Arke zusammenarbeiten ([Integration](docs/integration.md), auf Englisch).
 - **Tastatur und Screenreader**: alles ist per Tastatur erreichbar, jede Tastenkombination lässt sich
@@ -134,6 +144,18 @@ Arke prüft etwa einmal pro Stunde auf GitHub, ob es eine neue Version gibt, und
 Dateien, die mit seinem eigenen Schlüssel signiert sind. Die exe-Dateien sind für Windows nicht
 codesigniert, daher fragt SmartScreen beim ersten Mal möglicherweise nach einer Bestätigung.
 
+### Linux-Vorschau
+
+Arke läuft auch unter Linux, vorerst als Vorschau, die mit den Release Candidates erscheint: X11 und
+Wayland, x86_64 und ARM64. Dieser Befehl installiert es ohne root in Ihrem Home-Verzeichnis:
+
+```bash
+curl -fsSL https://github.com/Koimsurai/Arke/releases/latest/download/install.sh | sh
+```
+
+[Pakete, Distributionen und was schon funktioniert](https://github.com/Koimsurai/Arke/issues/65) (auf
+Englisch)
+
 ## FAQ
 
 <details>
@@ -172,9 +194,9 @@ erlauben Sie `arke.exe` und aktualisieren Sie erneut.
 <details>
 <summary><b>Wird es eine Linux- oder macOS-Version geben?</b></summary>
 
-Noch nicht. `crates/core` ist größtenteils plattformunabhängig, aber die Teile, die Arke unter
-Windows schnell machen (der MFT-Index, die Shell-Integration), sind Windows-spezifisch. Sagen Sie mir
-in einem Issue, was Sie bräuchten.
+Für Linux gibt es eine [Vorschau](#linux-vorschau). macOS kommt später: Eine erste Untersuchung zeigt,
+dass Arke dort laufen kann, einen Termin gibt es aber noch nicht
+([aktueller Stand](https://github.com/Koimsurai/Arke/discussions/1314)).
 
 </details>
 
@@ -185,9 +207,12 @@ können](docs/what-arke-wont-do.md) (auf Englisch).
 
 - **Plugins, die in Arke laufen.** Andere Programme arbeiten über die
   [Integrations-API](docs/integration.md) mit ihm zusammen.
-- **Code in andere Programme einschleusen**, etwa um deren Öffnen- und Speichern-Dialoge zu ersetzen.
+- **Standardmäßig Code in andere Programme einschleusen.** Ihre Öffnen- und Speichern-Dialoge zu
+  ersetzen würde das erfordern; [aktueller Stand](https://github.com/Koimsurai/Arke/discussions/1288).
 - **Sich selbst als Administrator ausführen.** Nur der Vorgang, der es braucht, fragt danach.
 - **Sonderunterstützung für ein einzelnes Programm.**
+- **Das Windows-eigene Kontextmenü** anstelle des Arke-Menüs. Die Einträge anderer Programme stehen auch
+  im Arke-Menü, auf Wunsch alle in der ersten Ebene.
 - **Netzwerkzugriffe, um die Sie nicht gebeten haben**, oder Telemetrie.
 - **Ein Webbrowser** in Arke.
 - **Eine Einstellung für jede Vorliebe** oder **alles, was Arke langsamer macht**.
@@ -197,9 +222,21 @@ können](docs/what-arke-wont-do.md) (auf Englisch).
 
 **Einstellungen › Info und Updates › Problem melden** füllt ein Issue mit Ihren Versionen, den
 wichtigsten Einstellungen und den letzten Protokollzeilen aus, wobei Ihr Konto sowie Computer-,
-Server- und Dateinamen entfernt werden. Wenn Arke nicht startet, liegt das Protokoll unter
+Server- und Dateinamen entfernt werden. Außerdem enthält es, wie Arke installiert ist (Ordnernamen
+verborgen), seinen Speicherverbrauch, die Virenschutzprodukte aus Windows-Sicherheit und ob sie
+aktiv sind, die Virenschutz-Dateisystemfilter sowie für jedes Laufwerk Typ, Dateisystem, Dev Drive,
+BitLocker-Sperre und freien Speicher (Bezeichnungen verborgen). Sie sehen den genauen Text, bevor
+etwas gesendet wird. Wenn Arke nicht startet, liegt das Protokoll unter
 `%LOCALAPPDATA%\Arke\arke.log`. Ideen und Korrekturen am Wortlaut sind ebenfalls als
 [Issues](https://github.com/Koimsurai/Arke/issues) willkommen.
+
+## Arke unterstützen
+
+Arke ist kostenlos und Open Source, es gibt keine Bezahlversion, und alle Funktionen sind für alle da. Wer
+sich bedanken möchte, kann das über [Ko-fi](https://ko-fi.com/koimsurai) oder
+[爱发电 (Afdian)](https://afdian.com/a/koimsurai) (WeChat Pay und Alipay) tun.
+Das Geld fließt nur in die KI-Werkzeuge, mit denen Arke entwickelt wird, und in Testgeräte. Es schaltet
+nichts frei, und nichts zu geben ist völlig in Ordnung.
 
 ## Aus dem Quellcode bauen
 
@@ -237,13 +274,35 @@ Aussehen verdankt der App [Files](https://files.community/) sehr viel, und die
 Registerkarten-Seitenleiste ist eine Verbeugung vor dem Arc-Browser. Danke an die
 [LINUX DO](https://linux.do)-Community.
 
-Arke wurde in [Ruan Yifengs Tech-Wochenrückblick #420](https://www.ruanyifeng.com/blog/2026/11/weekly-issue-420.html)
-vorgestellt und ist in [awesome-rust](https://github.com/rust-unofficial/awesome-rust),
+Arke war der App-Tipp in [Windows Weekly 1013](https://twit.tv/shows/windows-weekly/episodes/1013) und wurde
+vorgestellt von [Thurrott](https://www.thurrott.com/windows/windows-11/344630/tip-get-this-free-rust-based-file-explorer-replacement),
+[WinFuture](https://winfuture.de/news,163197.html),
+[Neowin](https://www.neowin.net/news/all-new-windows-11-file-explorer-shows-insane-speed-feats-vs-official-microsoft-app/),
+[Wccftech](https://wccftech.com/this-free-rust-based-windows-11-file-explorer-alternative-sends-20000-files-to-the-recycle-bin-in-just-0-2-seconds-over-200x-faster-than-microsofts-own/),
+[Mado no Mori](https://forest.watch.impress.co.jp/docs/review/2163895.html) (Japanisch),
+[IT-Connect](https://www.it-connect.fr/arke-alternative-explorateur-fichiers-windows/) (Französisch) und
+[Ruan Yifengs Tech-Wochenrückblick #420](https://www.ruanyifeng.com/blog/2026/11/weekly-issue-420.html)
+(Chinesisch). Es ist in [awesome-rust](https://github.com/rust-unofficial/awesome-rust),
 [awesome-gpui](https://github.com/zed-industries/awesome-gpui) und bei
 [AlternativeTo](https://alternativeto.net/software/arke/about/) gelistet.
 
-Der Name stammt aus der griechischen Mythologie: Arke ist die Zwillingsschwester der Iris, beide sind
-geflügelte Götterboten.
+## Der Name
+
+Arke ist in der griechischen Mythologie die Zwillingsschwester der Iris, der Göttin des Regenbogens und
+Götterbotin. Zuerst wollte ich das Programm Iris nennen: schnell, schön und immer dabei, etwas von
+einem Ort zum anderen zu bringen. Aber Iris kennt schon jeder. Auch Arke hatte schimmernde Flügel, bis
+sie sich auf die Seite der Titanen stellte und Zeus sie ihr wegnahm. Manche sagen, sie sei der zweite,
+blassere Regenbogen neben dem ihrer Schwester; halten Sie beim nächsten doppelten Regenbogen nach ihr
+Ausschau. Der Name ist auch eine Verbeugung vor dem Browser Arc.
+
+## Sterne im Zeitverlauf
+
+<a href="https://www.star-history.com/#Koimsurai/Arke&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Koimsurai/Arke&type=Date&theme=dark">
+    <img src="https://api.star-history.com/svg?repos=Koimsurai/Arke&type=Date" alt="Arkes GitHub-Sterne im Zeitverlauf">
+  </picture>
+</a>
 
 ## Lizenz
 

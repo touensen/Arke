@@ -806,3 +806,220 @@ fn skips_watch_events_outside_or_in_system_folders() {
     ));
     assert!(!is_indexable(&roots, Path::new(r"D:\a.txt")));
 }
+
+/// #1242: a walk that grows past its memory budget stops there and says so; within it, the same
+/// walk is whole.
+#[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_walk_stops_at_its_memory_budget() {
+    let fs = FakeFs::new();
+    let folders: Vec<_> = (0..200).map(|i| dir(&format!("folder {i}"))).collect();
+    fs.insert_dir(r"C:\", folders);
+    for i in 0..200 {
+        let files: Vec<_> = (0..200).map(|j| file(&format!("f{i}-{j}.txt"))).collect();
+        fs.insert_dir(format!(r"C:\folder {i}"), files);
+    }
+    let build = |budget: usize| {
+        let progress = BuildProgress::default();
+        progress.memory_budget.store(budget, Ordering::Relaxed);
+        let index = Index::build(
+            fs.as_ref(),
+            &[PathBuf::from(r"C:\")],
+            2,
+            &AtomicBool::new(false),
+            &progress,
+            &|| {},
+            false,
+        );
+        (index.len(), progress.over_budget.load(Ordering::Relaxed))
+    };
+    let whole = 1 + 200 + 200 * 200;
+    assert_eq!(build(0), (whole, false), "no budget");
+    assert_eq!(build(1 << 30), (whole, false), "within it");
+    let (items, over) = build(64 * 1024);
+    assert!(over, "past it");
+    assert!(items < whole / 4, "stopped early: {items}");
+}
+
+/// #1242: a whole-volume listing past the budget stops reading, and the volume isn't walked
+/// instead.
+#[test]
+fn a_listing_stops_at_its_memory_budget_and_isnt_walked_instead() {
+    const DIR: u32 = 0x10;
+    let mut listing = Vec::new();
+    for i in 0..200u32 {
+        listing.push(listed(LISTED_ROOT, &format!("folder {i}"), DIR, 0));
+    }
+    for i in 0..200u32 {
+        for j in 0..200 {
+            listing.push(listed(i, &format!("f{i}-{j}.txt"), 0x20, 1));
+        }
+    }
+    let journal = crate::journal::FakeJournal::new(1);
+    journal.set_listing(r"C:\", listing);
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\", vec![file("walked.txt")]);
+    let progress = BuildProgress::default();
+    progress.memory_budget.store(64 * 1024, Ordering::Relaxed);
+    let j = Arc::clone(&journal);
+    let index = Index::build_listed(
+        fs.as_ref(),
+        &[PathBuf::from(r"C:\")],
+        2,
+        &AtomicBool::new(false),
+        &progress,
+        &|| {},
+        &BuildRules::default(),
+        &move |root, sink| j.list(root, sink),
+    );
+    assert!(progress.over_budget.load(Ordering::Relaxed));
+    assert_eq!(fs.read_dir_calls(), 0, "not walked instead");
+    assert!(index.len() < 1 + 200 * 201, "{}", index.len());
+}
+
+/// #1242: a rebuild may use half of what is free, and at most eight times the index it replaces
+/// (2 GB at least).
+#[test]
+fn a_rebuild_budget_follows_free_memory_and_the_index_it_replaces() {
+    const GB: usize = 1 << 30;
+    let budget = super::super::budget_from;
+    // A first build: half of what is free.
+    assert_eq!(budget(20 * GB, 0), 10 * GB);
+    // A rebuild: at most 8 times the index it replaces, 2 GB at least.
+    assert_eq!(budget(20 * GB, 400 << 20), 3200 << 20);
+    assert_eq!(budget(20 * GB, 1 << 20), 2 * GB);
+    // Never past half of what is free.
+    assert_eq!(budget(2 * GB, 400 << 20), GB);
+    // Free memory unknown: no limit.
+    assert_eq!(budget(0, 400 << 20), 0);
+}
+
+/// #1329: roots on a hard disk get a lane of their own, one per physical disk (two partitions of
+/// one disk share it), listed by one thread; the rest share the walk's threads.
+#[test]
+fn hard_disks_get_one_lane_and_one_thread_each() {
+    use super::super::build::{SHARED_LANE, lane_threads, plan_lanes};
+    let seeking = |disk: &str| RootDrive::Seeking(disk.into());
+    let drives = [
+        seeking("disk1"),
+        RootDrive::Parallel,
+        seeking("disk2"),
+        seeking("disk1"),
+    ];
+    // A fifth root past the drives given counts as one without a seek penalty.
+    let (lanes, disks) = plan_lanes(&drives, 5);
+    assert_eq!(lanes, [1, SHARED_LANE, 2, 1, SHARED_LANE]);
+    assert_eq!(disks, ["disk1", "disk2"]);
+    // No drives known (tests, network locations): everything shares the threads, as before.
+    assert_eq!(plan_lanes(&[], 3), (vec![SHARED_LANE; 3], Vec::new()));
+    assert_eq!(lane_threads(SHARED_LANE, 8), 8);
+    assert_eq!(lane_threads(SHARED_LANE, 0), 1);
+    assert_eq!(lane_threads(1, 8), 1);
+    assert_eq!(lane_threads(2, 1), 1);
+}
+
+/// Records the folders listed under the roots on one disk, in order, and the most of them listed
+/// at once.
+struct OneDisk {
+    fs: Arc<FakeFs>,
+    /// The roots on the disk.
+    roots: Vec<&'static str>,
+    listed: parking_lot::Mutex<Vec<String>>,
+    now: std::sync::atomic::AtomicUsize,
+    most: std::sync::atomic::AtomicUsize,
+}
+
+impl Fs for OneDisk {
+    fn read_dir(&self, path: &Path) -> io::Result<crate::fs::DirIter> {
+        let shown = path.display().to_string();
+        if !self.roots.iter().any(|root| shown.starts_with(root)) {
+            return self.fs.read_dir(path);
+        }
+        let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(now, Ordering::SeqCst);
+        self.listed.lock().push(shown);
+        // Long enough for a second listing on the disk to overlap this one if it could.
+        std::thread::sleep(Duration::from_millis(3));
+        let listed = self.fs.read_dir(path);
+        self.now.fetch_sub(1, Ordering::SeqCst);
+        listed
+    }
+    fn stat(&self, path: &Path) -> io::Result<Entry> {
+        self.fs.stat(path)
+    }
+    fn watch(&self, path: &Path, on_event: crate::fs::WatchCallback) -> io::Result<Box<dyn Send>> {
+        self.fs.watch(path, on_event)
+    }
+    fn read(&self, path: &Path, max_len: u64) -> io::Result<Vec<u8>> {
+        self.fs.read(path, max_len)
+    }
+    fn read_head(&self, path: &Path, len: u64) -> io::Result<Vec<u8>> {
+        self.fs.read_head(path, len)
+    }
+}
+
+/// #1329: two partitions of one hard disk are walked by one thread, one folder at a time, depth
+/// first and one partition after the other, while an SSD and another hard disk go on beside them;
+/// the index is the same as when every drive shares the threads.
+#[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_hard_disk_is_walked_one_folder_at_a_time_depth_first() {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\", vec![dir("ssd"), file("c.txt")]);
+    fs.insert_dir(r"C:\ssd", vec![file("s.txt")]);
+    fs.insert_dir(r"D:\", vec![dir("x"), dir("y"), file("d.txt")]);
+    fs.insert_dir(r"D:\x", vec![dir("x1"), dir("x2")]);
+    fs.insert_dir(r"D:\x\x1", vec![file("x1.txt")]);
+    fs.insert_dir(r"D:\x\x2", vec![file("x2.txt")]);
+    fs.insert_dir(r"D:\y", vec![file("y.txt")]);
+    fs.insert_dir(r"E:\", vec![dir("z")]);
+    fs.insert_dir(r"E:\z", vec![file("z.txt")]);
+    fs.insert_dir(r"F:\", vec![dir("w")]);
+    fs.insert_dir(r"F:\w", vec![file("w.txt")]);
+    let roots: Vec<PathBuf> = [r"C:\", r"D:\", r"E:\", r"F:\"]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    let disk = OneDisk {
+        fs: Arc::clone(&fs),
+        roots: vec![r"D:\", r"E:\"],
+        listed: parking_lot::Mutex::new(Vec::new()),
+        now: std::sync::atomic::AtomicUsize::new(0),
+        most: std::sync::atomic::AtomicUsize::new(0),
+    };
+    let drives = [
+        RootDrive::Parallel,
+        RootDrive::Seeking("disk1".into()),
+        RootDrive::Seeking("disk1".into()),
+        RootDrive::Seeking("disk2".into()),
+    ];
+    let build = |drives: &[RootDrive]| {
+        Index::build_on_drives(
+            &disk,
+            &roots,
+            drives,
+            4,
+            &AtomicBool::new(false),
+            &BuildProgress::default(),
+            &|| {},
+            &BuildRules::default(),
+            &|_, _| Err(io::ErrorKind::Unsupported.into()),
+            None,
+        )
+    };
+    let on_drives = build(&drives);
+    assert_eq!(
+        *disk.listed.lock(),
+        [
+            r"D:\", r"D:\x", r"D:\x\x1", r"D:\x\x2", r"D:\y", r"E:\", r"E:\z",
+        ]
+    );
+    assert_eq!(
+        disk.most.load(Ordering::SeqCst),
+        1,
+        "one folder of the disk at a time"
+    );
+    let shared = build(&[]);
+    assert_eq!(all_paths(&on_drives), all_paths(&shared));
+    assert_eq!(all_paths(&on_drives).len(), 19);
+}

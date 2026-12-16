@@ -110,7 +110,101 @@ fn not_added(apps: Vec<TypeApp>, added: &[PathBuf]) -> Vec<TypeApp> {
         .collect()
 }
 
+/// Whether `entries` have a row for an app added in Settings, in a submenu too.
+fn has_added_apps(entries: &[MenuEntry]) -> bool {
+    entries.iter().any(|entry| match entry {
+        MenuEntry::Item(row) => matches!(row.command, MenuCommand::OpenWith(_)),
+        MenuEntry::Submenu { children, .. } => has_added_apps(children),
+        _ => false,
+    })
+}
+
+/// Gives the rows of the `ix`th added app (`C::OpenWith(ix)`), in submenus too, `icon` in the
+/// place of Arke's generic glyph.
+fn give_added_app_icon(entries: &mut [MenuEntry], ix: usize, icon: &MenuIcon) {
+    for entry in entries {
+        match entry {
+            MenuEntry::Item(row) if row.command == MenuCommand::OpenWith(ix) => {
+                row.icon = Some(icon.clone());
+                row.glyph = None;
+            }
+            MenuEntry::Submenu { children, .. } => give_added_app_icon(children, ix, icon),
+            _ => {}
+        }
+    }
+}
+
 impl Explorer {
+    /// The menu just shown has rows for apps added in Settings: reads their programs' own icons,
+    /// off the UI thread, and the rows keep Arke's generic glyph until (and unless) they come in.
+    pub(super) fn request_added_app_icons(&self, cx: &mut gpui::App) {
+        let Some(menu) = self.context_menu.open.as_ref() else {
+            return;
+        };
+        if !has_added_apps(&menu.entries) {
+            return;
+        }
+        let exes: Vec<PathBuf> = open_with_list(&SettingsStore::global(cx).read(cx).settings)
+            .into_iter()
+            .map(|app| app.exe)
+            .collect();
+        let serial = menu.serial;
+        let icon_px =
+            crate::media::icon_source_px(f32::from(theme::icon()), self.measured.ui_scale);
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.events_tx.clone();
+        spawn_thread("open-with-icons", move || {
+            // A program that has no icon to read is left out: its rows keep the glyph.
+            let icons: Vec<(PathBuf, arke_core::thumbs::Thumbnail)> = exes
+                .into_iter()
+                .filter_map(|exe| {
+                    let icon = shell.icon_resource(&exe, 0, icon_px)?;
+                    Some((exe, icon))
+                })
+                .collect();
+            if !icons.is_empty() {
+                let _ = tx.send(AppEvent::ShellMenu(ShellMenuEvent::AddedAppIcons {
+                    menu: serial,
+                    icons,
+                }));
+            }
+        });
+    }
+
+    /// The icons of the apps added in Settings came in, for the menu `serial`.
+    pub(super) fn handle_added_app_icons(
+        &mut self,
+        serial: u64,
+        icons: Vec<(PathBuf, arke_core::thumbs::Thumbnail)>,
+        cx: &mut Context<Self>,
+    ) {
+        let exes: Vec<PathBuf> = open_with_list(&SettingsStore::global(cx).read(cx).settings)
+            .into_iter()
+            .map(|app| app.exe)
+            .collect();
+        let Some(menu) = self
+            .context_menu
+            .open
+            .as_mut()
+            .filter(|m| m.serial == serial)
+        else {
+            return;
+        };
+        for (exe, thumbnail) in icons {
+            let Some(icon) = crate::media::to_render_image(thumbnail).map(MenuIcon::new) else {
+                continue;
+            };
+            for ix in exes
+                .iter()
+                .enumerate()
+                .filter_map(|(ix, known)| (*known == exe).then_some(ix))
+            {
+                give_added_app_icon(&mut menu.entries, ix, &icon);
+            }
+        }
+        cx.notify();
+    }
+
     /// Row `ix` at `level` is opening: when it is a file's "Open with", reads the apps Windows
     /// offers for the file's type, once per menu, off the UI thread.
     pub(super) fn read_type_apps(&mut self, level: usize, ix: usize) {
@@ -237,8 +331,30 @@ impl Explorer {
 mod tests {
     use std::path::PathBuf;
 
-    use super::not_added;
+    use super::{has_added_apps, not_added, open_with_submenu};
+    use crate::explorer::menu::{MenuCommand, OpenWithApp, item};
     use crate::shell::TypeApp;
+
+    #[test]
+    fn rows_of_added_apps_are_found_in_a_submenu_too() {
+        let app = |name: &str| OpenWithApp {
+            name: name.to_owned(),
+            exe: PathBuf::from(format!(r"C:\Tools\{name}.exe")),
+        };
+        assert!(!has_added_apps(&[item(
+            "Open".to_owned(),
+            None,
+            MenuCommand::Open
+        )]));
+        assert!(has_added_apps(&[item(
+            "Tool".to_owned(),
+            None,
+            MenuCommand::OpenWith(0)
+        )]));
+        // A file's "Open with" has them below its own row; with none added, there is nothing.
+        assert!(has_added_apps(&[open_with_submenu(&[app("Tool")])]));
+        assert!(!has_added_apps(&[open_with_submenu(&[])]));
+    }
 
     fn app(id: &str) -> TypeApp {
         TypeApp {

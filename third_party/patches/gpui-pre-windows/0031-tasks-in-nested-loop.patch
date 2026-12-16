@@ -1,0 +1,82 @@
+Tasks in a message loop of a task (third_party/README.md): a task that handles messages itself
+while it waits calls `run_tasks_in_nested_loop` first, so the app's other tasks run in its loop.
+
+diff --git a/src/dispatcher.rs b/src/dispatcher.rs
+index 33c5532896982f6325ad97a4d5650cb65cb7e70c..ea369fc800b3925494f289b1fb019652e2cb83c9 100644
+--- a/src/dispatcher.rs
++++ b/src/dispatcher.rs
+@@ -33,6 +33,40 @@ pub(crate) struct WindowsDispatcher {
+     validation_number: usize,
+ }
+ 
++thread_local! {
++    /// Arke: the dispatcher whose main thread this is, for [`run_tasks_in_nested_loop`].
++    static MAIN: std::cell::RefCell<std::sync::Weak<WindowsDispatcher>> =
++        const { std::cell::RefCell::new(std::sync::Weak::new()) };
++}
++
++/// Arke: remembers the dispatcher of this thread, the main one.
++pub(crate) fn set_main_dispatcher(dispatcher: &std::sync::Arc<WindowsDispatcher>) {
++    MAIN.with(|main| *main.borrow_mut() = std::sync::Arc::downgrade(dispatcher));
++}
++
++/// Arke: call from a task on the main thread before it handles messages in a loop of its own.
++/// While a task runs, the wake-up message for the next ones counts as posted, so none of them ran
++/// until the task was done and its loop only drew windows; with the message posted again here,
++/// the loop runs them as the app's own does.
++pub fn run_tasks_in_nested_loop() {
++    let Some(dispatcher) = MAIN.with(|main| main.borrow().upgrade()) else {
++        return;
++    };
++    dispatcher.wake_posted.store(true, Ordering::Release);
++    // SAFETY: posts to the platform window, which checks the validation number.
++    let posted = unsafe {
++        PostMessageW(
++            Some(dispatcher.platform_window_handle.as_raw()),
++            WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
++            WPARAM(dispatcher.validation_number),
++            LPARAM(0),
++        )
++    };
++    if posted.log_err().is_none() {
++        dispatcher.wake_posted.store(false, Ordering::Release);
++    }
++}
++
+ impl WindowsDispatcher {
+     pub(crate) fn new(
+         main_sender: PriorityQueueSender<RunnableVariant>,
+diff --git a/src/gpui_windows.rs b/src/gpui_windows.rs
+index f4c714ced93c0ecaed9a330384192f99615c9dbd..ebeeeedffc5b0c2045b3e7fbbe52059a4ae0225c 100644
+--- a/src/gpui_windows.rs
++++ b/src/gpui_windows.rs
+@@ -59,6 +59,8 @@ pub use virtual_drop::{
+ pub use window::{set_popup_hit_area, set_popup_mouse_passthrough};
+ // Arke: Windows' modal drag loop runs inside event dispatch (see `begin_modal_drag`).
+ pub use window::{ModalDragGuard, begin_modal_drag};
++// Arke: for a task that handles messages itself while it waits.
++pub use dispatcher::run_tasks_in_nested_loop;
+ // Arke: the integration API's `WM_COPYDATA` channel and window classes (see `window.rs`), and
+ // the app's cleanup as a window is destroyed.
+ pub use window::{COPYDATA_ID, set_copydata_handler, set_destroy_handler};
+diff --git a/src/platform.rs b/src/platform.rs
+index 935a0f0485bfc85e2102a0bea7b669fadc661673..6bacf2f786e05308b8d12c48b4d422ab49fc21fd 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -2057,11 +2057,14 @@ unsafe extern "system" fn window_procedure(
+             creation_context.inner = Some(Err(anyhow!("missing main sender")));
+             return LRESULT(0);
+         };
+-        creation_context.dispatcher = Some(Arc::new(WindowsDispatcher::new(
++        let dispatcher = Arc::new(WindowsDispatcher::new(
+             main_sender,
+             hwnd,
+             creation_context.validation_number,
+-        )));
++        ));
++        // Arke: for loops a task runs itself (see `run_tasks_in_nested_loop`).
++        crate::dispatcher::set_main_dispatcher(&dispatcher);
++        creation_context.dispatcher = Some(dispatcher);
+ 
+         return match WindowsPlatformInner::new(creation_context) {
+             Ok(inner) => {

@@ -13,6 +13,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use arke_core::entry::CloudSync;
 use windows::Win32::Foundation::ERROR_MORE_DATA;
 use windows::Win32::Storage::CloudFilters::{
     CF_IN_SYNC_STATE_NOT_IN_SYNC, CF_PLACEHOLDER_BASIC_INFO, CF_PLACEHOLDER_INFO_BASIC,
@@ -185,19 +186,28 @@ pub fn verify(dir: &Path, plain: Vec<Arc<str>>) -> (Vec<Arc<str>>, Vec<Arc<str>>
     (not_synced, syncing)
 }
 
-/// `System.StorageProviderState` of a file the sync client is still uploading, which File
-/// Explorer draws with sync arrows. Measured on a real OneDrive while a 100 MB file uploaded (a
-/// finished item reports 2); Windows does not document the values.
-const FILE_UPLOADING: u32 = 4;
-/// The same property of the folder holding such a file, measured on that file's parent folder at
-/// the same time.
-const FOLDER_HOLDING_UPLOAD: u32 = 10;
-
-/// Whether a `System.StorageProviderState` value means the item is still uploading: only the
-/// measured values count, and any other value, or a failed read, changes nothing (#619). A file
-/// only counts as uploading by its own value.
-const fn provider_state_pending(state: u32, folder: bool) -> bool {
-    state == FILE_UPLOADING || (folder && state == FOLDER_HOLDING_UPLOAD)
+/// What a `System.StorageProviderState` value says of an item beyond its attributes: what File
+/// Explorer draws its mark from. Windows doesn't document the values; these were measured on a
+/// real OneDrive (Windows 11, December 2026):
+///
+/// | value | file | folder |
+/// |---|---|---|
+/// | 1 | online-only | holds something online-only, however much else is here |
+/// | 2 | on this PC | all of it is |
+/// | 3 | always kept here | so is the folder |
+/// | 4 | waiting to upload, or uploading | new, not uploaded yet |
+/// | 6 | downloading | (1 meanwhile) |
+/// | 9 | left out of the sync (`.tmp`, `~$` names) | |
+/// | 10 | | holds something uploading |
+///
+/// A value not listed, or a failed read, changes nothing (#619).
+const fn provider_sync(state: u32, folder: bool) -> Option<CloudSync> {
+    match (state, folder) {
+        // A file says by its attributes that it is online-only.
+        (1, true) => Some(CloudSync::OnlineOnly),
+        (4, _) | (6, false) | (10, true) => Some(CloudSync::Syncing),
+        _ => None,
+    }
 }
 
 /// `System.StorageProviderState` of the item at `path`, through the shell's property store. COM
@@ -214,9 +224,9 @@ fn provider_state(path: &Path) -> Option<u32> {
     unsafe { item.GetUInt32(&PKEY_StorageProviderState) }.ok()
 }
 
-/// See the app's `Shell::cloud_pending_items`. Only `items` that read as pending are returned;
-/// one that can't be read is left out, so a failed read never changes what is shown.
-pub fn pending_items(dir: &Path, items: &[(Arc<str>, bool)]) -> Vec<Arc<str>> {
+/// See the app's `Shell::cloud_item_states`. Only `items` whose state their attributes don't tell
+/// are returned; one that can't be read is left out, so a failed read never changes what is shown.
+pub fn item_states(dir: &Path, items: &[(Arc<str>, bool)]) -> Vec<(Arc<str>, CloudSync)> {
     if items.is_empty() || !available() || !in_sync_root(dir) {
         return Vec::new();
     }
@@ -225,10 +235,10 @@ pub fn pending_items(dir: &Path, items: &[(Arc<str>, bool)]) -> Vec<Arc<str>> {
     };
     items
         .iter()
-        .filter(|(name, folder)| {
-            provider_state(&dir.join(&**name)).is_some_and(|s| provider_state_pending(s, *folder))
+        .filter_map(|(name, folder)| {
+            let state = provider_state(&dir.join(&**name))?;
+            Some((Arc::clone(name), provider_sync(state, *folder)?))
         })
-        .map(|(name, _)| Arc::clone(name))
         .collect()
 }
 
@@ -283,17 +293,20 @@ mod tests {
         assert!(syncing.is_empty());
     }
 
-    /// The measured pending values (4 uploading, 10 folder holding one) show arrows; synced (2) and
-    /// anything unknown do not.
+    /// The measured values: arrows while something moves, a cloud on a folder that holds something
+    /// online-only; what the attributes tell already, and anything unknown, changes nothing.
     #[test]
-    fn only_the_measured_provider_states_are_pending() {
-        assert!(provider_state_pending(4, false));
-        assert!(provider_state_pending(4, true));
-        assert!(provider_state_pending(10, true));
-        assert!(!provider_state_pending(10, false), "a file isn't a folder");
-        for other in [0, 1, 2, 3, 5, 9, 11, u32::MAX] {
-            assert!(!provider_state_pending(other, false), "{other}");
-            assert!(!provider_state_pending(other, true), "{other}");
+    fn only_the_measured_provider_states_count() {
+        use CloudSync::{OnlineOnly, Syncing};
+        assert_eq!(provider_sync(1, true), Some(OnlineOnly));
+        assert_eq!(provider_sync(4, false), Some(Syncing));
+        assert_eq!(provider_sync(4, true), Some(Syncing));
+        assert_eq!(provider_sync(6, false), Some(Syncing));
+        assert_eq!(provider_sync(10, true), Some(Syncing));
+        assert_eq!(provider_sync(10, false), None, "a file isn't a folder");
+        for other in [0, 2, 3, 5, 9, 11, u32::MAX] {
+            assert_eq!(provider_sync(other, false), None, "{other}");
+            assert_eq!(provider_sync(other, true), None, "{other}");
         }
     }
 
@@ -302,7 +315,7 @@ mod tests {
     fn plain_folders_are_never_pending() {
         let tmp_dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(tmp_dir.path().join("sub")).unwrap();
-        assert!(pending_items(tmp_dir.path(), &[(Arc::from("sub"), true)]).is_empty());
+        assert!(item_states(tmp_dir.path(), &[(Arc::from("sub"), true)]).is_empty());
     }
 
     /// A plain temp folder is no sync root and nothing in it is read as syncing.

@@ -33,6 +33,40 @@ pub(crate) struct WindowsDispatcher {
     validation_number: usize,
 }
 
+thread_local! {
+    /// Arke: the dispatcher whose main thread this is, for [`run_tasks_in_nested_loop`].
+    static MAIN: std::cell::RefCell<std::sync::Weak<WindowsDispatcher>> =
+        const { std::cell::RefCell::new(std::sync::Weak::new()) };
+}
+
+/// Arke: remembers the dispatcher of this thread, the main one.
+pub(crate) fn set_main_dispatcher(dispatcher: &std::sync::Arc<WindowsDispatcher>) {
+    MAIN.with(|main| *main.borrow_mut() = std::sync::Arc::downgrade(dispatcher));
+}
+
+/// Arke: call from a task on the main thread before it handles messages in a loop of its own.
+/// While a task runs, the wake-up message for the next ones counts as posted, so none of them ran
+/// until the task was done and its loop only drew windows; with the message posted again here,
+/// the loop runs them as the app's own does.
+pub fn run_tasks_in_nested_loop() {
+    let Some(dispatcher) = MAIN.with(|main| main.borrow().upgrade()) else {
+        return;
+    };
+    dispatcher.wake_posted.store(true, Ordering::Release);
+    // SAFETY: posts to the platform window, which checks the validation number.
+    let posted = unsafe {
+        PostMessageW(
+            Some(dispatcher.platform_window_handle.as_raw()),
+            WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
+            WPARAM(dispatcher.validation_number),
+            LPARAM(0),
+        )
+    };
+    if posted.log_err().is_none() {
+        dispatcher.wake_posted.store(false, Ordering::Release);
+    }
+}
+
 impl WindowsDispatcher {
     pub(crate) fn new(
         main_sender: PriorityQueueSender<RunnableVariant>,

@@ -20,6 +20,7 @@
     )
 )]
 pub mod disc;
+pub mod env_sync;
 pub mod error;
 pub mod hotkey;
 pub mod http;
@@ -27,6 +28,7 @@ pub mod http;
 pub mod linux;
 pub mod locale;
 pub mod menu_handler;
+pub mod op_summary;
 pub mod paths;
 pub mod shell_new;
 pub mod takeover;
@@ -39,6 +41,25 @@ pub mod windows;
 pub fn spawn_thread(name: &str, f: impl FnOnce() + Send + 'static) {
     if let Err(err) = std::thread::Builder::new().name(name.into()).spawn(f) {
         log::error!("failed to spawn thread {name}: {err}");
+    }
+}
+
+/// The system's error code of `err` for a log line, as the Win32 number ("5"), or "none" when
+/// the error didn't come from the system. For a child process that fails to start, whose message
+/// says what and the log needs which.
+pub fn os_code(err: &std::io::Error) -> String {
+    err.raw_os_error()
+        .map_or_else(|| "none".to_owned(), |code| code.to_string())
+}
+
+#[cfg(test)]
+mod os_code_tests {
+    use super::os_code;
+
+    #[test]
+    fn a_system_error_gives_its_code() {
+        assert_eq!(os_code(&std::io::Error::from_raw_os_error(5)), "5");
+        assert_eq!(os_code(&std::io::Error::other("x")), "none");
     }
 }
 

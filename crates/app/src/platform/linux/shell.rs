@@ -451,7 +451,7 @@ impl Shell for SystemShell {
         let (Some(then), Some(now)) = (local(time), local(SystemTime::now())) else {
             return String::new();
         };
-        short_time_text(wall(then), wall(now))
+        short_time_text(wall(then), wall(now), |_| None)
     }
 
     fn local_parts(&self, time: SystemTime) -> Option<[u16; 6]> {

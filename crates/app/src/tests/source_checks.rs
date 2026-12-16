@@ -168,7 +168,7 @@ fn ui_text_comes_from_locales() {
         hardcoded.join("\n")
     );
     let languages: BTreeSet<String> = [
-        "en", "zh-TW", "zh-CN", "ja", "de", "es", "pt-BR", "ru", "fr", "ko",
+        "en", "zh-TW", "zh-CN", "ja", "de", "es", "pt-BR", "ru", "fr", "ko", "th",
     ]
     .iter()
     .map(|s| (*s).to_owned())
@@ -326,6 +326,7 @@ const STAYS_LOCAL: &[&str] = &[
     "explorer/op_view.rs undo_button",
     "explorer/op_view.rs redo_button",
     "explorer/op_view.rs pause_button",
+    "explorer/op_view.rs pause_job_button",
     // Names the › for screen readers and hands it to `chevron`, which draws an IconButton.
     "explorer/path_bar.rs chevron_button",
     // A slide of a presentation, not a control.
@@ -343,6 +344,8 @@ const STAYS_LOCAL: &[&str] = &[
     "page_filter.rs scope_chip",
     // A list of failures in a toast, not a card component.
     "explorer/view/toasts.rs failure_list_card",
+    // Lays a toast's buttons out in a row; each is a components Button (`toast_button`).
+    "explorer/view/toasts.rs toast_buttons",
     // The other pane's button carries that pane's accent edge (signal_line and signal_wash)
     // to say which pane it acts on.
     "explorer/view/context_bar.rs peer_button",
@@ -426,6 +429,100 @@ const WORDS: &[&str] = &[
 ];
 /// What a function that draws returns.
 const ELEMENTS: &[&str] = &["Div", "AnyElement", "IntoElement", "Stateful", "Svg"];
+
+/// The functions of a trait or an `impl` (the item that starts with `start` in `file`, relative
+/// to `crates/`), each with its body as text without whitespace.
+fn item_functions(file: &str, start: &str) -> std::collections::BTreeMap<String, String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(file);
+    let source = std::fs::read_to_string(&path).unwrap();
+    let body = source.split_once(start).expect(start).1;
+    let mut out = std::collections::BTreeMap::new();
+    let mut current = None;
+    // Up to the closing brace of the trait or `impl`, the first one at the margin.
+    for line in body.lines().take_while(|line| *line != "}") {
+        if let Some(rest) = line.strip_prefix("    fn ") {
+            let name = rest.split(['(', '<']).next().unwrap().to_owned();
+            out.insert(name.clone(), String::new());
+            current = Some(name);
+        }
+        if let Some(text) = current.as_ref().and_then(|name| out.get_mut(name)) {
+            text.extend(line.chars().filter(|c| !c.is_whitespace()));
+        }
+    }
+    out
+}
+
+/// A wrapper that sends what it doesn't handle itself on to the object inside (`via`, as in
+/// `self.inner`) has every function of the trait, and each one calls the inside's function of the
+/// same name, except those in `own`, with the reason they don't. One it leaves out answers with
+/// the trait's default, silently; one that doesn't call through (`self.inner.other()` by mistake)
+/// is no better. `own` names only functions that really don't call through.
+fn assert_passes_everything_on(
+    (trait_file, trait_start): (&str, &str),
+    (impl_file, impl_start): (&str, &str),
+    via: &str,
+    own: &[(&str, &str)],
+) {
+    let all = item_functions(trait_file, trait_start);
+    let wrapper = item_functions(impl_file, impl_start);
+    let missing: Vec<&String> = all.keys().filter(|f| !wrapper.contains_key(*f)).collect();
+    assert!(missing.is_empty(), "{impl_start} leaves out {missing:?}");
+    let own_names: Vec<&str> = own.iter().map(|(name, _)| *name).collect();
+    let not_through: Vec<&String> = all
+        .keys()
+        .filter(|f| !own_names.contains(&f.as_str()))
+        .filter(|f| !wrapper[*f].contains(&format!("{via}.{f}(")))
+        .collect();
+    assert!(
+        not_through.is_empty(),
+        "{impl_start} doesn't call {via}.<the same name> in {not_through:?}: call it, or list the \
+         function with the reason it doesn't"
+    );
+    let stale: Vec<&str> = own_names
+        .into_iter()
+        .filter(|f| {
+            wrapper
+                .get(*f)
+                .is_none_or(|body| body.contains(&format!("{via}.{f}(")))
+        })
+        .collect();
+    assert!(stale.is_empty(), "listed, but they call through: {stale:?}");
+}
+
+/// Arke only ever asks the system through `RemoteShell`, which sends what isn't on a server on to
+/// the system's own `Shell`. A function it leaves out answers with the trait's default there,
+/// silently: no thumbnail was ever asked of OneDrive in 0.13.0 (#1626), while the system's own
+/// answered in every test of it. So it has every one, also those the default would do for.
+#[test]
+fn the_remote_shell_passes_everything_on() {
+    assert!(
+        item_functions("app/src/shell.rs", "pub(crate) trait Shell:").len() > 100,
+        "found too few functions"
+    );
+    assert_passes_everything_on(
+        ("app/src/shell.rs", "pub(crate) trait Shell:"),
+        ("app/src/remote_shell.rs", "impl Shell for RemoteShell {"),
+        "self.inner",
+        &[(
+            "device_thumbnail",
+            "only a phone or camera has one, and the default for any other item is none as well",
+        )],
+    );
+}
+
+/// The same for `RoutingFs`, which `Fs` goes through: it forgot `scan_sizes`, so every folder
+/// size walk of a local folder ran the trait's slow default.
+#[test]
+fn the_routing_fs_passes_everything_on() {
+    assert_passes_everything_on(
+        ("core/src/fs.rs", "pub trait Fs:"),
+        ("remote/src/routing.rs", "impl Fs for RoutingFs {"),
+        "self.local",
+        &[],
+    );
+}
 
 /// Controls come from `arke_ui::components` (`docs/design.md`): a function in the app named like
 /// a control (`...button`, `...toggle`, `...switch`, `...checkbox`, `...card`, `...chip`,
@@ -671,6 +768,152 @@ fn every_file_drop_asks_the_drop_policy() {
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }
 
+/// Every place in the app something can be let go on, by file: the drop handlers the file has of
+/// its own, the places it describes to the drop policy (`DropPlace`), and what they are. The
+/// first kind is only for drags that carry no files, which reorder something.
+const DROPS: &[(&str, usize, usize, &str)] = &[
+    (
+        "explorer/columns.rs",
+        0,
+        1,
+        "the columns view: a row, a drive, the blank space",
+    ),
+    (
+        "explorer/details.rs",
+        1,
+        0,
+        "a column's heading, moved among the headings",
+    ),
+    (
+        "explorer/path_bar.rs",
+        0,
+        2,
+        "the path bar: \"...\", and a folder in the bar or its menu",
+    ),
+    ("explorer/view.rs", 0, 1, "the list's background"),
+    ("explorer/view/list.rs", 0, 2, "a row and a tile"),
+    (
+        "explorer/view/photos.rs",
+        0,
+        1,
+        "a folder on the photo wall",
+    ),
+    (
+        "home.rs",
+        1,
+        1,
+        "a favorite's card: files into its folder; cards reordered",
+    ),
+    ("spring.rs", 0, 1, "the Back buttons"),
+    (
+        "workspace/edit_layout.rs",
+        3,
+        0,
+        "the layout editor's pieces",
+    ),
+    (
+        "workspace/menuprefs.rs",
+        1,
+        0,
+        "Settings' context menu rows",
+    ),
+    (
+        "workspace/panes.rs",
+        1,
+        0,
+        "a tab on the half of the window that splits",
+    ),
+    ("workspace/pindrop.rs", 1, 0, "a tab on the favorites"),
+    (
+        "workspace/rail.rs",
+        0,
+        2,
+        "the collapsed sidebar's folders and its Recycle Bin",
+    ),
+    ("workspace/render.rs", 1, 0, "a tab after the last one"),
+    ("workspace/sidebar.rs", 0, 1, "the shelf"),
+    (
+        "workspace/sidebar/favorites.rs",
+        3,
+        3,
+        "a favorite's folder, the gaps between favorites, the Recycle Bin; favorites reordered",
+    ),
+    (
+        "workspace/sidebar/layout.rs",
+        2,
+        0,
+        "a tab after the last one",
+    ),
+    (
+        "workspace/sidebar/tabs.rs",
+        1,
+        0,
+        "a tab after the last one",
+    ),
+    ("workspace/sidebar/tiles.rs", 2, 0, "favorites reordered"),
+    ("workspace/sidebar/tree.rs", 0, 1, "a folder in the tree"),
+    (
+        "workspace/tabdrag.rs",
+        2,
+        2,
+        "a tab showing a folder, or a page; tabs reordered",
+    ),
+    ("workspace/title_bar.rs", 1, 0, "a tab after the last one"),
+];
+
+/// [`every_file_drop_asks_the_drop_policy`] knows a file drop by the type its handler names, which
+/// a handler passed by name (`Self::dropped`) doesn't show. So every place that takes any drop is
+/// in [`DROPS`]: a new one fails here until it is described to the policy, or listed as one that
+/// takes no files.
+#[test]
+fn every_place_that_takes_a_drop_is_listed() {
+    const DROP_CODE: &[&str] = &["explorer/dnd.rs", "explorer/drop_policy.rs"];
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut problems = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (name, path) in rust_sources(&dir) {
+        if name == "tests.rs"
+            || name.starts_with("tests/")
+            || name.ends_with("/tests.rs")
+            || name.starts_with("explorer/dnd/")
+            || DROP_CODE.contains(&name.as_str())
+        {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let count = |needles: &[&str]| {
+            non_test_lines(&source)
+                .into_iter()
+                .filter(|(_, code, _)| needles.iter().any(|needle| code.contains(needle)))
+                .count()
+        };
+        let own = count(&[".on_drop(", ".on_drop::<"]);
+        let places = count(&["DropPlace::new(", "DropPlace::folder("]);
+        let listed = DROPS
+            .iter()
+            .find(|(file, ..)| *file == name)
+            .map_or((0, 0), |(_, own, places, _)| (*own, *places));
+        if listed != (0, 0) {
+            seen.insert(name.clone());
+        }
+        if (own, places) != listed {
+            problems.push(format!(
+                "app/{name}: {own} drop handlers and {places} drop places, listed {listed:?}. A \
+                 place files can be dropped on describes itself with a DropPlace and takes them \
+                 through drop_target; then list it in DROPS"
+            ));
+        }
+    }
+    for (file, ..) in DROPS {
+        if !seen.contains(*file) {
+            problems.push(format!(
+                "{file}: listed in DROPS, but there is no such file"
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
 /// What views draw from, besides their own state, has to tell them when it changes: with view
 /// caching a view is drawn again only when it was notified (`redraw.rs`). Statics that can change
 /// at run time are the easiest way around that, so each one is listed here with why it is safe:
@@ -704,7 +947,16 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "explorer/columns.rs NEXT_LISTING",
         "id counter; never drawn",
     ),
+    (
+        "explorer/copying.rs NEWEST",
+        "which copy is on the clipboard, so a later one isn't overwritten; never drawn",
+    ),
+    ("explorer/copying.rs NEXT", "id counter; never drawn"),
     ("explorer/dnd.rs DRAG_ID", "id counter; never drawn"),
+    (
+        "explorer/dnd/hold.rs DROPPED",
+        "where dropped files came from, for their transfer to wait for; never drawn",
+    ),
     ("explorer/dnd/hold.rs NEXT", "id counter; never drawn"),
     ("explorer/menu/archive.rs NEXT", "id counter; never drawn"),
     (
@@ -736,6 +988,16 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "the toolbar row being drawn, filled and read within one draw",
     ),
     ("external.rs NEXT", "id counter for list files; never drawn"),
+    (
+        "locked_drives.rs LOCKED",
+        "drawn as the lock on drive icons; every change is followed by cx.notify() \
+         (LockedDrivesChanged, DriveLocked, DriveUnlocked)",
+    ),
+    (
+        "net_space.rs SLOW",
+        "network drives whose free-space read is still running, so it isn't started twice; \
+         never drawn (the spaces reach the sidebar through the pane's events)",
+    ),
     (
         "layout/marks.rs MARKS",
         "where the layout editor's items were drawn, set only while it is open; a change \
@@ -798,6 +1060,23 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "media.rs ASK_WINDOWS",
         "images and PDFs Windows makes the thumbnail of; the failed load that adds one redraws",
+    ),
+    (
+        "media/cloud.rs NONE_UNTIL",
+        "online-only files with no cloud thumbnail; the failed load that adds one redraws",
+    ),
+    (
+        "media/cloud.rs LONGEST",
+        "the longest wait logged so far; never drawn",
+    ),
+    (
+        "explorer/menu/side.rs KEPT",
+        "each distinct shortcut text kept once for the menu rows; it only grows, and a menu reads \
+         it as it is built",
+    ),
+    (
+        "thumb_host.rs CLOUD_STATE",
+        "the host process for online-only files; pictures reach the views through the media store",
     ),
     (
         "media.rs PER_FILE_ICONS",
@@ -879,6 +1158,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "start-once guard; never drawn",
     ),
     (
+        "platform/linux/sys.rs HANDLER",
+        "the crash handler, set once at start; never drawn",
+    ),
+    (
         "platform/linux/sys.rs POINTS",
         "the mount table a drag compares volumes by, read again every two seconds; never drawn",
     ),
@@ -903,6 +1186,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "the taskbar identity, read once",
     ),
     ("platform/windows.rs LAST", "log-once guard; never drawn"),
+    (
+        "platform/windows.rs ROOTS",
+        "OneDrive's sync roots for the thumbnail thread, read again every five minutes; never drawn",
+    ),
     ("platform/windows.rs LOGGED", "log-once guard; never drawn"),
     (
         "platform/windows.rs UNELEVATED",
@@ -1118,6 +1405,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "an installer is running; read on a click, never drawn",
     ),
     (
+        "update.rs FAILED_SETUPS",
+        "installers that failed before this start; read before an update goes in, never drawn",
+    ),
+    (
         "update_quiet.rs HEAD_START",
         "started at sign-in; read at startup, never drawn",
     ),
@@ -1128,6 +1419,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "update_quiet.rs RESIDENT",
         "whether this process stays in the background; never drawn",
+    ),
+    (
+        "update_quiet.rs WINDOW_WANTED",
+        "stops an update going in by itself, read on its background thread; never drawn",
     ),
     (
         "update_quiet.rs WRITABLE",
@@ -1211,6 +1506,11 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "workspace/settings_panel/search.rs REVEAL",
         "set by the Settings page's own handlers, which notify it",
     ),
+    (
+        "workspace/grain.rs TILE_CACHE",
+        "the frame's grain tile for the frame color drawn; the color comes from the theme, which \
+         redraws the window, and the tile is only made again for it",
+    ),
     ("workspace/tabdrag.rs NEXT", "id counter; never drawn"),
     (
         "workspace/tabghost.rs SHOWN",
@@ -1261,6 +1561,15 @@ fn shared_state_is_listed() {
 /// refreshed anyway. Keys are `path Type`.
 const NOT_DRAWN: &[(&str, &str)] = &[
     (
+        "file_icons.rs Drawn",
+        "type icons already drawn, filled in as a view draws; the same look always gives the \
+         same picture",
+    ),
+    (
+        "quick_access.rs DefaultFolders",
+        "set as the places are read and read by the Favorites heading's menu as it opens",
+    ),
+    (
         "finish_first.rs Waiting",
         "a quit waiting for file operations; nothing draws from it",
     ),
@@ -1271,6 +1580,11 @@ const NOT_DRAWN: &[(&str, &str)] = &[
     (
         "open_request.rs RecentRequests",
         "counts open requests that keep coming back (#913); nothing draws from it",
+    ),
+    (
+        "explorer/copying.rs Copying",
+        "copies on their way to the clipboard and the pastes waiting for them; nothing draws \
+         from it",
     ),
     (
         "explorer/dnd.rs RecycledDragStart",
@@ -1711,6 +2025,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/explorer/view/context_bar.rs row_debug_for_test", DRAWN),
     ("app/home.rs card_drag_for_test", MOTION),
     ("app/net_dialog.rs remote_url_for_test", INSIDE),
+    ("app/op_center.rs notified_for_test", OUTSIDE),
     ("app/properties.rs cancel_for_test", INSIDE),
     ("app/properties.rs columns_for_test", DRAWN),
     ("app/properties.rs height_for_test", DRAWN),

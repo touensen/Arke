@@ -302,15 +302,9 @@ impl WindowsWindowInner {
         let new_logical_size = device_size.to_pixels(scale_factor);
 
         self.state.logical_size.set(new_logical_size);
-        if should_resize_renderer
-            && let Err(e) = self.state.renderer.borrow_mut().resize(device_size)
-        {
-            log::error!("Failed to resize renderer, invalidating devices: {}", e);
-            self.state
-                .invalidate_devices
-                .store(true, std::sync::atomic::Ordering::Release);
-            // Arke: the vsync thread handles it, so it must not be asleep.
-            self.state.frames.wake();
+        // Arke: only noted; the next frame resizes the swap chain (`WindowsWindow::draw`, #1340).
+        if should_resize_renderer {
+            self.state.renderer.borrow_mut().resize(device_size);
         }
         if let Some(mut callback) = self.state.callbacks.resize.take() {
             callback(new_logical_size, scale_factor);
@@ -349,7 +343,15 @@ impl WindowsWindowInner {
             while let Some(Ok(runnable)) = runnables.next() {
                 WindowsDispatcher::execute_runnable(runnable);
             }
-            self.handle_paint_msg(handle)
+            // Arke: a window the vsync thread ticks gets its frames from the `WM_PAINT` it
+            // invalidates, once per vblank, which the size and move loop dispatches too. Drawing
+            // here as well rendered a second frame out of step with the display (this timer runs
+            // at about 64 Hz) while an edge was dragged (#1340).
+            if self.state.frames.is_idle() {
+                self.handle_paint_msg(handle)
+            } else {
+                Some(0)
+            }
         } else {
             None
         }

@@ -1192,8 +1192,8 @@ mod tests {
     use crate::menu_order::{CORE, DEFAULT};
 
     /// Every language in the locale file.
-    const LOCALES: [&str; 10] = [
-        "en", "zh-TW", "zh-CN", "de", "es", "pt-BR", "ja", "ru", "fr", "ko",
+    const LOCALES: [&str; 11] = [
+        "en", "zh-TW", "zh-CN", "de", "es", "pt-BR", "ja", "ru", "fr", "ko", "th",
     ];
 
     /// Each row of the list is made of labels the real menu builds with the same keys, so the

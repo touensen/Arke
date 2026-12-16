@@ -289,6 +289,7 @@ impl Item {
             Self::View(ViewMode::Icons) => t!("settings.view_icons"),
             Self::View(ViewMode::Columns) => t!("settings.view_columns"),
             Self::View(ViewMode::Photos) => t!("settings.view_photos"),
+            Self::View(ViewMode::List) => t!("view.list"),
             Self::FullDates(full) => crate::prefs::dates_label(full),
             Self::DecimalSizes(true) => t!("settings.size_units_decimal"),
             Self::DecimalSizes(false) => t!("settings.size_units_binary"),

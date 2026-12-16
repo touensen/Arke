@@ -27,8 +27,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(windows)]
 mod bsdtar;
+mod dates;
 #[cfg(windows)]
 mod libarchive;
+#[cfg(windows)]
+mod rar_sums;
 mod sevenz;
 mod split;
 mod system;
@@ -513,6 +516,9 @@ pub struct ExtractOptions<'a> {
     pub progress: &'a (dyn Fn(ExtractProgress) + Sync),
     /// Decoder for non-UTF-8 names.
     pub decode_legacy: &'a (dyn Fn(&[u8]) -> String + Sync),
+    /// Converts to local (year, month, day, hour, minute, second), as for [`CompressOptions`]: a
+    /// zip may have its dates in local time only.
+    pub local_time: &'a (dyn Fn(std::time::SystemTime) -> Option<[u16; 6]> + Sync),
     /// For a password-protected zip or 7z (#346); `None` until the user gives one.
     pub password: Option<&'a str>,
     /// Most threads a zip with many files is extracted on, this one included; 1 extracts entry
@@ -548,7 +554,8 @@ pub fn extract(
             let counting = CountingReader::new(file);
             let read = counting.read_counter();
             let gz = flate2::read::GzDecoder::new(counting);
-            extract_tar_with_counter(gz, &|| read.load(Ordering::Relaxed), total, dest, opts)
+            let read = || read.load(Ordering::Relaxed);
+            extract_tar_with_counter(gz, &read, total, None, dest, opts)
         }
         ArchiveKind::SevenZip => sevenz::extract(Source::open(file, archive, kind)?, dest, opts),
         ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst | ArchiveKind::Rar => {
@@ -1235,6 +1242,8 @@ struct Places<'a> {
     there: std::collections::HashSet<String>,
     /// The last folder found to be no link, so its other entries only look at themselves.
     plain: std::cell::RefCell<Option<PathBuf>>,
+    /// The folders made, with the dates they are to get.
+    folders: std::cell::RefCell<Vec<(PathBuf, std::time::SystemTime)>>,
 }
 
 impl<'a> Places<'a> {
@@ -1249,6 +1258,7 @@ impl<'a> Places<'a> {
             dest,
             there,
             plain: std::cell::RefCell::default(),
+            folders: std::cell::RefCell::default(),
         }
     }
 
@@ -1283,6 +1293,28 @@ impl<'a> Places<'a> {
             *self.plain.borrow_mut() = Some(parent.to_path_buf());
         }
         !link(&self.dest.join(rel)).unwrap_or(false)
+    }
+
+    /// Whether the folder `rel` is one the extraction makes: nothing was there by the name of the
+    /// topmost folder it is in (or it is itself).
+    fn makes(&self, rel: &Path) -> bool {
+        rel.iter().next().is_some_and(|first| {
+            let first = first.to_string_lossy().to_ascii_lowercase();
+            !self.there.contains(&first)
+        })
+    }
+
+    /// The folder `rel` gets this date at the end ([`Self::set_folder_dates`]), unless it was
+    /// there before.
+    fn date_folder(&self, rel: PathBuf, modified: Option<std::time::SystemTime>) {
+        if let Some(time) = modified.filter(|_| self.makes(&rel)) {
+            self.folders.borrow_mut().push((rel, time));
+        }
+    }
+
+    /// Call once everything is extracted.
+    fn set_folder_dates(&self) {
+        dates::set_folders(self.dest, &self.folders.borrow());
     }
 }
 
@@ -1325,11 +1357,12 @@ fn disk_full() -> io::Error {
 
 /// Writes a file, skipping it if the destination exists. `expected`: the entry's size, when the
 /// archive states it reliably; fewer bytes means it broke off, more that it isn't what it says.
-/// Stops when the drive would be left without room ([`has_room`]).
+/// Stops when the drive would be left without room ([`has_room`]). `modified`: the entry's date.
 fn write_new_file(
     path: &Path,
     mut reader: impl Read,
     expected: Option<u64>,
+    modified: Option<std::time::SystemTime>,
     on_bytes: &mut dyn FnMut(u64),
     opts: &ExtractOptions<'_>,
 ) -> Result<Written, ArchiveError> {
@@ -1359,7 +1392,12 @@ fn write_new_file(
             });
         }
     };
-    match copy_entry(file, path, &mut reader, expected, on_bytes, opts) {
+    let copied = copy_entry(&file, path, &mut reader, expected, on_bytes, opts);
+    if matches!(copied, Ok(true)) {
+        dates::set_file(&file, modified);
+    }
+    drop(file);
+    match copied {
         Ok(true) => Ok(Written::Done),
         // Cancelled partway, or the archive broke off (an old tar.exe stops at a RAR entry it
         // can't decode): the half-written file would look like the real one, so it goes (#229).
@@ -1377,7 +1415,7 @@ fn write_new_file(
 
 /// Copies one entry into the new `file`. `Ok(false)`: cancelled before the end.
 fn copy_entry(
-    file: File,
+    file: &File,
     path: &Path,
     reader: &mut impl Read,
     expected: Option<u64>,
@@ -1453,6 +1491,8 @@ struct ZipEntryInfo {
     rel: Option<PathBuf>,
     /// A folder entry.
     dir: bool,
+    /// ... of a folder that isn't there before the extraction ([`Places::makes`]).
+    makes: bool,
 }
 
 /// What became of one zip entry.
@@ -1460,8 +1500,8 @@ struct ZipEntryInfo {
 enum ZipOutcome {
     /// Unsafe name or a link: skipped.
     Unsafe,
-    /// A folder, made (or already there).
-    Dir,
+    /// A folder, made (or already there), and the date it is to get.
+    Dir(Option<std::time::SystemTime>),
     File(Written),
 }
 
@@ -1469,8 +1509,16 @@ impl ZipOutcome {
     const fn count(self, summary: &mut ExtractSummary) {
         match self {
             Self::Unsafe => summary.skipped_unsafe += 1,
-            Self::Dir => summary.dirs += 1,
+            Self::Dir(_) => summary.dirs += 1,
             Self::File(written) => written.count(summary),
+        }
+    }
+
+    /// The folder of entry `info` and the date it is to get, for [`dates::set_folders`].
+    fn folder_date(self, info: &ZipEntryInfo) -> Option<(PathBuf, std::time::SystemTime)> {
+        match self {
+            Self::Dir(Some(time)) => Some((info.rel.clone()?, time)),
+            _ => None,
         }
     }
 }
@@ -1497,11 +1545,13 @@ fn extract_zip(
                 reason = "the number names the methods the crate has no constant for"
             )]
             let method = entry.compression().to_u16();
+            let rel = places.relative(entry.name_raw(), opts.decode_legacy);
             ZipEntryInfo {
                 encrypted: entry.encrypted() && !entry.is_dir(),
                 method,
-                rel: places.relative(entry.name_raw(), opts.decode_legacy),
                 dir: entry.is_dir(),
+                makes: entry.is_dir() && rel.as_ref().is_some_and(|rel| places.makes(rel)),
+                rel,
             }
         })
         .collect();
@@ -1521,6 +1571,7 @@ fn extract_zip(
         return zip_parallel::extract(zip, &reopen, &entries, dest, opts, progress, workers);
     }
     let mut summary = ExtractSummary::default();
+    let mut folders = Vec::new();
     for (i, info) in entries.iter().enumerate() {
         if cancelled(opts) {
             summary.cancelled = true;
@@ -1530,9 +1581,12 @@ fn extract_zip(
             progress.done = progress.done.saturating_add(n);
             (opts.progress)(progress);
         };
-        extract_zip_entry(&mut zip, i, info, dest, opts, &mut on_bytes)?.count(&mut summary);
+        let outcome = extract_zip_entry(&mut zip, i, info, dest, opts, &mut on_bytes)?;
+        outcome.count(&mut summary);
+        folders.extend(outcome.folder_date(info));
         progress.files = summary.files;
     }
+    dates::set_folders(dest, &folders);
     summary.cancelled = cancelled(opts);
     Ok(summary)
 }
@@ -1564,25 +1618,26 @@ fn extract_zip_entry<R: Read + io::Seek>(
         return Ok(ZipOutcome::Unsafe);
     }
     let target = dest.join(rel);
+    let modified = dates::of_zip(&entry, opts.local_time);
     if entry.is_dir() {
         fs::create_dir_all(&target).map_err(|source| ArchiveError::Create {
             path: target.clone(),
             source,
         })?;
-        return Ok(ZipOutcome::Dir);
+        return Ok(ZipOutcome::Dir(modified.filter(|_| info.makes)));
     }
-    let size = entry.size();
+    let size = Some(entry.size());
     let written = if zstd {
         let (packed, crc) = (entry.compressed_size(), entry.crc32());
         match zstd::ZstdEntry::new(&mut entry, packed, crc) {
-            Ok(mut decoded) => write_new_file(&target, &mut decoded, Some(size), on_bytes, opts),
+            Ok(mut file) => write_new_file(&target, &mut file, size, modified, on_bytes, opts),
             Err(source) => Err(ArchiveError::Read {
                 path: target.clone(),
                 source,
             }),
         }
     } else {
-        write_new_file(&target, &mut entry, Some(size), on_bytes, opts)
+        write_new_file(&target, &mut entry, size, modified, on_bytes, opts)
     };
     // ZipCrypto's check value is one byte: one wrong password in 256 passes it and decodes
     // to garbage, which fails here (bad data or CRC).
@@ -1644,8 +1699,52 @@ fn extract_tar(
         reader,
         &|| counter.load(Ordering::Relaxed),
         total,
+        None,
         dest,
         opts,
+    )
+}
+
+/// Says whether a file of this size and CRC-32 is one the archive has.
+type KnownFile<'a> = &'a dyn Fn(u64, u32) -> bool;
+
+/// Reads an entry through, and fails at its end if what came isn't a file the archive has. The
+/// writer then takes the file away again, as for any other entry that can't be read.
+struct Verified<'a, R> {
+    inner: R,
+    size: u64,
+    crc: crc32fast::Hasher,
+    known: KnownFile<'a>,
+}
+
+impl<'a, R> Verified<'a, R> {
+    fn new(inner: R, known: KnownFile<'a>) -> Self {
+        Self {
+            inner,
+            size: 0,
+            crc: crc32fast::Hasher::new(),
+            known,
+        }
+    }
+}
+
+impl<R: Read> Read for Verified<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.size += n as u64;
+        self.crc.update(&buf[..n]);
+        if n == 0 && !buf.is_empty() && !(self.known)(self.size, self.crc.clone().finalize()) {
+            return Err(damaged());
+        }
+        Ok(n)
+    }
+}
+
+/// A file came out of an archive other than the archive says it is.
+fn damaged() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "it doesn't match the archive's checksum",
     )
 }
 
@@ -1654,6 +1753,8 @@ fn extract_tar_with_counter(
     // Compressed position so far, the progress unit for tar streams.
     read: &dyn Fn() -> u64,
     total: u64,
+    // Every file is held against this, where the archive behind the stream states its sums.
+    known: Option<KnownFile<'_>>,
     dest: &Path,
     opts: &ExtractOptions<'_>,
 ) -> Result<ExtractSummary, ArchiveError> {
@@ -1679,12 +1780,15 @@ fn extract_tar_with_counter(
             continue;
         };
         let target = dest.join(&rel);
+        let secs = entry.header().mtime().ok();
+        let modified = secs.and_then(|s| dates::from_unix(i64::try_from(s).ok()?, 0));
         match entry.header().entry_type() {
             tar::EntryType::Directory => {
                 fs::create_dir_all(&target).map_err(|source| ArchiveError::Create {
                     path: target.clone(),
                     source,
                 })?;
+                places.date_folder(rel, modified);
                 summary.dirs += 1;
             }
             tar::EntryType::Regular | tar::EntryType::Continuous => {
@@ -1692,9 +1796,17 @@ fn extract_tar_with_counter(
                     progress.done = read();
                     (opts.progress)(progress);
                 };
-                let size = entry.size();
-                write_new_file(&target, &mut entry, Some(size), &mut on_bytes, opts)?
-                    .count(&mut summary);
+                let size = Some(entry.size());
+                match known {
+                    Some(known) => {
+                        let entry = Verified::new(&mut entry, known);
+                        write_new_file(&target, entry, size, modified, &mut on_bytes, opts)
+                    }
+                    None => {
+                        write_new_file(&target, &mut entry, size, modified, &mut on_bytes, opts)
+                    }
+                }?
+                .count(&mut summary);
                 progress.files = summary.files;
             }
             // pax / GNU long names are handled by the tar crate; links and device files are
@@ -1703,6 +1815,7 @@ fn extract_tar_with_counter(
             _ => summary.skipped_unsafe += 1,
         }
     }
+    places.set_folder_dates();
     summary.cancelled = cancelled(opts);
     Ok(summary)
 }
@@ -1740,6 +1853,7 @@ mod tests {
     use parking_lot::Mutex;
     use zip::write::SimpleFileOptions;
 
+    mod dates;
     mod flatten;
     mod formats;
     mod parallel;
@@ -1780,6 +1894,7 @@ mod tests {
             cancel,
             progress,
             decode_legacy: &fake_big5,
+            local_time: &dates::east_of_utc,
             password: None,
             // Big enough zips take the parallel path (`zip_parallel`).
             workers: 4,
@@ -2895,6 +3010,55 @@ mod tests {
             matches!(err, ArchiveError::SystemUnsupported { format: "RAR", .. }),
             "{err:?}"
         );
+    }
+
+    /// The second try for a RAR whose pax stream breaks: tar.exe extracts itself into a folder
+    /// inside the destination, the result is moved into place, files already there stay and the
+    /// folder is gone again.
+    #[cfg(windows)]
+    #[test]
+    fn tar_exe_own_extraction_fills_in_what_the_stream_left() {
+        let Some(tar) = system_tar() else {
+            return;
+        };
+        let sb = Sandbox::new("bsdtar-staged");
+        let path = sb.0.join("in.tar");
+        write_pax_tar(
+            &path,
+            &[
+                Item::Dir("dir"),
+                Item::File("dir/a.txt", b"hello"),
+                Item::File("b.txt", b"from archive"),
+                Item::File("c.txt", b"third"),
+            ],
+        );
+        let dest = sb.0.join("out");
+        fs::create_dir_all(dest.join("dir")).unwrap();
+        // The user's own files, one of them as big as the archive's.
+        fs::write(dest.join("dir").join("a.txt"), "mine!").unwrap();
+        fs::write(dest.join("b.txt"), "user data").unwrap();
+        let cancel = AtomicBool::new(false);
+        let summary = bsdtar::extract_staged(
+            &tar,
+            ArchiveKind::Rar,
+            &path,
+            None,
+            &dest,
+            &opts(&cancel, &|_| {}),
+        )
+        .unwrap();
+        assert_eq!(
+            (summary.files, summary.skipped_existing),
+            (1, 2),
+            "{summary:?}"
+        );
+        assert_eq!(fs::read_to_string(dest.join("b.txt")).unwrap(), "user data");
+        assert_eq!(fs::read_to_string(dest.join("c.txt")).unwrap(), "third");
+        let left: Vec<_> = fs::read_dir(&dest)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(left.iter().all(|n| !n.starts_with(".arke-tar")), "{left:?}");
     }
 
     #[cfg(windows)]

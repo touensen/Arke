@@ -133,7 +133,7 @@ fn run(command: &str, path: &Path) -> std::io::Result<()> {
 }
 
 /// `text` with its `%VARIABLES%` expanded.
-fn expand(text: &str) -> String {
+pub(crate) fn expand(text: &str) -> String {
     use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
     use windows::core::PCWSTR;
     if !text.contains('%') {

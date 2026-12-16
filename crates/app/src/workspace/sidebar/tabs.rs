@@ -17,6 +17,11 @@ use crate::settings::SettingsStore;
 use crate::theme;
 use crate::workspace::{DraggedTab, TooltipBelowExt as _, Workspace};
 
+/// How far the edges of the stacked tabs show under its card (#318).
+const STACK_EDGES: Pixels = px(8.);
+/// The strip under the stacked tabs with the arrow that lists them all.
+const STACK_ARROW: Pixels = px(16.);
+
 impl Sidebar {
     /// The active tab is scrolled into view in the vertical tab list each time it changes (opened,
     /// switched to with keys), and again when the list changes height. Only as far as needed: a
@@ -35,6 +40,214 @@ impl Sidebar {
             // will be, and this doesn't repeat).
             self.frame_wanted.set(true);
         }
+    }
+
+    /// Whether the vertical tabs are drawn as a stack (#318): the sidebar has less room for them
+    /// than two rows and they don't all fit, so the places above keep theirs. Decided on the
+    /// room the last frame gave the list, which is the same either way (`TabLayoutCache::
+    /// list_room`). Not with sections below the tabs, which share that room. A change of mind
+    /// asks for one more frame, drawn the new way.
+    pub(super) fn tabs_stacked(&self, below: bool) -> bool {
+        let count = self.props.tabs.rows.len();
+        let room = self.props.tabs.layout.borrow().list_room();
+        let pitch = theme::h_row_side() + theme::s_2();
+        let stacked = !below
+            && count >= 2
+            && room.is_some_and(|room| {
+                // The space under the last tab keeps its own least height (`tab-list-end`).
+                let list = room - theme::s_32();
+                list < pitch * 2. && list < pitch * count as f32
+            });
+        if self.tabs_stacked.replace(stacked) != stacked {
+            self.frame_wanted.set(true);
+        }
+        if !stacked {
+            self.tab_peek.set(None);
+        }
+        stacked
+    }
+
+    /// What [`Self::render_tab_stack`] shows of the tabs: one, and the edges of the others.
+    fn tab_stack_front(&self, cx: &mut Context<Self>) -> Div {
+        let tabs = &self.props.tabs;
+        let count = tabs.rows.len();
+        let peek = self
+            .tab_peek
+            .get()
+            .filter(|&ix| ix < count && ix != tabs.active);
+        self.tab_peek.set(peek);
+        let shown = peek.unwrap_or(tabs.active);
+        self.tabs_glide
+            .rest(tabs.rows.get(tabs.active).map(|t| t.id).as_ref());
+        let (turn, from_below) = self.tab_turn.get();
+        // The active tab is a card by its highlight; one turned to gets an outline.
+        let card = div()
+            .relative()
+            .flex_none()
+            .when(peek.is_some(), |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(theme::r_8())
+                        .border_1()
+                        .border_color(theme::line_strong()),
+                )
+            })
+            .child(self.render_tab(shown, false, cx));
+        let card = if turn > 0 && crate::motion::enabled() {
+            let dy = if from_below { 10. } else { -10. };
+            gpui::AnimationExt::with_animation(
+                card,
+                gpui::ElementId::NamedInteger("tab-stack-turn".into(), turn),
+                crate::motion::enter(),
+                move |el, t| crate::motion::slide_in(el, t, 0., dy),
+            )
+            .into_any_element()
+        } else {
+            card.into_any_element()
+        };
+        // The tabs under the card: two edges, each a little narrower, showing below it as a stack
+        // seen from the front does. Only what shows is drawn: the surfaces let what is under them
+        // through, and the edges would cross the card's title (#1588). A split tab is taller and
+        // takes their place.
+        let edge = |inset: Pixels| {
+            div()
+                .relative()
+                .flex_none()
+                .h(STACK_EDGES / 2.)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .absolute()
+                        .left(inset)
+                        .right(inset)
+                        .bottom_0()
+                        .h(theme::r_8() * 2.)
+                        .rounded(theme::r_8())
+                        .border_1()
+                        .border_color(theme::line_strong())
+                        .bg(theme::wash()),
+                )
+        };
+        let split = tabs.rows.get(shown).is_some_and(super::TabRow::is_split);
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .h(theme::h_row_side() + STACK_EDGES)
+            .child(card)
+            .when(!split, |d| {
+                d.child(edge(theme::s_6())).child(edge(theme::s_12()))
+            })
+    }
+
+    /// The vertical tabs as a stack: the tab shown as a card, the edges of the others under it,
+    /// and under them an arrow that lists them all. The wheel over the stack turns its cards, a
+    /// tab a notch, without switching: a click on the card switches to the tab it shows, and once
+    /// the pointer leaves the card shows the active tab again.
+    pub(super) fn render_tab_stack(&self, cx: &mut Context<Self>) -> AnyElement {
+        // Under the edges: a slim strip with an arrow that lists every tab.
+        let more = div()
+            .id("tab-stack-more")
+            .debug_selector(|| "tab-stack-more".to_owned())
+            .a11y_button(t!("tabs.all"))
+            .h(STACK_ARROW)
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::r_4())
+            .cursor_pointer()
+            .hover(|s| s.bg(theme::wash_strong()))
+            .child(
+                svg()
+                    .path(Icon::ChevronRight.path())
+                    .size(px(12.))
+                    .text_color(theme::text_subtle())
+                    .with_transformation(gpui::Transformation::rotate(gpui::radians(
+                        std::f32::consts::FRAC_PI_2,
+                    ))),
+            )
+            .tooltip_below(t!("tabs.all").into_owned())
+            .on_click(self.on_window(|this, e: &ClickEvent, _, cx| {
+                let items = this.all_tabs_menu(crate::workspace::tabstrip::TitleFold::KEPT, cx);
+                this.open_sidebar_menu(e.position(), items, cx);
+            }));
+        div()
+            .id("tab-stack")
+            .debug_selector(|| "tab-stack".to_owned())
+            .a11y(
+                gpui::Role::TabList,
+                super::super::saved::tabs_label_of(self.props.workspace_name.clone()),
+            )
+            .flex_none()
+            .flex()
+            .flex_col()
+            .on_drop(self.on_window(Workspace::drop_tab_at_end))
+            .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _, cx| {
+                cx.stop_propagation();
+                let (later, steps) = this.wheel_steps(e);
+                if steps > 0 {
+                    this.turn_tabs(later, steps, cx);
+                }
+            }))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !*hovered && let Some(peek) = this.tab_peek.take() {
+                    // Back to the active tab, from the side it is on.
+                    let (turn, _) = this.tab_turn.get();
+                    this.tab_turn.set((turn + 1, this.props.tabs.active > peek));
+                    this.tab_wheel.set(px(0.));
+                    cx.notify();
+                }
+            }))
+            .h(Workspace::tab_stack_height())
+            .child(self.tab_stack_front(cx))
+            .child(more)
+            .into_any_element()
+    }
+
+    /// Which way and by how many cards the wheel event `e` turns the stack (down: `later`): a
+    /// line a card, and with smooth scrolling a card a row's height, the rest kept for the next
+    /// event.
+    fn wheel_steps(&self, e: &gpui::ScrollEvent) -> (bool, usize) {
+        match e.delta {
+            gpui::ScrollDelta::Lines(lines) => {
+                self.tab_wheel.set(px(0.));
+                (lines.y < 0., usize::from(lines.y != 0.))
+            }
+            gpui::ScrollDelta::Pixels(p) => {
+                let row = theme::h_row_side();
+                let mut moved = self.tab_wheel.get() - p.y;
+                let later = moved > px(0.);
+                let mut steps = 0;
+                while moved.abs() >= row {
+                    moved = if later { moved - row } else { moved + row };
+                    steps += 1;
+                }
+                self.tab_wheel.set(moved);
+                (later, steps)
+            }
+        }
+    }
+
+    /// Turns the stack's cards by `steps` tabs, to later ones or earlier, not past the first or
+    /// the last.
+    fn turn_tabs(&mut self, later: bool, steps: usize, cx: &mut Context<Self>) {
+        let tabs = &self.props.tabs;
+        let last = tabs.rows.len().saturating_sub(1);
+        let from = self.tab_peek.get().unwrap_or(tabs.active);
+        let to = if later {
+            from.saturating_add(steps).min(last)
+        } else {
+            from.saturating_sub(steps)
+        };
+        if to == from {
+            return;
+        }
+        self.tab_peek.set((to != tabs.active).then_some(to));
+        let (turn, _) = self.tab_turn.get();
+        self.tab_turn.set((turn + 1, later));
+        cx.notify();
     }
 }
 
@@ -71,10 +284,21 @@ pub(in crate::workspace) fn tab_layout_button(horizontal: bool) -> Stateful<Div>
 }
 
 impl Workspace {
-    /// Height the vertical tab list keeps when the sidebar runs out of room: up to three tabs.
+    /// Height the vertical tab list keeps when the sidebar runs out of room: what the stack they
+    /// turn into takes (#318), so the places above get the same room either way and the choice
+    /// between list and stack doesn't change what it is decided on (`Sidebar::tabs_stacked`).
+    /// A single tab keeps its row.
     pub(super) fn tab_list_min_height(tabs: usize) -> Pixels {
-        let shown = tabs.min(3) as f32;
-        (theme::h_row_side() + theme::s_2()) * shown
+        match tabs {
+            0 => px(0.),
+            1 => theme::h_row_side() + theme::s_2(),
+            _ => Self::tab_stack_height(),
+        }
+    }
+
+    /// The tab stack's height: the card, the edges under it and the strip with the arrow.
+    pub(super) fn tab_stack_height() -> Pixels {
+        theme::h_row_side() + STACK_EDGES + STACK_ARROW
     }
 
     /// Drops a tab onto empty space in the tab strip or list: moves it to the end.
@@ -130,7 +354,10 @@ impl Sidebar {
                     .flex_1()
                     .min_w_0()
                     .h(theme::h_ctl_sm())
-                    .px(theme::s_6())
+                    // The tab's own 4 px and this 4 make the 8 a single tab's icon starts at, so the
+                    // folder icons of the two line up (#1504).
+                    .pl(theme::s_4())
+                    .pr(theme::s_6())
                     .flex()
                     .items_center()
                     .gap(theme::s_6())

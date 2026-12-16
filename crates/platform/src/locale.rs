@@ -3,8 +3,8 @@
 
 /// The locale of Arke's for a system locale name (`zh-HK`, `de-AT`, `pt_PT`): Traditional
 /// Chinese ones (TW, HK, MO, Hant) map to zh-TW, other Chinese ones (CN, SG, Hans, plain zh) to
-/// zh-CN, Japanese, German, Spanish and Portuguese ones to ja, de, es and pt-BR, Russian, French
-/// and Korean ones to ru, fr and ko, everything else to English.
+/// zh-CN, Japanese, German, Spanish and Portuguese ones to ja, de, es and pt-BR, Russian, French,
+/// Korean and Thai ones to ru, fr, ko and th, everything else to English.
 pub(crate) fn locale_for(system: &str) -> &'static str {
     let lower = system.to_ascii_lowercase();
     // Traditional first: "zh-Hant-CN" style names would otherwise look Simplified.
@@ -33,6 +33,8 @@ pub(crate) fn locale_for(system: &str) -> &'static str {
         "fr"
     } else if is_language(&lower, "ko") {
         "ko"
+    } else if is_language(&lower, "th") {
+        "th"
     } else {
         "en"
     }
@@ -116,7 +118,7 @@ mod tests {
         ] {
             assert_eq!(text_locale(ui, system), None, "{ui} on {system}");
         }
-        for ui in ["en", "de", "es", "pt-BR", "ru", "fr", ""] {
+        for ui in ["en", "de", "es", "pt-BR", "ru", "fr", "th", ""] {
             for system in ["en-US", "zh-TW", "zh-CN", "ja-JP", "ko-KR"] {
                 assert_eq!(text_locale(ui, system), None, "{ui} on {system}");
             }
@@ -165,10 +167,15 @@ mod tests {
             ("FR", "fr"),
             ("ko-KR", "ko"),
             ("ko", "ko"),
+            ("th-TH", "th"),
+            ("th", "th"),
+            ("TH", "th"),
         ] {
             assert_eq!(locale_for(system), ui, "{system}");
         }
-        for en in ["en-US", "", "zhx", "dex", "jav", "frx", "rus", "kok-IN"] {
+        for en in [
+            "en-US", "", "zhx", "dex", "jav", "frx", "rus", "kok-IN", "thx",
+        ] {
             assert_eq!(locale_for(en), "en", "{en}");
         }
     }

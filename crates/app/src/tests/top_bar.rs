@@ -1117,6 +1117,55 @@ fn the_drive_stays_whole_while_the_path_folds(cx: &mut TestAppContext) {
     assert!(folded, "the path folded on the way");
 }
 
+/// A folder right under a drive keeps its name in a split pane with the tabs in the title bar,
+/// where the path bar is at its narrowest: "C: › …" said nothing (D#620). The blank end for
+/// clicking gives way first, whatever the width.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
+fn a_folder_under_the_drive_keeps_its_name(cx: &mut TestAppContext) {
+    let (ws, left, cx) = open_deep(cx, 2400.);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.tab_layout = crate::settings::TabLayout::Horizontal,
+                cx,
+            );
+        });
+    });
+    // C: › other
+    split(&ws, &left, cx);
+    settle(cx);
+    let whole = bounds(cx, "crumb-1").size.width;
+    let mut narrowest = px(f32::MAX);
+    for width in (700..=2400_u16).rev().step_by(20) {
+        cx.simulate_resize(size(px(f32::from(width)), px(650.)));
+        settle(cx);
+        let bar = bounds(cx, "path-bar");
+        // Not even the name alone fits from there on.
+        if bar.size.width < px(80.) {
+            break;
+        }
+        let name = bounds(cx, "crumb-1");
+        // Alone in the bar it has no › before it.
+        let alone = cx.debug_bounds("crumb-0").is_none() && cx.debug_bounds("crumb-more").is_none();
+        let needs = if alone { whole - theme::s_20() } else { whole };
+        assert!(
+            near(name.size.width, needs, 0.5),
+            "{width} px: the name is {name:?} of {needs:?}, in {bar:?}"
+        );
+        assert!(
+            name.right() <= bar.right(),
+            "{width} px: {name:?} in {bar:?}"
+        );
+        assert!(
+            bounds(cx, "path-blank").size.width >= px(8.),
+            "{width} px: somewhere to click stays"
+        );
+        narrowest = narrowest.min(bar.size.width);
+    }
+    assert!(narrowest < px(215.), "as narrow as reported: {narrowest:?}");
+}
+
 /// Resizes the window and draws the way the platform does: a frame at the new size, then one
 /// for each next-frame request, and no other. [`settle`] refreshes on its own, which hid a row
 /// that asked for its second frame while drawing, where the request is dropped (#528).

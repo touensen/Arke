@@ -1,7 +1,6 @@
 [package]
 name = "arke-remote"
 description = "Remote locations for Arke: SFTP, WebDAV and phones (WPD) behind the Fs trait"
-version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -383,8 +383,8 @@ impl Workspace {
     }
 
     /// Opens the saved workspace `name`: its tabs replace the open ones, except pinned tabs,
-    /// which stay (a pinned tab the workspace also has isn't opened twice). The replaced tabs can
-    /// be brought back with Ctrl+Shift+T.
+    /// which stay (a pinned tab the workspace also has isn't opened twice). One Ctrl+Shift+T
+    /// brings the replaced tabs back.
     pub(crate) fn open_saved_workspace(
         &mut self,
         name: &str,
@@ -440,13 +440,7 @@ impl Workspace {
                 active = Some(id);
             }
         }
-        // Close the replaced tabs from the back so indices stay valid.
-        for ix in (0..self.tabs.len()).rev() {
-            if replaced.contains(&self.tabs[ix].id) {
-                self.remember_closed(ix, cx);
-                self.tabs.remove(ix);
-            }
-        }
+        self.close_replaced(&replaced, cx);
         self.keep_pins_first();
         self.saved.shown = (!opened.is_empty()).then(|| ShownWorkspace {
             name: saved.name.clone(),

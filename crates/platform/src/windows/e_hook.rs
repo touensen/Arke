@@ -16,7 +16,8 @@
 //! it go down a moment ago with no other key since: on one PC the hook got the Windows key and File Explorer opened, yet no Win+E
 //! was recognized (`win_seen`). It remembers only when a key last reached it, when a Windows key
 //! was pressed, and when an E right after one went on to Windows, with Shift, Ctrl or Alt or
-//! without, for one log line when File Explorer opens anyway (`Seen`). When Arke
+//! without, for one log line when File Explorer opens anyway (`Seen`), and what became of the last
+//! Win+E it took, for one line with each (`Took`). When Arke
 //! isn't running, or the foreground window belongs to an elevated program (Windows doesn't pass its
 //! keys to the hook), Win+E does what Windows does by itself.
 //!
@@ -29,11 +30,21 @@
 //!   EcoQoS, which `resident.rs` turns on for the whole process, and runs at time-critical
 //!   priority. It sleeps between key events, so this costs nothing.
 //! - It installs the hook again (the new one first, then the old one is removed, so no key slips
-//!   between them) when a key event reached it late, when File Explorer opened at Home or This PC
-//!   while it runs (what a missed Win+E looks like, `refresh`), and every few minutes as a
-//!   backstop. Installing a hook is two cheap system calls; nothing polls. Windows always puts a
-//!   new hook first in line, so this moves Arke's ahead of hooks other programs installed since;
-//!   that changes nothing for them, since they see every key event either way (`answer`).
+//!   between them) when a key event reached it late, when it answered a key event late, when File
+//!   Explorer opened at Home or This PC while it runs (what a missed Win+E looks like, `refresh`),
+//!   and every few minutes as a backstop. Installing a hook is two cheap system calls; nothing
+//!   polls. Windows always puts a new hook first in line, so this moves Arke's ahead of hooks other
+//!   programs installed since; that changes nothing for them, since they see every key event
+//!   either way (`answer`).
+//! - Being first in line, Arke's hook passes each key event on to the hooks after it
+//!   (`CallNextHookEx`) before it answers, so Windows waits for theirs inside its own: when one of
+//!   them is slow (a busy program, or one running as administrator with several hooks, #1410),
+//!   Arke's answer is late and Windows may remove Arke's hook for it. The hook times its whole
+//!   answer and is installed again when one took too long (`SLOW_BY`).
+//!
+//! Where no hook runs because Windows doesn't seem to send Win+E straight to File Explorer, a File
+//! Explorer opening at Home or This PC while "Win+E opens Arke too" is on logs what the check read
+//! (`direct_launch_details`), so a report shows why Win+E went past the registration (#1384).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -52,7 +63,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, MSG, MWMO_INPUTAVAILABLE,
+    CallNextHookEx, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, MWMO_INPUTAVAILABLE,
     MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, QS_ALLINPUT, SetWindowsHookExW,
     WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
 };
@@ -75,25 +86,44 @@ const WIN_SEEN_MS: u32 = 1000;
 /// the hook (`LowLevelHooksTimeout` is 300 ms or more on current Windows, at most 1 s), so it is
 /// installed again. Below the timeout on purpose: a near miss costs only a reinstall.
 const LATE_MS: u32 = 200;
+/// No key event reaches a hook this late: Windows removes a hook that keeps it waiting for a few
+/// seconds at most. A time stamp further back than this is not lateness but a time stamp from
+/// elsewhere (a program that sends keys with a time of 0, which reads as late by the whole time
+/// since the PC started), and is not counted.
+const LATE_MAX_MS: u32 = 60_000;
 /// Installs at most this often for a late key or a request, so a PC so busy that every key is late
 /// doesn't reinstall (and log) on every key.
 const MIN_GAP_MS: u64 = 10_000;
 /// The backstop: installs again this long after the last install, whatever happened.
 const PERIOD_MS: u64 = 5 * 60 * 1000;
 
-/// Whether this PC sends Win+E through File Explorer's direct launch path (see the module docs).
-/// Read only; the value is rewritten by Windows each time Explorer starts.
-pub fn direct_launch_active() -> bool {
+/// Where Windows notes the direct launch handlers of each session, under `HKEY_CURRENT_USER`.
+const SESSION_INFO: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo";
+/// File Explorer's direct launch handler, a value of a session's `DirectLaunchHandlers`.
+const EXPLORER_HANDLER: &str = "microsoft.windows.explorer";
+
+/// This process's session, whose `SessionInfo` subkey [`direct_launch_active`] reads; 0 when it
+/// can't be told, and the lookup just misses.
+fn session() -> u32 {
     let mut session = 0u32;
     // SAFETY: no arguments; returns this process's ID.
     let pid = unsafe { GetCurrentProcessId() };
-    // Ignored: on failure session stays 0 and the lookup just misses.
+    // Ignored: on failure session stays 0.
     // SAFETY: valid out pointer.
     let _ = unsafe { ProcessIdToSessionId(pid, &raw mut session) };
-    let key = wide(format!(
-        r"Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\{session}\DirectLaunchHandlers"
-    ));
-    let value = wide("microsoft.windows.explorer");
+    session
+}
+
+/// The `DirectLaunchHandlers` key of session `session` (a `SessionInfo` subkey name).
+fn handlers_key(session: &str) -> String {
+    format!(r"{SESSION_INFO}\{session}\DirectLaunchHandlers")
+}
+
+/// Whether this PC sends Win+E through File Explorer's direct launch path (see the module docs).
+/// Read only; the value is rewritten by Windows each time Explorer starts.
+pub fn direct_launch_active() -> bool {
+    let key = wide(handlers_key(&session().to_string()));
+    let value = wide(EXPLORER_HANDLER);
     // SAFETY: both strings are NUL-terminated and outlive the call; no data is read back, only
     // whether the value exists.
     let code = unsafe {
@@ -108,6 +138,56 @@ pub fn direct_launch_active() -> bool {
         )
     };
     code == ERROR_SUCCESS
+}
+
+/// What [`direct_launch_active`] read, for the log and a bug report (#1384): this session, the
+/// names of the direct launch handlers registered in it, and any other session whose handlers
+/// include File Explorer's. Names only, never their values. Read only, a few registry reads: call
+/// it when something is to be logged, not on a timer.
+pub fn direct_launch_details() -> String {
+    let session = session().to_string();
+    let handlers = super::reg_value_names(HKEY_CURRENT_USER, &handlers_key(&session));
+    let elsewhere: Vec<String> = super::reg_subkeys(HKEY_CURRENT_USER, SESSION_INFO)
+        .into_iter()
+        .filter(|other| *other != session)
+        .filter(|other| {
+            has_explorer(&super::reg_value_names(
+                HKEY_CURRENT_USER,
+                &handlers_key(other),
+            ))
+        })
+        .collect();
+    describe_direct_launch(&session, &handlers, &elsewhere)
+}
+
+/// Whether `handlers` (value names of a `DirectLaunchHandlers` key) include File Explorer's.
+fn has_explorer(handlers: &[String]) -> bool {
+    handlers
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(EXPLORER_HANDLER))
+}
+
+/// The words of [`direct_launch_details`]: `handlers` are this session's, `elsewhere` the other
+/// sessions that have File Explorer's.
+pub(crate) fn describe_direct_launch(
+    session: &str,
+    handlers: &[String],
+    elsewhere: &[String],
+) -> String {
+    let listed = if handlers.is_empty() {
+        "none".to_owned()
+    } else {
+        handlers.join(", ")
+    };
+    let instead = if elsewhere.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; File Explorer's in session {} instead",
+            elsewhere.join(", ")
+        )
+    };
+    format!("session {session}, direct launch handlers: {listed}{instead}")
 }
 
 /// What the hook does with one key event.
@@ -175,18 +255,72 @@ pub(crate) fn decide(
     }
 }
 
+/// One key event as Windows hands it to the hook.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct KeyEvent {
+    pub(crate) vk: u16,
+    pub(crate) down: bool,
+    /// Its time stamp, in the milliseconds of `GetTickCount`; another program's key carries
+    /// whatever that program gave it.
+    pub(crate) time: u32,
+    /// Sent by a program, not a keyboard.
+    pub(crate) injected: bool,
+}
+
+/// What the hook remembers from one key event to the next. It outlives the installed hook:
+/// installing it again in the middle of a press changes nothing here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Press {
+    /// When a Windows key went down ([`win_seen`]).
+    pub(crate) win_at: u32,
+    /// The E press went to Arke ([`decide`]).
+    pub(crate) e_taken: bool,
+}
+
+/// What the hook makes of one key event ([`step`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Step {
+    pub(crate) verdict: Verdict,
+    /// How late the event reached the hook, when late enough to install it again ([`late_by`]).
+    pub(crate) late: Option<u32>,
+    /// A Win+E taken though Windows says no Windows key is held.
+    pub(crate) by_seen: bool,
+}
+
+/// The whole decision on one key event the hook got at `now` (the tick count), apart from what
+/// Windows does with it: `held` answers whether a key was down before this event.
+pub(crate) fn step(
+    press: &mut Press,
+    event: KeyEvent,
+    now: u32,
+    held: impl Fn(u16) -> bool,
+) -> Step {
+    // Keys another program sends carry the time stamp it gave them, which says nothing of how
+    // late they reached the hook.
+    let late = late_by(event.time, now).filter(|_| !event.injected);
+    let seen = win_seen(event.vk, event.down, &mut press.win_at, now);
+    let verdict = decide(event.vk, event.down, &held, seen, &mut press.e_taken);
+    Step {
+        verdict,
+        late,
+        by_seen: verdict == Verdict::Open && !held(VK_LWIN) && !held(VK_RWIN),
+    }
+}
+
 /// How late a key event reached the hook, when late enough to matter: `event` is the event's
 /// time stamp and `now` the tick count when the hook got it, both in the milliseconds of
-/// `GetTickCount`, which wrap after 49 days. A time stamp after `now` is not late.
+/// `GetTickCount`, which wrap after 49 days. A time stamp after `now` is not late, nor one more
+/// than [`LATE_MAX_MS`] before it.
 pub(crate) fn late_by(event: u32, now: u32) -> Option<u32> {
     let delay = now.wrapping_sub(event);
-    (LATE_MS..u32::MAX / 2).contains(&delay).then_some(delay)
+    (LATE_MS..=LATE_MAX_MS).contains(&delay).then_some(delay)
 }
 
 /// Why the hook thread installs the hook again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reinstall {
-    /// A key event reached the hook late, so Windows may have removed it.
+    /// A key event reached the hook late, or the hook answered one late (the hooks after it
+    /// included), so Windows may have removed it.
     Late,
     /// File Explorer opened at Home or This PC while the hook ran ([`refresh`]).
     Asked,
@@ -203,8 +337,23 @@ pub(crate) enum Plan {
     Wait(u32),
 }
 
+/// Why a late key event made the hook thread install the hook again, for the log: `late_ms` how
+/// late one reached the hook, `slow_ms` how long the hook took to answer one, the hooks after it
+/// included; 0 for neither.
+pub(crate) fn late_reason(late_ms: u32, slow_ms: u32) -> String {
+    let late = (late_ms != 0).then(|| format!("a key event reached it {late_ms} ms late"));
+    let slow = (slow_ms != 0).then(|| {
+        format!("it took {slow_ms} ms to answer a key event, the keyboard hooks after it included")
+    });
+    late.into_iter()
+        .chain(slow)
+        .collect::<Vec<_>>()
+        .join(" and ")
+}
+
 /// Decides between key events whether to install the hook again: `since_ms` since the last
-/// install, `late` when a key event reached it late since then, `asked` when [`refresh`] asked.
+/// install, `late` when a key event reached it late or was answered late since then, `asked` when
+/// [`refresh`] asked.
 pub(crate) fn plan(since_ms: u64, late: bool, asked: bool) -> Plan {
     let wait = |ms: u64| Plan::Wait(u32::try_from(ms).unwrap_or(u32::MAX));
     if late || asked {
@@ -236,6 +385,13 @@ static BY_SEEN: AtomicBool = AtomicBool::new(false);
 /// The longest delay of a late key event since the hook was last installed; 0 when none was late.
 /// Only the time is kept, never which key.
 static LATE_BY: AtomicU32 = AtomicU32::new(0);
+/// The longest time the hook took to answer a key event since it was last installed, when past
+/// [`LATE_MS`]; 0 when none was. Windows waits for the hooks after Arke's inside Arke's answer
+/// (`answer`), so a slow one there can get Arke's hook removed. Only the time is kept.
+static SLOW_BY: AtomicU32 = AtomicU32::new(0);
+/// Whether "Win+E opens Arke too" is on with Arke in the background, hook or not ([`set_wanted`]):
+/// with no hook running, [`refresh`] then logs why none runs.
+static WANTED: AtomicBool = AtomicBool::new(false);
 /// Set by [`refresh`] while a hook runs; its thread installs the hook again when it next wakes.
 static REFRESH_ASKED: AtomicBool = AtomicBool::new(false);
 /// Wakes the running hook's thread for [`refresh`]; set while a hook runs.
@@ -331,22 +487,154 @@ impl Seen {
     }
 }
 
+/// What became of the last Win+E the hook took, for the log. File Explorer or the Start menu coming
+/// up though Arke took the key (#1663, #1599) means that Windows stopped waiting for the hook, that
+/// a program whose hook comes after Arke's acted on the key, or that Windows doesn't go by the
+/// hooks there; this tells them apart. Kept in memory only, overwritten by the next one.
+struct Took {
+    /// When, by `GetTickCount`; 0 for never.
+    at: AtomicU32,
+    /// How long the hook took to answer it, the hooks after it included, in milliseconds.
+    ms: AtomicU32,
+    /// The bits below.
+    how: AtomicU32,
+    /// Not logged yet: the hook thread does it after the hook has answered.
+    new: AtomicBool,
+}
+
+static TOOK: Took = Took {
+    at: AtomicU32::new(0),
+    ms: AtomicU32::new(0),
+    how: AtomicU32::new(0),
+    new: AtomicBool::new(false),
+};
+
+impl Took {
+    /// A hook after Arke's kept the E for itself, so it most likely acts on Win+E.
+    const E_KEPT: u32 = 1;
+    /// The E came from a program, not a keyboard.
+    const E_SENT: u32 = 2;
+    /// A program sent the E once more before it was released.
+    const E_SENT_AGAIN: u32 = 4;
+    /// Windows accepted the key of [`mask_start_menu`].
+    const MASK_SENT: u32 = 8;
+    /// That key reached the hook, so no hook before Arke's kept it.
+    const MASK_SEEN: u32 = 16;
+    /// A hook after Arke's kept it, so the Start menu doesn't know of it.
+    const MASK_KEPT: u32 = 32;
+
+    /// What one key event adds to `how`: `kept` when a hook after Arke's kept it.
+    fn bits(event: KeyEvent, verdict: Verdict, kept: bool) -> u32 {
+        let when = |on: bool, bit: u32| if on { bit } else { 0 };
+        if event.vk == VK_MASK && event.injected {
+            return Self::MASK_SEEN | when(kept, Self::MASK_KEPT);
+        }
+        match verdict {
+            Verdict::Open => when(kept, Self::E_KEPT) | when(event.injected, Self::E_SENT),
+            Verdict::Swallow => when(event.down && event.injected, Self::E_SENT_AGAIN),
+            Verdict::Pass => 0,
+        }
+    }
+
+    /// The words for `how` and `ms`: `took Win+E in 0 ms, the keyboard hooks after it let the E go
+    /// on, the key that keeps the Start menu closed went through`.
+    fn describe(how: u32, ms: u32) -> String {
+        let has = |bit: u32| how & bit != 0;
+        let sent = if has(Self::E_SENT) {
+            " sent by a program"
+        } else {
+            ""
+        };
+        let later = if has(Self::E_KEPT) {
+            "a keyboard hook after it kept the E"
+        } else {
+            "the keyboard hooks after it let the E go on"
+        };
+        let again = if has(Self::E_SENT_AGAIN) {
+            ", a program sent the E again"
+        } else {
+            ""
+        };
+        let mask = if !has(Self::MASK_SENT) {
+            "could not be sent"
+        } else if !has(Self::MASK_SEEN) {
+            "did not reach it"
+        } else if has(Self::MASK_KEPT) {
+            "was kept by a keyboard hook after it"
+        } else {
+            "went through"
+        };
+        format!(
+            "took Win+E{sent} in {ms} ms, {later}{again}, the key that keeps the Start menu closed \
+             {mask}"
+        )
+    }
+
+    /// For [`refresh`]: the last one and how long before `now` it was.
+    fn last(&self, now: u32) -> String {
+        match self.at.load(Ordering::Relaxed) {
+            0 => "no Win+E taken".to_owned(),
+            at => format!(
+                "{} ms ago it {}",
+                now.wrapping_sub(at),
+                Self::describe(
+                    self.how.load(Ordering::Relaxed),
+                    self.ms.load(Ordering::Relaxed)
+                )
+            ),
+        }
+    }
+}
+
+/// How long Windows waits for a keyboard hook before it goes on without its answer, as set in the
+/// registry, for the log; most PCs have it not set.
+fn hooks_timeout() -> String {
+    const DESKTOP: &str = r"Control Panel\Desktop";
+    const VALUE: &str = "LowLevelHooksTimeout";
+    super::read_reg_dword(HKEY_CURRENT_USER, DESKTOP, VALUE)
+        .map(|ms| ms.to_string())
+        .or_else(|| super::read_reg_string(HKEY_CURRENT_USER, DESKTOP, VALUE))
+        .map_or_else(
+            || format!("{VALUE} not set"),
+            |value| format!("{VALUE} {value}"),
+        )
+}
+
 /// Asks the running hook, if there is one, to install itself again. Called when File Explorer
 /// opened at Home or This PC while the hook runs: either the user opened it on purpose (the
 /// taskbar icon, Start), or Win+E went past a hook Windows removed. Reinstalling is harmless in the
 /// first case and repairs the second, so the next Win+E opens Arke. Cheap; from any thread.
 ///
-/// Also logs what the hook had seen by then, and whether the program in use before (`elevated`)
-/// runs above Arke's level, so a report says why Win+E was missed (#34).
-pub fn refresh(elevated: impl FnOnce() -> bool) {
+/// Also logs what the hook had seen by then, what became of the last Win+E it took (`Took`), and
+/// `before`: the program in use before and whether it runs above Arke's level, so a report says why
+/// Win+E was missed (#34, #1410) or went to File Explorer as well (#1663). With no hook
+/// running while "Win+E opens Arke too" is on ([`set_wanted`]), logs instead what the direct launch
+/// check reads now (#1384): if that was a Win+E, Windows went past the registration without the
+/// sign the check looks for.
+pub fn refresh(before: impl FnOnce() -> String) {
     // A share of the event, so it stays open even if the hook stops meanwhile.
     let event = wake().lock().clone();
+    if event.is_none() && WANTED.load(Ordering::Relaxed) {
+        log::info!(
+            "Win+E: File Explorer opened at Home or This PC and no Win+E hook runs; direct launch \
+             {} ({})",
+            if direct_launch_active() {
+                "on now, the hook starts within half a minute"
+            } else {
+                "off, Win+E is left to the registration"
+            },
+            direct_launch_details()
+        );
+    }
     if let Some(event) = event {
         // SAFETY: plain Win32 call; reads the tick count.
-        let seen = SEEN.describe(unsafe { GetTickCount() });
+        let now = unsafe { GetTickCount() };
         log::info!(
-            "Win+E hook: {seen}; program in use before {} Arke's level",
-            if elevated() { "above" } else { "not above" }
+            "Win+E hook: {}; {}; {}; {}",
+            SEEN.describe(now),
+            TOOK.last(now),
+            hooks_timeout(),
+            before()
         );
         REFRESH_ASKED.store(true, Ordering::SeqCst);
         // SAFETY: the event stays open while `event` holds a share of it.
@@ -355,6 +643,12 @@ pub fn refresh(elevated: impl FnOnce() -> bool) {
             log::debug!("Win+E hook: could not wake its thread to reinstall: {err}");
         }
     }
+}
+
+/// Tells [`refresh`] whether "Win+E opens Arke too" is on with Arke in the background, whether or
+/// not a hook runs for it. Cheap; from any thread.
+pub fn set_wanted(wanted: bool) {
+    WANTED.store(wanted, Ordering::Relaxed);
 }
 
 /// The running hook; dropping it removes the hook and ends its thread.
@@ -472,8 +766,10 @@ fn install() -> windows::core::Result<Owned<HHOOK>> {
 fn run(stop: &Event, refresh: &Event, stopped: &AtomicBool) {
     keep_responsive();
     LATE_BY.store(0, Ordering::SeqCst);
+    SLOW_BY.store(0, Ordering::SeqCst);
     REFRESH_ASKED.store(false, Ordering::SeqCst);
     SEEN.clear();
+    TOOK.at.store(0, Ordering::Relaxed);
     WIN_AT.store(0, Ordering::SeqCst);
     let mut hook = match install() {
         Ok(hook) => hook,
@@ -498,13 +794,21 @@ fn run(stop: &Event, refresh: &Event, stopped: &AtomicBool) {
         if BY_SEEN.swap(false, Ordering::Relaxed) {
             log::info!("Win+E hook: that Win+E came with Windows saying the Windows key was up");
         }
+        if TOOK.new.swap(false, Ordering::Relaxed) {
+            let how = TOOK.how.load(Ordering::Relaxed);
+            let ms = TOOK.ms.load(Ordering::Relaxed);
+            log::info!("Win+E hook: {}", Took::describe(how, ms));
+        }
         let since = u64::try_from(installed.elapsed().as_millis()).unwrap_or(u64::MAX);
         let late = LATE_BY.load(Ordering::SeqCst);
-        let wait_ms = match plan(since, late != 0, REFRESH_ASKED.load(Ordering::SeqCst)) {
+        let slow = SLOW_BY.load(Ordering::SeqCst);
+        let asked = REFRESH_ASKED.load(Ordering::SeqCst);
+        let wait_ms = match plan(since, late != 0 || slow != 0, asked) {
             Plan::Wait(ms) => ms,
             Plan::Reinstall(why) => {
-                reinstall(&mut hook, why, late);
+                reinstall(&mut hook, why, late, slow);
                 LATE_BY.store(0, Ordering::SeqCst);
+                SLOW_BY.store(0, Ordering::SeqCst);
                 REFRESH_ASKED.store(false, Ordering::SeqCst);
                 installed = Instant::now();
                 continue;
@@ -536,7 +840,7 @@ fn run(stop: &Event, refresh: &Event, stopped: &AtomicBool) {
 
 /// Installs a new hook, then removes the old one: while both are in place the new one is asked
 /// first, so no key goes past both. Keeps the old one when installing fails.
-fn reinstall(hook: &mut Owned<HHOOK>, why: Reinstall, late_ms: u32) {
+fn reinstall(hook: &mut Owned<HHOOK>, why: Reinstall, late_ms: u32, slow_ms: u32) {
     match install() {
         Ok(new) => drop(std::mem::replace(hook, new)),
         Err(err) => {
@@ -546,7 +850,7 @@ fn reinstall(hook: &mut Owned<HHOOK>, why: Reinstall, late_ms: u32) {
     }
     match why {
         Reinstall::Late => {
-            log::info!("Win+E hook: reinstalled, a key event reached it {late_ms} ms late");
+            log::info!("Win+E hook: reinstalled, {}", late_reason(late_ms, slow_ms));
         }
         Reinstall::Asked => {
             log::info!("Win+E hook: reinstalled, File Explorer opened at Home or This PC");
@@ -568,33 +872,62 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         // SAFETY: plain Win32 call; reads the tick count.
         let now = unsafe { GetTickCount() };
+        let event = KeyEvent {
+            vk: u16::try_from(info.vkCode).unwrap_or(0),
+            down: wparam.0 == WM_KEYDOWN as usize || wparam.0 == WM_SYSKEYDOWN as usize,
+            time: info.time,
+            injected: info.flags.0 & LLKHF_INJECTED.0 != 0,
+        };
+        let mut press = Press {
+            win_at: WIN_AT.load(Ordering::SeqCst),
+            e_taken: E_TAKEN.load(Ordering::SeqCst),
+        };
+        let Step {
+            verdict,
+            late,
+            by_seen,
+        } = step(&mut press, event, now, key_held);
+        WIN_AT.store(press.win_at, Ordering::SeqCst);
+        E_TAKEN.store(press.e_taken, Ordering::SeqCst);
         // Only how late, never which key: the thread reinstalls the hook after this returns.
-        if let Some(delay) = late_by(info.time, now) {
+        if let Some(delay) = late {
             LATE_BY.fetch_max(delay, Ordering::SeqCst);
         }
-        let down = wparam.0 == WM_KEYDOWN as usize || wparam.0 == WM_SYSKEYDOWN as usize;
-        let vk = u16::try_from(info.vkCode).unwrap_or(0);
-        let mut win_at = WIN_AT.load(Ordering::SeqCst);
-        let seen = win_seen(vk, down, &mut win_at, now);
-        WIN_AT.store(win_at, Ordering::SeqCst);
-        let mut taken = E_TAKEN.load(Ordering::SeqCst);
-        let verdict = decide(vk, down, key_held, seen, &mut taken);
-        E_TAKEN.store(taken, Ordering::SeqCst);
-        SEEN.note(vk, down, verdict, key_held, now);
+        SEEN.note(event.vk, event.down, verdict, key_held, now);
         if verdict == Verdict::Open {
-            if !key_held(VK_LWIN) && !key_held(VK_RWIN) {
+            if by_seen {
                 BY_SEEN.store(true, Ordering::Relaxed);
             }
-            mask_start_menu();
+            TOOK.how.store(0, Ordering::Relaxed);
+            TOOK.at.store(now.max(1), Ordering::Relaxed);
+            // Windows calls this procedure for that key before SendInput returns.
+            if mask_start_menu() {
+                TOOK.how.fetch_or(Took::MASK_SENT, Ordering::Relaxed);
+            }
             if let Some(tx) = target().lock().as_ref() {
                 let _ = tx.try_send(());
             }
         }
-        let later_hooks = || {
+        let mut later = LRESULT(0);
+        let answered = answer(verdict, || {
             // SAFETY: passes the event on unchanged.
-            unsafe { CallNextHookEx(None, code, wparam, lparam) }
-        };
-        return answer(verdict, later_hooks);
+            later = unsafe { CallNextHookEx(None, code, wparam, lparam) };
+            later
+        });
+        // How long Windows waited for this answer, mostly for the hooks after Arke's: only the
+        // time, the thread reinstalls the hook after this returns.
+        // SAFETY: plain Win32 call; reads the tick count.
+        let done = unsafe { GetTickCount() };
+        if let Some(took) = late_by(now, done) {
+            SLOW_BY.fetch_max(took, Ordering::SeqCst);
+        }
+        let how = Took::bits(event, verdict, later != LRESULT(0));
+        TOOK.how.fetch_or(how, Ordering::Relaxed);
+        if verdict == Verdict::Open {
+            TOOK.ms.store(done.wrapping_sub(now), Ordering::Relaxed);
+            TOOK.new.store(true, Ordering::Relaxed);
+        }
+        return answered;
     }
     // SAFETY: passes the event on unchanged.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
@@ -618,7 +951,8 @@ pub(crate) fn answer(verdict: Verdict, later_hooks: impl FnOnce() -> LRESULT) ->
 
 /// Presses and releases an unassigned key so releasing Win after Win+E doesn't open Start: Windows
 /// never gets the E, so without it the Start menu would see the Windows key go down and up alone.
-fn mask_start_menu() {
+/// Whether Windows accepted the key.
+fn mask_start_menu() -> bool {
     let key = |flags| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -635,9 +969,10 @@ fn mask_start_menu() {
         reason = "size_of::<INPUT>() is a few dozen bytes"
     )]
     let size = std::mem::size_of::<INPUT>() as i32;
-    // Ignored: when the input is blocked, releasing Win may open Start, and that is all.
+    // When the input is blocked, releasing Win may open Start, and that is all.
     // SAFETY: two fully initialised keyboard inputs.
-    let _ = unsafe { SendInput(&inputs, size) };
+    let sent = unsafe { SendInput(&inputs, size) };
+    sent == 2
 }
 
 #[cfg(test)]
@@ -823,6 +1158,154 @@ mod tests {
         );
     }
 
+    /// The hook over whole presses: key events in, what it made of each out. Which keys Windows
+    /// says are held follows from what Windows was given, so an E Arke took isn't among them.
+    #[derive(Default)]
+    struct Keyboard {
+        press: Press,
+        held: Vec<u16>,
+    }
+
+    impl Keyboard {
+        /// `vk` pressed or released `late` ms before the hook gets it at `now`.
+        fn key(&mut self, vk: u16, down: bool, now: u32, late: u32) -> Step {
+            self.event(
+                KeyEvent {
+                    vk,
+                    down,
+                    time: now.wrapping_sub(late),
+                    injected: false,
+                },
+                now,
+            )
+        }
+
+        fn event(&mut self, event: KeyEvent, now: u32) -> Step {
+            let got = step(&mut self.press, event, now, |vk| self.held.contains(&vk));
+            if got.verdict == Verdict::Pass {
+                self.held.retain(|&vk| vk != event.vk);
+                if event.down {
+                    self.held.push(event.vk);
+                }
+            }
+            got
+        }
+    }
+
+    /// Either Windows key, held long enough that the E repeats, let go before or after the E, with
+    /// time stamps that are right, all 0, or from long ago: Arke opens once, Windows gets no part
+    /// of the E, and nothing counts as late. An E typed afterwards is a letter.
+    #[test]
+    fn a_whole_win_e_opens_once_whatever_the_time_stamps_say() {
+        use Verdict::{Open, Pass, Swallow};
+        /// The time stamp of an event at this time.
+        type Stamp = fn(u32) -> u32;
+        const START: u32 = 900_000;
+        let stamps: [(&str, Stamp); 3] = [
+            ("right", |now| now),
+            ("0", |_| 0),
+            ("ten minutes old", |now| now - 600_000),
+        ];
+        for (stamp, time) in stamps {
+            for win in [VK_LWIN, VK_RWIN] {
+                for win_first in [false, true] {
+                    let mut keys = vec![(win, true), (VK_E, true), (VK_E, true), (VK_E, true)];
+                    let mut expected = vec![Pass, Open, Swallow, Swallow];
+                    if win_first {
+                        keys.extend([(win, false), (VK_E, false)]);
+                        expected.extend([Pass, Swallow]);
+                    } else {
+                        keys.extend([(VK_E, false), (win, false)]);
+                        expected.extend([Swallow, Pass]);
+                    }
+                    // Typed right after.
+                    keys.extend([(VK_E, true), (VK_E, false)]);
+                    expected.extend([Pass, Pass]);
+
+                    let mut keyboard = Keyboard::default();
+                    let case = format!("time stamps {stamp}, key {win:#x}, win first {win_first}");
+                    let mut now = START;
+                    let mut got = Vec::new();
+                    for (vk, down) in keys {
+                        now += 100;
+                        let event = KeyEvent {
+                            vk,
+                            down,
+                            time: time(now),
+                            injected: false,
+                        };
+                        let step = keyboard.event(event, now);
+                        assert_eq!(step.late, None, "{case}");
+                        assert!(!step.by_seen, "{case}: Windows knew of the Windows key");
+                        got.push(step.verdict);
+                    }
+                    assert_eq!(got, expected, "{case}");
+                    assert_eq!(keyboard.press, Press::default(), "{case}: nothing is left");
+                }
+            }
+        }
+    }
+
+    /// A Win+E that reached the hook late, or that it answered late, is still taken as a whole; it
+    /// only has the hook installed again. Another program's key is never late.
+    #[test]
+    fn a_slow_win_e_is_taken_and_installs_the_hook_again() {
+        let mut keyboard = Keyboard::default();
+        assert_eq!(keyboard.key(VK_LWIN, true, 50_000, 0).late, None);
+        let late = keyboard.key(VK_E, true, 50_400, 350);
+        assert_eq!((late.verdict, late.late), (Verdict::Open, Some(350)));
+        // The hooks after Arke's took 400 ms over the E; the rest of the press comes after that.
+        let answered = late_by(50_400, 50_800);
+        assert_eq!(answered, Some(400));
+        assert_eq!(
+            plan(60_000, answered.is_some(), false),
+            Plan::Reinstall(Reinstall::Late)
+        );
+        let release = keyboard.key(VK_E, false, 50_801, 0);
+        assert_eq!((release.verdict, release.late), (Verdict::Swallow, None));
+
+        let sent = KeyEvent {
+            vk: VK_E,
+            down: true,
+            time: 50_000,
+            injected: true,
+        };
+        let got = keyboard.event(sent, 51_000);
+        assert_eq!((got.verdict, got.late), (Verdict::Open, None));
+    }
+
+    /// Installed again between the E going down and coming up, the hook goes on where it was. A
+    /// key event that goes through the new hook and the old one, both in place for a moment, opens
+    /// Arke once, and Windows gets neither the E nor its release.
+    #[test]
+    fn a_reinstall_in_the_middle_of_a_press_opens_once() {
+        use Verdict::{Open, Pass, Swallow};
+        let mut keyboard = Keyboard::default();
+        keyboard.key(VK_LWIN, true, 50_000, 0);
+        let new = keyboard.key(VK_E, true, 50_100, 0).verdict;
+        let old = keyboard.key(VK_E, true, 50_100, 0).verdict;
+        assert_eq!((new, old), (Open, Swallow), "one press, two hooks");
+        // Only the new one from here on.
+        assert_eq!(keyboard.key(VK_E, true, 50_600, 0).verdict, Swallow);
+        let new = keyboard.key(VK_E, false, 50_700, 0).verdict;
+        // Straight to `step`: Windows never gets what the new hook keeps.
+        let release = KeyEvent {
+            vk: VK_E,
+            down: false,
+            time: 50_700,
+            injected: false,
+        };
+        let old = step(&mut keyboard.press, release, 50_700, |_| false).verdict;
+        assert_eq!((new, old), (Swallow, Pass));
+        assert_eq!(
+            answer(new, || answer(old, || LRESULT(0))),
+            LRESULT(1),
+            "the new hook answers Windows"
+        );
+        // The Windows key still down: the next E opens Arke again.
+        assert_eq!(keyboard.key(VK_E, true, 50_900, 0).verdict, Open);
+    }
+
     #[test]
     fn every_key_event_reaches_the_later_hooks() {
         use Verdict::{Open, Pass, Swallow};
@@ -975,6 +1458,47 @@ mod tests {
         assert!(seen.describe(7_000).ends_with("no Win+E left to Windows"));
     }
 
+    /// #1663, #1599: File Explorer or the Start menu came up though Arke took the key. The log
+    /// tells a program that acts on the key as well, or keeps the one that masks the Start menu,
+    /// from a Windows that doesn't go by the hooks.
+    #[test]
+    fn the_log_says_what_became_of_a_win_e_it_took() {
+        let event = |vk, down, injected| KeyEvent {
+            vk,
+            down,
+            time: 5_000,
+            injected,
+        };
+        let (e, mask) = (event(VK_E, true, false), event(VK_MASK, true, true));
+        // Nobody else does anything with it.
+        let plain = Took::MASK_SENT
+            | Took::bits(mask, Verdict::Pass, false)
+            | Took::bits(e, Verdict::Open, false)
+            | Took::bits(e, Verdict::Swallow, false);
+        assert_eq!(
+            Took::describe(plain, 0),
+            "took Win+E in 0 ms, the keyboard hooks after it let the E go on, the key that keeps \
+             the Start menu closed went through"
+        );
+        // Another program's hook keeps both and sends the E again.
+        let sent = event(VK_E, true, true);
+        let meddled = Took::MASK_SENT
+            | Took::bits(mask, Verdict::Pass, true)
+            | Took::bits(sent, Verdict::Open, true)
+            | Took::bits(sent, Verdict::Swallow, true);
+        assert_eq!(
+            Took::describe(meddled, 120),
+            "took Win+E sent by a program in 120 ms, a keyboard hook after it kept the E, a \
+             program sent the E again, the key that keeps the Start menu closed was kept by a \
+             keyboard hook after it"
+        );
+        assert!(Took::describe(Took::MASK_SENT, 0).ends_with("closed did not reach it"));
+        assert!(Took::describe(0, 0).ends_with("closed could not be sent"));
+        // Keys that have nothing to do with a Win+E leave no trace, whoever keeps them.
+        assert_eq!(Took::bits(e, Verdict::Pass, true), 0);
+        assert_eq!(Took::bits(event(0x52, true, true), Verdict::Pass, true), 0);
+    }
+
     #[test]
     fn a_key_event_counts_as_late_from_the_threshold_on() {
         assert_eq!(late_by(1_000, 1_000), None, "on time");
@@ -994,6 +1518,15 @@ mod tests {
     fn a_time_stamp_after_now_is_not_late() {
         assert_eq!(late_by(1_005, 1_000), None);
         assert_eq!(late_by(LATE_MS, 0), None);
+    }
+
+    /// A program that sends keys with a time of 0 made every key look as late as the PC had been
+    /// on (2.9 days in a reporter's log), so the hook was reinstalled over and over.
+    #[test]
+    fn a_time_stamp_from_long_ago_is_not_lateness() {
+        assert_eq!(late_by(0, 250_608_359), None);
+        assert_eq!(late_by(1_000, 1_000 + LATE_MAX_MS), Some(LATE_MAX_MS));
+        assert_eq!(late_by(1_000, 1_000 + LATE_MAX_MS + 1), None);
     }
 
     #[test]
@@ -1020,6 +1553,45 @@ mod tests {
             Plan::Reinstall(Reinstall::Late),
             "the late key is the stronger reason"
         );
+    }
+
+    /// #1410: a slow keyboard hook after Arke's makes Arke's answer late, which Windows may punish
+    /// by removing Arke's hook; the reinstall says which kind of lateness it was.
+    #[test]
+    fn a_reinstall_says_whether_a_key_came_late_or_was_answered_late() {
+        assert_eq!(late_reason(250, 0), "a key event reached it 250 ms late");
+        assert_eq!(
+            late_reason(0, 400),
+            "it took 400 ms to answer a key event, the keyboard hooks after it included"
+        );
+        assert_eq!(
+            late_reason(250, 400),
+            "a key event reached it 250 ms late and it took 400 ms to answer a key event, the \
+             keyboard hooks after it included"
+        );
+        // Timed with the same bounds as a late key: a tick count from elsewhere isn't slowness.
+        assert_eq!(late_by(1_000, 1_000 + LATE_MS), Some(LATE_MS));
+        assert_eq!(late_by(1_000, 1_100), None, "answered in time");
+    }
+
+    /// #1384: the log names what the direct launch check read, so a report tells a check that
+    /// looked in the wrong place from a Windows that went past the registration without the sign.
+    #[test]
+    fn the_direct_launch_check_says_what_it_read() {
+        let names = |list: &[&str]| list.iter().map(|&name| name.to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            describe_direct_launch("1", &names(&["http", "msedge"]), &[]),
+            "session 1, direct launch handlers: http, msedge"
+        );
+        assert_eq!(
+            describe_direct_launch("2", &[], &names(&["1"])),
+            "session 2, direct launch handlers: none; File Explorer's in session 1 instead"
+        );
+        assert!(has_explorer(&names(&[
+            "http",
+            "Microsoft.Windows.Explorer"
+        ])));
+        assert!(!has_explorer(&names(&["http", "microsoft-edge"])));
     }
 
     #[test]

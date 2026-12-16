@@ -110,13 +110,12 @@ pub(super) struct FavoriteDrag {
 }
 
 /// A row of the sidebar's places list, as [`FavoriteDrag::rows`] knows it across a change: a pinned
-/// folder (`n`-th row of it, its folders under it when it is expanded), the Recycle Bin, the
-/// Shelf's rows and the rows after the favorites, by their place.
+/// folder (`n`-th row of it, its folders under it when it is expanded), and the rows after the
+/// favorites (the Recycle Bin and the Shelf as built, sections of their own since 0.13), by their
+/// place.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum PlaceRow {
     Pinned(PathBuf, usize),
-    Recycle,
-    Shelf(usize),
     After(usize),
 }
 

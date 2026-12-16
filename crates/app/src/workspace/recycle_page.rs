@@ -118,6 +118,12 @@ impl Workspace {
         self.pages.recycle.as_ref().map(|p| p.view.focus_handle(cx))
     }
 
+    /// Whether the page has notices of its own up.
+    pub(super) fn recycle_has_toasts(&self, cx: &App) -> bool {
+        let page = self.pages.recycle.as_ref();
+        page.is_some_and(|p| p.view.read(cx).has_toasts(cx))
+    }
+
     pub(super) fn close_recycle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(page) = self.pages.recycle.take() {
             self.dismiss_page(&page.owner, window, cx);

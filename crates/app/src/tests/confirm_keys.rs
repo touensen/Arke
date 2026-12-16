@@ -75,6 +75,27 @@ fn it_opens_on_the_confirm_button_and_space_confirms(cx: &mut TestAppContext) {
     purged_a(&view, &shell, cx);
 }
 
+/// Shift of Shift+Delete still held when Enter comes (#1609).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn enter_confirms_while_shift_is_held(cx: &mut TestAppContext) {
+    let (view, shell, cx) = folder(cx);
+    ask_purge(&view, cx);
+    cx.simulate_keystrokes("shift-enter");
+    purged_a(&view, &shell, cx);
+}
+
+/// ... but not with Ctrl or Alt, which make another command of it.
+#[gpui::test]
+fn enter_with_ctrl_or_alt_presses_nothing(cx: &mut TestAppContext) {
+    let (view, shell, cx) = folder(cx);
+    ask_purge(&view, cx);
+    cx.simulate_keystrokes("ctrl-enter alt-enter ctrl-shift-enter");
+    cx.run_until_parked();
+    assert!(view.update(cx, |v, _| v.confirm_title().is_some()));
+    assert!(shell.ops().is_empty());
+}
+
 /// The key combination that deleted for real: Explorer cancels here.
 #[gpui::test]
 fn right_then_space_cancels(cx: &mut TestAppContext) {

@@ -188,8 +188,8 @@ impl Explorer {
 
     /// Left: closes the innermost submenu and returns to the row that opened it; on the icon row,
     /// the button before.
-    pub(super) fn menu_left(&mut self, _: &MenuLeft, _: &mut Window, cx: &mut Context<Self>) {
-        if self.step_action(false, cx) {
+    pub(super) fn menu_left(&mut self, _: &MenuLeft, window: &mut Window, cx: &mut Context<Self>) {
+        if self.step_action(false, cx) || self.leave_side_menu(window, cx) {
             return;
         }
         if let Some(menu) = self.context_menu.open.as_mut()
@@ -283,6 +283,7 @@ impl Explorer {
             self.menu_left(&MenuLeft, window, cx);
             return;
         }
+        log::info!("menu closes: Esc");
         self.close_menu(window, cx);
     }
 
@@ -295,8 +296,8 @@ impl Explorer {
         if let Some(mut menu) = self.context_menu.open.take() {
             menu.hover_task = None;
             menu.watch.clear();
+            self.give_back_keys(&menu, window, cx);
             crate::motion::Leaving::start(self, menu, |this| &mut this.context_menu.closing, cx);
-            window.focus(&self.list_focus, cx);
             cx.notify();
         }
     }
@@ -346,6 +347,9 @@ impl Explorer {
         let Some(menu) = self.context_menu.open.as_mut() else {
             return;
         };
+        if let Some(side) = &menu.side {
+            side.entered.set(true);
+        }
         let want: Vec<usize> = menu
             .open
             .iter()

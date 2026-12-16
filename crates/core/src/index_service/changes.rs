@@ -13,7 +13,8 @@ use super::{
     RELIST_WAIT_MAX, RESCAN_MIN_GAP, Rebuild, SETTLE, Shared, spawn,
 };
 use crate::fs::WatchEvent;
-use crate::index::{Seen, descends_into, is_indexable};
+use crate::index::{RootFailure, Seen, descends_into, is_indexable};
+use crate::journal::Cursor;
 
 impl Shared {
     /// Watches the roots that don't use the journal.
@@ -25,9 +26,17 @@ impl Shared {
         self.watch_roots_at(weak, &which);
     }
 
+    /// Watches the roots at `which`, but none there is no permission to list: nothing of it is in
+    /// the index, and it can't be watched either.
     pub(super) fn watch_roots_at(&self, weak: &Weak<Self>, which: &[usize]) {
         let mut all = true;
-        for root in which.iter().filter_map(|&i| self.opts.roots.get(i)) {
+        for (i, root) in which
+            .iter()
+            .filter_map(|&i| self.opts.roots.get(i).map(|root| (i, root)))
+        {
+            if self.root_failure(i) == Some(RootFailure::Denied) {
+                continue;
+            }
             let weak = Weak::clone(weak);
             let watched = self.fs.watch_tree(
                 root,
@@ -39,6 +48,10 @@ impl Shared {
             );
             match watched {
                 Ok(w) => self.watchers.lock().push(w),
+                // The watcher's own error doesn't say so (it calls such a drive not found).
+                Err(_) if self.probe_root(i) == Some(RootFailure::Denied) => {
+                    self.note_root(i, Some(RootFailure::Denied));
+                }
                 Err(err) => {
                     all = false;
                     log::warn!("cannot watch {}: {err}", root.display());
@@ -59,8 +72,7 @@ impl Shared {
     pub(super) fn is_current(&self) -> bool {
         let journaled = self.journaled.lock().clone();
         let caught_up = self.caught_up.lock().clone();
-        let watched =
-            (0..self.opts.roots.len()).any(|i| !journaled.get(i).copied().unwrap_or(false));
+        let watched = self.has_unjournaled();
         let journals_ok = (0..self.opts.roots.len()).all(|i| {
             !journaled.get(i).copied().unwrap_or(false)
                 || caught_up.get(i).copied().unwrap_or(false)
@@ -195,8 +207,10 @@ impl Shared {
     fn drain(self: &Arc<Self>) {
         loop {
             std::thread::sleep(SETTLE);
+            let positions = self.positions_before_taking();
             let mut paths = std::mem::take(&mut *self.pending.lock());
             if paths.is_empty() {
+                self.applied_up_to(positions);
                 self.draining.store(false, Ordering::Release);
                 // New paths arrived just before letting go: run another round.
                 if self.pending.lock().is_empty() || self.draining.swap(true, Ordering::AcqRel) {
@@ -257,11 +271,30 @@ impl Shared {
                 }
             }
             self.forget_what_is_gone(&dirs, &listed);
+            self.applied_up_to(positions);
             self.drop_needless_removals();
             let recorded = self.overlay.lock().len();
             if recorded > OVERLAY_MAX {
                 self.request_build(Rebuild::OverlayFull(recorded));
             }
+        }
+    }
+
+    /// The journal positions just before the drain takes the queue, with the
+    /// [`Shared::follow_all`] call they belong to. `on_journal` queues a batch before it records
+    /// the batch's position, so every change these cover is in the queue taken next, or in an
+    /// earlier one.
+    fn positions_before_taking(&self) -> (u64, Vec<Option<Cursor>>) {
+        let follow = self.applied.lock().0;
+        (follow, self.latest.lock().clone())
+    }
+
+    /// The changes up to `positions` (from [`Self::positions_before_taking`]) are all in the
+    /// overlay now, so checkpoints may save them; not if following started over since.
+    fn applied_up_to(&self, (follow, positions): (u64, Vec<Option<Cursor>>)) {
+        let mut applied = self.applied.lock();
+        if applied.0 == follow {
+            applied.1 = positions;
         }
     }
 

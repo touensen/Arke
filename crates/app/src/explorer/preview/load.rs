@@ -114,6 +114,18 @@ pub(super) fn close_enough(have: (u32, u32), want: (u32, u32)) -> bool {
     near(have.0, want.0) && near(have.1, want.1)
 }
 
+/// Device pixels for a logical length at the window's scale factor.
+pub(super) fn device_px(v: Pixels, scale: f32) -> u32 {
+    (f32::from(v) * scale).round().max(1.) as u32
+}
+
+/// Whether the page on screen, `image` pixels, still serves a box of `want` device pixels
+/// rendered for `have` before: the box is about the same, or the page already fills the new one
+/// on a side (a taller frame around a page that is as wide as it can be needs no new render).
+pub(super) fn page_serves(have: (u32, u32), image: (u32, u32), want: (u32, u32)) -> bool {
+    close_enough(have, want) || super::pdf_pane::fills(image, want)
+}
+
 /// Render a PDF page on a background thread.
 pub(super) fn load_pdf(
     shell: &dyn Shell,
@@ -152,7 +164,8 @@ pub(super) fn is_markdown(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
 }
 
-/// List a folder: folders first, natural name order, at most [`FOLDER_ITEMS`] entries.
+/// List a folder: folders first, natural name order, at most [`FOLDER_ITEMS`] entries, without
+/// what its own listing would hide ([`Entry::concealed`]).
 pub(super) fn load_folder(
     fs: &dyn Fs,
     path: &Path,
@@ -164,7 +177,7 @@ pub(super) fn load_folder(
     };
     let mut entries: Vec<Entry> = iter
         .filter_map(Result::ok)
-        .filter(|e| show_hidden || !e.is_hidden())
+        .filter(|e| !e.concealed(show_hidden))
         .collect();
     sort.sort(&mut entries);
     let total = entries.len();
@@ -465,6 +478,7 @@ fn photo_data(photo: arke_core::thumbs::Photo) -> PreviewData {
 pub(super) fn shows_pixel_size(path: &Path, entry: &Entry) -> bool {
     !matches!(known_kind(path, entry), FileKind::Video | FileKind::Audio)
         && entry.extension() != "svg"
+        && !arke_core::filetype::is_shell_image_extension(entry.extension())
         && arke_core::filetype::design_file(entry.extension()).is_none()
 }
 
@@ -511,6 +525,43 @@ pub(super) fn media_details_of(
     read
 }
 
+/// The listing of the archive at `path`, for [`load`].
+fn load_archive(
+    fs: &dyn Fs,
+    shell: &dyn Shell,
+    path: &Path,
+    entry: &Entry,
+    archive: arke_core::archive::ArchiveKind,
+) -> PreviewData {
+    let decode = |bytes: &[u8]| shell.decode_ansi(bytes);
+    let remote = arke_core::remote::is_remote(path);
+    if archive.needs_path() || entry.name.ends_with(".001") {
+        // RAR and compressed tars are read by Windows' libarchive, which opens the file (and any
+        // further volumes) itself rather than through `Fs`, and a split set (`x.7z.001`) is
+        // several files, so neither can be read from a server.
+        if remote {
+            return PreviewData::Nothing;
+        }
+        return archive_preview(arke_core::archive::list_path(
+            archive,
+            path,
+            ARCHIVE_ITEMS,
+            &decode,
+        ));
+    }
+    let Ok(reader) = fs.open(path) else {
+        return PreviewData::Nothing;
+    };
+    let listing = arke_core::archive::list(archive, reader, ARCHIVE_ITEMS, &decode);
+    // A zip that spans disks isn't readable from this one file: read it from the disk.
+    archive_preview(match listing {
+        Err(arke_core::archive::ArchiveError::NotZip { .. }) if !remote => {
+            arke_core::archive::list_path(archive, path, ARCHIVE_ITEMS, &decode)
+        }
+        listing => listing,
+    })
+}
+
 /// Read and decode on a background thread.
 pub(super) fn load(
     fs: &dyn Fs,
@@ -532,33 +583,7 @@ pub(super) fn load(
         return load_office(fs, path, size, office, 0);
     }
     if let Some(archive) = archive_kind(&entry.name) {
-        let decode = |bytes: &[u8]| shell.decode_ansi(bytes);
-        let remote = arke_core::remote::is_remote(path);
-        if archive.needs_path() || entry.name.ends_with(".001") {
-            // RAR and compressed tars are read by Windows' libarchive, which opens the file (and
-            // any further volumes) itself rather than through `Fs`, and a split set (`x.7z.001`)
-            // is several files, so neither can be read from a server.
-            if remote {
-                return PreviewData::Nothing;
-            }
-            return archive_preview(arke_core::archive::list_path(
-                archive,
-                path,
-                ARCHIVE_ITEMS,
-                &decode,
-            ));
-        }
-        let Ok(reader) = fs.open(path) else {
-            return PreviewData::Nothing;
-        };
-        let listing = arke_core::archive::list(archive, reader, ARCHIVE_ITEMS, &decode);
-        // A zip that spans disks isn't readable from this one file: read it from the disk.
-        return archive_preview(match listing {
-            Err(arke_core::archive::ArchiveError::NotZip { .. }) if !remote => {
-                arke_core::archive::list_path(archive, path, ARCHIVE_ITEMS, &decode)
-            }
-            listing => listing,
-        });
+        return load_archive(fs, shell, path, entry, archive);
     }
     // A plain gzip file: `.tar.gz` was listed above as an archive.
     if entry.extension() == "gz" {
@@ -581,6 +606,14 @@ pub(super) fn load(
     }
     match kind {
         FileKind::Image if entry.extension() == "svg" => load_svg(fs, svg, path, size),
+        // A picture Arke has no decoder for (HEIC): the picture Windows' provider for it makes
+        // (#1392), at the preview's size, in the thumbnail host. It has no pixel size of its own to
+        // show ([`shows_pixel_size`]); with no provider there is none and the preview is empty.
+        FileKind::Image if arke_core::filetype::can_shell_image_thumbnail(entry) => shell
+            .video_thumbnail(path, IMAGE_SIDE)
+            .ok()
+            .flatten()
+            .map_or(PreviewData::Nothing, picture_data),
         FileKind::Image if size <= arke_core::filetype::MAX_THUMBNAIL_SOURCE => {
             let Ok(bytes) = fs.read(path, arke_core::filetype::MAX_THUMBNAIL_SOURCE) else {
                 return PreviewData::Nothing;
@@ -604,7 +637,13 @@ pub(super) fn load(
             // Detect the encoding (legacy code pages like Big5 go to the system decoder); skip
             // binary-looking files.
             let decode = |bytes: &[u8]| shell.decode_ansi(bytes);
-            let Some((text, encoding)) = decode_text(&bytes, &decode) else {
+            let decoded = decode_text(&bytes, &decode);
+            note_decoding(
+                path,
+                &bytes,
+                decoded.as_ref().map(|(_, encoding)| *encoding),
+            );
+            let Some((text, encoding)) = decoded else {
                 return PreviewData::Nothing;
             };
             if is_markdown(path) {
@@ -633,6 +672,47 @@ pub(super) fn load(
             })
         }
         _ => PreviewData::Nothing,
+    }
+}
+
+/// Cases of [`note_decoding`] already logged in this run.
+static DECODINGS_LOGGED: arke_core::once::Seen = arke_core::once::Seen::new();
+
+/// The case and the log line for how a text preview was decoded, when it is worth a line: the
+/// encoding isn't UTF-8 (which way it was found, or that the system's decoder was the fallback),
+/// or no text came out of the file. `None` for UTF-8, the usual case.
+fn decoding_note(
+    path: &Path,
+    bytes: &[u8],
+    found: Option<arke_core::text::TextEncoding>,
+) -> Option<(String, String)> {
+    use arke_core::text::{TextEncoding, decode_route};
+    match found {
+        Some(TextEncoding::Utf8) => None,
+        Some(encoding) => {
+            let (label, route) = (encoding.label(), decode_route(bytes, encoding));
+            Some((
+                format!("{label}: {route}"),
+                format!("preview: {} decoded as {label} ({route})", path.display()),
+            ))
+        }
+        None => Some((
+            "undecodable".to_owned(),
+            format!(
+                "preview: {} not decoded as text (it looks binary); no text shown",
+                path.display()
+            ),
+        )),
+    }
+}
+
+/// Logs how a text or Markdown preview was decoded ([`decoding_note`]), once per run for each
+/// case: previews come as fast as the selection moves.
+fn note_decoding(path: &Path, bytes: &[u8], found: Option<arke_core::text::TextEncoding>) {
+    if let Some((case, line)) = decoding_note(path, bytes, found)
+        && DECODINGS_LOGGED.first(&case)
+    {
+        log::info!("{line}");
     }
 }
 
@@ -687,7 +767,11 @@ impl PreviewPane {
         // again for the new space (the current one stays up meanwhile).
         if let Some(PreviewBody::Pdf(view)) = self.preview.as_ref().map(|p| &p.body)
             && view.pending.is_none()
-            && !close_enough(view.target, pdf_target)
+            && !page_serves(
+                view.target,
+                (view.render.width, view.render.height),
+                pdf_target,
+            )
         {
             let page = view.page;
             self.request_pdf_page(page, cx);
@@ -1113,10 +1197,9 @@ impl PreviewPane {
             self.look_pdf_box(scale)
         } else {
             let w = self.pane_frame_w();
-            gpui::size(w, self.pdf_frame_h(w))
+            gpui::size(w, self.pdf_frame_cap_h(w))
         };
-        let device = |v: Pixels| (f32::from(v) * scale).round().max(1.) as u32;
-        (device(area.width), device(area.height))
+        (device_px(area.width, scale), device_px(area.height, scale))
     }
 
     /// Shows page `page` of the PDF on screen: from the cache, or rendered in the background
@@ -1228,6 +1311,41 @@ mod pdf_tests {
     }
 
     #[test]
+    fn logical_lengths_become_device_pixels() {
+        let px = gpui::px;
+        assert_eq!(device_px(px(392.), 1.), 392);
+        assert_eq!(device_px(px(392.), 1.5), 588);
+        assert_eq!(device_px(px(100.), 1.25), 125);
+        assert_eq!(device_px(Pixels::ZERO, 2.), 1, "never an empty box");
+    }
+
+    /// #1397: with the details folded away the frame is as tall as the window, and the page must
+    /// be rendered for that, not for the automatic height.
+    #[test]
+    fn the_page_box_follows_the_frame_the_layout_gives() {
+        use super::super::pane::frame_cap_h;
+        let px = gpui::px;
+        let (auto, screen) = (px(570.), px(1000.));
+        assert_eq!(frame_cap_h(auto, screen, false, None), auto);
+        assert_eq!(frame_cap_h(auto, screen, false, Some(px(700.))), px(700.));
+        assert_eq!(frame_cap_h(auto, screen, true, None), screen);
+        // The details folded away win over an older dragged height.
+        assert_eq!(frame_cap_h(auto, screen, true, Some(px(700.))), screen);
+    }
+
+    #[test]
+    fn a_stretched_page_is_rendered_again_but_a_taller_frame_alone_is_not() {
+        // A page rendered for a short frame, then the frame grows: it would be stretched.
+        assert!(!page_serves((588, 570), (404, 570), (588, 832)));
+        // As wide as the box already: only the height grew, nothing to gain.
+        assert!(page_serves((588, 570), (588, 832), (588, 1000)));
+        // A new scale factor: the same logical box is 1.5 times the pixels.
+        assert!(!page_serves((392, 555), (392, 555), (588, 832)));
+        // The box the page was rendered for is still the box.
+        assert!(page_serves((588, 832), (588, 832), (590, 830)));
+    }
+
+    #[test]
     fn cache_keeps_the_most_recent_pages() {
         let mut cache = PdfCache;
         let entry = Entry::new("a.pdf", arke_core::EntryKind::File, 10, None, 0);
@@ -1314,6 +1432,20 @@ mod svg_guard_tests {
         ));
         assert!(!ok(b"<svg><svg:feImage href=\"x.png\"/></svg>"));
         assert!(ok(b"<svg><imageset/><s:images href=\"x\"/></svg>"));
+    }
+
+    #[test]
+    fn only_odd_decodings_are_noted() {
+        use arke_core::text::TextEncoding;
+        let path = std::path::Path::new(r"C:\a\b.txt");
+        assert!(super::decoding_note(path, b"abc", Some(TextEncoding::Utf8)).is_none());
+        let (case, line) =
+            super::decoding_note(path, &[b'a', 0xA4, 0xA4], Some(TextEncoding::Legacy)).unwrap();
+        assert_eq!(case, "ANSI: fallback: system code page decoder");
+        assert!(line.contains("decoded as ANSI"));
+        assert!(line.contains(r"C:\a\b.txt"));
+        let (case, _) = super::decoding_note(path, &[0, 1, 2], None).unwrap();
+        assert_eq!(case, "undecodable");
     }
 
     #[test]

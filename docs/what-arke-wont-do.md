@@ -27,6 +27,10 @@ won't replace the Open and Save dialogs of other apps: those dialogs run inside 
 has no supported way to swap them for another program. Every tool that does it registers its own DLL
 in place of the system one, and security software treats that as hijacking.
 
+If that ever changes for the dialogs, it will be an option that is off until you turn it on.
+[Where it stands](https://github.com/Koimsurai/Arke/discussions/1288) has the details and what you can
+do today.
+
 ## Running as administrator on its own
 
 Arke doesn't elevate itself: it runs with normal rights, and even when something starts it as
@@ -40,6 +44,27 @@ that operation only, and it runs outside Arke.
 Arke has no code written for one particular app, launcher or sync client. Every tool gets the same
 integration API and the same Windows mechanisms, so one tool's update can't break Arke and every tool
 is treated the same.
+
+## Windows' own context menu
+
+There won't be an option to show Windows' native menu instead of Arke's. Windows shows its menu only
+once every program's extension has answered, which takes a moment with many of them installed and
+longer with a slow one. Arke's menu opens at once, and the extensions are read in a separate process,
+so one that hangs or crashes doesn't take Arke with it. The native menu would also look and work
+unlike the rest of Arke, and a tool that rearranges the menu inside File Explorer only, as Nilesoft
+Shell does by default, wouldn't change it in Arke either.
+
+**Instead:** the items other programs add to Windows' menu are in Arke's too, under "More options".
+
+- To have them all in the first level, turn on "Show More options in the menu itself" in Settings ›
+  Context menu, or hold Shift as you right-click.
+- To have only a few there, use the pin next to them in "More options".
+- Arke's own items can be dragged into another order or turned off, also in Settings › Context menu.
+
+Planned: putting every item where you want it, Cut, Copy, Rename and Delete and other programs' items
+included. Submenus of your own are being considered together with custom commands
+([#218](https://github.com/Koimsurai/Arke/issues/218)). If something still doesn't fit after that, an
+issue that names the item and where it should go helps most.
 
 ## Network access you didn't ask for
 

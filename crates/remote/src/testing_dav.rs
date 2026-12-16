@@ -8,29 +8,52 @@
 use std::collections::HashMap;
 use std::io::{BufRead as _, Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use base64::Engine as _;
 
 use crate::testing::{PASSWORD, USER};
 
+/// How a [`serve_dav_with`] server behaves.
+#[derive(Clone, Default)]
+pub struct DavOptions {
+    /// Asks no sign-in (a download server that takes anyone with the link).
+    pub open: bool,
+    /// Hands every GET to another server: a 302 to this base URL plus the path.
+    pub redirect_gets: Option<String>,
+    /// Set when a request came with an `Authorization` header.
+    pub saw_auth: Arc<AtomicBool>,
+}
+
 /// Serves `root` as a small WebDAV server over plain HTTP on 127.0.0.1 (PROPFIND, GET with
 /// Range, PUT, MKCOL, MOVE, DELETE), requiring Basic auth as [`USER`]/[`PASSWORD`]. Returns the
 /// port; serves until the process exits.
 pub fn serve_dav(root: PathBuf) -> u16 {
+    serve_dav_with(root, DavOptions::default())
+}
+
+/// [`serve_dav`] that behaves as `options` say.
+pub fn serve_dav_with(root: PathBuf, options: DavOptions) -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let root = root.clone();
+            let options = options.clone();
             std::thread::spawn(move || {
-                let _ = connection(stream, &root);
+                let _ = connection(stream, &root, &options);
             });
         }
     });
     port
 }
 
-fn connection(stream: std::net::TcpStream, root: &Path) -> std::io::Result<()> {
+fn connection(
+    stream: std::net::TcpStream,
+    root: &Path,
+    options: &DavOptions,
+) -> std::io::Result<()> {
     let mut reader = std::io::BufReader::new(stream.try_clone()?);
     let mut out = stream;
     loop {
@@ -65,18 +88,24 @@ fn connection(stream: std::net::TcpStream, root: &Path) -> std::io::Result<()> {
             "Basic {}",
             base64::engine::general_purpose::STANDARD.encode(format!("{USER}:{PASSWORD}"))
         );
-        let (status, reply) = if headers.get("authorization") == Some(&expected) {
-            handle(&method, &target, &headers, &body, root)
-        } else {
-            (401, Vec::new())
+        if headers.contains_key("authorization") {
+            options.saw_auth.store(true, Ordering::SeqCst);
+        }
+        let signed_in = options.open || headers.get("authorization") == Some(&expected);
+        let mut extra = String::new();
+        let (status, reply) = match &options.redirect_gets {
+            Some(base) if signed_in && method == "GET" => {
+                extra = format!("Location: {base}{}\r\n", server_path(&target));
+                (302, Vec::new())
+            }
+            _ if signed_in => handle(&method, &target, &headers, &body, root),
+            _ => (401, Vec::new()),
         };
-        let challenge = if status == 401 {
-            "WWW-Authenticate: Basic realm=\"arke\"\r\n"
-        } else {
-            ""
-        };
+        if status == 401 {
+            extra.push_str("WWW-Authenticate: Basic realm=\"arke\"\r\n");
+        }
         let head = format!(
-            "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nContent-Type: application/xml\r\n{challenge}\r\n",
+            "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nContent-Type: application/xml\r\n{extra}\r\n",
             reply.len(),
         );
         out.write_all(head.as_bytes())?;

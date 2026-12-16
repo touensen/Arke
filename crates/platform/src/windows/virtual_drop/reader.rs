@@ -14,6 +14,13 @@
 //! copy at least as fast as before and slow ones aren't asked for more than they give at once.
 //! A bigger read that doesn't come back within [`RECOVER_AFTER`] is given up on, and the stream
 //! is read on from where it started in small reads ([`Link::watch`]).
+//!
+//! A paste reads the clipboard on a thread that also writes the files, and some sources only
+//! answer that thread while saying any thread may call them: Splashtop's virtual files fail with
+//! `RPC_E_WRONG_THREAD` anywhere else (#1324). So for a paste, the thread first checks that it
+//! can call the source ([`reach`]). When it can't, it hands the source back, and the paste's
+//! thread calls the source itself ([`Link::here`]) while the files are written on another, which
+//! still watches Cancel.
 
 use std::os::windows::io::AsRawHandle as _;
 use std::path::{Path, PathBuf};
@@ -24,18 +31,19 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use windows::Win32::Foundation::{
-    E_ABORT, E_UNEXPECTED, HANDLE, RPC_E_CALL_CANCELED, RPC_S_CALLPENDING,
+    E_ABORT, E_UNEXPECTED, HANDLE, RPC_E_CALL_CANCELED, RPC_E_WRONG_THREAD, RPC_S_CALLPENDING,
 };
 use windows::Win32::System::Com::{
-    CoCancelCall, CoDisableCallCancellation, CoEnableCallCancellation, CoWaitForMultipleHandles,
-    IDataObject, IStream, STREAM_SEEK_SET,
+    CoCancelCall, CoDisableCallCancellation, CoEnableCallCancellation, CoTaskMemFree,
+    CoWaitForMultipleHandles, IDataObject, IStream, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET,
+    TYMED_HGLOBAL,
 };
 use windows::Win32::System::Threading::{CreateEventW, GetThreadId, SetEvent, WaitForSingleObject};
-use windows::core::{AgileReference, HRESULT, Owned, PCWSTR};
+use windows::core::{AgileReference, HRESULT, Owned, PCWSTR, w};
 
 use super::{
     AsyncOperation, CHUNK, ComThread, Contents, Fetched, Item, Source, Stop, contents,
-    write_storage,
+    current_thread, query, registered, write_storage,
 };
 
 /// The first read asked of a stream. NetEase UU Remote answers reads this big, where a 1 MiB
@@ -242,12 +250,29 @@ impl Signal {
 struct Shared {
     /// Set after each answer, and when the thread is done.
     signal: Signal,
+    /// Set after each ask, when the source's thread waits for asks while handling messages: the
+    /// thread that took the drop ([`Link::here`]), whose single-threaded apartment mustn't block.
+    asked: Option<Signal>,
     /// The worker stopped waiting (Cancel): reads and saves still asked aren't made.
     stop: AtomicBool,
     /// The thread has let go of everything and is ending.
     done: AtomicBool,
     /// The read being made.
     reading: Mutex<Reading>,
+}
+
+impl Shared {
+    /// For a source called by a thread of the link's own, or by the thread that took the drop
+    /// (`owner`).
+    fn new(owner: bool) -> std::io::Result<Self> {
+        Ok(Self {
+            signal: Signal::new()?,
+            asked: if owner { Some(Signal::new()?) } else { None },
+            stop: AtomicBool::new(false),
+            done: AtomicBool::new(false),
+            reading: Mutex::new(Reading::default()),
+        })
+    }
 }
 
 /// The read the source thread is making, for the worker's [`Link::watch`].
@@ -263,53 +288,125 @@ struct Reading {
 pub(super) struct Link {
     asks: Option<flume::Sender<Ask>>,
     answers: flume::Receiver<Answer>,
+    /// Whether the thread can call the source, when it was started to check ([`Link::reached`]).
+    reached: Option<flume::Receiver<Option<Source>>>,
     shared: Arc<Shared>,
-    /// `None` once joined.
-    thread: Option<JoinHandle<()>>,
-    /// For `CoCancelCall`. No other thread can have this id while `thread` holds the handle.
+    caller: Caller,
+    /// For `CoCancelCall`: the thread calling the source. No other thread can have this id while
+    /// `caller` holds its handle, or while it serves the link ([`Serving::run`]).
     thread_id: u32,
 }
 
+/// The thread that calls the source.
+enum Caller {
+    /// The link's own; `None` once joined.
+    Spawned(Option<JoinHandle<()>>),
+    /// The thread that took the drop ([`Link::here`]), which outlives the link.
+    Owner,
+}
+
 impl Link {
-    /// Starts the thread, which takes `source` (and its items' contents) over.
-    pub(super) fn start(items: Vec<Item>, format: u16, source: Source) -> std::io::Result<Self> {
-        let shared = Arc::new(Shared {
-            signal: Signal::new()?,
-            stop: AtomicBool::new(false),
-            done: AtomicBool::new(false),
-            reading: Mutex::new(Reading::default()),
-        });
+    /// Starts the thread, which takes `source` (and its items' contents) over. With `check`, it
+    /// first makes sure it can call the source, and hands it back if it can't
+    /// ([`Link::reached`]).
+    pub(super) fn start(
+        items: Vec<Item>,
+        format: u16,
+        source: Source,
+        check: bool,
+    ) -> std::io::Result<Self> {
+        let shared = Arc::new(Shared::new(false)?);
         let (asks, asked) = flume::unbounded();
         let (answer, answers) = flume::unbounded();
+        let (tell, reached) = if check {
+            let (tell, reached) = flume::bounded(1);
+            (Some(tell), Some(reached))
+        } else {
+            (None, None)
+        };
         let thread = std::thread::Builder::new()
             .name("virtual drop source".into())
             .spawn({
                 let shared = Arc::clone(&shared);
-                move || serve(items, format, source, &asked, &answer, &shared)
+                move || {
+                    serve(
+                        items,
+                        format,
+                        source,
+                        &asked,
+                        &answer,
+                        &shared,
+                        Mode::Spawned(tell),
+                    );
+                }
             })?;
         // SAFETY: the handle of a thread that hasn't been joined, held open by `thread`.
         let thread_id = unsafe { GetThreadId(HANDLE(thread.as_raw_handle())) };
         Ok(Self {
             asks: Some(asks),
             answers,
+            reached,
             shared,
-            thread: Some(thread),
+            caller: Caller::Spawned(Some(thread)),
             thread_id,
         })
     }
 
+    /// A link to this thread, the one that took the drop, for a source no other thread can call
+    /// (#1324). This thread runs the [`Serving`]; the link goes to the thread that writes.
+    pub(super) fn here() -> std::io::Result<(Self, Serving)> {
+        let shared = Arc::new(Shared::new(true)?);
+        let (asks, asked) = flume::unbounded();
+        let (answer, answers) = flume::unbounded();
+        let link = Self {
+            asks: Some(asks),
+            answers,
+            reached: None,
+            shared: Arc::clone(&shared),
+            caller: Caller::Owner,
+            thread_id: current_thread(),
+        };
+        let serving = Serving {
+            asks: asked,
+            answers: answer,
+            shared,
+        };
+        Ok((link, serving))
+    }
+
     /// Asks; `false` if the thread is gone.
     pub(super) fn ask(&self, ask: Ask) -> bool {
-        self.asks
+        let sent = self
+            .asks
             .as_ref()
-            .is_some_and(|asks| asks.send(ask).is_ok())
+            .is_some_and(|asks| asks.send(ask).is_ok());
+        if let Some(asked) = &self.shared.asked {
+            asked.set();
+        }
+        sent
+    }
+
+    /// Whether the thread can call the source, once it has made sure (started with `check`;
+    /// `None` without). `Some` hands the source back: only the thread that took the drop can
+    /// call it, and the link's thread is ending.
+    pub(super) fn reached(&self, cancel: &AtomicBool) -> Result<Option<Source>, Stop> {
+        match &self.reached {
+            Some(reached) => self.wait_for(reached, cancel),
+            None => Ok(None),
+        }
     }
 
     /// The next answer. Cancel ends the wait, and interrupts the call the thread is making.
     pub(super) fn answer(&self, cancel: &AtomicBool) -> Result<Answer, Stop> {
+        self.wait_for(&self.answers, cancel)
+    }
+
+    /// The next message from the source's thread on `from`. Cancel ends the wait, and interrupts
+    /// the call the thread is making.
+    fn wait_for<T>(&self, from: &flume::Receiver<T>, cancel: &AtomicBool) -> Result<T, Stop> {
         loop {
-            match self.answers.try_recv() {
-                Ok(answer) => return Ok(answer),
+            match from.try_recv() {
+                Ok(message) => return Ok(message),
                 Err(flume::TryRecvError::Disconnected) => return Err(gone()),
                 Err(flume::TryRecvError::Empty) => {}
             }
@@ -327,7 +424,7 @@ impl Link {
     /// is cancelled (bigger reads are always cancellable), and the thread reads on from where it
     /// started, [`FIRST_CHUNK`] at a time.
     fn watch(&self) {
-        if self.thread.is_none() || self.finished() {
+        if self.finished() {
             return;
         }
         let mut reading = self.shared.reading.lock();
@@ -348,20 +445,28 @@ impl Link {
     /// own apartment can't be interrupted; the worker leaves it running.
     fn interrupt(&self) {
         self.shared.stop.store(true, Ordering::Relaxed);
-        if self.thread.is_some() && !self.finished() {
+        if !self.finished() {
             cancel_call(self.thread_id);
         }
     }
 
+    /// Whether the source's thread has let go of everything (or, its own, ended or was joined).
     fn finished(&self) -> bool {
         self.shared.done.load(Ordering::Acquire)
-            || self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+            || match &self.caller {
+                Caller::Spawned(thread) => thread.as_ref().is_none_or(JoinHandle::is_finished),
+                Caller::Owner => false,
+            }
     }
 
     /// Lets the thread go: waits for it to release what it holds. Once the copy is cancelled,
     /// waits at most [`GRACE`], then leaves the thread to end by itself when the source answers.
     pub(super) fn close(mut self, cancel: &AtomicBool) {
         drop(self.asks.take());
+        if let Some(asked) = &self.shared.asked {
+            // Wakes the thread that took the drop to see that nothing more is asked.
+            asked.set();
+        }
         let mut cancelled: Option<Instant> = None;
         while !self.finished() {
             if cancel.load(Ordering::Relaxed) {
@@ -375,22 +480,57 @@ impl Link {
             }
             self.shared.signal.wait(POLL_MS);
         }
-        if let Some(thread) = self.thread.take() {
+        if let Caller::Spawned(thread) = &mut self.caller
+            && let Some(thread) = thread.take()
+        {
             // A panic was logged by the panic hook.
             let _ = thread.join();
         }
     }
 }
 
+/// The source's side of a [`Link::here`], run by the thread that made it.
+pub(super) struct Serving {
+    asks: flume::Receiver<Ask>,
+    answers: flume::Sender<Answer>,
+    shared: Arc<Shared>,
+}
+
+impl Serving {
+    /// Answers the link's asks on this thread until it lets go, then releases everything here.
+    /// Takes as long as the source's last call: Cancel interrupts a call into another process
+    /// or apartment, but not one into an object of this thread's.
+    pub(super) fn run(self, items: Vec<Item>, format: u16, source: Source) {
+        serve(
+            items,
+            format,
+            source,
+            &self.asks,
+            &self.answers,
+            &self.shared,
+            Mode::Owner,
+        );
+    }
+}
+
 /// Cancels the call thread `id` is making into another process or apartment, if any. Callers
-/// name the source thread while its handle is held open (see [`Link`]), so the id is no other
-/// thread's.
+/// name the source thread while its handle is held open, or while it serves the link (see
+/// [`Link`]), so the id is no other thread's.
 fn cancel_call(id: u32) {
     // Ignored: it fails when the thread isn't calling out, and then there is nothing to cancel.
     // SAFETY: plain call; fails harmlessly when the thread isn't calling out.
     let _ = unsafe { CoCancelCall(id, 0) };
     #[cfg(test)]
     super::tests::cancel_call(id);
+}
+
+/// Which thread [`serve`] runs on.
+enum Mode {
+    /// The link's own. With a sender, it first makes sure it can call the source ([`reach`]),
+    /// says so, and hands the source back if it can't.
+    Spawned(Option<flume::Sender<Option<Source>>>),
+    /// The thread that took the drop ([`Link::here`]).
+    Owner,
 }
 
 /// The source thread: answers asks until the worker lets go, then releases everything here.
@@ -401,27 +541,132 @@ fn serve(
     asks: &flume::Receiver<Ask>,
     answers: &flume::Sender<Answer>,
     shared: &Shared,
+    mode: Mode,
 ) {
     {
-        let _com = ComThread::init();
-        let mut server = Server::new(items, format, source);
-        while let Ok(ask) = asks.recv() {
-            if let Some(answer) = server.handle(ask, shared) {
-                // Nobody waits any more (cancelled): the answer goes with the buffer.
-                let _ = answers.send(answer);
+        let owner = matches!(mode, Mode::Owner);
+        // The thread that took the drop has its apartment set up already.
+        let _com = (!owner).then(ComThread::init);
+        let source = match mode {
+            Mode::Spawned(Some(tell)) => checked(source, &tell, shared),
+            Mode::Spawned(None) | Mode::Owner => Some(source),
+        };
+        if let Some(source) = source {
+            let mut server = Server::new(items, format, source);
+            if owner {
+                // The thread that took the drop can't be left behind when the source stops
+                // answering, so Cancel has to be able to interrupt its calls from the first. What
+                // that costs (calls into other processes made slower) only goes to sources no
+                // other thread can call.
+                server.cancellable = enable_cancellation();
             }
-            shared.signal.set();
-        }
-        let cancellable = server.cancellable;
-        drop(server);
-        if cancellable {
-            // Ignored: the thread ends right after, and nothing depends on it.
-            // SAFETY: pairs with `enable_cancellation`, on this thread.
-            let _ = unsafe { CoDisableCallCancellation(None) };
+            while let Some(ask) = next_ask(asks, shared) {
+                if let Some(answer) = server.handle(ask, shared) {
+                    // Nobody waits any more (cancelled): the answer goes with the buffer.
+                    let _ = answers.send(answer);
+                }
+                shared.signal.set();
+            }
+            let cancellable = server.cancellable;
+            drop(server);
+            if cancellable {
+                // Ignored: nothing depends on it; the thread ends right after, or (the one that
+                // took the drop) makes no more calls that would be cancelled.
+                // SAFETY: pairs with `enable_cancellation`, on this thread.
+                let _ = unsafe { CoDisableCallCancellation(None) };
+            }
         }
     }
     shared.done.store(true, Ordering::Release);
     shared.signal.set();
+}
+
+/// Makes sure this thread can call the source ([`reach`]) and tells the link: `Some(source)`
+/// back here if it can, else `None`, the source handed to the link.
+fn checked(
+    source: Source,
+    tell: &flume::Sender<Option<Source>>,
+    shared: &Shared,
+) -> Option<Source> {
+    let source = match reach(&source) {
+        Ok(()) => {
+            // Nobody waits any more (cancelled): asks won't come either.
+            let _ = tell.send(None);
+            Some(source)
+        }
+        Err(e) => {
+            log::info!(
+                "the source of pasted files only answers the thread that read the clipboard \
+                 ({e}); that thread calls it"
+            );
+            // Nobody waits any more (cancelled): the source is released with the message.
+            let _ = tell.send(Some(source));
+            None
+        }
+    };
+    shared.signal.set();
+    source
+}
+
+/// Whether this thread can call the source. `Err` for a source whose objects say any thread may
+/// call them but only answer the thread that took the drop (#1324, Splashtop's clipboard:
+/// `RPC_E_WRONG_THREAD`). Resolving tells for most; one call that changes nothing (whether the
+/// descriptor is offered, or a stream's or storage's size) tells for the rest. Tries the data
+/// object of a source that finishes later, or else the first stream or storage handed over.
+fn reach(source: &Source) -> windows::core::Result<()> {
+    let hr = match source {
+        Source::Later { data, .. } => {
+            let data = data.resolve()?;
+            let ask = query(registered(w!("FileGroupDescriptorW")), -1, TYMED_HGLOBAL);
+            // SAFETY: `ask` lives for the call; nothing is handed over.
+            unsafe { data.QueryGetData(&raw const ask) }
+        }
+        Source::Fetched(fetched) => {
+            let first = fetched
+                .iter()
+                .flatten()
+                .find(|f| matches!(f, Fetched::Stream(_) | Fetched::Storage(_)));
+            let mut stat = STATSTG::default();
+            let stated = match first {
+                Some(Fetched::Stream(stream)) => {
+                    let stream = stream.resolve()?;
+                    // SAFETY: `stat` lives for the call; no name is asked for.
+                    unsafe { stream.Stat(&raw mut stat, STATFLAG_NONAME) }
+                }
+                Some(Fetched::Storage(storage)) => {
+                    let storage = storage.resolve()?;
+                    // SAFETY: `stat` lives for the call; no name is asked for.
+                    unsafe { storage.Stat(&raw mut stat, STATFLAG_NONAME.0 as u32) }
+                }
+                Some(Fetched::Bytes(_) | Fetched::Failed(_)) | None => Ok(()),
+            };
+            if !stat.pwcsName.is_null() {
+                // SAFETY: a name the source allocated all the same, freed once.
+                unsafe { CoTaskMemFree(Some(stat.pwcsName.0.cast_const().cast())) };
+            }
+            HRESULT::from(stated)
+        }
+    };
+    if hr == RPC_E_WRONG_THREAD {
+        Err(hr.into())
+    } else {
+        Ok(())
+    }
+}
+
+/// The next ask; `None` once the link lets go. The thread that took the drop waits for it
+/// handling messages, as its single-threaded apartment must.
+fn next_ask(asks: &flume::Receiver<Ask>, shared: &Shared) -> Option<Ask> {
+    let Some(asked) = &shared.asked else {
+        return asks.recv().ok();
+    };
+    loop {
+        match asks.try_recv() {
+            Ok(ask) => return Some(ask),
+            Err(flume::TryRecvError::Disconnected) => return None,
+            Err(flume::TryRecvError::Empty) => asked.wait(POLL_MS),
+        }
+    }
 }
 
 /// The source's side, on its own thread. Fields drop in order: the open item first, and a drop

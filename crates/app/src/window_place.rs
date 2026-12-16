@@ -30,10 +30,16 @@ pub(crate) fn main_display(cx: &App) -> Option<std::rc::Rc<dyn gpui::PlatformDis
 /// New window size: 75% of the usable screen (so large screens don't get a tiny window), clamped to
 /// 1180×760 .. 2200×1400.
 pub(crate) fn default_window_size(cx: &App) -> gpui::Size<gpui::Pixels> {
-    let (min, max) = (size(px(1180.), px(760.)), size(px(2200.), px(1400.)));
-    let Some(screen) = main_display(cx).map(|d| d.visible_bounds().size) else {
-        return min;
-    };
+    let screen = main_display(cx).map(|d| d.visible_bounds().size);
+    screen.map_or(MIN_DEFAULT_SIZE, default_size_on)
+}
+
+/// The smallest default size of a window, unless the screen is smaller.
+const MIN_DEFAULT_SIZE: gpui::Size<gpui::Pixels> = size(px(1180.), px(760.));
+
+/// [`default_window_size`] for a usable screen of `screen`.
+fn default_size_on(screen: gpui::Size<gpui::Pixels>) -> gpui::Size<gpui::Pixels> {
+    let (min, max) = (MIN_DEFAULT_SIZE, size(px(2200.), px(1400.)));
     let fit = |want: gpui::Pixels, lo: gpui::Pixels, hi: gpui::Pixels, room: gpui::Pixels| {
         // Screens smaller than the minimum get 95% of the screen.
         (want.max(lo).min(hi)).min(room * 0.95)
@@ -45,8 +51,8 @@ pub(crate) fn default_window_size(cx: &App) -> gpui::Size<gpui::Pixels> {
 }
 
 /// The size a later window (not the first) opens at: the remembered window size, at most the
-/// screen's usable area and at least the window minimum (unless the screen is smaller). The
-/// position is not remembered; the window is centered.
+/// screen's usable area and at least the window minimum (unless the screen is smaller). Where it
+/// goes is [`place_later`]'s to say, not the remembered position.
 fn remembered_size(
     place: settings::WindowPlace,
     usable: gpui::Size<gpui::Pixels>,
@@ -58,29 +64,102 @@ fn remembered_size(
     )
 }
 
-/// Bounds for a window opened while another one exists: centered, in the remembered size
-/// ([`remembered_size`]), and stepped down and right past any open window already there
-/// ([`clear_of_open_windows`]), so it never opens exactly on top of one. `None` for the first
-/// window. Without a remembered size (nothing saved yet, as on a first run): on Windows `None`, the
-/// default size where the system places it, stepped off the others already; elsewhere the default
-/// size ([`default_window_size`]), stepped as above, as X11 window managers center a window
-/// without a place on top of the one before.
+/// Where a window opened while another one exists goes, as File Explorer does it: on the screen of
+/// the window used last, maximized if that one is (#1652), else a step down and right of it
+/// (#1185), past any open window already there ([`cascade`]), so it never opens exactly on top of
+/// one. Its size is the remembered one ([`remembered_size`]), or the default
+/// ([`default_window_size`]) while nothing is saved yet, as on a first run. `None` for the first
+/// window.
+///
+/// With no Arke window to go by (only a Properties window is open, say) it is centered on the main
+/// screen; on Windows without a remembered size `None`, the default size where the system places
+/// it.
 pub(crate) fn later_window_bounds(
     first_window: bool,
     remembered: Option<settings::WindowPlace>,
     cx: &mut App,
-) -> Option<WindowBounds> {
+) -> Option<Restored> {
     if first_window {
         return None;
     }
-    let usable = main_display(cx)?.visible_bounds().size;
-    let size = match remembered {
+    let main = Screen::of(&*main_display(cx)?);
+    let current = crate::app_windows::last_window(cx).and_then(|w| {
+        w.update(cx, |_, window, cx| {
+            let screen = Screen::of(&*window.display(cx)?);
+            Some((window.window_bounds(), screen))
+        })
+        .ok()
+        .flatten()
+    });
+    if current.is_none() && remembered.is_none() && cfg!(windows) {
+        return None;
+    }
+    let open: Vec<_> = cx
+        .windows()
+        .into_iter()
+        .filter_map(|w| w.downcast::<crate::workspace::Workspace>())
+        .filter_map(|w| {
+            w.update(cx, |_, window, cx| {
+                (window.display(cx).map(|d| d.id()), window.bounds().origin)
+            })
+            .ok()
+        })
+        .collect();
+    let size_on = |usable| match remembered.clone() {
         Some(place) => remembered_size(place, usable),
-        None if cfg!(windows) => return None,
-        None => default_window_size(cx),
+        None => default_size_on(usable),
     };
-    let centered = WindowBounds::Windowed(Bounds::centered(None, size, cx));
-    Some(clear_of_open_windows(centered, cx))
+    Some(place_later(current, main, size_on, &open))
+}
+
+/// A screen and the part of it windows can use, in its own logical pixels: those of two screens
+/// can overlap, so a place only means something together with its screen.
+#[derive(Clone, Copy, Debug)]
+struct Screen {
+    id: gpui::DisplayId,
+    area: Bounds<gpui::Pixels>,
+}
+
+impl Screen {
+    fn of(display: &dyn gpui::PlatformDisplay) -> Self {
+        Self {
+            id: display.id(),
+            area: display.visible_bounds(),
+        }
+    }
+}
+
+/// [`later_window_bounds`] on the screens there are: `current` is the window used last and the
+/// screen it is on, `open` every open window's screen and top-left corner, `size_on` the size a
+/// window gets on a screen of that usable size.
+fn place_later(
+    current: Option<(WindowBounds, Screen)>,
+    main: Screen,
+    size_on: impl Fn(gpui::Size<gpui::Pixels>) -> gpui::Size<gpui::Pixels>,
+    open: &[(Option<gpui::DisplayId>, gpui::Point<gpui::Pixels>)],
+) -> Restored {
+    let Screen { id, area } = current.map_or(main, |(_, screen)| screen);
+    let size = size_on(area.size).min(&area.size);
+    let wanted = current.map_or_else(
+        || Bounds::centered_at(area.center(), size),
+        |(bounds, _)| stepped(Bounds::new(bounds.get_bounds().origin, size), area),
+    );
+    let taken: Vec<_> = open
+        .iter()
+        .filter(|(on, _)| on.is_none_or(|on| on == id))
+        .map(|&(_, origin)| origin)
+        .collect();
+    let bounds = cascade(wanted, &taken, area);
+    // Fullscreen counts as maximized, as it does where a window's place is saved.
+    let maximized = current.is_some_and(|(bounds, _)| !matches!(bounds, WindowBounds::Windowed(_)));
+    Restored {
+        bounds: if maximized {
+            WindowBounds::Maximized(bounds)
+        } else {
+            WindowBounds::Windowed(bounds)
+        },
+        display: current.map(|_| id),
+    }
 }
 
 /// `bounds` (a window about to open), stepped past the open windows whose top-left corner is
@@ -110,9 +189,22 @@ pub(crate) fn clear_of_open_windows(bounds: WindowBounds, cx: &mut App) -> Windo
 /// bar, as File Explorer steps its windows.
 const CASCADE_STEP: f32 = 32.;
 
-/// `bounds`, moved down and right by [`CASCADE_STEP`] while an open window's top-left corner
-/// (`taken`) is where its own is; back to the top-left of `area` (the usable screen) when a step
-/// would leave it.
+/// `bounds`, moved down and right by [`CASCADE_STEP`], or to the top-left of `area` (the usable
+/// screen) when that would leave it.
+fn stepped(bounds: Bounds<gpui::Pixels>, area: Bounds<gpui::Pixels>) -> Bounds<gpui::Pixels> {
+    let mut moved = bounds;
+    moved.origin += gpui::point(px(CASCADE_STEP), px(CASCADE_STEP));
+    if moved.left() < area.left()
+        || moved.top() < area.top()
+        || moved.right() > area.right()
+        || moved.bottom() > area.bottom()
+    {
+        moved.origin = area.origin;
+    }
+    moved
+}
+
+/// `bounds`, [`stepped`] while an open window's top-left corner (`taken`) is where its own is.
 fn cascade(
     bounds: Bounds<gpui::Pixels>,
     taken: &[gpui::Point<gpui::Pixels>],
@@ -121,17 +213,13 @@ fn cascade(
     let near = |a: gpui::Point<gpui::Pixels>, b: gpui::Point<gpui::Pixels>| {
         (a.x - b.x).abs() < px(2.) && (a.y - b.y).abs() < px(2.)
     };
-    let step = gpui::point(px(CASCADE_STEP), px(CASCADE_STEP));
     let mut placed = bounds;
     // Bounded: a screen holds only so many steps, and as many windows can't all be open.
     for _ in 0..=taken.len() {
         if !taken.iter().any(|&t| near(t, placed.origin)) {
             break;
         }
-        placed.origin += step;
-        if placed.right() > area.right() || placed.bottom() > area.bottom() {
-            placed.origin = area.origin;
-        }
+        placed = stepped(placed, area);
     }
     placed
 }
@@ -387,6 +475,100 @@ mod tests {
         assert_eq!(
             cascade(low, &[at(200., 290.)], area),
             screen(0., 40., 1200., 900.)
+        );
+    }
+
+    /// Two screens side by side: 2560×1440 at 100%, and to its right 3840×2160 at 150%. In logical
+    /// pixels, each screen's own, the second starts at 1706 and so overlaps the first.
+    fn two_screens() -> (Screen, Screen) {
+        let usable = |id, x| Screen {
+            id: gpui::DisplayId::new(id),
+            area: screen(x, 0., 2560., 1400.),
+        };
+        (usable(1, 0.), usable(2, 1706.))
+    }
+
+    /// [`place_later`] with a remembered size of 1000×700.
+    fn later(
+        current: Option<(WindowBounds, Screen)>,
+        open: &[(Screen, f32, f32)],
+    ) -> (WindowBounds, Option<gpui::DisplayId>) {
+        let open: Vec<_> = open
+            .iter()
+            .map(|(on, x, y)| (Some(on.id), gpui::point(px(*x), px(*y))))
+            .collect();
+        let size_on = |usable| remembered_size(place(0., 0., false), usable);
+        let placed = place_later(current, two_screens().0, size_on, &open);
+        (placed.bounds, placed.display)
+    }
+
+    /// #1652: the window in use is maximized, so the next one is too, on the same screen, with the
+    /// remembered size to go back to.
+    #[test]
+    fn a_window_opened_from_a_maximized_one_is_maximized() {
+        let (_, second) = two_screens();
+        let current = WindowBounds::Maximized(screen(1800., 100., 1200., 800.));
+        assert_eq!(
+            later(Some((current, second)), &[(second, 1800., 100.)]),
+            (
+                WindowBounds::Maximized(screen(1832., 132., 1000., 700.)),
+                Some(second.id)
+            )
+        );
+    }
+
+    /// #1185: a later window opens on the screen of the window in use, a step to its lower right,
+    /// as File Explorer does.
+    #[test]
+    fn a_later_window_opens_beside_the_one_in_use_on_its_screen() {
+        let (main, second) = two_screens();
+        let current = WindowBounds::Windowed(screen(1800., 100., 1200., 800.));
+        let beside = |x, y| WindowBounds::Windowed(screen(x, y, 1000., 700.));
+        assert_eq!(
+            later(Some((current, second)), &[(second, 1800., 100.)]),
+            (beside(1832., 132.), Some(second.id))
+        );
+        // A window at that spot already: one step further. One on the other screen, where the
+        // same numbers mean another place, isn't in the way.
+        let open = [(second, 1800., 100.), (second, 1832., 132.)];
+        assert_eq!(
+            later(Some((current, second)), &open),
+            (beside(1864., 164.), Some(second.id))
+        );
+        let open = [(second, 1800., 100.), (main, 1832., 132.)];
+        assert_eq!(
+            later(Some((current, second)), &open),
+            (beside(1832., 132.), Some(second.id))
+        );
+    }
+
+    /// A step that would leave the screen, at the bottom or at the side, starts over at the
+    /// top-left of what windows can use of it, not of the main screen.
+    #[test]
+    fn a_later_window_that_would_leave_the_screen_starts_over_at_its_top_left() {
+        let (_, second) = two_screens();
+        for (x, y) in [(1800., 680.), (3250., 100.)] {
+            let current = WindowBounds::Windowed(screen(x, y, 1000., 700.));
+            assert_eq!(
+                later(Some((current, second)), &[(second, x, y)]),
+                (
+                    WindowBounds::Windowed(screen(1706., 0., 1000., 700.)),
+                    Some(second.id)
+                ),
+                "from {x}, {y}"
+            );
+        }
+    }
+
+    /// No Arke window to open beside (only a Properties window, say): centered on the main screen.
+    #[test]
+    fn a_later_window_with_none_in_use_is_centered_on_the_main_screen() {
+        assert_eq!(
+            later(None, &[]),
+            (
+                WindowBounds::Windowed(screen(780., 350., 1000., 700.)),
+                None
+            )
         );
     }
 

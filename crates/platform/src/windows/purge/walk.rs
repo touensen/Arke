@@ -229,8 +229,10 @@ impl Walk<'_> {
         }
     }
 
-    /// Whether the operation was cancelled; the walk then ends.
+    /// Whether the operation was cancelled; the walk then ends. A paused one waits here first, so
+    /// nothing more is listed or removed until it is resumed.
     fn cancelled(&self) -> bool {
+        self.progress.wait_if_paused();
         let cancelled = self.progress.cancel.load(Ordering::Relaxed);
         if cancelled {
             self.queue.lock().cancelled = true;
@@ -262,19 +264,14 @@ impl Walk<'_> {
             }
         };
         let count = children.len();
-        let (folders, mut files): (Vec<Child>, Vec<Child>) =
+        let (folders, files): (Vec<Child>, Vec<Child>) =
             children.into_iter().partition(|c| c.kind == Kind::Dir);
         let mut failed = false;
         let mut shares = Vec::new();
         if files.len() < PARALLEL_MIN {
             failed = self.remove(&files);
         } else {
-            while !files.is_empty() {
-                let rest = files.split_off(files.len().min(CHUNK));
-                shares.push((node, std::mem::replace(&mut files, rest)));
-            }
-            // Taken from the end: the first ones first.
-            shares.reverse();
+            shares = in_shares(node, files);
         }
         let mut queue = self.queue.lock();
         // One for this listing, so nobody finishes the folder before `done` below.
@@ -450,9 +447,54 @@ impl Drop for Background {
     }
 }
 
+/// The files of folder `node` in shares of [`CHUNK`] for the threads, last share first (they are
+/// taken from the end, so the first files go first). Each share is a list of its own size: the
+/// items are moved out one by one. Splitting the list off from its end instead (`split_off`) left
+/// every share holding the whole list's room, so a folder with 360,000 files asked for some 70 GB
+/// and Arke ran out of memory (#1242).
+fn in_shares<T>(node: usize, files: Vec<T>) -> Vec<(usize, Vec<T>)> {
+    let mut files = files.into_iter();
+    let mut shares = Vec::with_capacity(files.len().div_ceil(CHUNK));
+    loop {
+        let share: Vec<T> = files.by_ref().take(CHUNK).collect();
+        if share.is_empty() {
+            break;
+        }
+        shares.push((node, share));
+    }
+    shares.reverse();
+    shares
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1242: a big folder's shares each hold their own files and no more room than a share
+    /// needs, in order, the first files taken first (from the end).
+    #[test]
+    fn a_big_folders_shares_hold_only_their_own_files() {
+        let files: Vec<usize> = (0..CHUNK * 1000 + 5).collect();
+        let shares = in_shares(7, files);
+        assert_eq!(shares.len(), 1001);
+        assert!(shares.iter().all(|(node, _)| *node == 7));
+        assert!(
+            shares.iter().all(|(_, share)| share.capacity() <= CHUNK),
+            "no share keeps the room of the files after it"
+        );
+        let in_order: Vec<usize> = shares
+            .iter()
+            .rev()
+            .flat_map(|(_, share)| share.iter().copied())
+            .collect();
+        assert_eq!(in_order, (0..CHUNK * 1000 + 5).collect::<Vec<_>>());
+        assert_eq!(
+            shares.last().unwrap().1[0],
+            0,
+            "taken from the end: the first files first"
+        );
+        assert!(in_shares::<usize>(0, Vec::new()).is_empty());
+    }
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)

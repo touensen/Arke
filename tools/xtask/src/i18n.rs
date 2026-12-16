@@ -228,7 +228,7 @@ fn check_lang(lang: &str) -> Result<()> {
         !lang.is_empty()
             && lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
             && lang != "en",
-        "`{lang}` is not a language to add (use a code like ja, de, pt-BR, ru, fr, ko)"
+        "`{lang}` is not a language to add (use a code like ja, de, pt-BR, ru, fr, ko, th)"
     );
     Ok(())
 }

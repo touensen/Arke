@@ -4,7 +4,6 @@
 //! [`Session`], [`Exchange`], [`split_url`] and [`error_text`] are what both users build on:
 //! WebDAV's [`WinHttp`] transport here, and the update check and download in the app.
 
-use std::borrow::Cow;
 use std::io::Write;
 
 use arke_core::wide;
@@ -21,6 +20,7 @@ use windows::core::{PCWSTR, w};
 
 use crate::dav::{Body, Progress, Request, Transport};
 use crate::error::{RemoteError, RemoteResult};
+use crate::redirect::Hop;
 
 /// WinHTTP handle, closed on drop. Not an `Owned`: an `HINTERNET` is a bare pointer with no
 /// `Free` impl.
@@ -41,62 +41,8 @@ impl Drop for Handle {
     }
 }
 
-/// A URL taken apart for WinHTTP.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Url<'a> {
-    /// `https` rather than `http`.
-    pub secure: bool,
-    /// Host name or address. An IPv6 address has no brackets, which is how WinHTTP wants it
-    /// (it puts them into the `Host` header itself).
-    pub host: &'a str,
-    /// Port, the scheme's default when the URL has none.
-    pub port: u16,
-    /// Path and query, `/` when empty. Owned only when the URL has a query but no path
-    /// (`https://h?q` asks for `/?q`).
-    pub path: Cow<'a, str>,
-}
-
-/// `http(s)://[user@]host[:port][/path][?query][#fragment]` taken apart; `None` for any other
-/// scheme or a bad port. The user part and the fragment are left out: neither is sent (WinHTTP
-/// takes credentials apart, and a fragment stays with the client).
-#[must_use]
-pub fn split_url(url: &str) -> Option<Url<'_>> {
-    let (secure, rest) = if let Some(r) = url.strip_prefix("https://") {
-        (true, r)
-    } else {
-        (false, url.strip_prefix("http://")?)
-    };
-    let rest = rest.split_once('#').map_or(rest, |(before, _)| before);
-    // The authority ends where the path or, with no path, the query starts: a `/` or `?` there is
-    // never part of the host.
-    let (authority, tail) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
-    let path = match tail.as_bytes().first() {
-        None => Cow::Borrowed("/"),
-        Some(b'/') => Cow::Borrowed(tail),
-        Some(_) => Cow::Owned(format!("/{tail}")),
-    };
-    // The host comes after the last `@` (`user:pass@host`; an `@` in the user part is `%40`).
-    let authority = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    let default = if secure { 443 } else { 80 };
-    let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
-        let (host, tail) = v6.split_once(']')?;
-        (host, tail.strip_prefix(':'))
-    } else {
-        match authority.rsplit_once(':') {
-            Some((h, p)) => (h, Some(p)),
-            None => (authority, None),
-        }
-    };
-    let port = port.map_or(Some(default), |p| p.parse().ok())?;
-    Some(Url {
-        secure,
-        host,
-        port,
-        path,
-    })
-}
+// Taking URLs apart and following redirects is the same on every platform (`redirect.rs`).
+pub use crate::redirect::{Url, redirect_target, split_url};
 
 /// The text for a failed WinHTTP call. WinHTTP's own codes (12001–12999: timeout, name not
 /// resolved, can't connect, TLS) aren't in the system message table, so `message()` is empty for
@@ -400,38 +346,6 @@ const CHUNK: usize = 256 * 1024;
 /// Redirects one WebDAV request follows at most.
 const MAX_REDIRECTS: usize = 5;
 
-/// Where a redirect from `from` to `location` (a URL, or a path on the same server) goes, and
-/// whether the request's sign-in goes along: only to the same scheme, host and port. `None` when
-/// it isn't followed: from https to http, or to anything else.
-#[must_use]
-pub fn redirect_target(from: &str, location: &str) -> Option<(String, bool)> {
-    let origin = split_url(from)?;
-    let scheme = if origin.secure { "https" } else { "http" };
-    let location = location.trim();
-    let target = if location.starts_with("https://") || location.starts_with("http://") {
-        location.to_owned()
-    } else if let Some(rest) = location.strip_prefix("//") {
-        format!("{scheme}://{rest}")
-    } else if location.starts_with('/') {
-        let host = if origin.host.contains(':') {
-            format!("[{}]", origin.host)
-        } else {
-            origin.host.to_owned()
-        };
-        format!("{scheme}://{host}:{}{location}", origin.port)
-    } else {
-        return None;
-    };
-    let next = split_url(&target)?;
-    if origin.secure && !next.secure {
-        return None;
-    }
-    let same = next.secure == origin.secure
-        && next.host.eq_ignore_ascii_case(origin.host)
-        && next.port == origin.port;
-    Some((target, same))
-}
-
 impl WinHttp {
     /// Opens the session (no network access yet).
     pub fn new() -> RemoteResult<Self> {
@@ -442,9 +356,10 @@ impl WinHttp {
 }
 
 impl Transport for WinHttp {
-    /// Follows redirects within the same server itself ([`redirect_target`]); one to another
-    /// server is the caller's to decide on (its status comes back), and an upload's isn't
-    /// followed, its body being sent already.
+    /// Follows redirects itself ([`crate::redirect::next_hop`]): within the same server for
+    /// anything but an upload (its body being sent already), and to another server the user
+    /// allowed for the location, without the sign-in. One to a server not allowed is
+    /// [`RemoteError::Elsewhere`], for the user to be asked; any other comes back as its status.
     fn send(
         &self,
         request: Request<'_>,
@@ -456,21 +371,34 @@ impl Transport for WinHttp {
             mut url,
             headers,
             mut body,
+            elsewhere,
         } = request;
-        let headers: Vec<&(&'static str, String)> = headers.iter().collect();
+        let mut headers: Vec<&(&'static str, String)> = headers.iter().collect();
         let mut redirects = 0;
         loop {
             let (status, location) = self.once(method, &url, &headers, &mut body, out, progress)?;
             let again = !matches!(body, Body::Stream { .. }) && redirects < MAX_REDIRECTS;
-            let next = location
-                .filter(|_| again && (300..400).contains(&status))
-                .and_then(|location| redirect_target(&url, &location));
-            match next {
-                Some((next, true)) => {
+            match crate::redirect::next_hop(status, location.as_deref(), &url, again, &elsewhere) {
+                Hop::Follow { url: next, sign_in } => {
+                    if !sign_in {
+                        log::info!("{method}: redirected to another server allowed ({status})");
+                        headers.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
+                    }
                     url = next;
                     redirects += 1;
                 }
-                _ => return Ok(status),
+                Hop::Ask(server) => {
+                    log::info!("{method} answered {status}: to another server, not allowed yet");
+                    return Err(RemoteError::Elsewhere(server));
+                }
+                Hop::Stop => {
+                    if (300..400).contains(&status) {
+                        log::warn!(
+                            "{method} answered {status} with Location {location:?}, not followed"
+                        );
+                    }
+                    return Ok(status);
+                }
             }
         }
     }
@@ -547,6 +475,8 @@ impl WinHttp {
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
+
     use super::*;
 
     /// A redirect is followed to an http(s) URL or a path on the same server, never from https to

@@ -50,6 +50,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
     Path(PathBuf),
+    /// Open a web page in the browser
+    WebPage(String),
     /// Switch to an open tab
     Tab(usize),
     /// Open a saved workspace by name
@@ -214,6 +216,21 @@ impl LocationPalette {
                     icon: None,
                     target: Target::Path(self.current.clone()),
                     source: Source::Current,
+                },
+                highlights: Vec::new(),
+                shortcut: None,
+            });
+        } else if let Some(page) = crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .web_page(query, Some(&self.current))
+        {
+            rows.push(Row {
+                candidate: Candidate {
+                    label: page.clone(),
+                    icon: None,
+                    target: Target::WebPage(page),
+                    source: Source::Typed,
                 },
                 highlights: Vec::new(),
                 shortcut: None,

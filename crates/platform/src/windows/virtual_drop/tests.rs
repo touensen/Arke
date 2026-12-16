@@ -18,7 +18,7 @@ use std::time::Instant;
 use parking_lot::Mutex;
 use windows::Win32::Foundation::{
     DV_E_FORMATETC, E_FAIL, E_NOTIMPL, FILETIME, HGLOBAL, OLE_E_ADVISENOTSUPPORTED, POINT,
-    RPC_E_CALL_CANCELED, S_FALSE, S_OK,
+    RPC_E_CALL_CANCELED, RPC_E_WRONG_THREAD, S_FALSE, S_OK,
 };
 use windows::Win32::System::Com::StructuredStorage::{
     IStorage, STGFMT_STORAGE, StgCreateStorageEx,
@@ -224,6 +224,8 @@ pub(crate) struct Seen {
     /// Reads of a [`Pace::Choke`] stream that were too big, and the largest read after one.
     pub(crate) choked: AtomicUsize,
     pub(crate) largest_after_choke: AtomicUsize,
+    /// Calls refused for coming from another thread than the one the source is bound to.
+    pub(crate) refused: AtomicUsize,
 }
 
 /// A program's data object offering [`FakeItem`]s as virtual files, as Outlook or a browser
@@ -243,6 +245,9 @@ pub struct FakeSource {
     started: AtomicBool,
     /// How its streams answer reads.
     pace: Pace,
+    /// Only answers this thread, it and its streams, while saying any thread may call them
+    /// (they are agile): `RPC_E_WRONG_THREAD` anywhere else, as Splashtop's clipboard (#1324).
+    bound: Option<ThreadId>,
 }
 
 impl FakeSource {
@@ -256,6 +261,7 @@ impl FakeSource {
             seen: Arc::default(),
             started: AtomicBool::new(false),
             pace: Pace::Instant,
+            bound: None,
         }
     }
 
@@ -353,6 +359,16 @@ impl FakeSource {
     }
 }
 
+/// Whether a fake object bound to a thread ([`FakeSource::bound`]) is called off it, which it
+/// refuses; counted in `seen`.
+fn off_thread(bound: Option<ThreadId>, seen: &Seen) -> bool {
+    let off = bound.is_some_and(|thread| thread != std::thread::current().id());
+    if off {
+        seen.refused.fetch_add(1, Ordering::Relaxed);
+    }
+    off
+}
+
 fn global(bytes: &[u8]) -> STGMEDIUM {
     // SAFETY: a new block; the receiver frees it (ReleaseStgMedium).
     let block = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1)) }.unwrap();
@@ -422,6 +438,9 @@ impl IDataObject_Impl for FakeSource_Impl {
         reason = "COM's signature: callers pass a valid FORMATETC"
     )]
     fn GetData(&self, format: *const FORMATETC) -> windows::core::Result<STGMEDIUM> {
+        if off_thread(self.bound, &self.seen) {
+            return Err(RPC_E_WRONG_THREAD.into());
+        }
         // SAFETY: the caller passes a valid FORMATETC.
         let format = unsafe { &*format };
         if format.cfFormat == self.descriptor_format() && format.tymed & TYMED_HGLOBAL.0 as u32 != 0
@@ -453,6 +472,7 @@ impl IDataObject_Impl for FakeSource_Impl {
                     seen: Arc::clone(&self.seen),
                     cancel_after: self.cancel_after.clone(),
                     pace: self.pace.clone(),
+                    bound: self.bound,
                 }
                 .into();
                 Ok(STGMEDIUM {
@@ -483,6 +503,9 @@ impl IDataObject_Impl for FakeSource_Impl {
         reason = "COM's signature: callers pass a valid FORMATETC"
     )]
     fn QueryGetData(&self, format: *const FORMATETC) -> HRESULT {
+        if off_thread(self.bound, &self.seen) {
+            return RPC_E_WRONG_THREAD;
+        }
         // SAFETY: the caller passes a valid FORMATETC.
         let format = unsafe { &*format };
         let offered = format.cfFormat == self.descriptor_format()
@@ -562,6 +585,8 @@ struct FakeStream {
     seen: Arc<Seen>,
     cancel_after: Option<(usize, Arc<OpProgress>)>,
     pace: Pace,
+    /// As its source's ([`FakeSource::bound`]).
+    bound: Option<ThreadId>,
 }
 
 impl Drop for FakeStream {
@@ -574,6 +599,9 @@ impl Drop for FakeStream {
 
 impl ISequentialStream_Impl for FakeStream_Impl {
     fn Read(&self, pv: *mut std::ffi::c_void, cb: u32, read: *mut u32) -> HRESULT {
+        if off_thread(self.bound, &self.seen) {
+            return RPC_E_WRONG_THREAD;
+        }
         let reads = self.seen.reads.fetch_add(1, Ordering::Relaxed) + 1;
         self.seen
             .largest_read
@@ -643,6 +671,9 @@ impl ISequentialStream_Impl for FakeStream_Impl {
 
 impl IStream_Impl for FakeStream_Impl {
     fn Seek(&self, offset: i64, origin: STREAM_SEEK, new: *mut u64) -> windows::core::Result<()> {
+        if off_thread(self.bound, &self.seen) {
+            return Err(RPC_E_WRONG_THREAD.into());
+        }
         if let Pace::Choke {
             seekable: false, ..
         } = self.pace
@@ -695,6 +726,9 @@ impl IStream_Impl for FakeStream_Impl {
     }
 
     fn Stat(&self, _: *mut STATSTG, _: &STATFLAG) -> windows::core::Result<()> {
+        if off_thread(self.bound, &self.seen) {
+            return Err(RPC_E_WRONG_THREAD.into());
+        }
         Err(E_NOTIMPL.into())
     }
 
@@ -751,6 +785,34 @@ fn extract_in_background(
         let _ = tx.send(drop.extract(&stage, &progress));
     });
     rx
+}
+
+/// Takes a drop of `source` and writes it into `stage` on one worker thread with OLE, as a paste
+/// does: the thread that reads the clipboard writes its files too. With `bound`, the source only
+/// answers that thread ([`FakeSource::bound`]). Gives what was written, and the thread.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by this crate's own tests only")
+)]
+fn paste_on_worker(
+    mut source: FakeSource,
+    bound: bool,
+    stage: &Path,
+    progress: &Arc<OpProgress>,
+) -> (super::Extraction, ThreadId) {
+    let stage = stage.to_path_buf();
+    let progress = Arc::clone(progress);
+    std::thread::spawn(move || {
+        let _ole = ComThread::ole();
+        let pasting = std::thread::current().id();
+        if bound {
+            source.bound = Some(pasting);
+        }
+        let pasted = VirtualDrop::take(&source.data()).unwrap();
+        (pasted.extract(&stage, &progress), pasting)
+    })
+    .join()
+    .unwrap()
 }
 
 /// Long enough for anything that should happen to happen; only reached when it doesn't.
@@ -1255,6 +1317,121 @@ fn sources_that_finish_later_are_read_on_the_worker() {
         *seen.ended.lock(),
         [(windows::Win32::Foundation::E_ABORT, 0)]
     );
+}
+
+/// A paste from a source that says any thread may call it but only answers the thread that read
+/// the clipboard (Splashtop, #1324): after one call that tells, that thread calls it, the files
+/// arrive whole, and the source hears how the paste went.
+#[test]
+fn a_pasted_source_bound_to_its_thread_is_read_on_it() {
+    let len = 3 * CHUNK as u64 + 17;
+    let mut source = FakeSource::new(vec![
+        FakeItem::memory("note.txt", b"note"),
+        FakeItem::folder("folder"),
+        FakeItem::stream("folder\\SQLT0001.xlsx", len),
+    ]);
+    source.later = true;
+    let seen = source.seen();
+    let (stage, _guard) = scratch("bound-later");
+    let progress = Arc::new(OpProgress::default());
+    let (out, pasting) = paste_on_worker(source, true, &stage, &progress);
+    assert!(out.failed.is_none() && !out.cancelled, "{:?}", out.failed);
+    assert_eq!(out.top, [stage.join("note.txt"), stage.join("folder")]);
+    assert_eq!(std::fs::read(stage.join("note.txt")).unwrap(), b"note");
+    assert_eq!(
+        std::fs::read(stage.join("folder").join("SQLT0001.xlsx")).unwrap(),
+        expected_stream(len)
+    );
+    assert_eq!(
+        seen.contents
+            .lock()
+            .iter()
+            .map(|(i, t)| (*i, *t == pasting))
+            .collect::<Vec<_>>(),
+        [(0, true), (2, true)],
+        "each item asked for once, on the paste's thread"
+    );
+    assert_eq!(
+        seen.refused.load(Ordering::Relaxed),
+        1,
+        "only the check was made on another thread"
+    );
+    assert_eq!(*seen.ended.lock(), [(S_OK, DROPEFFECT_COPY.0)]);
+    assert_eq!(progress.work_done.load(Ordering::Relaxed), 4 + len);
+}
+
+/// The same for a source that hands its streams over while the clipboard is read: they only
+/// answer the paste's thread too.
+#[test]
+fn pasted_streams_bound_to_their_thread_are_read_on_it() {
+    let source = FakeSource::new(vec![
+        FakeItem::stream("a.bin", 2 * CHUNK as u64 + 1),
+        FakeItem::memory("b.txt", b"bee"),
+        FakeItem::stream("c.bin", 10),
+    ]);
+    let seen = source.seen();
+    let (stage, _guard) = scratch("bound-fetched");
+    let progress = Arc::new(OpProgress::default());
+    let (out, _) = paste_on_worker(source, true, &stage, &progress);
+    assert!(out.failed.is_none() && !out.cancelled, "{:?}", out.failed);
+    assert_eq!(
+        std::fs::read(stage.join("a.bin")).unwrap(),
+        expected_stream(2 * CHUNK as u64 + 1)
+    );
+    assert_eq!(std::fs::read(stage.join("b.txt")).unwrap(), b"bee");
+    assert_eq!(
+        std::fs::read(stage.join("c.bin")).unwrap(),
+        expected_stream(10)
+    );
+    assert_eq!(
+        seen.refused.load(Ordering::Relaxed),
+        1,
+        "only the check was made on another thread"
+    );
+}
+
+/// A paste from a source any thread can call is still read by a thread of the paste's own, as
+/// before, which Cancel can leave behind when the source stops answering (#456).
+#[test]
+fn a_pasted_agile_source_is_still_read_by_a_thread_of_its_own() {
+    let mut source = FakeSource::new(vec![FakeItem::stream("zip.bin", 1000)]);
+    source.later = true;
+    let seen = source.seen();
+    let (stage, _guard) = scratch("agile-paste");
+    let progress = Arc::new(OpProgress::default());
+    let (out, pasting) = paste_on_worker(source, false, &stage, &progress);
+    assert!(out.failed.is_none() && !out.cancelled, "{:?}", out.failed);
+    assert_eq!(
+        std::fs::read(stage.join("zip.bin")).unwrap(),
+        expected_stream(1000)
+    );
+    let contents = seen.contents.lock();
+    assert_eq!(contents.len(), 1);
+    assert!(contents.iter().all(|(_, t)| *t != pasting));
+    drop(contents);
+}
+
+/// A read too big for a source only the paste's thread can call is given up on there too (#456):
+/// the writing thread cancels that thread's call, and the copy goes on in small reads.
+#[test]
+fn a_read_too_big_is_given_up_on_the_pastes_thread_too() {
+    let len = 4 * CHUNK as u64 + 3;
+    let mut source = FakeSource::new(vec![FakeItem::stream("choke.bin", len)]);
+    source.pace = Pace::Choke {
+        limit: FIRST_CHUNK,
+        seekable: true,
+    };
+    let seen = source.seen();
+    let (stage, _guard) = scratch("bound-choke");
+    let progress = Arc::new(OpProgress::default());
+    let (out, _) = paste_on_worker(source, true, &stage, &progress);
+    assert!(out.failed.is_none() && !out.cancelled, "{:?}", out.failed);
+    assert_eq!(
+        std::fs::read(stage.join("choke.bin")).unwrap(),
+        expected_stream(len)
+    );
+    assert_eq!(seen.choked.load(Ordering::Relaxed), 1, "given up on once");
+    assert!(seen.largest_after_choke.load(Ordering::Relaxed) <= FIRST_CHUNK);
 }
 
 /// Virtual files that aren't shell items (a Remote Desktop copy, an Outlook attachment) are

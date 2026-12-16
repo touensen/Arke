@@ -223,8 +223,8 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   21 MB for a maximized window on a 2880x1800 screen. On GPUs that share system memory
   (integrated graphics), that memory counts as the process's private bytes. (#95)
 - Idle vsync (`src/frame_gate.rs`, new; `src/platform.rs` `begin_vsync_thread`; `src/window.rs`
-  `frame_waker`, `schedule_frame` and `draw`; `src/events.rs` `draw_window`, `report_visibility`,
-  and the resize failure path). Upstream, the `VSyncProvider` thread invalidates every window on
+  `frame_waker`, `schedule_frame` and `draw`, which also has the resize failure path; `src/events.rs`
+  `draw_window` and `report_visibility`). Upstream, the `VSyncProvider` thread invalidates every window on
   every vblank, so an idle Arke woke its UI thread about twice per refresh (about 1,300 context
   switches a second at 164 Hz), minimized, or with no window at all in the tray. GPUI's core
   already calls a window's `frame_waker` and `schedule_frame` whenever it needs a frame, and
@@ -570,6 +570,49 @@ Zed's Windows platform crate (Apache-2.0), unchanged except for:
   renderer sets its rasterizer state when it is made and binds everything else every frame. The
   log says how long it took (`GPU memory released`). Test:
   `releasing_idle_memory_keeps_the_device`. Worth offering upstream. (#658)
+- Live resizing (`src/directx_renderer.rs` `resize`, `apply_pending_resize`, `resize_buffers`,
+  `render_to_image`; `src/events.rs` `handle_size_change`, `handle_timer_msg`; `src/window.rs`
+  `draw`). While a window edge is dragged, Windows sends a `WM_SIZE` for every pointer move,
+  often several per frame with a fast mouse, and upstream resized the swap chain
+  (`ResizeBuffers`, which reallocates the back buffers) in each one. `WM_SIZE` now only notes the
+  size, and `draw` resizes the swap chain to the last one noted before it draws, so a frame costs
+  one resize however many sizes came before it; a failed resize invalidates the devices from
+  there, as it did from `WM_SIZE`. A cheaper `WM_SIZE` also lets the size loop's queue empty
+  sooner, which is when it dispatches `WM_PAINT`. And the size and move loop's timer (about
+  64 Hz) no longer draws a window the vsync thread ticks: that window's `WM_PAINT` comes once per
+  vblank anyway, so the timer added a second render out of step with the display while the edge
+  moved. It still runs the queued tasks, and draws an idle window as before. Worth offering
+  upstream. (#1340)
+- What the UI thread is busy with (`src/ui_activity.rs`, new; `src/window.rs` and
+  `src/platform.rs` `window_procedure`, `src/platform.rs` `translate_accelerator`,
+  `run_foreground_task` and `run_marked`, `src/window.rs` `begin_modal_drag` and the
+  `IDropTarget` methods of `WindowsDragDropHandler`; `src/gpui_windows.rs` exports): the UI
+  thread marks each window message, key press the message loop translates, foreground task (by
+  where it was spawned) and OLE call to a drop target as it starts it, and marks itself idle as
+  it returns; `ui_activity` reads the mark from any thread, and `message_name` names a message.
+  Starting work is three atomic stores, a release fence and a `GetTickCount64` (a single-writer
+  seqlock; no lock, read-modify-write or system call), ending it one store and the tick count. Marks don't nest: work inside a modal loop replaces the outer mark and its end
+  marks the thread idle, since a thread pumping messages is answering; Windows' modal drag loop
+  marks it idle as it starts. Arke logs work that kept the thread over half a second
+  (`crates/app/src/ui_stall.rs`).
+- Tasks in a message loop of a task (`src/dispatcher.rs` `run_tasks_in_nested_loop` and
+  `set_main_dispatcher`; `src/platform.rs` `window_procedure`; `src/gpui_windows.rs` export).
+  While a foreground task runs, the wake-up message for the next ones counts as posted, so a task
+  that handles messages itself (Windows' drag loop, and what it calls) kept every other task
+  waiting until it was done. A task that waits that way calls `run_tasks_in_nested_loop` first,
+  which posts the message again. Arke's progress card for files downloaded at a drop needs it.
+  (#1433)
+- `src/window.rs` `comes_back_maximized` (and a test): `window_bounds` of a minimized window that
+  was maximized is `Maximized`. Upstream said `Windowed`, so Arke, which saves it as it changes,
+  opened that window at its restored size after a shutdown, a crash or Task Manager ended it.
+- `src/direct_write.rs` `DirectWriteState::picked_faces`, `font_drawing` and `same_font_file` (and a
+  test): a glyph is drawn with the font its id is from. Upstream remembers the font of a face
+  DirectWrite picked itself by the face's address, without holding the face: once it was let go, a
+  face of another font could be made at that address and its text was drawn as unrelated
+  characters. It also finds that font by name, which can lead to another file of the same name.
+  The faces are now held, and a face from another file is drawn with itself.
+- `src/directx_renderer.rs`, `src/util.rs`: the tests import the standard `test` attribute, which
+  `gpui::test` hid, so the crate's tests build (`cargo test -p gpui-pre-windows --lib`).
 
 ## accesskit_windows 0.34.0
 
@@ -601,6 +644,18 @@ except for:
   (zed-industries/xim-rs#4 returns it instead). Drop this copy once zed-xim takes a version with
   both. Not kept by `cargo xtask gpui-patches`: compare the copy with the crates.io package of
   the same version by hand.
+
+## nucleo-matcher 0.3.1
+
+The matcher of nucleo (MPL-2.0), unchanged except for:
+
+- `src/exact.rs` `Matcher::substring_match_non_ascii`: the search for a substring in a haystack
+  with a non-ASCII char stopped one place short, so a substring that ends the haystack was never
+  found: `.png` didn't match `4_🌷_x.png`, and `72_娜维娅！_x.png` was listed under "similar results"
+  (only the names with pinyin or ASCII readings were saved by their spellings). The last place the
+  substring can start is now searched too. Offer it upstream; drop this copy once a release has
+  it. Only `src`, `Cargo.toml`, `LICENSE` and `README.md` are kept. Not kept by
+  `cargo xtask gpui-patches`: compare the copy with the crates.io package by hand. (#1648)
 
 ## gpui-pre 0.3.14
 
@@ -645,6 +700,11 @@ Zed's GPUI (Apache-2.0), unchanged except for:
   long Arabic and a long Hebrew name in a medium icon's tile fill both lines, stay inside it,
   start on the first line and end with the ellipsis at the left). Worth offering upstream.
   (#277)
+- `src/text_system/line_wrapper.rs` `trim_before_affix` (used by `truncate_line` and
+  `truncate_wrapped_line`): a text cut at its end drops the spaces and punctuation before the
+  affix (`foo-bar` is not `foo-…`), but not when that is all that is left: `-Attack` cut right
+  after its dash is `-…`, not a lone `…`. Test: `a_name_cut_after_its_dash_keeps_the_dash`
+  (arke-app). Worth offering upstream. (#1345)
 - `Cargo.toml` `image` features: only `bmp`, `gif`, `jpeg`, `png`, `rayon`, `tiff` and `webp`.
   Upstream also enables `dds`, `exr`, `ff`, `hdr`, `ico`, `pnm`, `qoi` and `tga`, which compiled
   decoders (`exr` and `qoi` with their own crates) that Arke never reaches: its thumbnails,
@@ -728,6 +788,12 @@ Zed's GPUI (Apache-2.0), unchanged except for:
   `Window::new`: right after `a11y_init` the platform window is asked to show a window it kept
   hidden until then (gpui-pre-windows does, see there), and only after that are its activation,
   visibility and maximized or fullscreen state read and applied, so they are the shown window's.
+- `src/window.rs` `Window::new` (`on_input`): input Windows still delivers to a window that was
+  just closed (the release of the middle click that closed its last tab) is dropped with a debug
+  line instead of logged as an error. (#1283)
+- `src/window.rs` `Window::dispatch_event` (`last_input_modality`): a drag from another program
+  entering, moving over or dropping on the window counts as mouse input, as a mouse move does.
+  Without it a drop right after typing hovered nothing and landed nowhere.
 - `src/platform.rs` `PlatformWindow::place_popup` (no-op by default) and `src/window.rs`
   `Window::place_popup`: places an anchored popup again, at a new size, with a `geometry`, the
   part of the window the options place (gpui-pre-linux does on Wayland, see there). Arke's

@@ -192,6 +192,18 @@ install_menu_entry() {
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database "$data_home/applications" >/dev/null 2>&1 || true
     fi
+    refresh_icon_cache
+}
+
+# Brings the cache of the user's icons up to date where there is one: a desktop that is running
+# reads the icons from it alone, so it doesn't see the ones just copied or removed (#1704). Where
+# there is none it reads the folders, and making one here would go stale with the next program's
+# icons. `-t`: the user's folder has no index.theme of its own.
+refresh_icon_cache() {
+    if [ -f "$data_home/icons/hicolor/icon-theme.cache" ] &&
+        command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t "$data_home/icons/hicolor" >/dev/null 2>&1 || true
+    fi
 }
 
 # A path as one word of an Exec line (Desktop Entry spec): quoted when it has a character the
@@ -291,6 +303,7 @@ uninstall() {
     if command -v update-desktop-database >/dev/null 2>&1 && [ -d "$data_home/applications" ]; then
         update-desktop-database "$data_home/applications" >/dev/null 2>&1 || true
     fi
+    refresh_icon_cache
     echo "Removed Arke from $app (your settings in ~/.config/arke stay)"
 }
 

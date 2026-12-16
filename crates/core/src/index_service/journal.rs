@@ -9,6 +9,7 @@ use super::{
     GAP_BACKOFF, GAP_BACKOFF_MAX, GAP_FIRST_DELAY, GAP_REPEAT_WINDOW, REFOLLOW_WAITS, Rebuild,
     Shared, Start,
 };
+use crate::index::RootFailure;
 use crate::journal::{Change, Cursor, Journal, JournalEvent};
 
 /// Wait before rebuilding after a journal gap that came back `repeats` times lately.
@@ -32,6 +33,23 @@ impl Shared {
             .map(|root| self.opts.journal.as_ref().and_then(|j| j.cursor(root)))
             .collect();
         *self.journaled.lock() = now.iter().map(Option::is_some).collect();
+        // Silent otherwise: such a root is watched, and changes made while Arke was closed are
+        // only found by the next rebuild (#1389).
+        if self.opts.journal.is_some() {
+            for (root, _) in self
+                .opts
+                .roots
+                .iter()
+                .zip(&now)
+                .filter(|(_, c)| c.is_none())
+            {
+                log::info!(
+                    "global search: the index service gave no journal position for {}, \
+                     watching it",
+                    root.display()
+                );
+            }
+        }
         if now.iter().all(Option::is_none) {
             return Start::NoJournal;
         }
@@ -68,9 +86,14 @@ impl Shared {
         Start::Resume(saved)
     }
 
+    /// Whether a root is watched instead of followed through the journal. One there is no
+    /// permission for is neither: nothing of it is in the index to go stale.
     pub(super) fn has_unjournaled(&self) -> bool {
-        let journaled = self.journaled.lock();
-        journaled.len() < self.opts.roots.len() || journaled.iter().any(|j| !j)
+        let journaled = self.journaled.lock().clone();
+        (0..self.opts.roots.len()).any(|i| {
+            !journaled.get(i).copied().unwrap_or(false)
+                && self.root_failure(i) != Some(RootFailure::Denied)
+        })
     }
 
     /// Follows the journal from `cursors` (replacing current followers). Journaled roots with no
@@ -81,6 +104,13 @@ impl Shared {
         };
         let journaled = self.journaled.lock().clone();
         *self.latest.lock() = cursors.to_vec();
+        // After `latest`: a batch of changes the drain took before this doesn't count for the
+        // new positions (see `Shared::applied_up_to`).
+        {
+            let mut applied = self.applied.lock();
+            applied.0 += 1;
+            applied.1 = cursors.to_vec();
+        }
         let mut followers = self.followers.lock();
         followers.clear();
         self.live.store(0, Ordering::Relaxed);
@@ -167,11 +197,11 @@ impl Shared {
                     }
                 }
                 if let Some(shared) = weak.upgrade() {
-                    shared.journal_gap();
+                    shared.journal_gap(i);
                 }
             });
         if spawned.is_err() {
-            self.journal_gap();
+            self.journal_gap(i);
         }
     }
 
@@ -187,7 +217,7 @@ impl Shared {
                         .map(|Change { path, moved_in }| (path, moved_in)),
                 );
                 // Queue first, then record the position, so a checkpoint sees pending work and
-                // never skips it.
+                // the positions the drain counts as applied never cover a change not queued yet.
                 if let Some(slot) = self.latest.lock().get_mut(root) {
                     *slot = Some(cursor);
                 }
@@ -215,7 +245,7 @@ impl Shared {
                         .get(root)
                         .map_or_default(|r| r.display().to_string())
                 );
-                self.journal_gap();
+                self.journal_gap(root);
             }
             JournalEvent::Disconnected => {
                 if let Some(slot) = self.caught_up.lock().get_mut(root) {
@@ -236,9 +266,14 @@ impl Shared {
         }
     }
 
-    /// The journal can't be followed any more: rebuild, after a short wait, and spaced further
-    /// apart while gaps keep coming back. Until then the current index keeps serving searches.
-    fn journal_gap(self: &Arc<Self>) {
+    /// The journal of root `i` can't be followed any more: rebuild, after a short wait, and spaced
+    /// further apart while gaps keep coming back. Until then the current index keeps serving
+    /// searches. Not for a root that couldn't be listed: a rebuild wouldn't get to it either, and
+    /// it has one coming once it can be (#1499).
+    fn journal_gap(self: &Arc<Self>, i: usize) {
+        if self.root_failure(i).is_some() {
+            return;
+        }
         let now = Instant::now();
         let repeats = {
             let mut recent = self.gap_rebuilds.lock();

@@ -5,7 +5,8 @@
 //! rights. Instead:
 //! - **Build**: several background threads walk directories (`Fs::read_dir` returns name, size,
 //!   mtime and attributes without opening files). Symlinks and junctions are not followed
-//!   (cycles), and a few system folders are skipped.
+//!   (cycles), and a few system folders are skipped. A hard disk is walked by one thread of its
+//!   own, depth first ([`RootDrive`]).
 //! - **Storage**: each node holds its parent with the flags in its top bits and a name offset in
 //!   a string pool (8 bytes); size and mtime live in separate columns (8 bytes; the few sizes
 //!   of 4 GiB and more in a small table of their own). The pool is one big string holding each
@@ -35,7 +36,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::entry::{Entry, EntryKind};
@@ -471,6 +472,47 @@ impl BuildRules {
 /// Lists a whole root in one go (see [`crate::journal::Journal::list`]).
 pub type Lister<'a> = &'a (dyn Fn(&Path, ListSink) -> io::Result<()> + Sync);
 
+/// The drive a root is on, which decides how a walk lists its folders (#1329).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum RootDrive {
+    /// No seek penalty (an SSD), or not known: its folders go to the threads all such roots
+    /// share, several listed at once.
+    #[default]
+    Parallel,
+    /// A drive with a seek penalty (a hard disk), named by its physical disk (`disk2`): one thread
+    /// of its own lists its folders one at a time, depth first, so the heads move along instead
+    /// of back and forth between folders far apart. Roots on the same disk (two partitions) are
+    /// walked one after the other, never at once.
+    Seeking(String),
+}
+
+/// Why a root couldn't be listed (#1499).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootFailure {
+    /// No permission (a protected system partition that has a letter): trying again soon changes
+    /// nothing, so the index is built without it.
+    Denied,
+    /// Anything else (offline, not ready, locked, an I/O error): away for now, which doesn't mean
+    /// it is empty.
+    Away,
+}
+
+impl RootFailure {
+    /// What listing a root failing with `err` means.
+    pub(crate) fn of(err: &io::Error) -> Self {
+        let kind = match err.raw_os_error() {
+            // An HRESULT, as listings on Windows fail with, has no kind of its own.
+            Some(code) => io::Error::from_raw_os_error(crate::net::win32_code(code)).kind(),
+            None => err.kind(),
+        };
+        if kind == io::ErrorKind::PermissionDenied {
+            Self::Denied
+        } else {
+            Self::Away
+        }
+    }
+}
+
 /// A built index. Immutable once built; changes go into the [`Overlay`].
 #[derive(Default, Debug)]
 pub struct Index {
@@ -530,13 +572,89 @@ pub struct BuildProgress {
     /// Folders a refresh took over from the old index without listing them (see
     /// [`Index::refresh`]).
     pub reused: AtomicUsize,
-    /// Roots that couldn't be listed (see [`Index::roots_failed`]).
-    pub failed_roots: AtomicUsize,
+    /// Roots that couldn't be listed, by their place among the build's roots, and why.
+    pub failed_roots: parking_lot::Mutex<Vec<(usize, RootFailure)>>,
     /// Set by the caller when there's no index to search yet: the walk then puts a copy of what
     /// it has so far in `partial` every few seconds.
     pub want_partial: AtomicBool,
     /// What the walk has so far (see `want_partial`); emptied when it ends.
     pub partial: parking_lot::Mutex<Option<Arc<Index>>>,
+    /// Bytes the build may hold at most (0: no limit), set before it starts ([`build_budget`]):
+    /// past it the build stops, so a rebuild can't take the whole system's memory (#1242).
+    pub memory_budget: AtomicUsize,
+    /// The build stopped at [`Self::memory_budget`]: what it made is incomplete, and the index it
+    /// was to replace stays.
+    pub over_budget: AtomicBool,
+}
+
+impl BuildProgress {
+    /// Whether a build holding `bytes` is past its [`Self::memory_budget`]; the first time, marks
+    /// it [`Self::over_budget`]. Asked as the build goes (each listed batch or folder), so it costs
+    /// a comparison, no timer.
+    pub(crate) fn past_budget(&self, bytes: usize) -> bool {
+        let budget = self.memory_budget.load(Ordering::Relaxed);
+        if budget == 0 || bytes <= budget {
+            return false;
+        }
+        if !self.over_budget.swap(true, Ordering::Relaxed) {
+            log::warn!(
+                "global search: the build reached its memory budget ({} MB of {} MB), stopping it",
+                bytes >> 20,
+                budget >> 20
+            );
+        }
+        true
+    }
+}
+
+/// Least memory budget a rebuild gets when it replaces an index ([`build_budget`]).
+const REBUILD_BUDGET_MIN: usize = 2 << 30;
+
+/// The memory a build may use, asked once as it starts: half of what the system has free (in
+/// memory, and to commit with the page file), so other programs keep the rest; and for a rebuild,
+/// at most 8 times what the index it replaces holds (`replaced`, bytes), though 2 GB at least: a
+/// drive doesn't grow eightfold between two builds. 0 (no limit) where memory can't be read.
+pub fn build_budget(replaced: usize) -> usize {
+    // For trying the limit out: the budget in MB.
+    if let Some(mb) = std::env::var("ARKE_INDEX_BUDGET_MB")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        return mb << 20;
+    }
+    budget_from(free_memory(), replaced)
+}
+
+/// [`build_budget`] with `free` bytes free.
+fn budget_from(free: usize, replaced: usize) -> usize {
+    if free == 0 {
+        return 0;
+    }
+    let budget = free / 2;
+    if replaced == 0 {
+        budget
+    } else {
+        budget.min(replaced.saturating_mul(8).max(REBUILD_BUDGET_MIN))
+    }
+}
+
+/// Memory free now: the smaller of free physical memory and what can still be committed. 0 where
+/// it can't be read.
+fn free_memory() -> usize {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut status = MEMORYSTATUSEX {
+            dwLength: u32::try_from(size_of::<MEMORYSTATUSEX>()).unwrap_or(0),
+            ..MEMORYSTATUSEX::default()
+        };
+        // SAFETY: dwLength is set and the struct outlives the call.
+        if unsafe { GlobalMemoryStatusEx(&raw mut status) }.is_ok() {
+            let free = status.ullAvailPhys.min(status.ullAvailPageFile);
+            return usize::try_from(free).unwrap_or(usize::MAX);
+        }
+    }
+    0
 }
 
 /// Receives the items of [`Index::items_under`] one at a time: the path relative to the folder
@@ -648,6 +766,30 @@ impl Index {
             + self.name_marks.heap_capacity() * 4
             + self.skipped_ids.heap_capacity() * 4
             + self.skipped.heap_capacity() * 8
+    }
+
+    /// Bytes of its data, held in memory or mapped from its file: about what building it again
+    /// takes ([`build_budget`]).
+    pub fn size_bytes(&self) -> usize {
+        self.names.len()
+            + self.nodes.len() * size_of::<Node>()
+            + self.sizes.len() * 4
+            + self.big_ids.len() * 4
+            + self.big_sizes.len() * 8
+            + self.mtimes.len() * 4
+            + self.attrs.len()
+            + self.name_marks.len() * 4
+            + self.skipped_ids.len() * 4
+            + self.skipped.len() * 8
+    }
+
+    /// What a build in progress holds: [`Self::heap_bytes`] plus its name dedup table.
+    fn building_bytes(&self) -> usize {
+        self.heap_bytes()
+            + self
+                .dedup
+                .as_ref()
+                .map_or(0, |d| d.capacity() * size_of::<u32>())
     }
 
     fn name(&self, node: &Node) -> &str {

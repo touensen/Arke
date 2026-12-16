@@ -158,6 +158,10 @@ impl Explorer {
         if self.path_bar.on_home() && text.trim().is_empty() {
             return;
         }
+        if let Some(page) = self.typed_web_page(&text, cx) {
+            crate::workspace::update_page::open_url(&page, cx);
+            return;
+        }
         // Not a path (cmd, powershell, wt, `code .`, ...): run it in the current folder, like
         // Explorer.
         if let Some(command) = self.command_in_path_bar(&text) {
@@ -201,6 +205,13 @@ impl Explorer {
                 self.open_from_path_bar(target, cx);
             }
         }
+    }
+
+    /// The web page the path bar's `text` is the address of, see
+    /// [`crate::settings::Settings::web_page`].
+    pub(super) fn typed_web_page(&self, text: &str, cx: &mut App) -> Option<String> {
+        let settings = &crate::settings::SettingsStore::global(cx).read(cx).settings;
+        settings.web_page(text, self.display_path())
     }
 
     /// Whether `typed` (what the path bar held, variables expanded) is a relative path that starts

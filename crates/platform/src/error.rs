@@ -183,4 +183,8 @@ pub enum EjectError {
     /// The shell's own eject verb failed; the reason it gave.
     #[error("{0}")]
     Shell(String),
+    /// The shell's eject verb started but the drive is still there: what it asked (the
+    /// administrator prompt for a mounted VHD) was cancelled or not answered. Nothing to say.
+    #[error("the drive is still there")]
+    StillThere,
 }

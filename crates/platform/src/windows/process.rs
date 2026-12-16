@@ -14,7 +14,8 @@ use windows::Win32::System::Memory::{
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
+    AllowSetForegroundWindow, EnumWindows, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible,
 };
 use windows::core::{BOOL, Owned};
 
@@ -48,6 +49,19 @@ pub fn allow_foreground(pid: u32) {
     // instead of in front, and there is nothing else to try.
     // SAFETY: plain Win32 call taking the process's PID.
     let _ = unsafe { AllowSetForegroundWindow(pid) };
+}
+
+/// Whether the window in front on the desktop is one of this process's, and can be seen. A window
+/// minimized with nothing to take its place stays the thread's active one, and at times the
+/// foreground one.
+pub fn owns_foreground() -> bool {
+    // SAFETY: nothing is passed; the result is only compared and asked about.
+    let front = unsafe { GetForegroundWindow() };
+    let mut pid = 0;
+    // SAFETY: pid is a valid out pointer; a window that is gone (or none) leaves it 0.
+    unsafe { GetWindowThreadProcessId(front, Some(&raw mut pid)) };
+    // SAFETY: as above.
+    pid == std::process::id() && !unsafe { IsIconic(front) }.as_bool()
 }
 
 /// Keeps this process's standard input and output to itself: programs started from here don't
@@ -297,12 +311,44 @@ pub fn process_alive(pid: u32) -> bool {
 }
 
 /// What the crash filter of [`on_crash`] calls.
-static CRASH_HANDLER: OnceLock<fn(u32, usize, &str)> = OnceLock::new();
+static CRASH_HANDLER: OnceLock<fn(&Crash<'_>)> = OnceLock::new();
 
-/// Calls `handler` when a crash is about to end the process (a last-chance exception filter): with
-/// the exception code, its address and the module it is in (path+offset). Windows then goes on with
-/// error reporting and termination.
-pub fn on_crash(handler: fn(u32, usize, &str)) {
+/// A crash about to end the process, as [`on_crash`] reports it.
+pub struct Crash<'a> {
+    /// The exception code (`0xC0000005` for an access violation).
+    pub code: u32,
+    /// Where it happened.
+    pub address: usize,
+    /// The module `address` is in, as its path and the offset in it.
+    pub module: String,
+    /// For an access violation or a failed page read: whether it was a read, a write or running
+    /// code, and the address it touched. A small address there means a null pointer; a wild one
+    /// means data that was already corrupted.
+    pub access: Option<(&'static str, usize)>,
+    /// The faulting thread's registers, to walk its stack from.
+    context: Option<&'a windows::Win32::System::Diagnostics::Debug::CONTEXT>,
+}
+
+impl Crash<'_> {
+    /// The callers on the faulting thread's stack, innermost first, at most `max`, each as
+    /// `module+0xoffset` (the return address: one past the call). Unwound with the modules' own
+    /// unwind tables, so neither symbols nor frame pointers are needed; with the build's PDB each
+    /// offset names a function. Reads the stack, which may itself be damaged: ask only once what
+    /// [`Crash::module`] says is written down.
+    pub fn stack(&self, max: usize) -> Vec<String> {
+        let Some(context) = self.context else {
+            return Vec::new();
+        };
+        return_addresses(context, max)
+            .into_iter()
+            .map(|address| module_offset(address, false))
+            .collect()
+    }
+}
+
+/// Calls `handler` when a crash is about to end the process (a last-chance exception filter), with
+/// what is known of it ([`Crash`]). Windows then goes on with error reporting and termination.
+pub fn on_crash(handler: fn(&Crash<'_>)) {
     use windows::Win32::System::Diagnostics::Debug::{
         EXCEPTION_POINTERS, SetUnhandledExceptionFilter,
     };
@@ -311,18 +357,32 @@ pub fn on_crash(handler: fn(u32, usize, &str)) {
         // SAFETY: the pointer from Windows is null or valid for the duration of the callback;
         // read only.
         let info = unsafe { info.as_ref() };
-        let (code, address) = info
-            // SAFETY: as above, for the exception record it points to.
-            .and_then(|i| unsafe { i.ExceptionRecord.as_ref() })
-            .map_or((0u32, 0usize), |r| {
-                (
-                    r.ExceptionCode.0.cast_unsigned(),
-                    r.ExceptionAddress as usize,
-                )
-            });
-        let module = module_at(address);
+        // SAFETY: as above, for the exception record and context it points to.
+        let record = info.and_then(|i| unsafe { i.ExceptionRecord.as_ref() });
+        // SAFETY: as above.
+        let context = info.and_then(|i| unsafe { i.ContextRecord.as_ref() });
+        let (code, address) = record.map_or((0u32, 0usize), |r| {
+            (
+                r.ExceptionCode.0.cast_unsigned(),
+                r.ExceptionAddress as usize,
+            )
+        });
+        let access = record.and_then(|r| {
+            access_of(
+                r.ExceptionCode.0.cast_unsigned(),
+                r.NumberParameters,
+                &r.ExceptionInformation,
+            )
+        });
+        let crash = Crash {
+            code,
+            address,
+            module: module_at(address),
+            access,
+            context,
+        };
         if let Some(handler) = CRASH_HANDLER.get() {
-            handler(code, address, &module);
+            handler(&crash);
         }
         // EXCEPTION_CONTINUE_SEARCH: Windows proceeds with error reporting and termination.
         0
@@ -335,8 +395,144 @@ pub fn on_crash(handler: fn(u32, usize, &str)) {
     }
 }
 
+/// What an access violation (`0xC0000005`) or failed page read (`0xC0000006`) touched: its first
+/// two parameters are the kind of access (0 read, 1 write, 8 running code) and the address.
+fn access_of(code: u32, parameters: u32, information: &[usize]) -> Option<(&'static str, usize)> {
+    const ACCESS_VIOLATION: u32 = 0xC000_0005;
+    const IN_PAGE_ERROR: u32 = 0xC000_0006;
+    if !matches!(code, ACCESS_VIOLATION | IN_PAGE_ERROR) || parameters < 2 {
+        return None;
+    }
+    let kind = match information.first()? {
+        0 => "read",
+        1 => "write",
+        8 => "execute",
+        _ => "access",
+    };
+    Some((kind, *information.get(1)?))
+}
+
+/// A `CONTEXT` on a 16-byte boundary, as the unwinding calls want it: they save and restore the
+/// vector registers with aligned moves, and windows-rs doesn't declare the alignment.
+#[repr(C, align(16))]
+struct Aligned(windows::Win32::System::Diagnostics::Debug::CONTEXT);
+
+/// The return addresses up the stack whose registers `context` holds, innermost first, at most
+/// `max`. Each function's unwind table (`RtlLookupFunctionEntry`, `RtlVirtualUnwind`) says how to
+/// step out of it; a function without one is a leaf, which returns to what the stack pointer
+/// (x64) or link register (ARM64) holds.
+#[cfg(target_arch = "x86_64")]
+fn return_addresses(
+    context: &windows::Win32::System::Diagnostics::Debug::CONTEXT,
+    max: usize,
+) -> Vec<usize> {
+    use windows::Win32::System::Diagnostics::Debug::{
+        RtlLookupFunctionEntry, RtlVirtualUnwind, UNW_FLAG_NHANDLER,
+    };
+    let mut aligned = Aligned(*context);
+    let context = &mut aligned.0;
+    let mut out = Vec::with_capacity(max);
+    while out.len() < max {
+        let (pc, sp) = (context.Rip, context.Rsp);
+        let mut base = 0u64;
+        // SAFETY: only looks the address up in the loaded modules' tables.
+        let entry = unsafe { RtlLookupFunctionEntry(pc, &raw mut base, None) };
+        if entry.is_null() {
+            if sp == 0 || !sp.is_multiple_of(8) {
+                break;
+            }
+            // SAFETY: the stack pointer of the faulting thread, 8-aligned: the leaf's return
+            // address is there. A damaged stack may fault here, which ends the process as the
+            // crash would have, after its first line was written.
+            context.Rip = unsafe { (sp as *const u64).read() };
+            context.Rsp = sp + 8;
+        } else {
+            let mut data = std::ptr::null_mut();
+            let mut frame = 0u64;
+            // SAFETY: `entry` is the function entry found for `pc` in the module at `base`;
+            // `context` is a copy it updates to the caller's registers.
+            unsafe {
+                RtlVirtualUnwind(
+                    UNW_FLAG_NHANDLER,
+                    base,
+                    pc,
+                    entry,
+                    &raw mut *context,
+                    &raw mut data,
+                    &raw mut frame,
+                    None,
+                );
+            }
+        }
+        // Done at the outermost frame, or if a step went nowhere (a damaged stack).
+        if context.Rip == 0 || (context.Rip == pc && context.Rsp == sp) {
+            break;
+        }
+        out.push(context.Rip as usize);
+    }
+    out
+}
+
+#[cfg(target_arch = "aarch64")]
+fn return_addresses(
+    context: &windows::Win32::System::Diagnostics::Debug::CONTEXT,
+    max: usize,
+) -> Vec<usize> {
+    use windows::Win32::System::Diagnostics::Debug::{
+        RtlLookupFunctionEntry, RtlVirtualUnwind, UNW_FLAG_NHANDLER,
+    };
+    let mut aligned = Aligned(*context);
+    let context = &mut aligned.0;
+    let mut out = Vec::with_capacity(max);
+    while out.len() < max {
+        let (pc, sp) = (context.Pc as usize, context.Sp as usize);
+        let mut base = 0usize;
+        // SAFETY: only looks the address up in the loaded modules' tables.
+        let entry = unsafe { RtlLookupFunctionEntry(pc, &raw mut base, None) };
+        if entry.is_null() {
+            // SAFETY: the union's named registers and its array are the same 31 registers.
+            context.Pc = unsafe { context.Anonymous.Anonymous.Lr };
+        } else {
+            let mut data = std::ptr::null_mut();
+            let mut frame = 0usize;
+            // SAFETY: as on x64.
+            unsafe {
+                RtlVirtualUnwind(
+                    UNW_FLAG_NHANDLER,
+                    base,
+                    pc,
+                    entry,
+                    &raw mut *context,
+                    &raw mut data,
+                    &raw mut frame,
+                    None,
+                );
+            }
+        }
+        if context.Pc == 0 || (context.Pc as usize == pc && context.Sp as usize == sp) {
+            break;
+        }
+        out.push(context.Pc as usize);
+    }
+    out
+}
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+fn return_addresses(
+    _context: &windows::Win32::System::Diagnostics::Debug::CONTEXT,
+    _max: usize,
+) -> Vec<usize> {
+    Vec::new()
+}
+
 /// Path of the module (DLL or exe) containing `address`, and the offset of `address` in it.
 fn module_at(address: usize) -> String {
+    module_offset(address, true)
+}
+
+/// The module containing `address` (its path, or with `full` false just its file name) and the
+/// offset of `address` in it; `?` outside any module.
+fn module_offset(address: usize, full: bool) -> String {
     use windows::Win32::Foundation::HMODULE;
     use windows::Win32::System::LibraryLoader::{
         GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -358,12 +554,14 @@ fn module_at(address: usize) -> String {
     let mut buf = [0u16; 520];
     // SAFETY: `buf` is a correctly sized output buffer.
     let len = unsafe { GetModuleFileNameW(Some(module), &mut buf) } as usize;
+    let path = String::from_utf16_lossy(&buf[..len.min(buf.len())]);
+    let name = if full {
+        path.as_str()
+    } else {
+        path.rsplit('\\').next().unwrap_or(&path)
+    };
     // The offset into the module: with its PDB, it names the function, whatever the load address.
-    format!(
-        "{}+0x{:X}",
-        String::from_utf16_lossy(&buf[..len.min(buf.len())]),
-        address.wrapping_sub(module.0 as usize)
-    )
+    format!("{name}+0x{:X}", address.wrapping_sub(module.0 as usize))
 }
 
 /// Whether the process `pid` still runs.
@@ -480,4 +678,167 @@ pub fn set_thread_background_priority() -> Result<(), impl std::fmt::Display> {
     let thread = unsafe { GetCurrentThread() };
     // SAFETY: `thread` is this thread's pseudo handle.
     unsafe { SetThreadPriority(thread, THREAD_MODE_BACKGROUND_BEGIN) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Diagnostics::Debug::{CONTEXT, RtlCaptureContext};
+
+    /// The stack this test's thread is on, walked from a context captured three calls deep.
+    #[inline(never)]
+    fn walk_from_here(max: usize) -> Vec<usize> {
+        let mut context = Aligned(CONTEXT::default());
+        // SAFETY: fills `context`, 16-byte aligned, with this thread's registers.
+        unsafe { RtlCaptureContext(&raw mut context.0) };
+        return_addresses(&context.0, max)
+    }
+
+    #[inline(never)]
+    fn middle(max: usize) -> Vec<usize> {
+        std::hint::black_box(walk_from_here(std::hint::black_box(max)))
+    }
+
+    #[inline(never)]
+    fn outer(max: usize) -> Vec<usize> {
+        std::hint::black_box(middle(std::hint::black_box(max)))
+    }
+
+    /// The walk goes up through each caller (no symbols or frame pointers needed), each frame in
+    /// this test's exe, and stops at `max`.
+    #[test]
+    fn a_stack_is_walked_through_each_caller() {
+        let deep = outer(256);
+        let shallow = middle(256);
+        assert!(deep.len() >= 4 && deep.len() < 256, "{deep:?}");
+        // One call more, one frame more. The frames up to `middle`'s return address are the same
+        // either way (a debug build has one more, in the capture call's wrapper); then come
+        // `outer`'s and this test's two different call sites, and above it the stacks are the same.
+        assert_eq!(deep.len(), shallow.len() + 1);
+        let same = deep
+            .iter()
+            .zip(&shallow)
+            .take_while(|(a, b)| a == b)
+            .count();
+        assert!((1..=2).contains(&same), "{same}: {deep:X?} {shallow:X?}");
+        assert_eq!(deep[same + 2..], shallow[same + 1..]);
+        let exe = std::env::current_exe().unwrap();
+        let name = exe.file_name().unwrap().to_string_lossy().into_owned();
+        for frame in &deep[..3] {
+            let named = module_offset(*frame, false);
+            assert!(named.starts_with(&name), "{named}");
+        }
+        assert_eq!(outer(2).len(), 2);
+    }
+
+    /// Set for the child run of [`crash_child`]: only then does it crash.
+    const CRASH_CHILD: &str = "ARKE_TEST_CRASH_CHILD";
+
+    /// What the child's crash handler prints: the crash line and the stack, one line each.
+    #[expect(
+        clippy::print_stderr,
+        reason = "the parent test reads the child's stderr"
+    )]
+    fn print_crash(crash: &Crash<'_>) {
+        let access = crash.access.map(|(kind, at)| format!("{kind} of 0x{at:X}"));
+        eprintln!(
+            "CRASH 0x{:08X} {} {}",
+            crash.code,
+            crash.module,
+            access.unwrap_or_default()
+        );
+        eprintln!("STACK {}", crash.stack(32).join(" < "));
+    }
+
+    #[inline(never)]
+    fn read_bad_pointer() -> u8 {
+        // SAFETY: none: reading the 0x10 page faults on purpose, which is what this test needs.
+        unsafe { std::ptr::read_volatile(std::hint::black_box(0x10 as *const u8)) }
+    }
+
+    /// Run by [`a_crash_reports_where_it_came_from`] in a child process: crashes on a thread.
+    #[test]
+    #[ignore = "crashes on purpose; run as a child process"]
+    fn crash_child() {
+        use windows::Win32::System::Diagnostics::Debug::{
+            SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode,
+        };
+        if std::env::var_os(CRASH_CHILD).is_none() {
+            return;
+        }
+        // SAFETY: plain call; no error dialog for the crash below.
+        unsafe { SetErrorMode(SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS) };
+        on_crash(print_crash);
+        let _ = std::thread::Builder::new()
+            .name("crasher".into())
+            .spawn(|| std::hint::black_box(read_bad_pointer()))
+            .unwrap()
+            .join();
+    }
+
+    /// A real crash, through the last-chance filter: its code, what it read, the module and
+    /// offset, and the callers up its thread's stack.
+    #[test]
+    fn a_crash_reports_where_it_came_from() {
+        let exe = std::env::current_exe().unwrap();
+        let out = std::process::Command::new(&exe)
+            .args([
+                "--exact",
+                "windows::process::tests::crash_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(CRASH_CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let text = String::from_utf8_lossy(&out.stderr);
+        let name = exe.file_name().unwrap().to_string_lossy().into_owned();
+        let crash = text.lines().find(|l| l.starts_with("CRASH ")).expect(&text);
+        assert!(crash.starts_with("CRASH 0xC0000005 "), "{crash}");
+        assert!(crash.ends_with("read of 0x10"), "{crash}");
+        assert!(crash.contains(&format!("{name}+0x")), "{crash}");
+        let stack = text.lines().find(|l| l.starts_with("STACK ")).expect(&text);
+        let frames: Vec<&str> = stack["STACK ".len()..].split(" < ").collect();
+        assert!(frames.len() >= 3, "{stack}");
+        assert!(frames[0].starts_with(&format!("{name}+0x")), "{stack}");
+        // Up to where the thread started, in the system's own modules.
+        assert!(
+            frames
+                .iter()
+                .any(|f| f.to_lowercase().starts_with("kernel32.dll+0x")),
+            "{stack}"
+        );
+    }
+
+    /// Access violations say what they touched; other exceptions say nothing.
+    #[test]
+    fn an_access_violation_says_what_it_touched() {
+        assert_eq!(
+            access_of(0xC000_0005, 2, &[1, 0x1234]),
+            Some(("write", 0x1234))
+        );
+        assert_eq!(access_of(0xC000_0005, 2, &[0, 0x10]), Some(("read", 0x10)));
+        assert_eq!(
+            access_of(0xC000_0006, 3, &[8, 0x20, 0]),
+            Some(("execute", 0x20))
+        );
+        assert_eq!(access_of(0xC000_0005, 1, &[0, 0x10]), None);
+        assert_eq!(access_of(0xC000_00FD, 2, &[0, 0x10]), None);
+    }
+
+    /// A short module name is the file name alone; an address in no module reads `?`.
+    #[test]
+    fn module_offsets_name_the_module() {
+        let here = module_offset as fn(usize, bool) -> String as usize;
+        let exe = std::env::current_exe().unwrap();
+        let short = module_offset(here, false);
+        assert!(
+            short.starts_with(&*exe.file_name().unwrap().to_string_lossy()),
+            "{short}"
+        );
+        assert!(!short.contains('\\'), "{short}");
+        assert!(module_offset(here, true).contains('\\'));
+        assert_eq!(module_offset(16, false), "?");
+    }
 }

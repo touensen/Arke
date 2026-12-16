@@ -292,7 +292,7 @@ fn unique(pid: u32) -> Option<RM_UNIQUE_PROCESS> {
 }
 
 /// The program's file name ("cmd.exe").
-fn exe_name(pid: u32) -> Option<String> {
+pub(super) fn exe_name(pid: u32) -> Option<String> {
     use windows::Win32::System::Threading::{PROCESS_NAME_WIN32, QueryFullProcessImageNameW};
     let process = open_process(pid)?;
     let mut buf = [0u16; 1024];

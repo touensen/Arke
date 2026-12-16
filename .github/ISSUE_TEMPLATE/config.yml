@@ -1,15 +1,18 @@
-# Blank issues stay on for anything the forms do not fit. Settings › About › Report a problem opens the bug form filled in.
-blank_issues_enabled: true
+# Every issue goes through a form, so each one starts with a type label and `triage`. Settings › About › Report a problem opens the bug form filled in.
+blank_issues_enabled: false
 contact_links:
-  - name: Question or how-to
+  - name: Use Arke for Open/Save dialogs? / 用 Arke 代替「打开／保存」对话框？
+    url: https://github.com/Koimsurai/Arke/discussions/1288
+    about: Why it isn't done yet and where it stands. Please read this before asking. / 原因和目前的进展，提问前请先看这里。
+  - name: Question or how-to / 使用问题
     url: https://github.com/Koimsurai/Arke/discussions/categories/q-a
-    about: Ask how to do something in Arke. Answers stay searchable for others.
-  - name: Interface and design ideas
+    about: Ask how to do something in Arke. Answers stay searchable for others. / 问怎么用 Arke，回答会留下来给其他人查。
+  - name: Interface and design ideas / 界面和设计建议
     url: https://github.com/Koimsurai/Arke/discussions/620
-    about: How suggestions about Arke's interface are weighed. Worth a read before suggesting a design change.
-  - name: Scripts and integrations
+    about: How suggestions about Arke's interface are weighed. Worth a read before suggesting a design change. / 界面建议怎么评估，提设计改动前值得先看。
+  - name: Scripts and integrations / 脚本和外部接口
     url: https://github.com/Koimsurai/Arke/discussions/categories/show-and-tell
-    about: Share or find scripts that work with Arke (AutoHotkey, launchers, the --api interface).
-  - name: Security vulnerability
+    about: Share or find scripts that work with Arke (AutoHotkey, launchers, the --api interface). / 分享或寻找搭配 Arke 的脚本。
+  - name: Security vulnerability / 安全漏洞
     url: https://github.com/Koimsurai/Arke/security/advisories/new
-    about: Please report security issues privately, not in a public issue.
+    about: Please report security issues privately, not in a public issue. / 请私下回报，不要开公开 issue。

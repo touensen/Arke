@@ -24,7 +24,9 @@
 //!   (Quick Look switches sheets), PowerPoint's embedded thumbnail and every slide's text in the
 //!   pane, slide text cards in Quick Look (page keys turn slides). Parsed by Arke itself; no
 //!   Office or preview handlers.
-//! - Anything else: large icon and details.
+//! - Anything else: large icon and details. The icon is the list's for it, as in File Explorer
+//!   (#1138): a program's own, or Windows' for a type Arke has no icon for, asked of the shared
+//!   media cache at the preview's size.
 //!
 //! Quick Look is a card over the dimmed window, sized from the window: a title bar (name, details,
 //! Open, Open with, Close), the content on a stage (images and PDF pages edge to edge, text like an
@@ -43,7 +45,7 @@
 //! lands. This file is the pane's side: which item to show, Quick Look opening and closing, the
 //! pane's edge, and a multiple selection's summary.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -76,7 +78,7 @@ mod zoom;
 use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
 pub(super) use pane::preview_frame;
-pub(crate) use pane::{PreviewEvent, PreviewPane, PreviewProps};
+pub(crate) use pane::{PreviewEvent, PreviewIcon, PreviewPane, PreviewProps};
 pub(crate) use pdf_pane::RenderedPage;
 pub(super) use select::{TextSelect, select_runs, text_piece};
 use text::TextHead;
@@ -474,21 +476,79 @@ impl Explorer {
             bordered: !self.hosts_shared_preview(),
             search_mode: self.search.mode,
             show_hidden: self.display.show_hidden,
+            hidden_rules: self.display.hidden_rules,
             sort: self.sort,
             position: (self.current_cursor(), self.list_len()),
+            icon: PreviewIcon::default(),
         }
     }
 
-    /// Hands the preview this pane's state; it redraws only if that changed.
+    /// Hands the preview this pane's state; it redraws only if that changed. The item's icon is
+    /// asked for while drawing ([`Self::sync_preview`]): here the one handed over last stays.
     pub(super) fn push_preview_props(&mut self, cx: &mut Context<Self>) {
-        let props = self.preview_props();
+        let mut props = self.preview_props();
+        props.icon = self.preview.read(cx).props.icon.clone();
         self.preview.update(cx, |p, cx| p.set_props(props, cx));
+    }
+
+    /// The icon the side preview shows for an item it has nothing to preview of (#1138): what the
+    /// list draws for it, at the preview's size. A program shows its own icon as in File
+    /// Explorer, a file Arke's icon for its type, which wears the default app's. Asked of the
+    /// shared media cache after the list's own pictures (read on the icon thread, kept by size),
+    /// only while such an item is shown.
+    fn preview_icon(&mut self, cx: &mut Context<Self>) -> PreviewIcon {
+        if self.quick_look.open || !(self.preview_shown() || self.hosts_shared_preview()) {
+            return PreviewIcon::default();
+        }
+        let Some((path, entry)) = self
+            .preview
+            .read(cx)
+            .preview
+            .as_ref()
+            .filter(|p| matches!(p.body, PreviewBody::Nothing) && !p.entry.is_dir_like())
+            .map(|p| (p.path.clone(), p.entry.clone()))
+        else {
+            return PreviewIcon::default();
+        };
+        let Some(dir) = path.parent().map(Path::to_path_buf) else {
+            return PreviewIcon::default();
+        };
+        let px = crate::media::icon_source_px(
+            f32::from(pane::preview_icon_size()),
+            self.measured.ui_scale,
+        );
+        let key = if self.media_ok(&dir, cx) {
+            crate::media::MediaKey::at(path.clone(), &entry, None)
+        } else {
+            crate::media::MediaKey::unread(&dir, &entry, false)
+        };
+        let key = key.map(|k| k.with_icon_px(px));
+        let badge_px = super::view::cells::app_badge_side(pane::nothing_icon_size())
+            .map(|side| crate::media::icon_source_px(f32::from(side), self.measured.ui_scale));
+        let badge = badge_px
+            .filter(|_| key.is_none())
+            .and_then(|px| crate::media::MediaKey::app_badge(&entry, px));
+        let wanted: Vec<crate::media::MediaKey> = key.iter().chain(&badge).cloned().collect();
+        if wanted.is_empty() {
+            return PreviewIcon::default();
+        }
+        let view = cx.entity_id();
+        self.media.update(cx, |m, cx| m.want_side(view, wanted, cx));
+        let media = self.media.read(cx);
+        PreviewIcon {
+            image: key.as_ref().and_then(|k| media.get(k)),
+            badge: badge.as_ref().and_then(|k| media.get(k)),
+            path: Some(path),
+        }
     }
 
     /// Called on every render: when the preview is open and the cursor moved to another item,
     /// the preview reads it.
     pub(super) fn sync_preview(&mut self, cx: &mut Context<Self>) {
-        self.push_preview_props(cx);
+        let mut props = self.preview_props();
+        // Asked of the media cache while drawing, with the list's own pictures.
+        props.icon = self.preview_icon(cx);
+        self.preview.update(cx, |p, cx| p.set_props(props, cx));
         self.follow_external_preview(cx);
         if !(self.quick_look.open || self.preview_shown() || self.hosts_shared_preview()) {
             return;
@@ -528,7 +588,7 @@ impl Explorer {
             }
             PreviewEvent::OpenWith(path) => self.choose_app(path.clone(), window),
             PreviewEvent::CopyPath { path, is_dir } => {
-                self.copy_paths(&[(path.clone(), *is_dir)]);
+                self.copy_paths(&[(path.clone(), *is_dir)], cx);
             }
             PreviewEvent::Properties { path, is_dir } => {
                 self.open_properties(vec![(path.clone(), *is_dir)], cx);
@@ -594,6 +654,7 @@ impl Explorer {
     /// Results of the preview's background reads, which come to this pane's channel: handed on
     /// to the preview, which redraws on its own (this pane doesn't).
     pub(super) fn preview_result(&mut self, event: AppEvent, cx: &mut Context<Self>) {
+        let folder_total = matches!(event, AppEvent::PreviewFolderTotal { .. });
         self.preview.update(cx, |p, cx| match event {
             AppEvent::Preview { generation, data } => p.handle_preview(generation, data, cx),
             AppEvent::PanePdfPage(page) => p.handle_pane_pdf_page(page, cx),
@@ -614,11 +675,14 @@ impl Explorer {
             AppEvent::ZoomImage { generation, image } => {
                 p.handle_zoom_image(generation, image, cx);
             }
-            AppEvent::PreviewFolderTotal { generation, bytes } => {
-                p.handle_folder_total(generation, bytes, cx);
+            AppEvent::PreviewFolderTotal { generation, total } => {
+                p.handle_folder_total(generation, total, cx);
             }
             _ => {}
         });
+        if folder_total && let Some((path, bytes)) = self.preview.read(cx).known_folder_total() {
+            self.keep_asked_size(&path, bytes, cx);
+        }
     }
 
     /// Tests: a read of the preview lands with `data`, as one from its thread would.
@@ -1008,14 +1072,21 @@ impl Explorer {
     }
 
     pub(super) fn render_preview_pane(&self) -> Option<AnyElement> {
-        if !self.preview_shown() || self.quick_look.open {
+        if !self.preview_shown() {
             return None;
         }
-        Some(self.side_preview(|| {
+        let frame = || {
             preview_frame(self.measured.fit.preview_w)
                 .border_l_1()
                 .border_color(theme::line())
-        }))
+        };
+        if self.quick_look.open {
+            // Quick Look shows the item itself, but the pane keeps its room: the list behind it
+            // would otherwise reflow into more columns, and Up and Down would step by that many
+            // instead of the rows seen when it opened.
+            return Some(frame().into_any_element());
+        }
+        Some(self.side_preview(frame))
     }
 
     /// What the side preview shows: a summary of a multiple selection in `frame` (previewing the
@@ -1075,16 +1146,13 @@ impl Explorer {
         };
         let (files, dirs) = (totals.files, totals.dirs);
         let mut rows: Vec<(String, String)> = Vec::new();
-        if files > 0 {
-            let size = format_size(totals.size.unwrap_or(0));
-            rows.push((
-                t!("preview.total_size").into_owned(),
-                if dirs > 0 {
-                    t!("preview.total_size_files", size = size).into_owned()
-                } else {
-                    size
-                },
-            ));
+        if let Some(size) = totals.size {
+            let mut size = format_size(size);
+            // Folders count once their size is known: how many aren't in it.
+            if totals.uncounted_dirs > 0 {
+                size.push_str(&tn!("sel.left_out", totals.uncounted_dirs));
+            }
+            rows.push((t!("preview.total_size").into_owned(), size));
         }
         if let Some(range) = self.modified_range(totals.modified) {
             rows.push((t!("preview.modified_range").into_owned(), range));

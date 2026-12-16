@@ -1228,6 +1228,44 @@ fn pin_to_start_stays_out_of_more_options(cx: &mut TestAppContext) {
     assert!(!items.iter().any(|i| i == "Pin to Start"), "{items:?}");
 }
 
+/// "Share" opens the share panel for this window: run in the menu host, which has no window,
+/// Windows turned it down each time. The menu is let go of without its command being run.
+#[gpui::test]
+fn share_opens_the_panel_here(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\p", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    *shell.extra_menu.lock() = vec![ShellMenuEntry::Item {
+        access: None,
+        id: 41,
+        verb: Some("Windows.ModernShare".into()),
+        label: "Share".into(),
+        enabled: true,
+        checked: false,
+        default: false,
+        icon: None,
+    }];
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
+    wait_until(cx, &view, "load", loaded(r"C:\p"));
+    right_click(&view, cx, Some(0));
+    wait_until(cx, &view, "more options in", |v| {
+        v.context_menu
+            .open
+            .as_ref()
+            .is_some_and(|m| m.shell_state().0)
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.run_menu_command(MenuCommand::Shell(41), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let file = Path::new(r"C:\p").join("a.txt");
+    assert_eq!(*shell.shared.lock(), [(vec![file], "a.txt".to_owned())]);
+    assert!(shell.shell_invoked.lock().is_empty());
+    assert!(!shell.shell_released.lock().is_empty());
+}
+
 /// "More options" says once what its pins do: the line is there until the submenu has been open,
 /// then it doesn't come back.
 #[gpui::test]

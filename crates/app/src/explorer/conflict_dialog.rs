@@ -14,15 +14,17 @@
 //! dialog. It opens with the keyboard on Continue, so a screen reader is in it at once (#795).
 //!
 //! Every choice made is read out, for one item or for all, the same one again too; after a choice
-//! for all also that Continue starts it. The keyboard stays where it is: moved to Continue, a
-//! second Enter would replace files before that was heard.
+//! for all also that Continue starts it, and the keyboard goes to Continue, so the next Enter does.
+//! Left on the button pressed, Enter only set the same choice again, and a screen reader's user
+//! heard "press Continue" each time with nothing starting. Enter held down counts once, so it
+//! doesn't choose and start in one press.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 
-use arke_core::filetype::{FileKind, kind_for_extension};
+use arke_core::filetype::FileKind;
 use arke_core::format::{format_count, format_size};
 use gpui::{
     App, ClickEvent, Context, FocusHandle, KeyBinding, KeyDownEvent, KeyUpEvent, ScrollStrategy,
@@ -211,19 +213,6 @@ fn details(side: &Side, time: &dyn Fn(std::time::SystemTime) -> String) -> Strin
     }
 }
 
-/// The kind icon for a conflicting item.
-fn kind_of(conflict: &Conflict) -> FileKind {
-    if conflict.incoming.is_dir {
-        return FileKind::Folder;
-    }
-    let ext = conflict
-        .rel
-        .rsplit_once('.')
-        .map_or("", |(_, ext)| ext)
-        .to_lowercase();
-    kind_for_extension(&ext)
-}
-
 fn choice_label(choice: Choice) -> String {
     match choice {
         Choice::KeepBoth => t!("conflict.keep_both"),
@@ -336,7 +325,7 @@ impl Explorer {
     /// What a click on `press`'s button runs.
     fn conflict_press(&mut self, press: Press, window: &mut Window, cx: &mut Context<Self>) {
         match press {
-            Press::All(choice) => self.choose_all(choice, cx),
+            Press::All(choice) => self.choose_all(choice, window, cx),
             Press::Row(ix, k) => {
                 if let Some(choice) = Choice::ALL.get(k).copied() {
                     self.choose_conflict(ix, choice, cx);
@@ -365,7 +354,10 @@ impl Explorer {
                 if let Some(press) = open.keyboard_on(window) {
                     cx.stop_propagation();
                     open.space_down = None;
-                    self.conflict_press(press, window, cx);
+                    // A held key repeats: the first press counts.
+                    if !event.is_held {
+                        self.conflict_press(press, window, cx);
+                    }
                 }
             }
             "space" if plain => {
@@ -505,8 +497,8 @@ impl Explorer {
     }
 
     /// Every row takes `choice`; a row that doesn't allow it (Replace for a file against a
-    /// folder) keeps its own.
-    fn choose_all(&mut self, choice: Choice, cx: &mut Context<Self>) {
+    /// folder) keeps its own. The keyboard goes to Continue.
+    fn choose_all(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = self.confirm_dialog.conflicts.open.as_mut() else {
             return;
         };
@@ -532,6 +524,7 @@ impl Explorer {
             )
             .into_owned(),
         );
+        window.focus(&open.key(Press::Go, cx), cx);
         cx.notify();
     }
 
@@ -582,18 +575,12 @@ impl Explorer {
         .track_scroll(&open.scroll)
         .size_full();
         let list_h = row_h() * count.min(ROWS_SHOWN) as f32;
-        // A click with the mouse hands the keyboard back to the dialog, so Enter still runs Go
-        // after picking a choice for all; from the keyboard the button keeps it, as Tab left it.
         let all = |id: &'static str, choice: Choice, label: String| {
-            let dialog = open.focus.clone();
             Button::new(id, label)
                 .key_stop()
                 .track_focus(&open.key(Press::All(choice), cx))
-                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    this.choose_all(choice, cx);
-                    if !event.is_keyboard() {
-                        dialog.focus(window, cx);
-                    }
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.choose_all(choice, window, cx);
                 }))
         };
         let dialog = crate::components::Dialog::new("conflict-dialog", open.title.clone())
@@ -624,14 +611,14 @@ impl Explorer {
             .on_action(cx.listener(|this, _: &ConflictSkip, _, cx| {
                 this.choose_at_cursor(Choice::Skip, cx);
             }))
-            .on_action(cx.listener(|this, _: &ConflictKeepBothAll, _, cx| {
-                this.choose_all(Choice::KeepBoth, cx);
+            .on_action(cx.listener(|this, _: &ConflictKeepBothAll, window, cx| {
+                this.choose_all(Choice::KeepBoth, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ConflictReplaceAll, _, cx| {
-                this.choose_all(Choice::Replace, cx);
+            .on_action(cx.listener(|this, _: &ConflictReplaceAll, window, cx| {
+                this.choose_all(Choice::Replace, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ConflictSkipAll, _, cx| {
-                this.choose_all(Choice::Skip, cx);
+            .on_action(cx.listener(|this, _: &ConflictSkipAll, window, cx| {
+                this.choose_all(Choice::Skip, window, cx);
             }))
             // Wider than a form: each row has its name, both sides' details and its choices.
             .w(theme::scaled_px(640.))
@@ -786,7 +773,11 @@ impl Explorer {
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.conflict_cursor(|_, _| ix, cx);
                     }))
-                    .child(super::kind_icon(kind_of(conflict), theme::icon_lg()))
+                    .child(if conflict.incoming.is_dir {
+                        super::kind_icon(FileKind::Folder, theme::icon_lg())
+                    } else {
+                        super::path_icon(std::path::Path::new(&*conflict.rel), theme::icon_lg())
+                    })
                     .child(
                         div()
                             .flex_1()

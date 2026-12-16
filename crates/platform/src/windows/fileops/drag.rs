@@ -42,9 +42,76 @@ pub fn drag_out(
             | effect(offers.moves, DROPEFFECT_MOVE).0
             | effect(offers.links, DROPEFFECT_LINK).0,
     );
-    let data = drag_data_object(paths)?;
-    add_hdrop(&data, paths)?;
-    drag_object_out(&data, image, after_lost_press, effects)
+    let data = DragData::new(paths)?;
+    drag_object_out(&data.object, image, after_lost_press, effects)
+}
+
+/// What a drag of local files offers the program they are dropped on, for as long as it runs.
+struct DragData {
+    object: windows::Win32::System::Com::IDataObject,
+    _background: BackgroundDrop,
+}
+
+impl DragData {
+    fn new(paths: &[PathBuf]) -> Result<Self, PlatformError> {
+        let background = BackgroundDrop::allow();
+        let object = drag_data_object(paths)?;
+        add_hdrop(&object, paths)?;
+        Ok(Self {
+            object,
+            _background: background,
+        })
+    }
+}
+
+/// Lets the program files are dropped on copy them in the background while this lives (#1583).
+///
+/// The shell's data object offers that (`IDataObjectAsyncCapability`) only on a thread with a
+/// thread reference, and without one ignores `SetAsyncMode` and still reports success. File
+/// Explorer then copies within its `Drop`, and it and Arke, waiting in the drag loop, both stand
+/// still until the last byte. Set for the drag only, so no other shell call on this thread starts
+/// to work differently.
+struct BackgroundDrop {
+    before: Option<windows::core::IUnknown>,
+}
+
+impl BackgroundDrop {
+    fn allow() -> Self {
+        use std::cell::OnceCell;
+        use windows::Win32::UI::Shell::{SHCreateThreadRef, SHGetThreadRef, SHSetThreadRef};
+        use windows::core::IUnknown;
+
+        thread_local! {
+            /// This thread's reference, with the count it keeps. Made once and kept: a copy may
+            /// hold on to it after the drag is over.
+            static REFERENCE: OnceCell<Option<IUnknown>> = const { OnceCell::new() };
+        }
+        // SAFETY: a plain query about this thread; fails when it has no reference.
+        let before = unsafe { SHGetThreadRef() }.ok();
+        REFERENCE.with(|reference| {
+            let reference = reference.get_or_init(|| {
+                let count: &'static mut i32 = Box::leak(Box::new(0));
+                let mut made = None;
+                // SAFETY: the count is never freed, so it outlives the reference; made is a valid
+                // out pointer.
+                unsafe { SHCreateThreadRef(count, &raw mut made) }.ok()?;
+                made
+            });
+            // Without it the drag still works, as it did: the drop just isn't in the background.
+            // SAFETY: a valid reference of this thread, which the thread-local keeps alive.
+            if let Err(err) = unsafe { SHSetThreadRef(reference.as_ref()) } {
+                log::info!("drag out: the drop can't go on in the background: {err}");
+            }
+        });
+        Self { before }
+    }
+}
+
+impl Drop for BackgroundDrop {
+    fn drop(&mut self) {
+        // SAFETY: puts back what this thread had before the drag, a valid reference or none.
+        let _ = unsafe { windows::Win32::UI::Shell::SHSetThreadRef(self.before.as_ref()) };
+    }
 }
 
 /// Reads the shell's own IDs of Recycle Bin `items`, so they can be dragged out to other programs
@@ -199,6 +266,105 @@ pub fn drag_object_out(
     after_lost_press: bool,
     effects: windows::Win32::System::Ole::DROPEFFECT,
 ) -> Result<Option<DragOutcome>, PlatformError> {
+    run_drag(data, image, after_lost_press, effects, None)
+}
+
+/// The window under the pointer of a drag out, and what its program says to the data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Over {
+    /// Its top-level window.
+    pub window: isize,
+    /// It is Windows' own: File Explorer, the desktop or the taskbar.
+    pub explorer: bool,
+    /// Its program would take the data.
+    pub takes: bool,
+}
+
+/// How long a program has to turn a drag down before it is taken at its word: browsers say no as
+/// the pointer enters, and yes once their page has answered.
+const REFUSED_FOR: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// What the program under the pointer of a watched drag answered, window by window.
+#[derive(Default)]
+struct Answers {
+    window: isize,
+    explorer: bool,
+    /// Since when it turns the data down, while it does.
+    refused: Option<std::time::Instant>,
+    /// The last answer passed on.
+    told: Option<bool>,
+}
+
+impl Answers {
+    /// The program of `window` answered whether it `takes` the data. Returns what is new about
+    /// it: another window, or another answer, a refusal only once it lasted [`REFUSED_FOR`].
+    fn answered(
+        &mut self,
+        window: isize,
+        explorer: impl FnOnce() -> bool,
+        takes: bool,
+        now: std::time::Instant,
+    ) -> Option<Over> {
+        if self.window != window {
+            *self = Self {
+                window,
+                explorer: explorer(),
+                refused: None,
+                told: None,
+            };
+        }
+        if takes {
+            self.refused = None;
+        }
+        let refuses = !takes && now.duration_since(*self.refused.get_or_insert(now)) >= REFUSED_FOR;
+        self.tell(!refuses)
+    }
+
+    /// The button was let go: a refusal counts now, however short.
+    fn released(&mut self) -> Option<Over> {
+        self.refused.and_then(|_| self.tell(false))
+    }
+
+    fn tell(&mut self, takes: bool) -> Option<Over> {
+        (self.told.replace(takes) != Some(takes)).then_some(Over {
+            window: self.window,
+            explorer: self.explorer,
+            takes,
+        })
+    }
+}
+
+/// Follows a drag whose data may change on the way ([`drag_object_out_watched`]).
+pub struct DragWatch {
+    /// Set once the button was let go over a window: what its program asks for from then on is
+    /// for the drop, not to see what is being dragged.
+    pub dropped: Rc<std::cell::Cell<bool>>,
+    /// Asked whenever the pointer is over another window, or its program answers differently.
+    /// `true` ends this drag as [`DragOutcome::Again`].
+    pub change: Box<dyn Fn(Over) -> bool>,
+    /// This drag goes on from one that ended so: the button is down and the pointer off Arke.
+    pub goes_on: bool,
+}
+
+/// [`drag_object_out`] with `watch`, which may ask to go on with other data: a program is only
+/// told what a drag holds as the pointer enters its window, so changing that takes a new drag.
+pub fn drag_object_out_watched(
+    data: &windows::Win32::System::Com::IDataObject,
+    image: Option<&crate::types::DragImage>,
+    after_lost_press: bool,
+    effects: windows::Win32::System::Ole::DROPEFFECT,
+    watch: DragWatch,
+) -> Result<Option<DragOutcome>, PlatformError> {
+    run_drag(data, image, after_lost_press, effects, Some(watch))
+}
+
+fn run_drag(
+    data: &windows::Win32::System::Com::IDataObject,
+    image: Option<&crate::types::DragImage>,
+    after_lost_press: bool,
+    effects: windows::Win32::System::Ole::DROPEFFECT,
+    watch: Option<DragWatch>,
+) -> Result<Option<DragOutcome>, PlatformError> {
     use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE};
     use windows::Win32::UI::Shell::SHDoDragDrop;
 
@@ -208,12 +374,36 @@ pub fn drag_object_out(
     // Custom drop source: cancel when the cursor returns to the Arke window so Arke's
     // internal drag can take over.
     let home = drag_home();
-    let source = drag_source::ReturnAware::new(home, after_lost_press);
+    let source = drag_source::ReturnAware::new(home, after_lost_press, watch);
     let returned = Rc::clone(&source.returned);
+    let (end, target) = (Rc::clone(&source.end), Rc::clone(&source.target));
     let source: windows::Win32::System::Ole::IDropSource = source.into();
     // SAFETY: SHDoDragDrop runs on the UI thread, which is OLE-initialized.
-    let effect = unsafe { SHDoDragDrop(None, data, &source, effects) }?;
+    let effect = unsafe { SHDoDragDrop(None, data, &source, effects) };
+    let effect = match effect {
+        Ok(effect) => effect,
+        Err(err) => {
+            log::info!("drag out: failed to run: {err}");
+            return Err(err.into());
+        }
+    };
+    log::info!(
+        "{}",
+        end_line(end.get(), target.borrow().as_deref(), effect.0)
+    );
+    if end.get() == End::Again {
+        return Ok(Some(DragOutcome::Again));
+    }
     if returned.get() {
+        // Arke's drag goes on: it takes the mouse back, so it still sees the pointer when it
+        // goes on over another program's window on top of Arke (the one it was dragged to over
+        // the taskbar) and hands the drag out again there, and sees the release. Without it,
+        // the pointer over that window reached nobody, and the drop went nowhere (#1261).
+        // SAFETY: home is a window of this thread; a button is down, so the capture holds over
+        // other programs' windows too.
+        unsafe {
+            windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(home);
+        }
         return Ok(Some(DragOutcome::Returned));
     }
     Ok(if effect.0 & DROPEFFECT_MOVE.0 != 0 {
@@ -223,6 +413,107 @@ pub fn drag_object_out(
     } else {
         None
     })
+}
+
+/// How a drag out ended, as far as the drop source could tell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    /// Windows ended it without asking the source to: the drag lost capture, or another program
+    /// took the mouse.
+    Open,
+    /// Esc.
+    Escape,
+    /// The button was released before the hand-over was seen.
+    ReleasedEarly,
+    /// Dropped on a window.
+    Dropped,
+    /// The pointer came back over Arke, whose own drag goes on.
+    HandedBack,
+    /// It goes on as another drag, with other data ([`DragWatch::change`]).
+    Again,
+}
+
+/// The one log line a drag out ends with: where it was dropped (the program's file name) and what
+/// the target answered, or why it didn't end in a drop. `effect` is the target's answer.
+fn end_line(end: End, target: Option<&str>, effect: u32) -> String {
+    match end {
+        End::Dropped if effect == 0 => format!(
+            "drag out: dropped on {}, no effect (it refused it, or moves the files itself)",
+            target.unwrap_or("an unknown program")
+        ),
+        End::Dropped => format!(
+            "drag out: dropped on {}, effect {effect:#x}",
+            target.unwrap_or("an unknown program")
+        ),
+        End::Escape => "drag out: cancelled with Esc".to_owned(),
+        End::ReleasedEarly => {
+            "drag out: cancelled, the button was released before the hand-over was seen".to_owned()
+        }
+        End::HandedBack => "drag out: back over Arke, its own drag goes on".to_owned(),
+        End::Again => "drag out: goes on with other data".to_owned(),
+        End::Open => format!(
+            "drag out: ended by Windows with no drop (capture lost or another program took the \
+             mouse), effect {effect:#x}"
+        ),
+    }
+}
+
+/// The file name of the program that owns the window `hwnd` ("notepad.exe"), `None` when it can't
+/// be told (a protected process).
+fn exe_of_window(hwnd: HWND) -> Option<String> {
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    use windows::core::{Owned, PWSTR};
+    let mut pid = 0u32;
+    // SAFETY: a plain window query with a valid out pointer.
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut pid)) };
+    if pid == 0 {
+        return None;
+    }
+    // SAFETY: query-only access; no pointers.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    // SAFETY: OpenProcess returned a new handle that only this function holds.
+    let process = unsafe { Owned::new(process) };
+    let mut buf = [0u16; 1024];
+    let mut len = u32::try_from(buf.len()).unwrap_or(0);
+    // SAFETY: buf is writable for `len` characters; the handle is open with query access.
+    unsafe {
+        QueryFullProcessImageNameW(
+            *process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &raw mut len,
+        )
+    }
+    .ok()?;
+    let full = PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
+    full.file_name().map(|n| n.to_string_lossy().into_owned())
+}
+
+/// The top-level window under the cursor.
+fn root_at_cursor() -> Option<HWND> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GA_ROOT, GetAncestor, GetCursorPos, WindowFromPoint,
+    };
+    let mut cursor = POINT::default();
+    // SAFETY: a plain query with a valid out pointer.
+    unsafe { GetCursorPos(&raw mut cursor) }.ok()?;
+    // SAFETY: a plain window query.
+    let hit = unsafe { WindowFromPoint(cursor) };
+    if hit.is_invalid() {
+        return None;
+    }
+    // SAFETY: a plain window query; hit is a valid window handle.
+    let root = unsafe { GetAncestor(hit, GA_ROOT) };
+    Some(if root.is_invalid() { hit } else { root })
+}
+
+/// The program under the cursor, for the log of a drop: the top-level window there.
+fn program_at_cursor() -> Option<String> {
+    exe_of_window(root_at_cursor()?)
 }
 
 /// The Arke window the drag started in: the one holding the mouse since the press. A press on a
@@ -413,6 +704,36 @@ pub fn other_window_at_cursor(home: HWND) -> bool {
     unsafe { GetAncestor(hit, GA_ROOT) != home }
 }
 
+/// For the log: the cursor, the window under it and its top-level window, and `home` (#1261).
+fn cursor_window_note(home: HWND) -> String {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos, WindowFromPoint,
+    };
+    let class = |hwnd: HWND| {
+        let mut buf = [0u16; 64];
+        // SAFETY: a plain window query into a buffer of the given size.
+        let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+        String::from_utf16_lossy(&buf[..usize::try_from(len).unwrap_or(0)])
+    };
+    let mut cursor = POINT::default();
+    // SAFETY: a plain query with a valid out pointer.
+    let _ = unsafe { GetCursorPos(&raw mut cursor) };
+    // SAFETY: plain window queries.
+    let hit = unsafe { WindowFromPoint(cursor) };
+    // SAFETY: as above.
+    let root = unsafe { GetAncestor(hit, GA_ROOT) };
+    format!(
+        "cursor {},{}; window {:?} {}; top-level {:?} {}; home {:?}",
+        cursor.x,
+        cursor.y,
+        hit.0,
+        class(hit),
+        root.0,
+        class(root),
+        home.0
+    )
+}
+
 /// The top-level window under the cursor and the cursor in its client area (physical pixels).
 pub fn window_at_cursor() -> Option<(isize, (i32, i32))> {
     use windows::Win32::Graphics::Gdi::ScreenToClient;
@@ -448,6 +769,8 @@ pub enum DragOutcome {
     Moved,
     /// Dragged back onto the Arke window; the Windows drag was cancelled.
     Returned,
+    /// Ended to go on as another drag, with other data ([`DragWatch::change`]).
+    Again,
 }
 
 /// Drop source for dragging out. Behaves like the system default (Esc cancels, releasing
@@ -461,8 +784,9 @@ pub enum DragOutcome {
     reason = "code generated by #[implement]"
 )]
 mod drag_source {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
+    use std::time::Instant;
 
     use windows::Win32::Foundation::{
         DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, HWND, POINT, RECT,
@@ -470,7 +794,7 @@ mod drag_source {
     use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::System::Ole::{DROPEFFECT, IDropSource, IDropSource_Impl};
     use windows::Win32::System::SystemServices::{MK_LBUTTON, MK_RBUTTON, MODIFIERKEYS_FLAGS};
-    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos};
+    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos, SetCursorPos};
     use windows::core::{BOOL, HRESULT};
 
     /// Distance inside the client edge that counts as "back", so a drag just leaving the
@@ -496,22 +820,92 @@ mod drag_source {
         after_lost_press: bool,
         /// Windows has reported the button down in this drag.
         seen_down: Cell<bool>,
+        /// The pointer has been seen off Arke in this drag.
+        been_away: Cell<bool>,
+        /// Windows has asked whether to go on at least once (for the log).
+        asked: Cell<bool>,
+        /// How the drag ended, for the log line it ends with.
+        pub(super) end: Rc<Cell<super::End>>,
+        /// The program a drop went to (its file name), for the same line.
+        pub(super) target: Rc<RefCell<Option<String>>>,
+        /// Whether the drag's data should change, if it can.
+        watch: Option<super::DragWatch>,
+        /// What the program under the pointer says.
+        over: RefCell<super::Answers>,
+        /// It should: this drag ends for another.
+        again: Cell<bool>,
     }
 
     impl ReturnAware {
-        pub(super) fn new(home: HWND, after_lost_press: bool) -> Self {
+        pub(super) fn new(
+            home: HWND,
+            after_lost_press: bool,
+            watch: Option<super::DragWatch>,
+        ) -> Self {
+            let goes_on = watch.as_ref().is_some_and(|w| w.goes_on);
             Self {
                 home,
+                end: Rc::new(Cell::new(super::End::Open)),
+                target: Rc::default(),
                 returned: Rc::default(),
                 after_lost_press,
-                seen_down: Cell::new(false),
+                seen_down: Cell::new(goes_on),
+                been_away: Cell::new(goes_on),
+                asked: Cell::new(goes_on),
+                watch,
+                over: RefCell::default(),
+                again: Cell::default(),
             }
+        }
+
+        /// The program under the pointer answered `effect`.
+        fn note_answer(&self, effect: DROPEFFECT) {
+            if self.watch.is_none() || self.again.get() {
+                return;
+            }
+            let Some(window) = super::root_at_cursor().filter(|w| *w != self.home) else {
+                return;
+            };
+            let explorer = || {
+                super::exe_of_window(window)
+                    .is_some_and(|exe| exe.eq_ignore_ascii_case("explorer.exe"))
+            };
+            let news = self.over.borrow_mut().answered(
+                window.0 as isize,
+                explorer,
+                effect.0 != 0,
+                Instant::now(),
+            );
+            if !news.is_some_and(|over| self.changes(over)) {
+                return;
+            }
+            // The drag loop only looks again at the next mouse message, and the pointer may rest
+            // from here on.
+            let mut cursor = POINT::default();
+            // SAFETY: a valid out pointer.
+            if unsafe { GetCursorPos(&raw mut cursor) }.is_ok() {
+                // SAFETY: plain call; the pointer stays where it is.
+                let _ = unsafe { SetCursorPos(cursor.x, cursor.y) };
+            }
+        }
+
+        /// Whether the drag ends for another, with other data for the window under the pointer.
+        fn changes(&self, over: super::Over) -> bool {
+            let again = self.watch.as_ref().is_some_and(|w| (w.change)(over));
+            if again {
+                self.again.set(true);
+            }
+            again
         }
 
         /// What to do with the button state Windows reports. Released: drop, unless the drag
         /// was handed over after a lost press and the button was never seen down in it (then
         /// it may have been released before the hand-over, and nothing was aimed: cancel).
-        /// Held over Arke: hand back to Arke's own drag, which a lost press has ended.
+        /// Held over Arke again after being off it: hand back to Arke's own drag (not after a
+        /// lost press, which has ended it). Arke hands the drag over as the pointer leaves, and
+        /// Windows may ask before the pointer is off the window (on its edge, a maximized window
+        /// above the taskbar): handing it back then would end the drag where Arke no longer sees
+        /// the pointer, and the drop would go nowhere (#1261).
         pub(super) fn answer(&self, button_down: bool, over_home: impl FnOnce() -> bool) -> Answer {
             if !button_down {
                 return if self.after_lost_press && !self.seen_down.get() {
@@ -521,11 +915,17 @@ mod drag_source {
                 };
             }
             self.seen_down.set(true);
-            if !self.after_lost_press && over_home() {
-                Answer::Home
-            } else {
-                Answer::Go
+            if self.after_lost_press {
+                return Answer::Go;
             }
+            if over_home() {
+                if self.been_away.get() {
+                    return Answer::Home;
+                }
+            } else {
+                self.been_away.set(true);
+            }
+            Answer::Go
         }
 
         /// Whether the cursor is inside the Arke client area, on Arke itself rather than on
@@ -559,13 +959,56 @@ mod drag_source {
     impl IDropSource_Impl for ReturnAware_Impl {
         fn QueryContinueDrag(&self, escape: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
             if escape.as_bool() {
+                self.end.set(super::End::Escape);
                 return DRAGDROP_S_CANCEL;
             }
             let down = keys.0 & (MK_LBUTTON.0 | MK_RBUTTON.0) != 0;
-            match self.answer(down, || self.cursor_home()) {
-                Answer::Drop => DRAGDROP_S_DROP,
-                Answer::Cancel => DRAGDROP_S_CANCEL,
+            if !down && !self.again.get() {
+                let refused = self.over.borrow_mut().released();
+                if let Some(over) = refused {
+                    self.changes(over);
+                }
+            }
+            // Also when the button was let go: the next drag starts by entering the window here,
+            // and drops on it.
+            if self.again.get() {
+                self.end.set(super::End::Again);
+                return DRAGDROP_S_CANCEL;
+            }
+            let (asked, away) = (self.asked.replace(true), self.been_away.get());
+            if !asked {
+                log::info!(
+                    "drag out: first asked ({})",
+                    super::cursor_window_note(self.home)
+                );
+            }
+            let answer = self.answer(down, || self.cursor_home());
+            if !away && self.been_away.get() {
+                log::info!(
+                    "drag out: off Arke ({})",
+                    super::cursor_window_note(self.home)
+                );
+            }
+            match answer {
+                Answer::Drop => {
+                    // The program under the pointer now is the one the drop goes to.
+                    self.end.set(super::End::Dropped);
+                    *self.target.borrow_mut() = super::program_at_cursor();
+                    if let Some(watch) = &self.watch {
+                        watch.dropped.set(true);
+                    }
+                    DRAGDROP_S_DROP
+                }
+                Answer::Cancel => {
+                    self.end.set(super::End::ReleasedEarly);
+                    DRAGDROP_S_CANCEL
+                }
                 Answer::Home => {
+                    log::info!(
+                        "drag out: the pointer is back over Arke ({}), handing back",
+                        super::cursor_window_note(self.home)
+                    );
+                    self.end.set(super::End::HandedBack);
                     self.returned.set(true);
                     DRAGDROP_S_CANCEL
                 }
@@ -573,7 +1016,8 @@ mod drag_source {
             }
         }
 
-        fn GiveFeedback(&self, _effect: DROPEFFECT) -> HRESULT {
+        fn GiveFeedback(&self, effect: DROPEFFECT) -> HRESULT {
+            self.note_answer(effect);
             DRAGDROP_S_USEDEFAULTCURSORS
         }
     }
@@ -592,6 +1036,27 @@ mod drag_tests {
 
     use crate::windows::fileops::Com;
     use crate::windows::fileops::clipboard::parse_hdrop;
+
+    /// Each way a drag out can end has its own line, naming the program a drop went to.
+    #[test]
+    fn a_drag_ends_with_one_line_saying_why() {
+        assert_eq!(
+            end_line(End::Dropped, Some("notepad.exe"), 1),
+            "drag out: dropped on notepad.exe, effect 0x1"
+        );
+        assert_eq!(
+            end_line(End::Dropped, None, 0),
+            "drag out: dropped on an unknown program, no effect (it refused it, or moves the files \
+             itself)"
+        );
+        assert_eq!(
+            end_line(End::Escape, None, 0),
+            "drag out: cancelled with Esc"
+        );
+        assert!(end_line(End::ReleasedEarly, None, 0).contains("released before"));
+        assert!(end_line(End::HandedBack, None, 0).contains("back over Arke"));
+        assert!(end_line(End::Open, None, 0).contains("capture lost"));
+    }
 
     fn format(cf: u16) -> FORMATETC {
         FORMATETC {
@@ -727,6 +1192,26 @@ mod drag_tests {
             id_count(&network, ids).unwrap_or(0),
             0,
             "network paths stay plain"
+        );
+    }
+
+    /// #1583: File Explorer copies within the drop, with both programs waiting, unless the dragged
+    /// object says the copy can go on in the background.
+    #[test]
+    fn a_drop_can_go_on_in_the_background() {
+        use windows::Win32::UI::Shell::IDataObjectAsyncCapability;
+        use windows::core::Interface as _;
+        let tmp_dir = crate::windows::long_tempdir("arke-drag-async-");
+        let file = tmp_dir.path().join("a.txt");
+        std::fs::write(&file, "a").unwrap();
+        let _com = Com::init().unwrap();
+        let data = DragData::new(&[file]).unwrap();
+        let capability = data.object.cast::<IDataObjectAsyncCapability>().unwrap();
+        // SAFETY: a plain call on a valid object.
+        let background = unsafe { capability.GetAsyncMode() }.unwrap();
+        assert!(
+            background.as_bool(),
+            "the drop would hold up both programs until the files are copied"
         );
     }
 
@@ -917,6 +1402,39 @@ mod drag_tests {
         assert_eq!(common_parent(&[]), None);
     }
 
+    /// #1433: a program that turns a drag down for a moment, as browsers do, isn't said to refuse
+    /// it; one that keeps to it is, and at the drop any refusal counts.
+    #[test]
+    fn a_refusal_counts_once_it_lasts_or_at_the_drop() {
+        let start = std::time::Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let over = |window, takes| {
+            Some(Over {
+                window,
+                explorer: false,
+                takes,
+            })
+        };
+        let no = || false;
+        let mut answers = Answers::default();
+        assert_eq!(answers.answered(1, no, false, at(0)), over(1, true));
+        assert_eq!(answers.answered(1, no, false, at(100)), None);
+        assert_eq!(answers.answered(1, no, true, at(150)), None, "it does");
+        assert_eq!(answers.answered(1, no, false, at(160)), None);
+        assert_eq!(
+            answers.answered(1, no, false, at(300)),
+            None,
+            "counted anew"
+        );
+        assert_eq!(answers.answered(1, no, false, at(360)), over(1, false));
+        assert_eq!(answers.released(), None, "said already");
+
+        assert_eq!(answers.answered(2, no, false, at(400)), over(2, true));
+        assert_eq!(answers.released(), over(2, false));
+        assert_eq!(answers.answered(3, no, true, at(500)), over(3, true));
+        assert_eq!(answers.released(), None, "it takes them");
+    }
+
     /// #326: a drag handed to Windows after Alt+Tab took the mouse drops only once Windows has
     /// seen the button down in it (Arke, in the background, can't read the button), and passing
     /// over Arke doesn't hand it back. An ordinary drag out drops on release and returns home.
@@ -924,7 +1442,7 @@ mod drag_tests {
     fn a_drag_after_a_lost_press_drops_only_once_the_button_was_seen() {
         use super::drag_source::{Answer, ReturnAware};
         use windows::Win32::Foundation::HWND;
-        let lost = ReturnAware::new(HWND::default(), true);
+        let lost = ReturnAware::new(HWND::default(), true, None);
         assert_eq!(
             lost.answer(false, || true),
             Answer::Cancel,
@@ -933,9 +1451,17 @@ mod drag_tests {
         assert_eq!(lost.answer(true, || true), Answer::Go, "over Arke: goes on");
         assert_eq!(lost.answer(false, || false), Answer::Drop);
 
-        let ordinary = ReturnAware::new(HWND::default(), false);
+        let ordinary = ReturnAware::new(HWND::default(), false, None);
         assert_eq!(ordinary.answer(true, || false), Answer::Go);
         assert_eq!(ordinary.answer(true, || true), Answer::Home);
         assert_eq!(ordinary.answer(false, || false), Answer::Drop);
+
+        // #1261: handed over with the pointer still on Arke's edge, the drag stays Windows'
+        // until the pointer has been off Arke; then coming back hands it back.
+        let edge = ReturnAware::new(HWND::default(), false, None);
+        assert_eq!(edge.answer(true, || true), Answer::Go, "not off Arke yet");
+        assert_eq!(edge.answer(true, || true), Answer::Go);
+        assert_eq!(edge.answer(true, || false), Answer::Go, "off Arke");
+        assert_eq!(edge.answer(true, || true), Answer::Home, "back over Arke");
     }
 }

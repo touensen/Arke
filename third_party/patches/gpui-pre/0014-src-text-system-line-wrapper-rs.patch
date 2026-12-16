@@ -4,7 +4,7 @@ diff --git a/src/text_system/line_wrapper.rs b/src/text_system/line_wrapper.rs
 index 1ee93d924d0bf9c0ffceb77914238727c23b091f..43db1947e08d497ade0b55bae54538d02ff9a598 100644
 --- a/src/text_system/line_wrapper.rs
 +++ b/src/text_system/line_wrapper.rs
-@@ -377,20 +377,23 @@ impl LineWrapper {
+@@ -377,20 +377,22 @@ impl LineWrapper {
          if let Some(truncate_ix) =
              self.should_truncate_line(&line, truncate_width, truncation_affix, truncate_from)
          {
@@ -25,8 +25,7 @@ index 1ee93d924d0bf9c0ffceb77914238727c23b091f..43db1947e08d497ade0b55bae54538d0
 +                    (SharedString::from(format!("{affix}{kept}")), affix)
 +                }
 +                TruncateFrom::End => {
-+                    let kept = line[..truncate_ix]
-+                        .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
++                    let kept = trim_before_affix(&line[..truncate_ix]);
 +                    let removed = &line[kept.len()..];
 +                    let affix = directional_affix(kept, removed, truncation_affix, truncate_from);
 +                    (SharedString::from(format!("{kept}{affix}")), affix)
@@ -39,11 +38,12 @@ index 1ee93d924d0bf9c0ffceb77914238727c23b091f..43db1947e08d497ade0b55bae54538d0
              (result, Cow::Owned(runs))
          } else {
              (line, Cow::Borrowed(runs))
-@@ -453,14 +456,13 @@ impl LineWrapper {
+@@ -453,14 +455,12 @@ impl LineWrapper {
                      // below. Truncate here.
-                     let truncated = text[..truncate_ix]
-                         .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
+-                    let truncated = text[..truncate_ix]
+-                        .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
 -                    let result = SharedString::from(format!("{truncated}{truncation_affix}"));
++                    let truncated = trim_before_affix(&text[..truncate_ix]);
 +                    // What follows the newline is another paragraph, so the affix ends
 +                    // this one.
 +                    let affix =
@@ -60,11 +60,12 @@ index 1ee93d924d0bf9c0ffceb77914238727c23b091f..43db1947e08d497ade0b55bae54538d0
                      return (result, Cow::Owned(runs));
                  }
  
-@@ -522,14 +524,12 @@ impl LineWrapper {
+@@ -522,14 +522,11 @@ impl LineWrapper {
                  if width > wrap_width {
-                     let truncated = text[..truncate_ix]
-                         .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
+-                    let truncated = text[..truncate_ix]
+-                        .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
 -                    let result = SharedString::from(format!("{truncated}{truncation_affix}"));
++                    let truncated = trim_before_affix(&text[..truncate_ix]);
 +                    let removed = &text[truncated.len()..];
 +                    let affix =
 +                        directional_affix(truncated, removed, truncation_affix, TruncateFrom::End);
@@ -80,10 +81,22 @@ index 1ee93d924d0bf9c0ffceb77914238727c23b091f..43db1947e08d497ade0b55bae54538d0
                      return (result, Cow::Owned(runs));
                  }
              }
-@@ -583,6 +583,66 @@ fn width_for_char(
+@@ -583,6 +580,78 @@ fn width_for_char(
      }
  }
- 
+
++/// `kept` without the spaces and punctuation it ends with, so the affix doesn't follow them
++/// (`foo-…`), unless nothing else is left: a name cut after its leading dash is `-…`, not a
++/// lone `…`. Arke (#1345).
++fn trim_before_affix(kept: &str) -> &str {
++    let trimmed = kept.trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
++    if trimmed.is_empty() {
++        kept.trim_end()
++    } else {
++        trimmed
++    }
++}
++
 +/// U+200F RIGHT-TO-LEFT MARK: a strong right-to-left character with no width.
 +const RIGHT_TO_LEFT_MARK: char = '\u{200F}';
 +
@@ -147,7 +160,7 @@ index 1ee93d924d0bf9c0ffceb77914238727c23b091f..43db1947e08d497ade0b55bae54538d0
  fn update_runs_after_truncation(
      result: &str,
      ellipsis: &str,
-@@ -1360,6 +1420,43 @@ mod tests {
+@@ -1360,6 +1429,43 @@ mod tests {
          );
      }
  

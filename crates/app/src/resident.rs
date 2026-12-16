@@ -53,6 +53,7 @@ pub(crate) fn enter_without_window(cx: &mut App) {
 /// A window is asked for or opens: back to normal priority. Caches refill as the window asks for
 /// them. Any thread.
 pub(crate) fn leave() {
+    crate::update_quiet::window_wanted();
     if RESIDENT.swap(false, Ordering::AcqRel) {
         crate::platform::sys::set_background_priority(false);
         log::info!("window wanted: normal priority");

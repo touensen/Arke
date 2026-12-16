@@ -247,7 +247,7 @@ impl EntityInputHandler for Explorer {
             });
             return;
         }
-        self.type_ahead(text, cx);
+        self.type_ahead(text, false, cx);
     }
 
     /// Text being composed: shown, and nothing is selected until it is committed.

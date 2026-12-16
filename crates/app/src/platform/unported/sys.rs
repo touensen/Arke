@@ -173,6 +173,14 @@ pub(crate) fn mouse_hover_time() -> Duration {
     Duration::from_millis(400)
 }
 
+/// Whether the pointer moves to a dialog's default button: not here.
+pub(crate) fn snap_to_default_button() -> bool {
+    false
+}
+
+/// Puts the pointer at a point on the screen: not here.
+pub(crate) fn move_cursor_to(_x: i32, _y: i32) {}
+
 /// Whether the mouse event being handled came from a finger or a pen: not told here.
 pub(crate) fn pointer_is_touch_or_pen() -> bool {
     false
@@ -216,6 +224,18 @@ pub(crate) fn windows_front_to_back() -> Vec<isize> {
 /// Brings `window` to the foreground: left to the system here.
 pub(crate) fn bring_to_front(_window: WindowRef, _also: Option<u32>) {}
 
+/// Whether the window in front is one of Arke's: GPUI's active window says it here.
+pub(crate) const fn owns_foreground() -> bool {
+    true
+}
+
+/// Shows file operations' progress on `window`'s taskbar button: there is no such bar here.
+pub(crate) fn set_taskbar_progress(
+    _window: WindowRef,
+    _progress: crate::platform::types::TaskbarProgress,
+) {
+}
+
 /// Moves `window` to `bounds` on a monitor: left where it is here.
 #[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs` (X11).
 pub(crate) fn move_window(
@@ -241,6 +261,12 @@ pub(crate) fn label_app_window(_window: WindowRef) {}
 
 /// Takes Arke's taskbar identity for this process: none here.
 pub(crate) fn take_taskbar_identity() {}
+
+/// What the UI thread is busy with: GPUI's message loop keeps no mark here, so never known (and
+/// the stall log doesn't start).
+pub(crate) fn ui_activity() -> Option<crate::ui_stall::UiSample> {
+    None
+}
 
 // ─── Process and system
 
@@ -340,6 +366,38 @@ pub(crate) fn free_space(_dir: &Path) -> Option<u64> {
     None
 }
 
+/// The drive letters, for a problem report: none here.
+pub(crate) fn report_drives() -> Vec<crate::platform::types::DriveReport> {
+    Vec::new()
+}
+
+/// The full Windows version, for a problem report: none here (Linux says its distribution).
+pub(crate) fn report_edition() -> Option<crate::platform::types::WindowsEdition> {
+    None
+}
+
+/// The libraries from other companies in Arke's process, for a problem report: not told here.
+pub(crate) fn report_modules() -> Vec<crate::platform::types::LoadedModule> {
+    Vec::new()
+}
+
+/// The monitors, for a problem report: not told here (the window's own size and scale are).
+pub(crate) fn report_display(
+    _window: Option<crate::platform::types::WindowRef>,
+) -> crate::platform::types::DisplayReport {
+    crate::platform::types::DisplayReport::default()
+}
+
+/// What a drive letter is: there are no drive letters here.
+pub(crate) fn drive_type(_letter: char) -> u32 {
+    0
+}
+
+/// The security software, for a problem report: there is no security center to ask here.
+pub(crate) fn report_security() -> crate::platform::types::SecurityReport {
+    crate::platform::types::SecurityReport::default()
+}
+
 /// Network paths: no mapped drives to resolve, and whether a server answers isn't known.
 pub(crate) struct SystemNetProbe;
 
@@ -397,6 +455,29 @@ pub(crate) fn clipboard_thread() -> ThreadSetup {
 /// Asks the program that put files on the clipboard for them: not asked here.
 pub(crate) fn ask_for_clipboard_files() -> Option<ThreadSetup> {
     None
+}
+
+/// Pastes the clipboard's data object through the copy engine (#678): no such engine here, so
+/// files the clipboard lists that aren't there can't be pasted.
+pub(crate) fn paste_clipboard_object(
+    _dest: &std::path::Path,
+    _owner: Option<WindowRef>,
+    _progress: &std::sync::Arc<crate::shell::OpProgress>,
+) -> (
+    Result<crate::shell::OpOutcome, crate::shell::ShellError>,
+    Option<crate::shell::Undo>,
+) {
+    (Err(crate::shell::ShellError::ClipboardEmpty), None)
+}
+
+/// Has a virtual machine's tools bring over the files the clipboard lists (#678): there is no
+/// shell here to make them do it.
+pub(crate) fn bring_over_files(
+    _listed: &[std::path::PathBuf],
+    _dest: &std::path::Path,
+    _progress: &std::sync::Arc<crate::shell::OpProgress>,
+) -> Result<crate::shell::BroughtOver, crate::shell::ShellError> {
+    Err(crate::shell::ShellError::ClipboardEmpty)
 }
 
 /// Sets this thread up for a drop's data: nothing to set up here.
@@ -520,9 +601,48 @@ pub(crate) fn memory_use() -> Option<(u64, u64, u64, u64)> {
     None
 }
 
+/// A crash about to end the process, as the Windows layer reports it (Linux's makes one from what
+/// its signal handler reads, without the stack).
+pub(crate) struct Crash<'a> {
+    pub(crate) code: u32,
+    pub(crate) address: usize,
+    pub(crate) module: String,
+    pub(crate) access: Option<(&'static str, usize)>,
+    _context: std::marker::PhantomData<&'a ()>,
+}
+
+impl Crash<'_> {
+    /// A crash with no more known of it than its code, address and module.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "only Linux reports crashes without Windows")
+    )]
+    pub(crate) const fn new(code: u32, address: usize, module: String) -> Self {
+        Self {
+            code,
+            address,
+            module,
+            access: None,
+            _context: std::marker::PhantomData,
+        }
+    }
+
+    /// The callers on the stack: none known here.
+    #[cfg_attr(
+        target_os = "linux",
+        expect(
+            clippy::unused_self,
+            reason = "called as Windows' crash, which walks its context"
+        )
+    )]
+    pub(crate) const fn stack(&self, _max: usize) -> Vec<String> {
+        Vec::new()
+    }
+}
+
 /// Calls `handler` when a crash is about to end the process: not hooked here.
 #[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
-pub(crate) fn on_crash(_handler: fn(u32, usize, &str)) {}
+pub(crate) fn on_crash(_handler: fn(&Crash<'_>)) {}
 
 /// Whether the process `pid` still runs: not told here, so it counts as running and nothing of
 /// it is cleaned up.

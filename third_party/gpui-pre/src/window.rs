@@ -2300,13 +2300,25 @@ impl Window {
         platform_window.on_input({
             let mut cx = cx.to_async();
             Box::new(move |event| {
-                handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
-                    .with_context(|| {
-                        format!("dispatching input for window {:?}", handle.window_id())
-                    })
-                    .log_err()
-                    .unwrap_or(DispatchEventResult::default())
+                match handle.update(&mut cx, |_, window, cx| window.dispatch_event(event, cx)) {
+                    Ok(result) => result,
+                    // Arke: input Windows still delivers to a window that was just closed (the
+                    // release of the middle click that closed its last tab, #1283) has nowhere
+                    // to go. Nothing is wrong, so it isn't logged as an error.
+                    Err(err) if format!("{err:#}").contains("window not found") => {
+                        log::debug!(
+                            "input for window {:?} after it closed, dropped",
+                            handle.window_id()
+                        );
+                        DispatchEventResult::default()
+                    }
+                    Err(err) => Err::<DispatchEventResult, _>(err)
+                        .with_context(|| {
+                            format!("dispatching input for window {:?}", handle.window_id())
+                        })
+                        .log_err()
+                        .unwrap_or_default(),
+                }
             })
         });
         platform_window.on_hit_test_window_control({

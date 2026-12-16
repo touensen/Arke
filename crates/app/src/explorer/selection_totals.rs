@@ -30,8 +30,19 @@ pub(crate) struct SelectionTotals {
     /// Size of the selected files plus the selected folders whose size is known; `None` when
     /// none of them has a size (only folders not computed yet).
     pub(crate) size: Option<u64>,
+    /// Selected folders `size` leaves out that the status row may offer to work out (#991):
+    /// where the list doesn't work out folder sizes.
+    pub(crate) unsized_dirs: usize,
+    /// Selected folders whose size isn't in `size`, for whatever reason (being worked out,
+    /// unreadable, never asked for).
+    pub(crate) uncounted_dirs: usize,
+    /// Selected folders whose size the status row was asked for and is being worked out.
+    pub(crate) asked_dirs_computing: usize,
     /// Oldest and newest modified time among the selected items that have one.
     pub(crate) modified: Option<(SystemTime, SystemTime)>,
+    /// Creation time of the last selected item that has one: the item's own when one is selected
+    /// (the status row shows it then).
+    pub(crate) created: Option<SystemTime>,
 }
 
 /// Selected items per type: the Type column's label, the kind for the icon, and the count;
@@ -48,6 +59,8 @@ struct Stamp {
     selection: u64,
     /// The folder sizes' revision (`None` while there are none).
     sizes: Option<u64>,
+    /// The asked folder sizes' revision (`asked_sizes.rs`).
+    asked: u64,
 }
 
 /// The cached totals.
@@ -88,6 +101,7 @@ impl Explorer {
             version: model.version,
             selection: self.selection.revision(),
             sizes: self.folder_sizes.revision(),
+            asked: self.asked_sizes.revision(),
         };
         if let Some(cached) = self
             .sel_totals
@@ -139,13 +153,29 @@ impl Explorer {
         let mut totals = SelectionTotals::default();
         let mut size = 0u64;
         let mut any_size = false;
+        // The list doesn't work out folder sizes here: the ones being worked out were asked for.
+        let asked_here = self
+            .model
+            .as_ref()
+            .is_some_and(|m| !self.folder_sizes.of(&m.path));
         for entry in list.iter().filter(|e| self.selection.contains(&e.name)) {
             if entry.is_dir_like() {
                 totals.dirs += 1;
                 // Folders count once their size is known.
-                if let FolderSize::Known { bytes, .. } = self.folder_size(&entry.name) {
-                    size += bytes;
-                    any_size = true;
+                let folder = self.folder_size(&entry.name);
+                if !matches!(folder, FolderSize::Known { .. }) {
+                    totals.uncounted_dirs += 1;
+                }
+                match folder {
+                    FolderSize::Known { bytes, .. } => {
+                        size += bytes;
+                        any_size = true;
+                    }
+                    FolderSize::Unknown if self.may_ask_size(&entry.name) => {
+                        totals.unsized_dirs += 1;
+                    }
+                    FolderSize::Computing if asked_here => totals.asked_dirs_computing += 1,
+                    FolderSize::Unknown | FolderSize::Computing => {}
                 }
             } else {
                 totals.files += 1;
@@ -158,6 +188,7 @@ impl Explorer {
                     None => (time, time),
                 });
             }
+            totals.created = entry.created.or(totals.created);
         }
         totals.size = any_size.then_some(size);
         totals

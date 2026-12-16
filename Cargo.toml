@@ -20,7 +20,9 @@ default-members = ["crates/app", "crates/indexd"]
 exclude = ["third_party"]
 
 [workspace.package]
-version = "0.12.3"
+# Arke's version. Only the crates that use it take it (`arke-app` and `arke-indexd`): a crate with a
+# version is rebuilt, with everything that depends on it, each time the version changes.
+version = "0.13.2"
 edition = "2024"
 rust-version = "1.100"
 license = "AGPL-3.0-only"
@@ -65,6 +67,8 @@ gpui_windows = { package = "gpui-pre-windows", version = "=0.3.14" }
 windows = "0.62"
 # `#[implement]` expands to ::windows_core; keep in step with `windows`
 windows-core = "0.62"
+# The lists WinRT calls take (`IIterable`), which `windows` uses but doesn't pass on
+windows-collections = "0.3"
 notify = "8"
 flume = "0.12"
 # Search index scan threads, kept between queries (already in the build through image and gpui)
@@ -259,3 +263,6 @@ accesskit_windows = { path = "third_party/accesskit_windows" }
 # The COMPOUND_TEXT decoder of GPUI's X11 input method client: it read only UTF-8 segments and
 # zed-xim panicked on the rest, so typing Chinese with ibus on X11 ended Arke.
 xim-ctext = { path = "third_party/xim-ctext" }
+# The matcher of nucleo: a substring that ends a name with a non-ASCII char in it was not found
+# (#1648). Drop this once a nucleo-matcher after 0.3.1 has the fix.
+nucleo-matcher = { path = "third_party/nucleo-matcher" }

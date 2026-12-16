@@ -69,6 +69,14 @@ pub fn prev(window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
+/// Moves the focus to `handle` (a row of a list the arrow keys move along), and brings it into
+/// view.
+pub fn focus(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
+    REVEAL.set(true);
+    window.focus(handle, cx);
+    window.refresh();
+}
+
 /// [`next`] kept inside `scope` (a dialog over the page): the controls outside it are passed over.
 pub fn next_within(scope: &FocusHandle, window: &mut Window, cx: &mut App) {
     step_within(scope, true, window, cx);

@@ -12,6 +12,18 @@ pub(crate) const fn monitors() -> Vec<Monitor> {
     Vec::new()
 }
 
+#[cfg_attr(
+    any(test, feature = "test-support"),
+    expect(dead_code, reason = "tests say whose window is in front")
+)]
+pub(crate) const fn whose_in_front(_hwnd: isize) -> crate::popup::InFront {
+    crate::popup::InFront::Other
+}
+
+pub(crate) const fn in_front() -> &'static str {
+    "unknown"
+}
+
 pub(crate) const fn move_popup(_hwnd: isize, _frame: ScreenRect) {}
 
 pub(crate) const fn pass_mouse_through(_hwnd: isize) {}

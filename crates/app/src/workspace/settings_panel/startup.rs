@@ -131,7 +131,32 @@ pub(super) fn takeover(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElem
             }
         }),
     );
-    unless_portable(admin_line(row, on, cx))
+    unless_portable(icon_line(
+        admin_line(row, on, cx),
+        on && p.panel.direct_launch,
+    ))
+}
+
+/// `row` with the line about the taskbar's File Explorer icon under it, where Windows sends that
+/// icon straight to File Explorer so the setting can't take it over (#1281). Text only: Windows
+/// lets a program pin itself to the taskbar only by the user's own hand.
+fn icon_line(row: AnyElement, shown: bool) -> AnyElement {
+    if !shown {
+        return row;
+    }
+    div()
+        .flex()
+        .flex_col()
+        .child(row)
+        .child(
+            div()
+                .debug_selector(|| "takeover-icon-note".to_owned())
+                .child(sub_row(
+                    t!("settings.takeover_icon"),
+                    div().into_any_element(),
+                )),
+        )
+        .into_any_element()
 }
 
 /// `row` with the line about programs running as administrator under it, while it applies.

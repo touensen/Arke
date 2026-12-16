@@ -223,7 +223,7 @@ impl Properties {
             }
         }
         if let Some(row) = single {
-            let time = |t: Option<std::time::SystemTime>| t.map(|t| shell.format_time(t));
+            let time = |t: Option<std::time::SystemTime>| t.map(|t| shell.format_time_long(t));
             if let Some(photo) = loaded
                 .photo
                 .as_ref()

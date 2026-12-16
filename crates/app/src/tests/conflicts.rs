@@ -493,8 +493,8 @@ fn tab_to(cx: &mut VisualTestContext, role: &str, name: &str) {
 }
 
 /// Every choice in the dialog is read out, the same one again too (a new line each time, which a
-/// screen reader always reads), and after one for all also what starts it. The keyboard stays on
-/// the button pressed. Opened, Ctrl+2 and Enter replace everything that can be.
+/// screen reader always reads), and after one for all also what starts it, with the keyboard on
+/// it. "Replace all" and Enter then replace everything that can be.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_screen_reader_hears_every_choice(cx: &mut TestAppContext) {
@@ -533,15 +533,14 @@ fn a_screen_reader_hears_every_choice(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     let first = said(cx).expect("a choice is read out");
     assert_eq!(first.0, replaced, "a file against a folder isn't counted");
+    let go = ("Button".to_owned(), t!("conflict.go").into_owned());
+    assert_eq!(reads(cx), go, "the next Enter starts it");
+    tab_to(cx, "Button", &t!("conflict.all_replace"));
     space(cx);
     let second = said(cx).unwrap();
     assert_eq!(second.0, replaced);
     assert_ne!(first.1, second.1, "the same choice again is a new line");
-    assert_eq!(
-        reads(cx),
-        ("Button".to_owned(), t!("conflict.all_replace").into_owned()),
-        "the keyboard stays on the button"
-    );
+    assert_eq!(reads(cx), go);
     cx.simulate_keystrokes("ctrl-3");
     assert_eq!(said(cx).unwrap().0, all("3", &t!("conflict.skip")));
 
@@ -562,9 +561,10 @@ fn a_screen_reader_hears_every_choice(cx: &mut TestAppContext) {
         v.run_transfer(everything(), PathBuf::from(r"C:\dst"), false, cx);
     });
     wait_until(cx, &view, "asks again", |v| v.conflict_rows().is_some());
-    cx.simulate_keystrokes("ctrl-2");
+    tab_to(cx, "Button", &t!("conflict.all_replace"));
+    cx.simulate_keystrokes("enter");
     assert_eq!(said(cx).unwrap().0, replaced);
-    assert!(asking(&view, cx), "only Enter starts it");
+    assert!(asking(&view, cx), "only another Enter starts it");
     cx.simulate_keystrokes("enter");
     wait_until(cx, &view, "runs", |v| v.running.count() == 0);
     let ran = settled(&shell);

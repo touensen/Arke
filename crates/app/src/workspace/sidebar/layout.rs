@@ -252,16 +252,31 @@ impl Sidebar {
         let network_collapsed = settings.is_collapsed(SidebarSection::Network);
         let network_hidden = settings.is_hidden(SidebarSection::Network);
         let shelf_hidden = settings.is_hidden(SidebarSection::Shelf);
+        let recycle_hidden = settings.is_hidden(SidebarSection::RecycleBin);
         let favorites_hidden = settings.is_hidden(SidebarSection::Favorites);
+        // Whether the favorites draw a list of folder rows (not just tiles, or a heading folded).
+        let favorites_listed = !favorites_hidden
+            && !settings.is_collapsed(SidebarSection::Favorites)
+            && !settings.pinned.is_empty();
         // While the layout editor is open, a hidden section keeps its place, faded.
         let editing = crate::layout::marks::on();
         let mut items: Vec<AnyElement> = Vec::new();
         let mut pins_end = None;
         // Where each section's rows start, for the layout editor's slides.
         let mut starts: Vec<(Item, usize)> = Vec::new();
+        // The section drawn last: the Recycle Bin and the Shelf right under the favorites read as
+        // theirs, without a rule between, as before they were sections of their own (#1026).
+        let mut last: Option<Item> = None;
         for section in sections {
             starts.push((*section, items.len()));
+            let drawn_before = items.len();
             let rule = !items.is_empty() || below_tabs;
+            let under_favorites =
+                matches!(last, Some(Item::Favorites | Item::RecycleBin | Item::Shelf));
+            // Their icon lines up with the favorites' rows (after a tree chevron's room) only
+            // under a list of them; as a section of their own, with Home's and the headings'
+            // (#1028).
+            let indented = under_favorites && favorites_listed;
             match section {
                 Item::Home => {
                     if let Some(row) = self.render_home_button(true, cx) {
@@ -276,27 +291,39 @@ impl Sidebar {
                 Item::Favorites => {
                     if favorites_hidden && editing {
                         items.push(hidden_section_row(Item::Favorites));
-                        if shelf_hidden {
-                            items.push(hidden_section_row(Item::Shelf));
-                        }
                     }
                     let offset = items.len();
                     let (pins, start) = self.render_pins(current, rule || home_above, offset, cx);
                     items.extend(pins);
-                    // The Shelf's rows, under the favorites unless they are folded (#648) or it
-                    // is hidden (#323).
                     if let Some(start) = start {
-                        if !shelf_hidden {
-                            let shelf_rows = self.render_shelf(cx);
-                            items.extend(shelf_rows.into_iter().enumerate().map(|(ix, row)| {
-                                self.favorite_drag.rows.item(PlaceRow::Shelf(ix), row)
-                            }));
-                        } else if editing && !favorites_hidden {
-                            items.push(hidden_section_row(Item::Shelf));
-                        }
                         self.drop_in(SidebarSection::Favorites, &mut items, offset + start);
                     }
                     pins_end = Some(items.len());
+                }
+                Item::RecycleBin => {
+                    if recycle_hidden {
+                        if editing {
+                            items.push(hidden_section_row(Item::RecycleBin));
+                        }
+                    } else {
+                        if rule && !under_favorites {
+                            items.push(section_rule("open-recycle"));
+                        }
+                        items.push(self.render_recycle_section(indented, cx));
+                    }
+                }
+                // The Shelf's rows (#323, #1028).
+                Item::Shelf => {
+                    if shelf_hidden {
+                        if editing {
+                            items.push(hidden_section_row(Item::Shelf));
+                        }
+                    } else {
+                        if rule && !under_favorites {
+                            items.push(section_rule("shelf-row"));
+                        }
+                        items.extend(self.render_shelf(indented, cx));
+                    }
                 }
                 Item::ThisPc => {
                     // Hidden (#323): no row of the current folder to scroll to.
@@ -341,6 +368,9 @@ impl Sidebar {
                 }
                 _ => {}
             }
+            if items.len() > drawn_before {
+                last = Some(*section);
+            }
         }
         // Under the favorites, rows move with them: a row more or less in the list moves them all.
         if let Some(end) = pins_end
@@ -374,8 +404,9 @@ impl Sidebar {
 
     /// The tabs' heading: its title and the saved workspace's name, New tab, the workspaces and
     /// the button that puts the tabs on top. A section of its own, which Shift+Alt with Up and
-    /// Down and its menu move among the others (R-10).
-    fn tabs_heading(&self) -> AnyElement {
+    /// Down and its menu move among the others (R-10). `count`: how many tabs there are, shown
+    /// after the title while they are stacked.
+    fn tabs_heading(&self, count: Option<usize>) -> AnyElement {
         let layout = &self.props.tabs.layout;
         // The tabs don't collapse: they are what's open (hiding the whole sidebar makes room).
         // New tab is a button in the heading, so the row it took goes to the tabs (#301).
@@ -424,6 +455,17 @@ impl Sidebar {
                                 Icon::TabsSide,
                                 t!("sidebar.tabs"),
                             ))
+                            .children(count.map(|n| {
+                                div()
+                                    .debug_selector(|| "tabs-count".to_owned())
+                                    .ml(theme::s_4())
+                                    .px(theme::s_6())
+                                    .rounded(theme::R_FULL)
+                                    .bg(theme::wash_strong())
+                                    .text_size(theme::fs_12())
+                                    .text_color(theme::text_subtle())
+                                    .child(n.to_string())
+                            }))
                             .children(
                                 super::super::saved::workspace_label_of(
                                     self.props.workspace_name.clone(),
@@ -609,10 +651,15 @@ impl Sidebar {
         if horizontal {
             return sidebar;
         }
+        // Too little room for two tabs: one card for them all (#318), with their count by the
+        // heading.
+        let stacked = self.tabs_stacked(runs.below_drawn);
         let sidebar = sidebar
             .when(runs.above_drawn, |d| d.child(self.render_places_split(cx)))
-            .child(self.tabs_heading());
-        let sidebar = {
+            .child(self.tabs_heading(stacked.then_some(self.props.tabs.rows.len())));
+        let sidebar = if stacked {
+            sidebar.child(self.render_tab_stack(cx))
+        } else {
             let tabs = &self.props.tabs;
             let active = tabs.rows.get(tabs.active).map(|t| t.id);
             self.tabs_glide.target(active.as_ref());
@@ -637,7 +684,7 @@ impl Sidebar {
                         .on_drop(self.on_window(Workspace::drop_tab_at_end)),
                     rows,
                     &self.tabs_scroll,
-                    // Keeps up to three tabs in view however short the window gets.
+                    // Keeps a tab in view however short the window gets.
                     div()
                         .debug_selector(|| "sidebar-tabs-frame".to_owned())
                         .flex_initial()
@@ -675,7 +722,12 @@ impl Sidebar {
                     super::super::tabmove::AreaPart::ListEnd,
                 ))
                 .when(runs.below_drawn, |d| d.flex_none().h(theme::s_12()))
-                .when(!runs.below_drawn, |d| d.flex_1().min_h(theme::s_32()))
+                // Stacked, a tab dropped on the stack goes to the end already: this space gives
+                // its least height to the places (it only grows once they have all of theirs).
+                .when(!runs.below_drawn, |d| {
+                    d.flex_1()
+                        .min_h(if stacked { px(0.) } else { theme::s_32() })
+                })
                 .on_drop(self.on_window(Workspace::drop_tab_at_end)),
         );
         if !runs.below_drawn {

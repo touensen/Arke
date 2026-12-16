@@ -132,18 +132,39 @@ impl Explorer {
         let key = (root.clone(), self.display.show_hidden);
         // Names as typed first; similar ones once asked for (#396, `explorer/similar.rs`).
         let query = self.search_query();
+        // The folder's own items as the pane lists them: the index may not have a file just made
+        // there yet (#1216). Only a shared reference, so a key typed costs nothing.
+        let listing = self.root_listing(&root);
         if self.search.root.as_ref() == Some(&key) {
-            self.search.service.set_parsed(query);
+            self.search.service.set_listed(query, listing);
         } else {
             self.search
                 .service
-                .start_parsed(root, self.display.show_hidden, query);
+                .start_listed(root, self.display.show_hidden, query, listing);
             self.search.root = Some(key);
             self.search.gone.clear();
         }
         self.search.scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.search.cursor = None;
         self.similar.unfocus();
+    }
+
+    /// What the pane lists for `root`, when that is the folder it shows and the listing is
+    /// complete and made under the rules in force: the first level of a search there. It holds
+    /// the items the pane shows, so what the pane hides (dot-prefixed names or protected files,
+    /// when those settings are on) is not in the first level either. While another listing is
+    /// on its way (a setting just changed what it holds) there is none, and the index or the
+    /// walk gives the first level as before.
+    fn root_listing(&self, root: &Path) -> Option<arke_core::RootListing> {
+        if self.pending.is_some()
+            || self.display.hidden_rules != arke_core::entry::hidden_rules_version()
+        {
+            return None;
+        }
+        self.model
+            .as_ref()
+            .filter(|m| m.complete && m.path == root)
+            .map(|m| Arc::clone(&m.entries))
     }
 
     pub(super) fn handle_search(&mut self, results: SearchResults, cx: &mut Context<Self>) {

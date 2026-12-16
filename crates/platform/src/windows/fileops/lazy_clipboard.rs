@@ -10,10 +10,11 @@
 //! The clipboard owner is a hidden window on a thread of its own that keeps pumping messages for
 //! the life of the process, because Windows sends the render requests to it. Before Arke exits,
 //! [`render_all_now`] renders what was not asked for yet, so the formats outlive the process.
-//! Paths on a network share are rendered at once, as before: parsing them can block, and that
-//! must not happen inside another program's paste.
+//! For paths on a network share, where parsing can take seconds, the ID list is made ahead of time,
+//! right after the files are on the clipboard, so another program's paste doesn't wait for it. Never
+//! before: until then a paste would get what was copied earlier.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -51,17 +52,24 @@ pub(super) enum Format {
     FileNameW,
 }
 
-/// Builds the bytes of a Shell IDList Array for these paths; `None` if a path can't be parsed.
-type IdListBuilder = Box<dyn Fn(&[PathBuf]) -> Option<Vec<u8>>>;
+/// The formats only promised when files are put on the clipboard: asked for later through
+/// `WM_RENDERFORMAT`.
+const LAZY_FORMATS: [Format; 1] = [Format::IdList];
+
+/// Builds the bytes of a Shell IDList Array for these paths, asking before each one whether to go
+/// on; `None` if it was told to stop or a path can't be parsed.
+type IdListBuilder = Rc<dyn Fn(&[PathBuf], &dyn Fn() -> bool) -> Option<Vec<u8>>>;
 
 /// What goes on the clipboard for one copy or cut, and when each part is made.
 pub(super) struct Payload {
     paths: Vec<PathBuf>,
     cut: bool,
-    /// Render the ID list with the rest instead of when asked for.
-    eager_ids: bool,
+    /// Make the ID list ahead of time instead of when asked for.
+    ids_ahead: bool,
     build_ids: IdListBuilder,
     ids: Ids,
+    /// The ID list is on the clipboard, not only promised.
+    ids_given: bool,
 }
 
 /// Whether the ID list was made yet.
@@ -75,21 +83,21 @@ impl Payload {
     pub(super) fn new(
         paths: Vec<PathBuf>,
         cut: bool,
-        eager_ids: bool,
+        ids_ahead: bool,
         build_ids: IdListBuilder,
     ) -> Self {
         Self {
             paths,
             cut,
-            eager_ids,
+            ids_ahead,
             build_ids,
             ids: Ids::NotMade,
+            ids_given: false,
         }
     }
 
-    /// The formats to put on the clipboard now, with their bytes. The ID list is among them only
-    /// when it is eager.
-    pub(super) fn immediate(&mut self) -> Vec<(Format, Vec<u8>)> {
+    /// The formats to put on the clipboard now, with their bytes.
+    pub(super) fn immediate(&self) -> Vec<(Format, Vec<u8>)> {
         let mut formats = vec![
             (Format::Hdrop, hdrop_bytes(&self.paths)),
             (Format::DropEffect, drop_effect_bytes(self.cut)),
@@ -97,30 +105,28 @@ impl Payload {
         if let [only] = self.paths.as_slice() {
             formats.push((Format::FileNameW, file_name_bytes(only)));
         }
-        if self.eager_ids
-            && let Some(ids) = self.render(Format::IdList)
-        {
-            formats.push((Format::IdList, ids));
-        }
         formats
-    }
-
-    /// The formats promised and not made yet: asked for later through `WM_RENDERFORMAT`.
-    pub(super) const fn lazy_formats(&self) -> &'static [Format] {
-        if self.eager_ids {
-            &[]
-        } else {
-            &[Format::IdList]
-        }
     }
 
     /// The lazy formats nobody has asked for yet (what must still be rendered before exit).
     pub(super) fn pending(&self) -> Vec<Format> {
-        self.lazy_formats()
+        LAZY_FORMATS
             .iter()
             .copied()
-            .filter(|f| *f != Format::IdList || matches!(self.ids, Ids::NotMade))
+            .filter(|f| *f != Format::IdList || !self.ids_given)
             .collect()
+    }
+
+    /// `format` is on the clipboard now.
+    pub(super) fn given(&mut self, format: Format) {
+        self.ids_given |= format == Format::IdList;
+    }
+
+    /// What makes the ID list ahead of time: the builder and the paths; `None` when it isn't to be,
+    /// or was made.
+    fn ids_to_make(&self) -> Option<(IdListBuilder, Vec<PathBuf>)> {
+        (self.ids_ahead && matches!(self.ids, Ids::NotMade))
+            .then(|| (Rc::clone(&self.build_ids), self.paths.clone()))
     }
 
     /// The bytes of a lazy format, made on the first call and kept.
@@ -131,7 +137,7 @@ impl Payload {
             Format::FileNameW => self.paths.first().map(|p| file_name_bytes(p)),
             Format::IdList => {
                 if matches!(self.ids, Ids::NotMade) {
-                    self.ids = Ids::Made((self.build_ids)(&self.paths));
+                    self.ids = Ids::Made((self.build_ids)(&self.paths, &|| true));
                 }
                 match &self.ids {
                     Ids::Made(ids) => ids.clone(),
@@ -193,8 +199,9 @@ fn format_id(format: Format) -> u32 {
 
 /// Shell IDs for the paths as a CIDA, the way Explorer's folder hands out its items: the folder
 /// plus one-level child IDs when all items share a folder, else the desktop plus full IDs. The
-/// same shape as [`super::drag::drag_data_object`] gives a drag.
-fn ids_for_paths(paths: &[PathBuf]) -> Option<Vec<u8>> {
+/// same shape as [`super::drag::drag_data_object`] gives a drag. `None` as soon as `go_on` says no,
+/// or if a path can't be parsed.
+fn ids_for_paths(paths: &[PathBuf], go_on: &dyn Fn() -> bool) -> Option<Vec<u8>> {
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{
@@ -222,6 +229,9 @@ fn ids_for_paths(paths: &[PathBuf]) -> Option<Vec<u8>> {
     }
     let mut pidls = Pidls(Vec::with_capacity(paths.len() + 1));
     for path in paths {
+        if !go_on() {
+            return None;
+        }
         let name = arke_core::wide(path.as_os_str());
         let mut pidl = std::ptr::null_mut();
         // SAFETY: name is NUL-terminated; pidl is an out variable, owned by Pidls on success.
@@ -314,6 +324,8 @@ thread_local! {
     static STATE: RefCell<Option<Rc<RefCell<Payload>>>> = const { RefCell::new(None) };
     /// The owner thread's work queue.
     static QUEUE: RefCell<Option<flume::Receiver<Request>>> = const { RefCell::new(None) };
+    /// The owner thread is working through its queue.
+    static DRAINING: Cell<bool> = const { Cell::new(false) };
 }
 
 fn current() -> Option<Rc<RefCell<Payload>>> {
@@ -410,18 +422,44 @@ fn drain(hwnd: HWND) {
     let Some(queue) = QUEUE.with(|q| q.borrow().clone()) else {
         return;
     };
-    while let Ok(request) = queue.try_recv() {
-        match request {
-            Request::Set { paths, cut, reply } => {
+    // Parsing paths can dispatch messages, this one too. A request that comes in meanwhile waits for
+    // its turn in the loop below: were it done here, the copy before it would go on the clipboard
+    // after it.
+    if DRAINING.replace(true) {
+        return;
+    }
+    loop {
+        match queue.try_recv() {
+            Ok(Request::Set { paths, cut, reply }) => {
                 let _ = reply.send(set_on_owner(hwnd, paths, cut));
             }
-            Request::RenderAll { reply } => {
+            Ok(Request::RenderAll { reply }) => {
                 render_pending(hwnd);
                 let _ = reply.send(());
             }
-            Request::Run(job) => job(),
+            Ok(Request::Run(job)) => job(),
+            Err(_) if make_ids_ahead(&|| queue.is_empty()) => {}
+            Err(_) => break,
         }
     }
+    DRAINING.set(false);
+}
+
+/// Makes the ID list of the files on the clipboard if it is to be made ahead of time, while `go_on`
+/// says so. `false` when there was nothing to make.
+fn make_ids_ahead(go_on: &dyn Fn() -> bool) -> bool {
+    let Some(payload) = current() else {
+        return false;
+    };
+    let Some((build, paths)) = payload.borrow().ids_to_make() else {
+        return false;
+    };
+    // The payload isn't borrowed meanwhile: a program may ask for the list from in here.
+    let ids = build(&paths, go_on);
+    if ids.is_some() || go_on() {
+        payload.borrow_mut().ids = Ids::Made(ids);
+    }
+    true
 }
 
 /// Whether a `SetClipboardData` promise (a null handle) worked: it returns NULL by design, so
@@ -473,11 +511,9 @@ fn set_on_owner(hwnd: HWND, paths: Vec<PathBuf>, cut: bool) -> Result<u32, Platf
     if paths.is_empty() {
         return Err(PlatformError::ClipboardEmpty);
     }
-    let eager = paths.iter().any(|p| crate::windows::is_network_path(p));
-    let mut payload = Payload::new(paths, cut, eager, Box::new(ids_for_paths));
-    // Made before the clipboard is opened, so a slow one doesn't hold it.
+    let ahead = paths.iter().any(|p| crate::windows::is_network_path(p));
+    let payload = Payload::new(paths, cut, ahead, Rc::new(ids_for_paths));
     let immediate = payload.immediate();
-    let lazy = payload.lazy_formats();
     let shared = Rc::new(RefCell::new(payload));
     let result = (|| -> Result<(), PlatformError> {
         let _clipboard = OpenedClipboard::open(Some(hwnd))?;
@@ -488,8 +524,8 @@ fn set_on_owner(hwnd: HWND, paths: Vec<PathBuf>, cut: bool) -> Result<u32, Platf
         for (format, bytes) in &immediate {
             put(*format, bytes)?;
         }
-        for format in lazy {
-            promise(format_id(*format))?;
+        for format in LAZY_FORMATS {
+            promise(format_id(format))?;
         }
         Ok(())
     })();
@@ -510,13 +546,17 @@ fn on_render_format(cf: u32) {
     let Ok(mut payload) = payload.try_borrow_mut() else {
         return;
     };
-    for format in payload.lazy_formats() {
-        if format_id(*format) == cf
-            && let Some(bytes) = payload.render(*format)
+    for format in LAZY_FORMATS {
+        if format_id(format) == cf
+            && let Some(bytes) = payload.render(format)
         {
-            // The program that asked gets nothing; there is no one to report to inside its paste.
-            if let Err(err) = put(*format, &bytes) {
-                log::warn!("clipboard: rendering {format:?} on request failed: {err}");
+            match put(format, &bytes) {
+                Ok(()) => payload.given(format),
+                // The program that asked gets nothing; there is no one to report to inside its
+                // paste.
+                Err(err) => {
+                    log::warn!("clipboard: rendering {format:?} on request failed: {err}");
+                }
             }
         }
     }
@@ -546,8 +586,11 @@ fn render_pending(hwnd: HWND) {
         if let Some(bytes) = payload.render(format) {
             // Rendering before the owner goes away has no caller to report to; the format is
             // just missing from the clipboard afterwards.
-            if let Err(err) = put(format, &bytes) {
-                log::warn!("clipboard: rendering {format:?} ahead of time failed: {err}");
+            match put(format, &bytes) {
+                Ok(()) => payload.given(format),
+                Err(err) => {
+                    log::warn!("clipboard: rendering {format:?} ahead of time failed: {err}");
+                }
             }
         }
     }
@@ -608,7 +651,6 @@ pub(super) fn render_all_now() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
 
     fn paths() -> Vec<PathBuf> {
         vec![
@@ -617,26 +659,30 @@ mod tests {
         ]
     }
 
-    /// A payload whose ID list builder counts its calls.
-    fn counted(eager: bool, ok: bool) -> (Payload, Rc<Cell<usize>>) {
+    /// A payload whose ID list builder counts its calls, and stops when told to.
+    fn counted(ahead: bool, ok: bool) -> (Payload, Rc<Cell<usize>>) {
         let calls = Rc::new(Cell::new(0));
         let seen = Rc::clone(&calls);
-        let build: IdListBuilder = Box::new(move |_| {
+        let build: IdListBuilder = Rc::new(move |_, go_on| {
             seen.set(seen.get() + 1);
-            ok.then(|| vec![1, 2, 3])
+            (ok && go_on()).then(|| vec![1, 2, 3])
         });
-        (Payload::new(paths(), false, eager, build), calls)
+        (Payload::new(paths(), false, ahead, build), calls)
     }
 
+    /// A server's files too: parsing those takes longest, and a paste meanwhile would get what was
+    /// on the clipboard before.
     #[test]
     fn paths_and_effect_go_on_at_once_and_ids_are_promised() {
-        let (mut payload, calls) = counted(false, true);
-        let immediate = payload.immediate();
-        let formats: Vec<Format> = immediate.iter().map(|(f, _)| *f).collect();
-        assert_eq!(formats, [Format::Hdrop, Format::DropEffect]);
-        assert_eq!(payload.lazy_formats(), [Format::IdList]);
-        assert_eq!(immediate[0].1, hdrop_bytes(&paths()));
-        assert_eq!(calls.get(), 0, "nothing was parsed to put the files on");
+        for ahead in [false, true] {
+            let (payload, calls) = counted(ahead, true);
+            let immediate = payload.immediate();
+            let formats: Vec<Format> = immediate.iter().map(|(f, _)| *f).collect();
+            assert_eq!(formats, [Format::Hdrop, Format::DropEffect]);
+            assert_eq!(payload.pending(), [Format::IdList]);
+            assert_eq!(immediate[0].1, hdrop_bytes(&paths()));
+            assert_eq!(calls.get(), 0, "nothing was parsed to put the files on");
+        }
     }
 
     #[test]
@@ -647,6 +693,7 @@ mod tests {
         assert_eq!(calls.get(), 1);
         assert_eq!(payload.render(Format::IdList), Some(vec![1, 2, 3]));
         assert_eq!(calls.get(), 1, "a second paste reuses them");
+        payload.given(Format::IdList);
         assert!(
             payload.pending().is_empty(),
             "nothing is left to render at exit"
@@ -655,20 +702,67 @@ mod tests {
 
     #[test]
     fn what_was_never_asked_for_is_still_pending_at_exit() {
-        let (mut payload, calls) = counted(false, true);
+        let (payload, calls) = counted(false, true);
         let _ = payload.immediate();
         assert_eq!(payload.pending(), [Format::IdList]);
         assert_eq!(calls.get(), 0);
     }
 
+    /// A request that comes in while one is worked on (parsing paths dispatches messages) is done
+    /// after it. Done in the middle, a copy of 32 files from a slow server went on the clipboard
+    /// before the copy of one file it came after, which then replaced it.
     #[test]
-    fn eager_ids_are_made_with_the_rest_and_not_promised() {
-        let (mut payload, calls) = counted(true, true);
-        let formats: Vec<Format> = payload.immediate().iter().map(|(f, _)| *f).collect();
-        assert_eq!(formats, [Format::Hdrop, Format::DropEffect, Format::IdList]);
-        assert!(payload.lazy_formats().is_empty());
-        assert!(payload.pending().is_empty());
-        assert_eq!(calls.get(), 1);
+    fn requests_are_done_in_order_even_if_one_dispatches_the_next() {
+        let (requests, queue) = flume::unbounded();
+        QUEUE.with(|q| *q.borrow_mut() = Some(queue));
+        let (note, done) = flume::unbounded();
+        let (next, later) = (requests.clone(), note.clone());
+        let first = move || {
+            let job = move || later.send("second").unwrap();
+            next.send(Request::Run(Box::new(job))).unwrap();
+            // What the window procedure does as the message for it is dispatched.
+            drain(HWND::default());
+            note.send("first").unwrap();
+        };
+        requests.send(Request::Run(Box::new(first))).unwrap();
+        drain(HWND::default());
+        assert_eq!(done.drain().collect::<Vec<_>>(), ["first", "second"]);
+        assert!(!DRAINING.get(), "the next message is worked on again");
+    }
+
+    /// A server's files get their IDs made ahead of time once they are on the clipboard; another
+    /// request stops that, and it is done again after it.
+    #[test]
+    fn ids_ahead_of_time_give_way_to_a_request() {
+        let own = |payload: Payload| {
+            let payload = Rc::new(RefCell::new(payload));
+            STATE.with(|s| *s.borrow_mut() = Some(Rc::clone(&payload)));
+            payload
+        };
+        let (payload, calls) = counted(true, true);
+        let payload = own(payload);
+        assert!(make_ids_ahead(&|| false), "look at the queue again");
+        assert!(matches!(payload.borrow().ids, Ids::NotMade));
+        assert!(make_ids_ahead(&|| true));
+        assert_eq!(
+            payload.borrow().pending(),
+            [Format::IdList],
+            "made, but not on the clipboard"
+        );
+        assert!(!make_ids_ahead(&|| true), "nothing is left to make");
+        assert_eq!(
+            payload.borrow_mut().render(Format::IdList),
+            Some(vec![1, 2, 3])
+        );
+        assert_eq!(calls.get(), 2, "the one asked for was ready");
+
+        let (payload, calls) = counted(false, true);
+        own(payload);
+        assert!(
+            !make_ids_ahead(&|| true),
+            "local files wait to be asked for"
+        );
+        assert_eq!(calls.get(), 0);
     }
 
     #[test]
@@ -682,9 +776,9 @@ mod tests {
 
     #[test]
     fn a_single_path_also_offers_its_file_name_at_once() {
-        let build: IdListBuilder = Box::new(|_| None);
+        let build: IdListBuilder = Rc::new(|_, _| None);
         let one = PathBuf::from("x.txt");
-        let mut payload = Payload::new(vec![one.clone()], false, false, build);
+        let payload = Payload::new(vec![one.clone()], false, false, build);
         let immediate = payload.immediate();
         let formats: Vec<Format> = immediate.iter().map(|(f, _)| *f).collect();
         assert_eq!(
@@ -710,7 +804,7 @@ mod tests {
             drop_effect_bytes(false),
             (DROPEFFECT_COPY | DROPEFFECT_LINK).to_le_bytes()
         );
-        let mut payload = Payload::new(paths(), true, false, Box::new(|_| None));
+        let payload = Payload::new(paths(), true, false, Rc::new(|_, _| None));
         assert_eq!(payload.immediate()[1].1, drop_effect_bytes(true));
     }
 
@@ -744,12 +838,12 @@ mod tests {
         std::fs::write(&a, "a").unwrap();
         std::fs::write(&b, "b").unwrap();
         let _com = Com::init().unwrap();
-        let bytes = ids_for_paths(&[a, b]).unwrap();
+        let bytes = ids_for_paths(&[a, b], &|| true).unwrap();
         let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
         assert_eq!(word(0), 2);
         assert!(word(4) < word(8) && word(8) < word(12));
         assert!((word(12) as usize) < bytes.len());
-        assert_eq!(ids_for_paths(&[]), None);
+        assert_eq!(ids_for_paths(&[], &|| true), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

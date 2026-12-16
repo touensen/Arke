@@ -44,7 +44,8 @@ const CACHED_FOLDERS: usize = 32;
 /// Sync root folders remembered by this tab.
 const KNOWN_ROOTS: usize = 256;
 
-type States = Arc<HashMap<Arc<str>, CloudSync>>;
+/// The sync client's states of one folder's items, by name; an item without one is in sync.
+pub(super) type States = Arc<HashMap<Arc<str>, CloudSync>>;
 
 /// This tab's cloud states.
 #[derive(Default)]
@@ -93,6 +94,8 @@ struct ProviderReads {
     asked: HashSet<Arc<str>>,
     /// Read as still uploading (the flag: a folder).
     pending: HashMap<Arc<str>, bool>,
+    /// Folders read as holding something online-only.
+    online: HashSet<Arc<str>>,
     /// A read is running; one at a time.
     inflight: bool,
     /// Asked for while one ran.
@@ -154,13 +157,21 @@ impl ProviderReads {
         Some(items)
     }
 
-    /// A read of `checked` found `pending` still uploading. Returns what was asked for meanwhile,
-    /// to read next.
-    fn finished(&mut self, checked: &[Item], pending: &[Arc<str>]) -> Option<Vec<Item>> {
+    /// A read of `checked` `found` these states. Returns what was asked for meanwhile, to read
+    /// next.
+    fn finished(&mut self, checked: &[Item], found: &[(Arc<str>, CloudSync)]) -> Option<Vec<Item>> {
+        let found: HashMap<&Arc<str>, CloudSync> = found.iter().map(|(n, s)| (n, *s)).collect();
         for (name, folder) in checked {
             self.pending.remove(name);
-            if pending.contains(name) {
-                self.pending.insert(Arc::clone(name), *folder);
+            self.online.remove(name);
+            match found.get(name) {
+                Some(CloudSync::Syncing) => {
+                    self.pending.insert(Arc::clone(name), *folder);
+                }
+                Some(CloudSync::OnlineOnly) => {
+                    self.online.insert(Arc::clone(name));
+                }
+                Some(CloudSync::NotSynced) | None => {}
             }
         }
         self.inflight = false;
@@ -171,13 +182,16 @@ impl ProviderReads {
     }
 }
 
-/// `scanned` states plus the items found still uploading, which show as syncing.
-fn with_pending(scanned: &States, pending: &HashMap<Arc<str>, bool>) -> States {
-    if pending.is_empty() {
+/// `scanned` states plus what was `read` of single items: the ones still uploading show as
+/// syncing, folders holding something online-only as online-only.
+fn with_read(scanned: &States, read: &ProviderReads) -> States {
+    if read.pending.is_empty() && read.online.is_empty() {
         return Arc::clone(scanned);
     }
     let mut states = (**scanned).clone();
-    states.extend(pending.keys().map(|n| (Arc::clone(n), CloudSync::Syncing)));
+    let online = read.online.iter().map(|n| (n, CloudSync::OnlineOnly));
+    let pending = read.pending.keys().map(|n| (n, CloudSync::Syncing));
+    states.extend(online.chain(pending).map(|(n, sync)| (Arc::clone(n), sync)));
     Arc::new(states)
 }
 
@@ -499,9 +513,9 @@ impl Explorer {
             .collect();
         let scanned: States = Arc::new(states);
         let here = self.cloud.dir.as_deref() == Some(dir.as_path());
-        // Items found still uploading stay marked until a later read says otherwise.
+        // What was read of single items stays until a later read says otherwise.
         let states = if here {
-            with_pending(&scanned, &self.cloud.reads.pending)
+            with_read(&scanned, &self.cloud.reads)
         } else {
             Arc::clone(&scanned)
         };
@@ -569,16 +583,16 @@ impl Explorer {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
         spawn_thread("cloud-items", move || {
-            let pending = shell.cloud_pending_items(&dir, &items);
+            let found = shell.cloud_item_states(&dir, &items);
             log::debug!(
-                "cloud items of {}: read {}, uploading {pending:?}",
+                "cloud items of {}: read {}, found {found:?}",
                 dir.display(),
                 items.len()
             );
             let _ = tx.send(AppEvent::CloudItems {
                 dir,
                 checked: items,
-                pending,
+                found,
             });
         });
     }
@@ -587,15 +601,15 @@ impl Explorer {
         &mut self,
         dir: &Path,
         checked: &[Item],
-        pending: &[Arc<str>],
+        found: &[(Arc<str>, CloudSync)],
         cx: &mut Context<Self>,
     ) {
         // Another folder since: its reads started over.
         if self.cloud.dir.as_deref() != Some(dir) {
             return;
         }
-        let next = self.cloud.reads.finished(checked, pending);
-        let states = with_pending(&self.cloud.scanned, &self.cloud.reads.pending);
+        let next = self.cloud.reads.finished(checked, found);
+        let states = with_read(&self.cloud.scanned, &self.cloud.reads);
         if self.cloud.states != states {
             self.cloud.states = states;
             cx.notify();
@@ -971,8 +985,10 @@ mod tests {
         list.iter().map(|(n, f)| (Arc::from(*n), *f)).collect()
     }
 
-    fn names(list: &[&str]) -> Vec<Arc<str>> {
-        list.iter().map(|n| Arc::from(*n)).collect()
+    fn uploading(list: &[&str]) -> Vec<(Arc<str>, CloudSync)> {
+        list.iter()
+            .map(|n| (Arc::from(*n), CloudSync::Syncing))
+            .collect()
     }
 
     fn scanned(list: &[(&str, CloudSync)]) -> States {
@@ -1041,7 +1057,7 @@ mod tests {
             reads.ask(reads.unread(&rows, 0..1), false),
             Some(all.clone())
         );
-        assert_eq!(reads.finished(&all, &names(&["up.bin"])), None);
+        assert_eq!(reads.finished(&all, &uploading(&["up.bin"])), None);
         assert_eq!(reads.pending_items(), all);
     }
 
@@ -1055,9 +1071,8 @@ mod tests {
         let mut reads = ProviderReads::default();
         let both = items(&[("up.bin", false), ("held.txt", false)]);
         assert!(reads.ask(both.clone(), false).is_some());
-        assert_eq!(reads.finished(&both, &names(&["up.bin"])), None);
-        // Other values (the platform reads only 4 as pending) change nothing.
-        let shown = with_pending(&found, &reads.pending);
+        assert_eq!(reads.finished(&both, &uploading(&["up.bin"])), None);
+        let shown = with_read(&found, &reads);
         assert_eq!(shown.get("up.bin"), Some(&CloudSync::Syncing));
         assert_eq!(shown.get("held.txt"), Some(&CloudSync::NotSynced));
     }
@@ -1072,7 +1087,7 @@ mod tests {
         );
         let both = items(&[("a", true), ("b", false)]);
         assert!(reads.ask(both.clone(), false).is_some());
-        assert_eq!(reads.finished(&both, &names(&["b"])), None);
+        assert_eq!(reads.finished(&both, &uploading(&["b"])), None);
         assert_eq!(reads.pending_items(), items(&[("b", false)]));
         assert_eq!(
             reads.ask(reads.pending_items(), true),
@@ -1098,7 +1113,27 @@ mod tests {
     #[test]
     fn nothing_pending_changes_nothing() {
         let found = scanned(&[("f.txt", CloudSync::NotSynced)]);
-        assert!(Arc::ptr_eq(&with_pending(&found, &HashMap::new()), &found));
+        assert!(Arc::ptr_eq(
+            &with_read(&found, &ProviderReads::default()),
+            &found
+        ));
+    }
+
+    /// A folder holding something online-only shows so until a read says otherwise, and isn't
+    /// read again and again meanwhile.
+    #[test]
+    fn a_folder_holding_something_online_only_shows_so() {
+        let mut reads = ProviderReads::default();
+        let folder = items(&[("docs", true)]);
+        let online = [(Arc::from("docs"), CloudSync::OnlineOnly)];
+        assert!(reads.ask(folder.clone(), false).is_some());
+        assert_eq!(reads.finished(&folder, &online), None);
+        let shown = |reads: &ProviderReads| with_read(&scanned(&[]), reads).get("docs").copied();
+        assert_eq!(shown(&reads), Some(CloudSync::OnlineOnly));
+        assert!(reads.pending_items().is_empty());
+        // All of it was downloaded since.
+        assert_eq!(reads.finished(&folder, &[]), None);
+        assert_eq!(shown(&reads), None);
     }
 
     fn listed(entries: &[Entry]) -> Vec<io::Result<Entry>> {

@@ -105,6 +105,7 @@ pub mod entry;
 pub mod failure;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake;
+pub mod file_look;
 pub mod filetype;
 pub mod filter;
 pub mod folder_handler;
@@ -127,6 +128,7 @@ pub mod media_meta_cache;
 pub mod media_meta_text;
 pub mod model;
 pub mod net;
+pub mod once;
 pub mod path;
 pub mod pdf_text;
 pub mod photo_meta;
@@ -147,10 +149,12 @@ pub mod tree;
 #[cfg(target_os = "linux")]
 mod tree_watch;
 pub mod typeahead;
+pub mod url_shortcut;
 pub mod verify;
 pub mod watches;
 #[cfg(windows)]
 mod wide;
+pub mod wildcard;
 #[cfg(windows)]
 mod winfs;
 
@@ -158,12 +162,12 @@ pub use entry::{Entry, EntryKind};
 pub use fs::{Fs, RealFs};
 pub use history::{History, Location, NavKind, NavPage};
 pub use model::{Delta, DeltaOutcome, DirModel};
-pub use search::{SearchHit, SearchResults, SearchService};
+pub use search::{RootListing, SearchHit, SearchResults, SearchService};
 pub use selection::Selection;
 pub use service::{DirService, Gen, IoEvent, ListOptions, ListTiming};
 pub use sort::{
-    DateSection, DayBuckets, SearchColumn, SearchSort, SortColumn, SortKey, SortSpec,
-    sort_search_hits,
+    DateSection, DayBuckets, GroupKey, SearchColumn, SearchSort, SortColumn, SortKey, SortSpec,
+    name_bucket, size_bucket, sort_search_hits,
 };
 pub use typeahead::TypeAhead;
 #[cfg(windows)]

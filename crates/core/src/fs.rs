@@ -167,26 +167,36 @@ pub trait Fs: Send + Sync + 'static {
     /// Lists `dir` for a folder size walk: calls `each` once per entry. Same entries as
     /// [`Fs::read_dir`]; the real file system skips building an [`Entry`] for each file.
     fn scan_sizes(&self, dir: &Path, each: &mut dyn FnMut(SizeItem)) -> io::Result<()> {
-        for entry in self.read_dir(dir)? {
-            each(match entry {
-                Ok(e) => match e.kind {
-                    EntryKind::File => SizeItem::File(e.size),
-                    EntryKind::Dir => SizeItem::Dir {
-                        name: OsString::from(&*e.name),
-                        modified: e.modified,
-                    },
-                    EntryKind::Link { .. } => SizeItem::Link,
-                },
-                Err(_) => SizeItem::Unreadable,
-            });
-        }
-        Ok(())
+        scan_sizes_by_listing(self, dir, each)
     }
     /// Watches a whole tree (recursive, used by the global search index). The default only
     /// watches one level, like [`Fs::watch`].
     fn watch_tree(&self, path: &Path, on_event: WatchCallback) -> io::Result<Box<dyn Send>> {
         self.watch(path, on_event)
     }
+}
+
+/// [`Fs::scan_sizes`] over [`Fs::read_dir`]: what the trait does unless the file system has a
+/// walk of its own. For a wrapper that sends only some paths to a file system with one.
+pub fn scan_sizes_by_listing<F: Fs + ?Sized>(
+    fs: &F,
+    dir: &Path,
+    each: &mut dyn FnMut(SizeItem),
+) -> io::Result<()> {
+    for entry in fs.read_dir(dir)? {
+        each(match entry {
+            Ok(e) => match e.kind {
+                EntryKind::File => SizeItem::File(e.size),
+                EntryKind::Dir => SizeItem::Dir {
+                    name: OsString::from(&*e.name),
+                    modified: e.modified,
+                },
+                EntryKind::Link { .. } => SizeItem::Link,
+            },
+            Err(_) => SizeItem::Unreadable,
+        });
+    }
+    Ok(())
 }
 
 thread_local! {
@@ -320,7 +330,7 @@ impl Fs for RealFs {
         let name = path
             .file_name()
             .map_or_default(|n| n.to_string_lossy().into_owned());
-        Ok(Entry::from_metadata(&name, &meta))
+        Ok(Entry::from_metadata(&name, &meta, || path.to_path_buf()))
     }
 
     #[cfg(windows)]

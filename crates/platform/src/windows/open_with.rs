@@ -103,11 +103,21 @@ fn app_of(handler: &IAssocHandler) -> Option<AssocApp> {
     if id.is_empty() || name.is_empty() {
         return None;
     }
-    Some(AssocApp {
-        id,
-        name,
-        icon: icon_of(handler),
-    })
+    // A handler that gives no icon location (or fails to) shows its program's own icon, when the
+    // program is known by its path.
+    let icon = icon_of(handler).or_else(|| exe_icon(&id));
+    Some(AssocApp { id, name, icon })
+}
+
+/// The icon of the program `id` names, when `id` is the path of an `.exe` (the first icon in
+/// it, as File Explorer shows a program): where a handler's own icon location is missing. `None`
+/// for anything else (a packaged app's name, a relative name).
+fn exe_icon(id: &str) -> Option<(String, i32)> {
+    let path = Path::new(id);
+    let is_exe = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+    (is_exe && path.is_absolute()).then(|| (id.to_owned(), 0))
 }
 
 /// Where `handler`'s icon is: the file and the index. A packaged app's is a reference into its
@@ -137,7 +147,18 @@ fn take(text: PWSTR) -> String {
 mod tests {
     use std::path::Path;
 
-    use super::dotted_extension;
+    use super::{dotted_extension, exe_icon};
+
+    #[test]
+    fn a_program_path_gives_its_first_icon() {
+        assert_eq!(
+            exe_icon(r"C:\Tools\Edit\edit.EXE"),
+            Some((r"C:\Tools\Edit\edit.EXE".to_owned(), 0))
+        );
+        assert_eq!(exe_icon("notepad.exe"), None);
+        assert_eq!(exe_icon("Microsoft.Photos_8wekyb3d8bbwe!App"), None);
+        assert_eq!(exe_icon(r"C:\Tools\readme.txt"), None);
+    }
 
     #[test]
     fn the_type_is_the_extension_with_its_dot() {

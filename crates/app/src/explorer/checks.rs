@@ -73,7 +73,11 @@ impl Explorer {
         selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let picking = !self.selection.is_empty();
+        let picking = if self.search.mode {
+            self.search_picked_some()
+        } else {
+            !self.selection.is_empty()
+        };
         let state = if selected { Check::On } else { Check::Off };
         div()
             .id(("item-check", ix))
@@ -102,7 +106,10 @@ impl Explorer {
     }
 
     fn toggle_checked(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if let Some(view) = self.view() {
+        if self.search.mode {
+            self.search_check(ix);
+            cx.notify();
+        } else if let Some(view) = self.view() {
             self.selection.toggle(&view, ix);
             self.cursor = Some(ix);
             self.press.on_release = None;
@@ -112,8 +119,12 @@ impl Explorer {
 
     /// Header select-all: clears when everything is selected, otherwise selects all.
     pub(super) fn header_checkbox(&self, cx: &mut Context<Self>) -> AnyElement {
-        let total = self.view().map_or(0, |v| v.len());
-        let chosen = self.selection.len();
+        let (total, chosen) = if self.search.mode {
+            let hits = self.search.results.as_ref().map_or(0, |r| r.hits.len());
+            (hits, self.search_selected_count())
+        } else {
+            (self.view().map_or(0, |v| v.len()), self.selection.len())
+        };
         let state = match chosen {
             0 => Check::Off,
             n if n >= total && total > 0 => Check::On,
@@ -121,6 +132,7 @@ impl Explorer {
         };
         div()
             .id("header-check")
+            .debug_selector(|| "header-check".to_owned())
             .a11y(gpui::Role::CheckBox, rust_i18n::t!("checks.select_all"))
             .aria_toggled(match state {
                 Check::Off => gpui::Toggled::False,
@@ -138,7 +150,10 @@ impl Explorer {
                 cx.listener(move |this, _: &MouseDownEvent, window: &mut Window, cx| {
                     cx.stop_propagation();
                     window.focus(&this.list_focus, cx);
-                    if let Some(view) = this.view() {
+                    if this.search.mode {
+                        this.search_check_all(state != Check::On);
+                        cx.notify();
+                    } else if let Some(view) = this.view() {
                         if state == Check::On {
                             this.selection.clear();
                             this.cursor = None;

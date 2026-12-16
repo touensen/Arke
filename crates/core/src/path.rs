@@ -14,8 +14,11 @@ pub fn resolve_input(current: &Path, input: &str) -> Option<PathBuf> {
     if let Some(url) = crate::remote::RemoteUrl::parse_input(trimmed) {
         return Some(url.to_path());
     }
-    // Relative input inside a remote folder stays on that server.
-    if let Some(here) = crate::remote::RemoteUrl::from_path(current) {
+    // Relative input inside a remote folder stays on that server; a local absolute path
+    // (`C:\Windows`, `D:\`, `\\server\share`, `\\?\C:\x`) goes to that local location (#1343).
+    if let Some(here) = crate::remote::RemoteUrl::from_path(current)
+        && !is_local_absolute(trimmed)
+    {
         return Some(here.join(trimmed).to_path());
     }
     // Windows takes either slash; a backslash elsewhere is part of a name.
@@ -37,6 +40,20 @@ pub fn resolve_input(current: &Path, input: &str) -> Option<PathBuf> {
         current.join(p)
     };
     Some(normalize(&joined))
+}
+
+/// Whether typed text names a local absolute location whatever folder is open: a drive path or
+/// drive root (`C:\Windows`, `D:\`, `D:`, `C:/x`), a UNC path (`\\server\share`, `//server`) or a
+/// verbatim path (`\\?\C:\x`). String handling only. A remote URL is not one (its scheme has more
+/// than one letter), and neither is drive-relative `C:name`.
+fn is_local_absolute(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let is_sep = |b: u8| b == b'\\' || b == b'/';
+    match bytes {
+        [d, b':', rest @ ..] if d.is_ascii_alphabetic() => rest.first().is_none_or(|b| is_sep(*b)),
+        [a, b, ..] => is_sep(*a) && is_sep(*b),
+        _ => false,
+    }
 }
 
 /// Removes `.` and resolves `..` without following symlinks.
@@ -195,6 +212,60 @@ pub fn is_unc(path: &Path) -> bool {
         path.components().next(),
         Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
     )
+}
+
+/// What the start of a path says about whether it is on the network ([`network_hint`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkHint {
+    /// A UNC path: `\\server\share`, `//server/share` or `\\?\UNC\server\share`.
+    Network,
+    /// Not on a share whatever the drives are: relative, in the device namespace (`\\.\`) or on a
+    /// volume named by its GUID.
+    Not,
+    /// On this drive letter (uppercase), a mapped network drive when its type says so.
+    Drive(char),
+}
+
+/// What the text of `path` says about the network, for every way Windows spells a location (a
+/// drive, a share, with either slash, plain or `\\?\`). The one place that reads it, so that the
+/// places that ask which drive is a network one all agree. String work only.
+pub fn network_hint(path: &Path) -> NetworkHint {
+    let text = path.to_string_lossy().replace('/', r"\");
+    let drive = |s: &str| {
+        let mut chars = s.chars();
+        match (chars.next(), chars.next()) {
+            (Some(letter), Some(':')) if letter.is_ascii_alphabetic() => {
+                Some(letter.to_ascii_uppercase())
+            }
+            _ => None,
+        }
+    };
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        if rest
+            .get(..4)
+            .is_some_and(|head| head.eq_ignore_ascii_case(r"UNC\"))
+        {
+            return NetworkHint::Network;
+        }
+        return drive(rest).map_or(NetworkHint::Not, NetworkHint::Drive);
+    }
+    if text.starts_with(r"\\.\") {
+        return NetworkHint::Not;
+    }
+    if text.starts_with(r"\\") {
+        return NetworkHint::Network;
+    }
+    drive(&text).map_or(NetworkHint::Not, NetworkHint::Drive)
+}
+
+/// Whether `path` is on the network: a share, or a drive letter that `remote_drive` (told the
+/// uppercase letter) says is a network drive.
+pub fn is_network_with(path: &Path, remote_drive: impl FnOnce(char) -> bool) -> bool {
+    match network_hint(path) {
+        NetworkHint::Network => true,
+        NetworkHint::Not => false,
+        NetworkHint::Drive(letter) => remote_drive(letter),
+    }
 }
 
 /// The `\\?\` form of an absolute path, which Windows' file functions take literally: no
@@ -659,6 +730,82 @@ mod tests {
         );
         assert_eq!(parent(Path::new("sftp://h/")), None);
         assert_eq!(breadcrumbs(Path::new("https://h/a"))[0].0, "h");
+    }
+
+    #[test]
+    fn resolve_local_absolute_from_remote() {
+        let remote = Path::new("sftp://h/home/u");
+        assert_eq!(
+            resolve_input(remote, r"C:\Windows"),
+            Some(PathBuf::from(r"C:\Windows"))
+        );
+        assert_eq!(resolve_input(remote, r"D:\"), Some(PathBuf::from(r"D:\")));
+        assert_eq!(resolve_input(remote, "D:"), Some(PathBuf::from(r"D:\")));
+        assert_eq!(
+            resolve_input(remote, "C:/Users/me"),
+            Some(PathBuf::from(r"C:\Users\me"))
+        );
+        assert_eq!(
+            resolve_input(remote, r"\\nas\docs"),
+            Some(PathBuf::from(r"\\nas\docs"))
+        );
+        assert_eq!(
+            resolve_input(remote, r"\\?\C:\Temp"),
+            Some(PathBuf::from(r"\\?\C:\Temp"))
+        );
+        // Relative input and another remote URL are unchanged.
+        assert_eq!(
+            resolve_input(remote, "docs"),
+            Some(PathBuf::from("sftp://h/home/u/docs"))
+        );
+        assert_eq!(
+            resolve_input(remote, "/etc"),
+            Some(PathBuf::from("sftp://h/home/u/etc"))
+        );
+        assert_eq!(
+            resolve_input(remote, "sftp://w/x"),
+            Some(PathBuf::from("sftp://w/x"))
+        );
+    }
+
+    #[test]
+    fn local_absolute_detection() {
+        for yes in [r"C:\a", "c:/a", "C:", r"\\s\x", "//s/x", r"\\?\C:\a"] {
+            assert!(is_local_absolute(yes), "{yes}");
+        }
+        for no in ["", "docs", "C:name", "/etc", "sftp://h/a", r"a\b", "1:\\a"] {
+            assert!(!is_local_absolute(no), "{no}");
+        }
+    }
+
+    /// Every spelling of a share or a drive, with the drive `Z` mapped to a server.
+    #[test]
+    fn network_paths_by_every_spelling() {
+        let remote = |letter: char| letter == 'Z';
+        for (text, network) in [
+            (r"\\server\share\a.txt", true),
+            ("//server/share/a.txt", true),
+            (r"\\?\UNC\server\share\a.txt", true),
+            (r"\\?\unc\server\share\a.txt", true),
+            (r"Z:\a.txt", true),
+            (r"z:\a.txt", true),
+            ("Z:", true),
+            ("Z:a.txt", true),
+            (r"\\?\Z:\a.txt", true),
+            (r"C:\a.txt", false),
+            (r"\\?\C:\a.txt", false),
+            (r"\\.\PIPE\x", false),
+            (
+                r"\\?\Volume{0f1e2d3c-0000-0000-0000-000000000000}\a.txt",
+                false,
+            ),
+            (r"\\?\Z", false),
+            (r"1:\a.txt", false),
+            ("relative.txt", false),
+            ("", false),
+        ] {
+            assert_eq!(is_network_with(Path::new(text), remote), network, "{text}");
+        }
     }
 
     #[test]

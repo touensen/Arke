@@ -1321,6 +1321,8 @@ impl WindowsPlatformInner {
             return false;
         }
 
+        // Arke: key presses are handled here, before any window procedure (see `ui_activity.rs`).
+        let _busy = crate::ui_activity::message(msg.message);
         self.window_from_hwnd(msg.hwnd)
             .is_some_and(|window| window.handle_keydown_msg(msg.wParam, msg.lParam) == Some(0))
     }
@@ -1544,7 +1546,7 @@ impl WindowsPlatformInner {
                 }
                 let mut main_receiver = self.main_receiver.clone();
                 match main_receiver.try_pop() {
-                    Ok(Some(runnable)) => WindowsDispatcher::execute_runnable(runnable),
+                    Ok(Some(runnable)) => run_marked(runnable),
                     _ => break 'timeout_loop,
                 }
             }
@@ -1557,7 +1559,7 @@ impl WindowsPlatformInner {
                 Ok(Some(runnable)) => {
                     self.dispatcher.wake_posted.store(true, Ordering::Release);
 
-                    WindowsDispatcher::execute_runnable(runnable);
+                    run_marked(runnable);
                 }
                 _ => break 'tasks,
             }
@@ -2029,12 +2031,23 @@ fn register_platform_window_class() {
     unsafe { RegisterClassW(&wc) };
 }
 
+/// Arke: runs a foreground task with the UI thread marked busy with it, by where it was spawned
+/// (see `ui_activity.rs`).
+#[inline(always)]
+fn run_marked(runnable: RunnableVariant) {
+    let _busy = crate::ui_activity::task(runnable.metadata().location);
+    WindowsDispatcher::execute_runnable(runnable);
+}
+
 unsafe extern "system" fn window_procedure(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // Arke: the UI thread is busy with this message until it returns (see `ui_activity.rs`);
+    // `run_foreground_task` marks each task it runs.
+    let _busy = crate::ui_activity::message(msg);
     if msg == WM_NCCREATE {
         let params = unsafe { &*(lparam.0 as *const CREATESTRUCTW) };
         let creation_context = params.lpCreateParams as *mut PlatformWindowCreateContext;
@@ -2044,11 +2057,14 @@ unsafe extern "system" fn window_procedure(
             creation_context.inner = Some(Err(anyhow!("missing main sender")));
             return LRESULT(0);
         };
-        creation_context.dispatcher = Some(Arc::new(WindowsDispatcher::new(
+        let dispatcher = Arc::new(WindowsDispatcher::new(
             main_sender,
             hwnd,
             creation_context.validation_number,
-        )));
+        ));
+        // Arke: for loops a task runs itself (see `run_tasks_in_nested_loop`).
+        crate::dispatcher::set_main_dispatcher(&dispatcher);
+        creation_context.dispatcher = Some(dispatcher);
 
         return match WindowsPlatformInner::new(creation_context) {
             Ok(inner) => {

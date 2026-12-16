@@ -17,6 +17,7 @@ confirm.recycle_title_trash:
   ru: "Переместить в корзину?"
   fr: "Déplacer vers la Corbeille ?"
   ko: "휴지통으로 이동하시겠습니까?"
+  th: "ย้ายไปยังถังขยะหรือไม่?"
 confirm.recycle_one_trash:
   en: "“%{name}” will be moved to the Trash."
   zh-TW: "「%{name}」會移到垃圾桶。"
@@ -28,6 +29,7 @@ confirm.recycle_one_trash:
   ru: "«%{name}» будет перемещен в корзину."
   fr: "« %{name} » sera déplacé vers la Corbeille."
   ko: "“%{name}”을(를) 휴지통으로 이동합니다."
+  th: "“%{name}” จะถูกย้ายไปยังถังขยะ"
 confirm.recycle_many_trash:
   en: "%{count} items will be moved to the Trash."
   zh-TW: "%{count} 個項目會移到垃圾桶。"
@@ -39,6 +41,7 @@ confirm.recycle_many_trash:
   ru: "Элементов, которые будут перемещены в корзину: %{count}."
   fr: "%{count} éléments seront déplacés vers la Corbeille."
   ko: "항목 %{count}개를 휴지통으로 이동합니다."
+  th: "%{count} รายการจะถูกย้ายไปยังถังขยะ"
 confirm.recycle_ok_trash:
   en: "Move to Trash"
   zh-TW: "移到垃圾桶"
@@ -50,6 +53,7 @@ confirm.recycle_ok_trash:
   ru: "Переместить в корзину"
   fr: "Déplacer vers la Corbeille"
   ko: "휴지통으로 이동"
+  th: "ย้ายไปยังถังขยะ"
 fail.no_recycle_bin_trash:
   en: "“%{name}” can't go to the Trash"
   zh-TW: "「%{name}」無法移到垃圾桶"
@@ -61,6 +65,7 @@ fail.no_recycle_bin_trash:
   ru: "«%{name}» нельзя поместить в корзину"
   fr: "« %{name} » ne peut pas aller dans la Corbeille"
   ko: "“%{name}”은(는) 휴지통으로 이동할 수 없습니다"
+  th: "“%{name}” ไม่สามารถย้ายไปยังถังขยะได้"
 fail.too_big_for_bin_trash:
   en: "“%{name}” is too big for the Trash"
   zh-TW: "「%{name}」太大，無法放進垃圾桶"
@@ -72,6 +77,7 @@ fail.too_big_for_bin_trash:
   ru: "Элемент «%{name}» слишком велик для корзины"
   fr: "« %{name} » est trop volumineux pour la Corbeille"
   ko: "“%{name}”은(는) 휴지통에 넣기에는 너무 큽니다"
+  th: "“%{name}” ใหญ่เกินกว่าจะใส่ในถังขยะ"
 fail.partly_deleted_trash:
   en: "“%{name}” was only partly deleted; what's left of it is still in the Trash"
   zh-TW: "「%{name}」只刪了一部分，剩下的仍在垃圾桶中"
@@ -83,6 +89,7 @@ fail.partly_deleted_trash:
   ru: "Элемент «%{name}» удален лишь частично; то, что от него осталось, по-прежнему в корзине"
   fr: "« %{name} » n'a été que partiellement supprimé ; ce qu'il en reste est toujours dans la Corbeille"
   ko: "“%{name}”은(는) 일부만 삭제되었습니다. 남은 항목은 휴지통에 있습니다"
+  th: "“%{name}” ถูกลบไปเพียงบางส่วน ส่วนที่เหลือยังอยู่ในถังขยะ"
 fail.why_no_bin_trash:
   en: can't go to the Trash
   zh-TW: 無法移到垃圾桶
@@ -94,6 +101,7 @@ fail.why_no_bin_trash:
   ru: "нельзя поместить в корзину"
   fr: "ne peut pas aller dans la Corbeille"
   ko: "휴지통으로 이동할 수 없음"
+  th: "ย้ายไปยังถังขยะไม่ได้"
 confirm.no_bin_one_trash:
   en: "“%{name}” is on a drive without Trash, so it will be permanently deleted. This can't be undone."
   zh-TW: "「%{name}」所在的磁碟沒有垃圾桶，會永久刪除，無法復原。"
@@ -105,6 +113,7 @@ confirm.no_bin_one_trash:
   ru: "Элемент «%{name}» находится на диске без корзины, поэтому он будет удален окончательно. Это нельзя отменить."
   fr: "« %{name} » se trouve sur un lecteur sans Corbeille ; il sera donc supprimé définitivement. Cette action est irréversible."
   ko: "“%{name}”은(는) 휴지통이 없는 드라이브에 있으므로 영구적으로 삭제됩니다. 이 작업은 되돌릴 수 없습니다."
+  th: "“%{name}” อยู่บนไดรฟ์ที่ไม่มีถังขยะ จึงจะถูกลบถาวร ไม่สามารถเลิกทำได้"
 confirm.no_bin_many_trash:
   en: "%{count} items are on a drive without Trash, so they will be permanently deleted. This can't be undone."
   zh-TW: "有 %{count} 個項目所在的磁碟沒有垃圾桶，會永久刪除，無法復原。"
@@ -116,6 +125,7 @@ confirm.no_bin_many_trash:
   ru: "Элементы (%{count}) находятся на диске без корзины, поэтому они будут удалены окончательно. Это нельзя отменить."
   fr: "%{count} éléments se trouvent sur un lecteur sans Corbeille ; ils seront donc supprimés définitivement. Cette action est irréversible."
   ko: "항목 %{count}개가 휴지통이 없는 드라이브에 있으므로 영구적으로 삭제됩니다. 이 작업은 되돌릴 수 없습니다."
+  th: "%{count} รายการอยู่บนไดรฟ์ที่ไม่มีถังขยะ จึงจะถูกลบถาวร ไม่สามารถเลิกทำได้"
 confirm.too_big_one_trash:
   en: "“%{name}” is too big for the Trash, so it can only be deleted permanently. This can't be undone."
   zh-TW: "「%{name}」太大，無法放進垃圾桶，只能永久刪除，無法復原。"
@@ -127,6 +137,7 @@ confirm.too_big_one_trash:
   ru: "Элемент «%{name}» слишком велик для корзины, поэтому его можно только удалить окончательно. Это нельзя отменить."
   fr: "« %{name} » est trop volumineux pour la Corbeille ; il ne peut être supprimé que définitivement. Cette action est irréversible."
   ko: "“%{name}”은(는) 휴지통에 넣기에는 너무 커서 영구적으로만 삭제할 수 있습니다. 이 작업은 되돌릴 수 없습니다."
+  th: "“%{name}” ใหญ่เกินกว่าจะใส่ในถังขยะ จึงลบได้แบบถาวรเท่านั้น ไม่สามารถเลิกทำได้"
 confirm.too_big_many_trash:
   en: "%{count} items are too big for the Trash, so they can only be deleted permanently. This can't be undone."
   zh-TW: "有 %{count} 個項目太大，無法放進垃圾桶，只能永久刪除，無法復原。"
@@ -138,6 +149,7 @@ confirm.too_big_many_trash:
   ru: "Элементы (%{count}) слишком велики для корзины, поэтому их можно только удалить окончательно. Это нельзя отменить."
   fr: "%{count} éléments sont trop volumineux pour la Corbeille ; ils ne peuvent être supprimés que définitivement. Cette action est irréversible."
   ko: "항목 %{count}개가 휴지통에 넣기에는 너무 커서 영구적으로만 삭제할 수 있습니다. 이 작업은 되돌릴 수 없습니다."
+  th: "%{count} รายการใหญ่เกินกว่าจะใส่ในถังขยะ จึงลบได้แบบถาวรเท่านั้น ไม่สามารถเลิกทำได้"
 confirm.no_bin_others_one_trash:
   en: "The other item goes to the Trash."
   zh-TW: "另外 %{count} 個項目會移到垃圾桶。"
@@ -149,6 +161,7 @@ confirm.no_bin_others_one_trash:
   ru: "Другой элемент отправляется в корзину."
   fr: "L'autre élément va dans la Corbeille."
   ko: "나머지 항목은 휴지통으로 이동합니다."
+  th: "อีกรายการหนึ่งจะถูกย้ายไปยังถังขยะ"
 confirm.no_bin_others_other_trash:
   en: "The other %{count} items go to the Trash."
   zh-TW: "另外 %{count} 個項目會移到垃圾桶。"
@@ -160,6 +173,7 @@ confirm.no_bin_others_other_trash:
   ru: "Остальные элементы (%{count}) отправляются в корзину."
   fr: "Les %{count} autres éléments vont dans la Corbeille."
   ko: "나머지 항목 %{count}개는 휴지통으로 이동합니다."
+  th: "อีก %{count} รายการจะถูกย้ายไปยังถังขยะ"
 notice.recycled_one_trash:
   en: "Moved to Trash"
   zh-TW: "已移到垃圾桶"
@@ -171,6 +185,7 @@ notice.recycled_one_trash:
   ru: "Перемещено в корзину"
   fr: "Déplacé vers la Corbeille"
   ko: "휴지통으로 이동했습니다"
+  th: "ย้ายไปยังถังขยะแล้ว"
 notice.recycled_other_trash:
   en: "Moved %{count} items to Trash"
   zh-TW: "已將 %{count} 個項目移到垃圾桶"
@@ -182,6 +197,7 @@ notice.recycled_other_trash:
   ru: "В корзину перемещено элементов: %{count}"
   fr: "%{count} éléments déplacés vers la Corbeille"
   ko: "항목 %{count}개를 휴지통으로 이동했습니다"
+  th: "ย้าย %{count} รายการไปยังถังขยะแล้ว"
 op.recycle_trash:
   en: "Move to Trash"
   zh-TW: "移到垃圾桶"
@@ -193,6 +209,7 @@ op.recycle_trash:
   ru: "Переместить в корзину"
   fr: "Déplacer vers la Corbeille"
   ko: "휴지통으로 이동"
+  th: "ย้ายไปยังถังขยะ"
 recycle.title_trash:
   en: "Trash"
   zh-TW: "垃圾桶"
@@ -204,6 +221,7 @@ recycle.title_trash:
   ru: "Корзина"
   fr: "Corbeille"
   ko: "휴지통"
+  th: "ถังขยะ"
 recycle.search_placeholder_trash:
   en: "Search Trash (Ctrl+F)"
   zh-TW: "搜尋垃圾桶（Ctrl+F）"
@@ -215,6 +233,7 @@ recycle.search_placeholder_trash:
   ru: "Поиск в корзине (Ctrl+F)"
   fr: "Rechercher dans la Corbeille (Ctrl+F)"
   ko: "휴지통 검색 (Ctrl+F)"
+  th: "ค้นหาในถังขยะ (Ctrl+F)"
 recycle.empty_trash:
   en: "The Trash is empty"
   zh-TW: "垃圾桶是空的"
@@ -226,6 +245,7 @@ recycle.empty_trash:
   ru: "Корзина пуста"
   fr: "La Corbeille est vide"
   ko: "휴지통이 비어 있습니다"
+  th: "ถังขยะว่างเปล่า"
 recycle.empty_bin_trash:
   en: "Empty Trash"
   zh-TW: "清空垃圾桶"
@@ -237,6 +257,7 @@ recycle.empty_bin_trash:
   ru: "Очистить корзину"
   fr: "Vider la Corbeille"
   ko: "휴지통 비우기"
+  th: "ล้างถังขยะ"
 recycle.confirm_empty_title_trash:
   en: "Empty the Trash?"
   zh-TW: "清空垃圾桶？"
@@ -248,6 +269,7 @@ recycle.confirm_empty_title_trash:
   ru: "Очистить корзину?"
   fr: "Vider la Corbeille ?"
   ko: "휴지통을 비우시겠습니까?"
+  th: "ล้างถังขยะหรือไม่"
 ops.recycle_one_trash:
   en: "Move “%{name}” to Trash"
   zh-TW: "將「%{name}」移到垃圾桶"
@@ -259,6 +281,7 @@ ops.recycle_one_trash:
   ru: "Переместить «%{name}» в корзину"
   fr: "Déplacer « %{name} » vers la Corbeille"
   ko: "“%{name}”을(를) 휴지통으로 이동"
+  th: "ย้าย “%{name}” ไปยังถังขยะ"
 ops.recycle_many_trash:
   en: "Move “%{name}” and others to Trash (%{count} items)"
   zh-TW: "將「%{name}」等 %{count} 項移到垃圾桶"
@@ -270,6 +293,7 @@ ops.recycle_many_trash:
   ru: "Переместить «%{name}» и другие в корзину (элементов: %{count})"
   fr: "Déplacer « %{name} » et autres vers la Corbeille (%{count} éléments)"
   ko: "“%{name}” 외 항목을 휴지통으로 이동(항목 %{count}개)"
+  th: "ย้าย “%{name}” และอื่นๆ ไปยังถังขยะ (%{count} รายการ)"
 settings.fast_recycle_trash:
   en: "Fast Trash"
   zh-TW: "快速丟垃圾桶"
@@ -281,6 +305,7 @@ settings.fast_recycle_trash:
   ru: "Быстрая корзина"
   fr: "Corbeille rapide"
   ko: "빠른 휴지통"
+  th: "ถังขยะแบบเร็ว"
 settings.confirm_recycle_trash:
   en: "Ask before moving to the Trash"
   zh-TW: "移到垃圾桶前先確認"
@@ -292,6 +317,7 @@ settings.confirm_recycle_trash:
   ru: "Спрашивать перед перемещением в корзину"
   fr: "Demander avant de déplacer vers la Corbeille"
   ko: "휴지통으로 이동하기 전에 확인"
+  th: "ถามก่อนย้ายไปยังถังขยะ"
 settings.recycle_pinned_trash:
   en: "Trash in favorites"
   zh-TW: "垃圾桶放在最愛"
@@ -303,6 +329,7 @@ settings.recycle_pinned_trash:
   ru: "Корзина в избранном"
   fr: "Corbeille dans les favoris"
   ko: "즐겨찾기에 휴지통 표시"
+  th: "ถังขยะในแถบด้านข้าง"
 sidebar.recycle_on_home_trash:
   en: "The Trash is on the Home page now, next to the drives."
   zh-TW: "垃圾桶現在在首頁，就在磁碟旁邊。"
@@ -314,14 +341,4 @@ sidebar.recycle_on_home_trash:
   ru: "Корзина теперь на главной странице, рядом с дисками."
   fr: "La Corbeille est maintenant sur la page Accueil, à côté des lecteurs."
   ko: "휴지통은 이제 홈 페이지의 드라이브 옆에 있습니다."
-sidebar.add_recycle_trash:
-  en: Add Trash to favorites
-  zh-TW: 將垃圾桶加入最愛
-  zh-CN: 将回收站添加到收藏夹
-  de: Papierkorb zu Favoriten hinzufügen
-  es: Agregar Papelera a favoritos
-  pt-BR: Adicionar a Lixeira aos favoritos
-  ja: ゴミ箱をお気に入りに追加
-  ru: "Добавить корзину в избранное"
-  fr: "Ajouter la Corbeille aux favoris"
-  ko: "휴지통을 즐겨찾기에 추가"
+  th: "ถังขยะอยู่ในหน้าแรกแล้ว ถัดจากไดรฟ์"

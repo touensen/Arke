@@ -175,6 +175,19 @@ pub fn load_image(bytes: &[u8], format: ImageFormat) -> image::ImageResult<Dynam
     image::load_from_memory_with_format(bytes, format)
 }
 
+/// A cursor file (`.cur`) has the layout of an icon file (`.ico`); only the type field in the
+/// header differs (2 against 1), and the `image` crate's ICO decoder wants 1. A cursor gets a copy
+/// with the type changed; anything else is borrowed as it is, so other formats pay nothing.
+fn cur_as_ico(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    if bytes.len() > 6 && bytes[..4] == [0, 0, 2, 0] {
+        let mut ico = bytes.to_vec();
+        ico[2] = 1;
+        std::borrow::Cow::Owned(ico)
+    } else {
+        std::borrow::Cow::Borrowed(bytes)
+    }
+}
+
 /// Like [`decode_thumbnail`], plus original size and capture info for the preview pane.
 ///
 /// Memory stays low however big the image: a JPEG is decoded straight at a reduced size where
@@ -192,6 +205,8 @@ pub fn decode_photo_with(
     max_side: u32,
     fallback: Option<u16>,
 ) -> Result<Photo, DecodeError> {
+    let patched = cur_as_ico(bytes);
+    let bytes: &[u8] = &patched;
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|source| DecodeError::Sniff { source })?;
@@ -901,6 +916,40 @@ mod tests {
         let mut out = Cursor::new(Vec::new());
         img.write_to(&mut out, ImageFormat::Png).unwrap();
         out.into_inner()
+    }
+
+    /// An icon or cursor file holding one PNG (`kind` 1 is an icon, 2 a cursor, whose hotspot
+    /// takes the two fields an icon uses for planes and bits).
+    fn single_png_icon(kind: u8, side: u8) -> Vec<u8> {
+        let png = png_bytes(u32::from(side), u32::from(side));
+        let mut out = vec![0, 0, kind, 0, 1, 0, side, side, 0, 0, 0, 0, 0, 0];
+        out.extend_from_slice(&u32::try_from(png.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(&22u32.to_le_bytes());
+        out.extend(png);
+        out
+    }
+
+    /// A cursor file differs from an icon file only in its type field, and gets a thumbnail too.
+    #[test]
+    fn cursor_files_decode_like_icons() {
+        let ico = decode_thumbnail(&single_png_icon(1, 32), THUMBNAIL_SIZE).unwrap();
+        assert_eq!((ico.width, ico.height), (32, 32));
+        let cur = decode_thumbnail(&single_png_icon(2, 32), THUMBNAIL_SIZE).unwrap();
+        assert_eq!(cur, ico);
+    }
+
+    #[test]
+    fn only_cursor_headers_are_rewritten() {
+        let png = png_bytes(4, 4);
+        assert!(matches!(cur_as_ico(&png), std::borrow::Cow::Borrowed(_)));
+        let cur = single_png_icon(2, 8);
+        let fixed = cur_as_ico(&cur);
+        assert_eq!(fixed[2], 1);
+        assert_eq!(fixed[3..], cur[3..]);
+        assert!(matches!(
+            cur_as_ico(&[0, 0, 2]),
+            std::borrow::Cow::Borrowed(_)
+        ));
     }
 
     #[test]

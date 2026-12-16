@@ -174,12 +174,20 @@ enum HostRequest {
         keys: u32,
         allowed: u32,
     },
-    /// Ejecting an optical drive with the shell's `eject` verb on its root (a mounted image can't
-    /// be released from a standard user's process otherwise). The host retires after it, as
-    /// after a command.
-    Eject {
+    /// The clipboard dropped on `folder`'s drop target to have a virtual machine's tools bring over
+    /// the files it lists (#678, `platform/src/windows/shell_drop.rs`). Answered once they are
+    /// there; the host retires after it, as after a command.
+    BringOver {
+        id: u64,
+        folder: PathBuf,
+    },
+    /// A shell verb on a drive's root: `eject` for an optical drive (a mounted image can't be
+    /// released from a standard user's process otherwise), `unlock-bde` for a locked BitLocker
+    /// drive (#623). The host retires after it, as after a command.
+    DriveVerb {
         id: u64,
         root: PathBuf,
+        verb: String,
     },
     /// The apps Windows offers for `path`'s type, for a file's "Open with" submenu (#821;
     /// answered when ready, beside a whole menu being read).
@@ -215,8 +223,11 @@ enum Reply {
     Submenu(Vec<ShellMenuEntry>),
     /// A drop for the shell was taken.
     Dropped,
-    /// The drive was ejected.
-    Ejected,
+    /// The verb was run on the drive.
+    DriveVerbRan,
+    /// Where the files a virtual machine's tools brought over are ([`HostRequest::BringOver`]);
+    /// `None` when the shell copied them itself.
+    BroughtOver(Option<Vec<PathBuf>>),
     /// The apps for a file's type ([`HostRequest::OpenWithApps`]).
     OpenWithApps(Vec<AssocApp>),
     /// Whether the file was handed to the app ([`HostRequest::OpenWithInvoke`]): `false` when
@@ -352,10 +363,15 @@ where
                         crate::platform::sys::drop_marshaled_on_folder(data, folder, keys, allowed);
                     host_reply(id, dropped.map(|()| Reply::Dropped))
                 }
-                HostRequest::Eject { id, root } => {
+                HostRequest::BringOver { id, folder } => {
                     invoked = true;
-                    let ejected = crate::platform::sys::eject_with_shell_verb(root);
-                    host_reply(id, ejected.map(|()| Reply::Ejected))
+                    let brought = crate::platform::sys::bring_over_clipboard(folder);
+                    host_reply(id, brought.map(Reply::BroughtOver))
+                }
+                HostRequest::DriveVerb { id, root, verb } => {
+                    invoked = true;
+                    let ran = crate::platform::sys::run_shell_verb(root, verb);
+                    host_reply(id, ran.map(|()| Reply::DriveVerbRan))
                 }
                 HostRequest::OpenWithInvoke { id, path, app } => {
                     invoked = true;
@@ -1174,6 +1190,17 @@ enum SpawnError {
     Thread(#[source] std::io::Error),
 }
 
+impl SpawnError {
+    /// The system's error code behind it, for the log line a host that fails to start leaves
+    /// ("5" for access denied): the message the user sees names the failure, not the code.
+    fn code(&self) -> String {
+        match self {
+            Self::Exe(e) | Self::Spawn(e) | Self::Thread(e) => crate::platform::os_code(e),
+            Self::TestBlocked | Self::Stdio => "none".to_owned(),
+        }
+    }
+}
+
 /// The reply on a line of the host's output. What an extension printed without ending its line
 /// comes before it; a line with only such output has none.
 fn parse_reply(line: &[u8]) -> Option<HostReply> {
@@ -1387,7 +1414,9 @@ fn ensure_spare() {
                         *next = Some(host);
                     }
                 }
-                Err(e) => log::warn!("spare menu host failed to start: {e}"),
+                Err(e) => {
+                    log::warn!("spare menu host failed to start: {e} (code {})", e.code());
+                }
             }
             SPARE_STARTING.store(false, Ordering::Release);
         });
@@ -1445,7 +1474,7 @@ fn with_host<T>(f: impl FnOnce(&mut Host) -> Result<T, ShellError>) -> Result<T,
                 *slot = Some(host);
             }
             Err(e) => {
-                log::warn!("menu host failed to start: {e}");
+                log::warn!("menu host failed to start: {e} (code {})", e.code());
                 // The menu has room for one line; details go to the log.
                 *SPAWN_FAILED.lock() = Some(std::time::Instant::now());
                 return Err(ShellError::HostBlocked);
@@ -1567,7 +1596,8 @@ fn wait_for_whole(
 }
 
 /// A host's account of a whole menu it has been reading `secs`, at `phase`, with `modules` on its
-/// stack.
+/// stack. A problem report counts these lines and the libraries on their stacks
+/// (`report_page/diagnostics.rs`, `menu_trouble_line`): keep their wording.
 fn describe_stuck(secs: u64, phase: &str, modules: &[String]) -> String {
     let on_stack = if modules.is_empty() {
         String::new()
@@ -1728,6 +1758,7 @@ fn query_host(
                     next.learned.clone_from(&host.learned);
                 }
             }
+            // Counted by a problem report (see `describe_stuck`): keep its wording.
             log::warn!(
                 "menu host: no menu {} s after it got to it; stopped",
                 QUERY_TIMEOUT.as_secs()
@@ -1993,6 +2024,7 @@ fn invoke_once(
                     Err(NotRun::NeverBegan(ShellError::HostGone))
                 }
                 Some(status) => {
+                    // Counted by a problem report (see `describe_stuck`): keep its wording.
                     log::warn!("menu host: ended during a command, {status}");
                     Err(NotRun::Failed(ShellError::HostGone))
                 }
@@ -2058,20 +2090,66 @@ pub(crate) fn drop_on_folder(
     result
 }
 
+/// Has a virtual machine's tools bring over the files the clipboard lists, through `folder`'s drop
+/// target in the shell, in the host (#678, `platform/src/windows/shell_drop.rs`): the folder's
+/// drag-and-drop handlers run there, not in Arke. Where they are now; `None` when the shell copied
+/// them itself. Waits until they are there, however long it takes; the host is out of service
+/// from the start, so menus meanwhile go to the next one. Background thread.
+pub(crate) fn bring_over_clipboard(folder: &Path) -> Result<Option<Vec<PathBuf>>, ShellError> {
+    if !isolated() {
+        return crate::platform::sys::bring_over_clipboard(folder.to_path_buf())
+            .map_err(ShellError::from);
+    }
+    let (generation, wait) = with_host(|h| {
+        // Should the shell copy after all, its errors are in a window of its own; let it come to
+        // the front.
+        crate::platform::sys::allow_foreground(h.child.id());
+        let wait = submit(h, |id| HostRequest::BringOver {
+            id,
+            folder: folder.to_path_buf(),
+        })?;
+        Ok((h.generation, wait))
+    })?;
+    // Kept until it answers; closing its stdin then retires it.
+    let host = HOST.lock().take_if(|h| h.generation == generation);
+    let _ = std::thread::Builder::new()
+        .name("shell-host-next".into())
+        .spawn(|| {
+            prewarm();
+            ensure_spare();
+        });
+    let result = match wait.recv() {
+        Ok(Ok(Reply::BroughtOver(paths))) => Ok(paths),
+        Ok(Err(e)) => Err(e),
+        Ok(Ok(_)) | Err(_) => Err(ShellError::HostGone),
+    };
+    drop(host);
+    result
+}
+
 /// Runs the shell's `eject` verb on optical drive `root` in the host, as File Explorer does for
 /// a mounted image (`platform/src/windows/eject.rs`). `None` when there is no host to run it in
 /// (the caller ejects the device instead); otherwise the outcome, with the reason on failure.
 /// The host then retires, as after a command, and the spare takes its place. Background thread.
 pub(crate) fn eject_with_verb(root: &std::path::Path) -> Option<Result<(), String>> {
+    run_drive_verb(root, "eject")
+}
+
+/// Runs the shell's verb `verb` on drive `root` in the host, as [`eject_with_verb`] does for
+/// `eject`: `unlock-bde` shows Windows' dialog for a locked BitLocker drive (#623). Returns once
+/// the verb was started, not once the dialog it opens is closed. `None` when there is no host to
+/// run it in. Background thread.
+pub(crate) fn run_drive_verb(root: &std::path::Path, verb: &str) -> Option<Result<(), String>> {
     if !isolated() {
         return None;
     }
     let started = with_host(|h| {
         // The verb may show a window of its own; let it come to the front.
         crate::platform::sys::allow_foreground(h.child.id());
-        let wait = submit(h, |id| HostRequest::Eject {
+        let wait = submit(h, |id| HostRequest::DriveVerb {
             id,
             root: root.to_path_buf(),
+            verb: verb.to_owned(),
         })?;
         Ok((h.generation, wait))
     });

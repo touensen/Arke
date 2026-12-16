@@ -273,7 +273,7 @@ impl WindowsWindowState {
                 &self.border_offset,
                 self.scale_factor.get(),
             ),
-            placement.showCmd == SW_SHOWMAXIMIZED.0 as u32,
+            comes_back_maximized(&placement),
         )
     }
 
@@ -1263,6 +1263,18 @@ impl PlatformWindow for WindowsWindow {
     fn draw(&self, scene: &Scene) {
         // zed#63821: the renderer keeps the Windows 10 top border row clear.
         let top_border_height = self.top_border_height();
+        // Arke: the swap chain takes the window's size here, once per frame, rather than on every
+        // `WM_SIZE` (see `DirectXRenderer::resize`, #1340).
+        let resized = self.state.renderer.borrow_mut().apply_pending_resize();
+        if let Err(e) = resized {
+            log::error!("Failed to resize renderer, invalidating devices: {}", e);
+            self.state
+                .invalidate_devices
+                .store(true, std::sync::atomic::Ordering::Release);
+            // Arke: the vsync thread handles it, so it must not be asleep.
+            self.state.frames.wake();
+            return;
+        }
         self.state
             .renderer
             .borrow_mut()
@@ -1536,6 +1548,8 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
+        // Arke: OLE calls the drop target outside any message GPUI sees (see `ui_activity.rs`).
+        let _busy = crate::ui_activity::event(&crate::ui_activity::DRAG_ENTER);
         unsafe {
             let idata_obj = pdataobj.ok()?;
             let cursor_position = POINT { x: pt.x, y: pt.y };
@@ -1580,6 +1594,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
+        let _busy = crate::ui_activity::event(&crate::ui_activity::DRAG_OVER);
         let screen_position = POINT { x: pt.x, y: pt.y };
         let mut cursor_position = screen_position;
         unsafe {
@@ -1612,6 +1627,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
     }
 
     fn DragLeave(&self) -> windows::core::Result<()> {
+        let _busy = crate::ui_activity::event(&crate::ui_activity::DRAG_LEAVE);
         unsafe {
             self.0.drop_target_helper.DragLeave().log_err();
         }
@@ -1630,6 +1646,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
         pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
+        let _busy = crate::ui_activity::event(&crate::ui_activity::DROP);
         let idata_obj = pdataobj.ok()?;
         let mut cursor_position = POINT { x: pt.x, y: pt.y };
         // Arke: what the source allows, for the app to keep to (`drop_effect.rs`).
@@ -1956,6 +1973,8 @@ unsafe extern "system" fn window_procedure(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // Arke: the UI thread is busy with this message until it returns (see `ui_activity.rs`).
+    let _busy = crate::ui_activity::message(msg);
     if msg == WM_NCCREATE {
         let window_params = unsafe { &*(lparam.0 as *const CREATESTRUCTW) };
         let window_creation_context = window_params.lpCreateParams as *mut WindowCreateContext;
@@ -2052,6 +2071,9 @@ thread_local! {
 /// test answers without asking; nothing during a drag is a title bar or a caption button.
 pub fn begin_modal_drag() -> ModalDragGuard {
     IN_MODAL_DRAG.with(|d| d.set(true));
+    // The loop waits for the mouse, which may be over another program the whole time: the UI
+    // thread is answering, not stuck in the message that started the drag (see `ui_activity.rs`).
+    crate::ui_activity::idle();
     ModalDragGuard(())
 }
 
@@ -2343,11 +2365,42 @@ fn set_non_rude_hwnd(hwnd: HWND, non_rude: bool) {
     }
 }
 
+/// Arke: whether a window placed so is maximized, or is minimized and was maximized before.
+/// Upstream took a minimized one for a window at its restored bounds, so an app that saves
+/// `window_bounds` as it changes lost the maximized state on minimizing.
+fn comes_back_maximized(placement: &WINDOWPLACEMENT) -> bool {
+    placement.showCmd == SW_SHOWMAXIMIZED.0 as u32
+        || (placement.showCmd == SW_SHOWMINIMIZED.0 as u32
+            && placement.flags.contains(WPF_RESTORETOMAXIMIZED))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::ClickState;
+    use super::{ClickState, comes_back_maximized};
     use gpui::{DevicePixels, MouseButton, point};
     use std::time::Duration;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SHOW_WINDOW_CMD, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT,
+        WINDOWPLACEMENT_FLAGS, WPF_RESTORETOMAXIMIZED,
+    };
+
+    #[test]
+    fn test_minimized_window_keeps_its_maximized_state() {
+        let placed = |show: SHOW_WINDOW_CMD, flags| {
+            comes_back_maximized(&WINDOWPLACEMENT {
+                showCmd: show.0 as u32,
+                flags,
+                ..Default::default()
+            })
+        };
+        let none = WINDOWPLACEMENT_FLAGS(0);
+        assert!(placed(SW_SHOWMAXIMIZED, none));
+        assert!(placed(SW_SHOWMINIMIZED, WPF_RESTORETOMAXIMIZED));
+        assert!(!placed(SW_SHOWMINIMIZED, none));
+        assert!(!placed(SW_SHOWNORMAL, none));
+        // Only says something about a minimized window.
+        assert!(!placed(SW_SHOWNORMAL, WPF_RESTORETOMAXIMIZED));
+    }
 
     #[test]
     fn test_double_click_interval() {

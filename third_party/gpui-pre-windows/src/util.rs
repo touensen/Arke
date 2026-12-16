@@ -244,6 +244,7 @@ fn windows_build_number() -> u32 {
 #[cfg(test)]
 mod dark_mode_tests {
     use super::*;
+    use core::prelude::v1::test;
 
     #[test]
     fn dark_mode_attribute_follows_the_build() {

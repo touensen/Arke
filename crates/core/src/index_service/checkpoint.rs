@@ -21,9 +21,12 @@ impl Shared {
     /// build. After a reboot the journal has usually overwritten the build-time position; with this
     /// we resume from the latest one instead of rebuilding. Roots without the journal are watched,
     /// and what the watcher saw can't be seen again after a restart: saved here too, it is found
-    /// after one (until then a fresh saved index was loaded without it). Skipped while changes are
-    /// pending or a rebuild runs. `now`: whenever anything changed since the last one, not when
-    /// [`CHECKPOINTS`] says (quitting).
+    /// after one (until then a fresh saved index was loaded without it). Skipped while a rebuild
+    /// runs. While changes are waiting to be stat'ed it saves the positions up to which they are
+    /// in the overlay (`Shared::applied`): waiting for an empty queue instead, which a busy
+    /// system drive hardly ever has, left the checkpoint where it was, and every start replayed
+    /// from the same old position (#1389). `now`: whenever anything changed since the last one,
+    /// not when [`CHECKPOINTS`] says (quitting).
     pub(super) fn save_checkpoint(&self, now: bool) {
         let Some(cache) = &self.opts.cache else {
             return;
@@ -33,10 +36,22 @@ impl Shared {
         let watched = !self.opts.passive && self.has_unjournaled();
         // Take positions before checking the queue: anything arriving later has a newer position
         // and is replayed on restart, never lost.
-        let cursors = self.latest.lock().clone();
-        if !watched && cursors.iter().all(Option::is_none) {
+        let latest = self.latest.lock().clone();
+        if !watched && latest.iter().all(Option::is_none) {
             return;
         }
+        if self.building.load(Ordering::Acquire) {
+            return;
+        }
+        let quiet = self.pending.lock().is_empty() && !self.draining.load(Ordering::Acquire);
+        // Changes still waiting (or being stat'ed) may be before `latest`: save the positions
+        // whose changes are all in the overlay instead; the rest are replayed after a restart.
+        // What the watcher saw of the roots without the journal is in the next checkpoint.
+        let cursors = if quiet {
+            latest
+        } else {
+            self.applied.lock().1.clone()
+        };
         let moved = cursors != *self.checkpointed.lock();
         let last = *self.last_checkpoint.lock();
         let changes = self
@@ -50,12 +65,6 @@ impl Shared {
             CHECKPOINTS.due(changes, moved, last.map(|(at, _)| at.elapsed()))
         };
         if !due {
-            return;
-        }
-        if !self.pending.lock().is_empty()
-            || self.draining.load(Ordering::Acquire)
-            || self.building.load(Ordering::Acquire)
-        {
             return;
         }
         let Some(index) = self.index.read().clone() else {
@@ -162,7 +171,15 @@ impl Shared {
         })();
         match parsed {
             Some((cursors, overlay, skipped)) => {
-                log::info!("resuming index from checkpoint ({} changes)", overlay.len());
+                // How many roots have a position tells a report whether the journal was followed
+                // when it was written (none: the roots were watched).
+                log::info!(
+                    "resuming index from checkpoint ({} changes, journal positions for {} of {} \
+                     roots)",
+                    overlay.len(),
+                    cursors.iter().flatten().count(),
+                    cursors.len()
+                );
                 *self.overlay.lock() = overlay;
                 let mut changes = self.skipped.lock();
                 for key in skipped {

@@ -63,6 +63,97 @@ fn tabs_open_switch_and_close(cx: &mut TestAppContext) {
     ws.update(cx, |ws, cx| assert_eq!(tab_paths(ws, cx).len(), 3));
 }
 
+/// Ctrl+Enter on several selected folders opens each in a tab of its own, in the list's order,
+/// with the first in front; the files among them are left alone.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn ctrl_enter_opens_every_selected_folder(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\t",
+        vec![dir("one"), dir("three"), dir("two"), file("f.txt", 1)],
+    );
+    for name in ["one", "three", "two"] {
+        fs.insert_dir(Path::new(r"C:\t").join(name), Vec::new());
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\t"));
+    view.update(cx, |v, cx| {
+        v.selection
+            .select_names(["one".into(), "two".into(), "f.txt".into()]);
+        v.cursor = Some(0);
+        cx.notify();
+    });
+    cx.simulate_keystrokes("ctrl-enter");
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            tab_paths(ws, cx),
+            [r"C:\t", r"C:\t\one", r"C:\t\two"].map(|p| Some(PathBuf::from(p)))
+        );
+        assert_eq!(ws.active, 1, "the first in front");
+    });
+}
+
+/// The menu of several selected folders opens them all, each in a tab or a window of its own. With
+/// a file among them, or only files, the menu has neither row.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_menu_of_several_folders_opens_them_all(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\t",
+        vec![
+            dir("one"),
+            dir("three"),
+            dir("two"),
+            file("f.txt", 1),
+            file("g.txt", 1),
+        ],
+    );
+    for name in ["one", "three", "two"] {
+        fs.insert_dir(Path::new(r"C:\t").join(name), Vec::new());
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\t"));
+    let rows = [t!("menu.open_in_new_tab"), t!("menu.open_new_window")].map(String::from);
+    let menu_on = |cx: &mut VisualTestContext, names: &[&str]| {
+        let row = view.update(cx, |v, _| {
+            v.selection
+                .select_names(names.iter().map(|n| Arc::<str>::from(*n)));
+            view_names(v).iter().position(|n| n == names[0])
+        });
+        right_click(&view, cx, row);
+        let labels = menu_labels(&view, cx).expect("the menu is open");
+        rows.clone().map(|row| labels.contains(&row))
+    };
+
+    for names in [["one", "f.txt"], ["f.txt", "g.txt"]] {
+        assert_eq!(menu_on(cx, &names), [false, false], "{names:?}");
+        cx.simulate_keystrokes("escape");
+    }
+
+    assert_eq!(menu_on(cx, &["one", "two"]), [true, true]);
+    let _ = crate::instance::take_new_windows();
+    run_command(&view, cx, MenuCommand::OpenInNewWindow);
+    assert_eq!(
+        crate::instance::take_new_windows(),
+        [r"C:\t\one", r"C:\t\two"].map(|p| Some(PathBuf::from(p)))
+    );
+
+    assert_eq!(menu_on(cx, &["one", "two"]), [true, true]);
+    run_command(&view, cx, MenuCommand::OpenInNewTab);
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            tab_paths(ws, cx),
+            [r"C:\t", r"C:\t\one", r"C:\t\two"].map(|p| Some(PathBuf::from(p)))
+        );
+        assert_eq!(ws.active, 1, "the first in front");
+    });
+}
+
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
@@ -189,6 +280,59 @@ fn a_folder_opens_in_the_other_pane_from_its_command_and_menu(cx: &mut TestAppCo
         );
         assert_eq!(panes[0].read(cx).display_path(), Some(Path::new(r"C:\t")));
     });
+}
+
+/// A pane whose folder Arke deletes from the other side of a split goes up to the nearest folder
+/// still there, as File Explorer does, instead of keeping a list that can't change any more.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_pane_whose_folder_is_deleted_goes_up(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\t", vec![dir("a"), file("x.txt", 1)]);
+    fs.insert_dir(r"C:\t\a", vec![dir("b")]);
+    fs.insert_many(r"C:\t\a\b", 1);
+    let (ws, cx) = setup_workspace(cx, Arc::clone(&fs), r"C:\t");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\t"));
+    first.update(cx, |_, cx| {
+        cx.emit(ExplorerEvent::OpenInSplit {
+            path: PathBuf::from(r"C:\t\a\b"),
+        });
+    });
+    cx.run_until_parked();
+    let second = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
+    wait_until(cx, &second, "the other side", loaded(r"C:\t\a\b"));
+
+    // The left side deletes "a", which holds the folder the right side shows.
+    fs.remove_dir(Path::new(r"C:\t\a"));
+    first.update(cx, |_, cx| {
+        cx.emit(ExplorerEvent::PathsGone(vec![PathBuf::from(r"C:\t\a")]));
+    });
+    wait_until(cx, &second, "up to C:\\t", loaded(r"C:\t"));
+    ws.update(cx, |ws, _| {
+        assert_eq!(ws.pane_views().len(), 2, "still split");
+    });
+    assert_eq!(
+        second.update(cx, |v, _| v.error.clone()),
+        None,
+        "no error left"
+    );
+}
+
+/// The folder shown is deleted by another program: its watcher says so, the list is read again,
+/// and the pane goes up to the nearest folder still there.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_folder_deleted_by_another_program_is_left(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\t", vec![dir("a")]);
+    fs.insert_dir(r"C:\t\a", vec![dir("b")]);
+    fs.insert_many(r"C:\t\a\b", 1);
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::default(), r"C:\t\a\b");
+    wait_until(cx, &view, "load", loaded(r"C:\t\a\b"));
+    fs.remove_dir(Path::new(r"C:\t\a"));
+    fs.emit(Path::new(r"C:\t\a\b"), &arke_core::fs::WatchEvent::Rescan);
+    wait_until(cx, &view, "up to C:\\t", loaded(r"C:\t"));
 }
 
 #[gpui::test]

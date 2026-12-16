@@ -46,6 +46,15 @@ const MAX_THUMBNAIL: u64 = 4 * 1024 * 1024;
 
 mod bulk;
 
+/// MTP response 0x2009 (invalid object handle) as WPD hands it over. Some devices answer it for an
+/// object they listed, when asked for its file name or id; they do answer for the rest.
+const INVALID_OBJECT_HANDLE: HRESULT = HRESULT(0x8004_2009_u32.cast_signed());
+
+/// Whether a failed property read is worth asking again with fewer properties.
+fn retry_plainer(code: HRESULT) -> bool {
+    code == INVALID_OBJECT_HANDLE
+}
+
 /// Devices that went away: unplugged, or the phone left "File transfer".
 const GONE: [HRESULT; 4] = [
     E_WPD_DEVICE_NOT_OPEN,
@@ -343,6 +352,8 @@ struct Open {
     content: IPortableDeviceContent,
     properties: IPortableDeviceProperties,
     keys: IPortableDeviceKeyCollection,
+    /// `keys` without the file name and id, for the objects a device fails to answer `keys` for.
+    plain_keys: IPortableDeviceKeyCollection,
     /// Whether a folder's properties are asked for at once ([`bulk`]); not once that failed.
     bulk: bool,
     /// Object ids by path, learnt while listing.
@@ -373,6 +384,10 @@ impl Open {
         let keys: IPortableDeviceKeyCollection =
             unsafe { CoCreateInstance(&PortableDeviceKeyCollection, None, CLSCTX_INPROC_SERVER) }
                 .map_err(wpd_error)?;
+        // SAFETY: plain COM activation on the WPD thread.
+        let plain_keys: IPortableDeviceKeyCollection =
+            unsafe { CoCreateInstance(&PortableDeviceKeyCollection, None, CLSCTX_INPROC_SERVER) }
+                .map_err(wpd_error)?;
         for key in [
             WPD_OBJECT_ID,
             WPD_OBJECT_ORIGINAL_FILE_NAME,
@@ -384,6 +399,10 @@ impl Open {
         ] {
             // SAFETY: a COM call on the WPD thread; key outlives it.
             unsafe { keys.Add(&raw const key) }.map_err(wpd_error)?;
+            if key != WPD_OBJECT_ID && key != WPD_OBJECT_ORIGINAL_FILE_NAME {
+                // SAFETY: a COM call on the WPD thread; key outlives it.
+                unsafe { plain_keys.Add(&raw const key) }.map_err(wpd_error)?;
+            }
         }
         // SAFETY: a static NUL-terminated string.
         let root = unsafe { WPD_DEVICE_OBJECT_ID.to_string() }.unwrap_or_default();
@@ -393,6 +412,7 @@ impl Open {
             content,
             properties,
             keys,
+            plain_keys,
             bulk: true,
             ids: HashMap::from([("/".to_owned(), root)]),
         })
@@ -488,8 +508,18 @@ impl Open {
     /// One object's properties; `None` for what isn't a file, folder or storage.
     fn child(&self, id: &str) -> RemoteResult<Option<Child>> {
         let id_w = wide(id);
+        let id_ptr = PCWSTR(id_w.as_ptr());
         // SAFETY: a COM call on the WPD thread; id_w is NUL-terminated and outlives it.
-        let values = unsafe { self.properties.GetValues(PCWSTR(id_w.as_ptr()), &self.keys) }
+        let values = unsafe { self.properties.GetValues(id_ptr, &self.keys) }
+            .or_else(|err| {
+                if !retry_plainer(err.code()) {
+                    return Err(err);
+                }
+                // The id came from the device's own listing, and child_from falls back to the
+                // object's name, so both keys can go. Only asked after the failure.
+                // SAFETY: a COM call on the WPD thread; id_w outlives it.
+                unsafe { self.properties.GetValues(id_ptr, &self.plain_keys) }
+            })
             .map_err(wpd_error)?;
         Ok(child_from(id, &values))
     }
@@ -702,6 +732,13 @@ mod tests {
             wpd_error(windows::core::Error::from(E_WPD_DEVICE_NOT_OPEN)),
             RemoteError::DeviceGone
         ));
+    }
+
+    #[test]
+    fn only_an_invalid_object_handle_is_asked_again() {
+        assert!(retry_plainer(HRESULT(0x8004_2009_u32.cast_signed())));
+        assert!(!retry_plainer(E_ACCESSDENIED));
+        assert!(!retry_plainer(E_WPD_DEVICE_NOT_OPEN));
     }
 
     /// Lists whatever devices this PC has (none on CI); only checks the calls don't fail.

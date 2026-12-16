@@ -245,10 +245,30 @@ async fn sign_in(handle: &mut Handle<Client>, user: &str, auth: &SshAuth) -> Rem
             Err(RemoteError::LoginFailed)
         };
     }
-    if agent_sign_in(handle, user).await {
-        return Ok(());
+    // No password and no key file: the SSH agent's keys are all there is to try (#1628), and when
+    // none worked the failure says which way, so an empty password isn't taken for the problem.
+    match agent_sign_in(handle, user).await {
+        AgentTry::Signed => Ok(()),
+        AgentTry::NoKey => {
+            log::info!("sftp: no password, and no SSH agent key to try");
+            Err(RemoteError::NoAgentKey)
+        }
+        AgentTry::Refused => {
+            log::info!("sftp: the server took none of the SSH agent's keys");
+            Err(RemoteError::AgentRefused)
+        }
     }
-    Err(RemoteError::NeedsLogin)
+}
+
+/// How signing in with an SSH agent went; the later the variant, the further it got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum AgentTry {
+    /// No agent to ask, it didn't answer, or it holds no key.
+    NoKey,
+    /// The server took none of its keys.
+    Refused,
+    /// A key was taken.
+    Signed,
 }
 
 /// Signs in with an RSA key file, with each hash the server may take.
@@ -274,38 +294,41 @@ const AGENT_MAX_KEYS: usize = 5;
 
 /// Tries the keys of a running SSH agent: Windows' OpenSSH agent, then Pageant.
 #[cfg(windows)]
-async fn agent_sign_in(handle: &mut Handle<Client>, user: &str) -> bool {
+async fn agent_sign_in(handle: &mut Handle<Client>, user: &str) -> AgentTry {
     use russh::keys::agent::client::AgentClient;
+    let mut best = AgentTry::NoKey;
     let pipe =
         tokio::net::windows::named_pipe::ClientOptions::new().open(r"\\.\pipe\openssh-ssh-agent");
     if let Ok(pipe) = pipe {
         let mut agent = AgentClient::connect(pipe);
-        if try_agent(handle, user, &mut agent).await {
-            return true;
+        best = best.max(try_agent(handle, user, &mut agent).await);
+        if best == AgentTry::Signed {
+            return best;
         }
     }
     if let Ok(mut agent) = AgentClient::connect_pageant().await {
-        return try_agent(handle, user, &mut agent).await;
+        best = best.max(try_agent(handle, user, &mut agent).await);
     }
-    false
+    best
 }
 
 /// Tries the keys of the SSH agent `SSH_AUTH_SOCK` names (ssh-agent, GNOME Keyring, KeePassXC...).
 #[cfg(not(windows))]
-async fn agent_sign_in(handle: &mut Handle<Client>, user: &str) -> bool {
+async fn agent_sign_in(handle: &mut Handle<Client>, user: &str) -> AgentTry {
     use russh::keys::agent::client::AgentClient;
     let connect = tokio::time::timeout(Duration::from_secs(3), AgentClient::connect_env());
-    match connect.await {
-        Ok(Ok(mut agent)) => try_agent(handle, user, &mut agent).await,
-        _ => false,
-    }
+    let Ok(Ok(mut agent)) = connect.await else {
+        log::info!("sftp: no SSH agent to connect to (SSH_AUTH_SOCK)");
+        return AgentTry::NoKey;
+    };
+    try_agent(handle, user, &mut agent).await
 }
 
 async fn try_agent<S>(
     handle: &mut Handle<Client>,
     user: &str,
     agent: &mut russh::keys::agent::client::AgentClient<S>,
-) -> bool
+) -> AgentTry
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
@@ -313,7 +336,8 @@ where
     let Ok(Ok(identities)) =
         tokio::time::timeout(Duration::from_secs(3), agent.request_identities()).await
     else {
-        return false;
+        log::info!("sftp: the SSH agent did not list its keys");
+        return AgentTry::NoKey;
     };
     let keys: Vec<PublicKey> = identities
         .into_iter()
@@ -322,6 +346,10 @@ where
             AgentIdentity::Certificate { .. } => None,
         })
         .collect();
+    if keys.is_empty() {
+        log::info!("sftp: the SSH agent holds no key");
+        return AgentTry::NoKey;
+    }
     // Every key once, then the RSA ones with what else the server may take.
     let hashes = rsa_hashes(handle).await;
     let tries = hashes.iter().enumerate().flat_map(|(ix, &hash)| {
@@ -335,10 +363,10 @@ where
             .await
             && result.success()
         {
-            return true;
+            return AgentTry::Signed;
         }
     }
-    false
+    AgentTry::Refused
 }
 
 fn entry_of(

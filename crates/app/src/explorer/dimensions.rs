@@ -163,21 +163,12 @@ impl Explorer {
             .map_or_else(|| SharedString::from(""), dimensions_text)
     }
 
-    /// The column's text for a screen reader, which reads it with its row as it reads the other
-    /// columns: the size once read, while the column is shown.
-    pub(super) fn dimensions_read(&self, entry: &Entry) -> Option<SharedString> {
-        if !Col::Dimensions.shown() || self.view_mode != ViewMode::Details || self.search.mode {
-            return None;
-        }
-        Some(self.dimensions_text(entry)).filter(|text| !text.is_empty())
-    }
-
     /// Before each render: while the column is shown (Details) or the list is sorted by it, read
     /// the headers of the pictures on screen, or of the whole folder for the sort, on a
     /// background thread.
     pub(super) fn sync_dimensions(&mut self, cx: &mut Context<Self>) {
         let sorting = self.sort.uses(SortColumn::Dimensions);
-        let shown = Col::Dimensions.shown() && self.view_mode == ViewMode::Details;
+        let shown = self.col_shown(Col::Dimensions) && self.view_mode == ViewMode::Details;
         if self.search.mode || !(sorting || shown) {
             self.dimensions.stop();
             return;

@@ -836,14 +836,186 @@ fn parse_document(
 /// One cell's display text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cell {
-    /// The text, formatted for display (one line)
+    /// The text, formatted for display (one line, unless its look wraps)
     pub text: String,
-    /// A number (shown right-aligned)
+    /// A number (shown right-aligned unless its look says otherwise)
     pub numeric: bool,
+    /// How it is drawn: an index into [`Sheet::looks`] (0: the plain look)
+    pub look: u16,
 }
+
+/// How a border line is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineKind {
+    /// One continuous line
+    #[default]
+    Solid,
+    /// Dashes (the dash-dot styles too)
+    Dashed,
+    /// Dots
+    Dotted,
+    /// Two thin lines
+    Double,
+}
+
+/// One side of a cell's border.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Line {
+    /// Width in pixels: 1 (thin, hair, dashed, dotted), 2 (medium), 3 (thick, double)
+    pub width: u8,
+    /// Solid, dashed, dotted or double
+    pub kind: LineKind,
+    /// The color as 0xRRGGBB; `None` for the automatic color
+    pub color: Option<u32>,
+}
+
+impl Line {
+    /// The heavier of a border two cells set for the edge they share (Excel usually stores it
+    /// on both).
+    pub fn heavier(a: Option<Self>, b: Option<Self>) -> Option<Self> {
+        match (a, b) {
+            (Some(a), Some(b)) => Some(if b.width > a.width { b } else { a }),
+            (a, b) => a.or(b),
+        }
+    }
+}
+
+/// A cell's border, by side.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Borders {
+    /// Left edge
+    pub left: Option<Line>,
+    /// Right edge
+    pub right: Option<Line>,
+    /// Top edge
+    pub top: Option<Line>,
+    /// Bottom edge
+    pub bottom: Option<Line>,
+}
+
+/// Where a cell's text sits across the cell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HAlign {
+    /// Excel's default: numbers to the right, text to the left
+    #[default]
+    General,
+    /// Left (also "fill" and "justify")
+    Left,
+    /// Centered (also "center across selection" and "distributed")
+    Center,
+    /// Right
+    Right,
+}
+
+/// Where a cell's text sits from top to bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VAlign {
+    /// At the top
+    Top,
+    /// In the middle (also "justify" and "distributed")
+    Center,
+    /// At the bottom
+    Bottom,
+}
+
+/// How a cell is drawn: its font, fill, border and alignment, as the sheet sets them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent font switches, as the sheet stores them"
+)]
+pub struct CellLook {
+    /// Bold font
+    pub bold: bool,
+    /// Italic font
+    pub italic: bool,
+    /// Underlined
+    pub underline: bool,
+    /// Struck through
+    pub strike: bool,
+    /// Font size in percent of the workbook's normal font (100: the same)
+    pub size: u16,
+    /// Font color as 0xRRGGBB; `None` for the automatic color
+    pub color: Option<u32>,
+    /// Background color as 0xRRGGBB; `None` without a fill
+    pub fill: Option<u32>,
+    /// Border lines
+    pub borders: Borders,
+    /// Alignment across the cell
+    pub horizontal: HAlign,
+    /// Alignment from top to bottom; `None` when not set (Excel puts the text at the bottom)
+    pub vertical: Option<VAlign>,
+    /// Text wraps within the cell (at its line breaks too) instead of staying on one line
+    pub wrap: bool,
+}
+
+/// The look of a cell without a style of its own.
+const PLAIN_LOOK: CellLook = CellLook {
+    bold: false,
+    italic: false,
+    underline: false,
+    strike: false,
+    size: 100,
+    color: None,
+    fill: None,
+    borders: Borders {
+        left: None,
+        right: None,
+        top: None,
+        bottom: None,
+    },
+    horizontal: HAlign::General,
+    vertical: None,
+    wrap: false,
+};
+
+/// [`PLAIN_LOOK`] as a place to point to.
+static PLAIN: CellLook = PLAIN_LOOK;
+
+impl Default for CellLook {
+    fn default() -> Self {
+        PLAIN_LOOK
+    }
+}
+
+impl CellLook {
+    /// Whether it shows on a cell without text: a border or a fill (an empty box of a form).
+    pub fn marks_empty(&self) -> bool {
+        self.fill.is_some() || self.borders != Borders::default()
+    }
+}
+
+/// Excel's default column width in hundredths of a character (9.140625, the 64 px column).
+const DEFAULT_COL_WIDTH: u32 = 914;
+/// Excel's default row height in hundredths of a point (15 pt, the 20 px row).
+const DEFAULT_ROW_HEIGHT: u32 = 1500;
+/// Widest column or tallest row read, so a corrupt value can't push everything off the screen
+/// (255 characters and 409 points are Excel's own limits).
+const MAX_COL_WIDTH: u32 = 25_500;
+const MAX_ROW_HEIGHT: u32 = 40_900;
+
+/// A range of merged cells (more than one), drawn as one, all within the cells shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Merge {
+    /// Its first row, from 0
+    pub row: u32,
+    /// Its first column, from 0
+    pub col: u32,
+    /// Rows it spans
+    pub rows: u32,
+    /// Columns it spans
+    pub cols: u32,
+}
+
+/// Most merged ranges kept from a sheet, so a corrupt list can't grow without bound.
+const MAX_MERGES: usize = 4_000;
 
 /// The top-left part of a sheet.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "What the sheet has past the part read, and how it is drawn: unrelated yes/no facts"
+)]
 pub struct Sheet {
     /// Rows from row 1, each with cells from column A, up to the last used row and column
     /// (at most [`SHEET_ROWS`] × [`SHEET_COLS`])
@@ -856,6 +1028,77 @@ pub struct Sheet {
     pub total_rows: Option<u32>,
     /// A part was larger than the preview reads (cells may be missing)
     pub truncated: bool,
+    /// Widths the sheet sets for its columns from A, in hundredths of a character (0: not set;
+    /// at most [`SHEET_COLS`] entries)
+    pub col_widths: Vec<u32>,
+    /// The width of the columns it sets none for, in hundredths of a character (0: not set)
+    pub default_col_width: u32,
+    /// Heights the sheet sets for its rows from 1, in hundredths of a point (0: not set; at most
+    /// one per row shown)
+    pub row_heights: Vec<u32>,
+    /// The height of the rows it sets none for, in hundredths of a point (0: not set)
+    pub default_row_height: u32,
+    /// Merged ranges, cut to the cells shown; the text is the top-left cell's
+    pub merges: Vec<Merge>,
+    /// The looks [`Cell::look`] points to; the first is the plain look (empty when no cell has a
+    /// style)
+    pub looks: Vec<CellLook>,
+    /// The sheet hides Excel's gridlines (`showGridLines="0"`): only its own borders are drawn
+    pub no_gridlines: bool,
+}
+
+/// The ranges a sheet part merges (`<mergeCells>`, which follows the cells), as 0-based
+/// [`Merge`]s cut to [`SHEET_ROWS`] × [`SHEET_COLS`]; one outside them, or of a single cell, is
+/// left out. The list is found from the end of the part, where it is, so a sheet whose cells
+/// weren't all read (more rows than shown) isn't read through again for it.
+fn parse_merges(bytes: &[u8]) -> Vec<Merge> {
+    let rfind = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).rposition(|w| w == needle);
+    let Some(last) = rfind(bytes, b"mergeCells") else {
+        return Vec::new();
+    };
+    // The opening tag is the one before the closing tag's name (a list with no cells is empty).
+    let Some(open) = rfind(&bytes[..last], b"mergeCells") else {
+        return Vec::new();
+    };
+    let from = bytes[..open].iter().rposition(|&b| b == b'<').unwrap_or(0);
+    let mut reader = Reader::from_reader(&bytes[from..]);
+    let mut merges = Vec::new();
+    while let Ok(event) = reader.read_event() {
+        match event {
+            Event::Start(e) | Event::Empty(e) => {
+                if !matches!(e.local_name().as_ref(), "mergeCell") {
+                    continue;
+                }
+                let Some(range) = attr(&e, "ref") else {
+                    continue;
+                };
+                let (first, end) = range.split_once(':').unwrap_or((range.as_str(), ""));
+                let (Some(col), Some(row)) = parse_ref(first) else {
+                    continue;
+                };
+                let (Some(end_col), Some(end_row)) = parse_ref(end) else {
+                    continue;
+                };
+                if row == 0 || col == 0 || row > SHEET_ROWS || col > SHEET_COLS {
+                    continue;
+                }
+                let rows = end_row.min(SHEET_ROWS).saturating_sub(row) + 1;
+                let cols = end_col.min(SHEET_COLS).saturating_sub(col) + 1;
+                if rows * cols > 1 && merges.len() < MAX_MERGES {
+                    merges.push(Merge {
+                        row: row - 1,
+                        col: col - 1,
+                        rows,
+                        cols,
+                    });
+                }
+            }
+            Event::End(e) if matches!(e.local_name().as_ref(), "mergeCells") => break,
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    merges
 }
 
 impl Sheet {
@@ -863,6 +1106,53 @@ impl Sheet {
     pub fn columns(&self) -> usize {
         self.rows.iter().map(Vec::len).max().unwrap_or(0)
     }
+
+    /// Width of 0-based column `col` in hundredths of a character, as the sheet sets it. `None`
+    /// when the sheet says nothing about widths at all (made by a tool that leaves them to the
+    /// reader), so the caller can size columns by their text.
+    pub fn col_width(&self, col: usize) -> Option<u32> {
+        let set = self.col_widths.get(col).copied().filter(|&w| w > 0);
+        set.or_else(|| (self.default_col_width > 0).then_some(self.default_col_width))
+            .or_else(|| {
+                self.col_widths
+                    .iter()
+                    .any(|&w| w > 0)
+                    .then_some(DEFAULT_COL_WIDTH)
+            })
+    }
+
+    /// Height of 0-based row `row` in hundredths of a point, as the sheet sets it. `None` when
+    /// the sheet sets no heights at all.
+    pub fn row_height(&self, row: usize) -> Option<u32> {
+        let set = self.row_heights.get(row).copied().filter(|&h| h > 0);
+        set.or_else(|| (self.default_row_height > 0).then_some(self.default_row_height))
+            .or_else(|| {
+                self.row_heights
+                    .iter()
+                    .any(|&h| h > 0)
+                    .then_some(DEFAULT_ROW_HEIGHT)
+            })
+    }
+
+    /// How a cell is drawn.
+    pub fn look(&self, cell: &Cell) -> &CellLook {
+        self.looks.get(usize::from(cell.look)).unwrap_or(&PLAIN)
+    }
+
+    /// How the cell at 0-based `row` and `col` is drawn (the plain look past the cells).
+    pub fn look_at(&self, row: usize, col: usize) -> &CellLook {
+        self.rows
+            .get(row)
+            .and_then(|r| r.get(col))
+            .map_or(&PLAIN, |cell| self.look(cell))
+    }
+}
+
+/// An Excel size attribute ("12.75") in hundredths, capped at `max`. `None` for what isn't a
+/// positive number.
+fn hundredths(value: &str, max: u32) -> Option<u32> {
+    let v: f64 = value.trim().parse().ok()?;
+    (v.is_finite() && v > 0.).then(|| ((v * 100.).round() as u32).min(max))
 }
 
 /// A workbook's sheet names and one sheet's cells.
@@ -906,7 +1196,7 @@ fn parse_ref(r: &str) -> (Option<u32>, Option<u32>) {
 }
 
 /// How a cell's number is shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Format {
     /// As stored
     General,
@@ -918,16 +1208,55 @@ enum Format {
         time: bool,
         seconds: bool,
     },
+    /// Fixed decimals, thousands separators and text around the number; the second section,
+    /// when the code has one, shows negative numbers (without their minus sign)
+    Number(Box<(NumberFormat, Option<NumberFormat>)>),
 }
 
-/// Built-in number format ids (ECMA-376 §18.8.30, plus the East Asian date ids).
-const fn builtin_format(id: u32) -> Format {
+/// One section of a number format ("#,##0.00", "\"¥\"0.0", "(#,##0)").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct NumberFormat {
+    /// Digits after the decimal point
+    decimals: u8,
+    /// Thousands separators in the whole part
+    thousands: bool,
+    /// Commas after the last digit, each dividing by 1000
+    scale: u8,
+    /// Text before and after the number
+    prefix: String,
+    suffix: String,
+}
+
+/// A number format without text around it.
+fn plain_number(decimals: u8, thousands: bool, parens: bool) -> Format {
+    let number = NumberFormat {
+        decimals,
+        thousands,
+        ..NumberFormat::default()
+    };
+    let negative = parens.then(|| NumberFormat {
+        prefix: "(".into(),
+        suffix: ")".into(),
+        ..number.clone()
+    });
+    Format::Number(Box::new((number, negative)))
+}
+
+/// Built-in number format ids (ECMA-376 §18.8.30, plus the East Asian date ids). The currency
+/// ids (5 to 8) depend on the system's locale, so they keep only their digits.
+fn builtin_format(id: u32) -> Format {
     const DATE: Format = Format::Date {
         date: true,
         time: false,
         seconds: false,
     };
     match id {
+        1 => plain_number(0, false, false),
+        2 => plain_number(2, false, false),
+        3 => plain_number(0, true, false),
+        4 => plain_number(2, true, false),
+        5 | 6 | 37 | 38 => plain_number(0, true, true),
+        7 | 8 | 39 | 40 => plain_number(2, true, true),
         9 => Format::Percent(0),
         10 => Format::Percent(2),
         14..=17 | 27..=31 | 36 | 50..=58 => DATE,
@@ -1001,46 +1330,674 @@ fn classify_format(code: &str) -> Format {
         });
         return Format::Percent(decimals.min(10));
     }
+    // Scientific and fraction formats are shown as stored.
+    if digits && !has('e') && !has('/') {
+        let mut sections = split_sections(code).into_iter();
+        if let Some(positive) = sections.next().and_then(number_section) {
+            let negative = sections.next().and_then(number_section);
+            return Format::Number(Box::new((positive, negative)));
+        }
+    }
     Format::General
 }
 
-/// Number format per cell style index, from `styles.xml`.
-fn parse_number_formats(part: &Part) -> Result<Vec<Format>, OfficeError> {
-    let mut custom: HashMap<u32, String> = HashMap::new();
-    let mut xf_ids: Vec<u32> = Vec::new();
-    let mut in_xfs = false;
-    let mut xml = Xml::new(part);
-    while let Some(event) = xml.next()? {
-        match event {
-            Event::Start(e) | Event::Empty(e) => match e.local_name().as_ref() {
-                "numFmt" => {
-                    if let (Some(id), Some(code)) = (
-                        attr(&e, "numFmtId").and_then(|v| v.parse().ok()),
-                        attr(&e, "formatCode"),
-                    ) {
-                        custom.insert(id, code);
-                    }
-                }
-                "cellXfs" => in_xfs = true,
-                "xf" if in_xfs => xf_ids.push(
-                    attr(&e, "numFmtId")
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(0),
-                ),
-                _ => {}
-            },
-            Event::End(e) if e.local_name().as_ref() == "cellXfs" => in_xfs = false,
+/// A format code's sections (positive; negative; zero; text), split at the semicolons that
+/// aren't quoted, escaped or in brackets.
+fn split_sections(code: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut start, mut quoted, mut bracket, mut escaped) = (0, false, false, false);
+    for (i, c) in code.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match c {
+            '\\' if !quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '[' if !quoted => bracket = true,
+            ']' if !quoted => bracket = false,
+            ';' if !quoted && !bracket => {
+                out.push(&code[start..i]);
+                start = i + 1;
+            }
             _ => {}
         }
     }
-    Ok(xf_ids
-        .into_iter()
-        .map(|id| {
-            custom
-                .get(&id)
-                .map_or_else(|| builtin_format(id), |c| classify_format(c))
+    out.push(&code[start..]);
+    out
+}
+
+/// One section of a number format: its digits and the text around them (quoted, escaped, a
+/// `[$¥-804]` currency or a plain symbol). `None` for what it can't show: text between digits
+/// ("000-0000"), a text section, or no digits at all.
+fn number_section(section: &str) -> Option<NumberFormat> {
+    let mut out = NumberFormat::default();
+    let mut text = String::new();
+    let (mut seen_digit, mut after_point, mut commas) = (false, false, 0_u8);
+    let mut chars = section.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '0' | '#' | '?' => {
+                if !seen_digit {
+                    out.prefix = std::mem::take(&mut text);
+                    seen_digit = true;
+                } else if !text.is_empty() {
+                    return None;
+                }
+                if commas > 0 && !after_point {
+                    out.thousands = true;
+                }
+                commas = 0;
+                if after_point {
+                    out.decimals = (out.decimals + 1).min(15);
+                }
+            }
+            '.' if !after_point => {
+                if !seen_digit {
+                    out.prefix = std::mem::take(&mut text);
+                    seen_digit = true;
+                }
+                after_point = true;
+            }
+            ',' if seen_digit && text.is_empty() => commas = commas.saturating_add(1),
+            '"' => text.extend(chars.by_ref().take_while(|&q| q != '"')),
+            '\\' => text.extend(chars.next()),
+            // A space as wide as the next character, and a fill: neither is text.
+            '_' | '*' => {
+                chars.next();
+            }
+            '[' => {
+                let inner: String = chars.by_ref().take_while(|&b| b != ']').collect();
+                if let Some(currency) = inner.strip_prefix('$') {
+                    text.push_str(currency.split('-').next().unwrap_or_default());
+                }
+            }
+            '@' | '%' | 'E' | 'e' | '/' => return None,
+            c => text.push(c),
+        }
+    }
+    if !seen_digit {
+        return None;
+    }
+    out.scale = commas.min(4);
+    out.suffix = text;
+    Some(out)
+}
+
+/// A number shown with one section of its format; `signed` puts a minus sign before a negative
+/// one (the first section; a negative section has its own text instead).
+fn show_number(value: f64, format: &NumberFormat, signed: bool) -> String {
+    let scaled = value / 1000_f64.powi(i32::from(format.scale));
+    let decimals = usize::from(format.decimals);
+    let digits = format!("{:.decimals$}", scaled.abs());
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits.as_str(), ""));
+    let zero = digits.bytes().all(|b| matches!(b, b'0' | b'.'));
+    let mut out =
+        String::with_capacity(digits.len() + format.prefix.len() + format.suffix.len() + 8);
+    if signed && scaled < 0. && !zero {
+        out.push('-');
+    }
+    out.push_str(&format.prefix);
+    if format.thousands {
+        let len = whole.len();
+        for (i, digit) in whole.chars().enumerate() {
+            if i > 0 && (len - i) % 3 == 0 {
+                out.push(',');
+            }
+            out.push(digit);
+        }
+    } else {
+        out.push_str(whole);
+    }
+    if !fraction.is_empty() {
+        out.push('.');
+        out.push_str(fraction);
+    }
+    out.push_str(&format.suffix);
+    out
+}
+
+/// Most fonts, fills, borders and cell styles read from `styles.xml` (Excel's own limit is
+/// 64,000 cell styles), so a corrupt list can't grow without bound.
+const MAX_STYLE_ITEMS: usize = 65_536;
+
+/// A color as a style part gives it, before the theme is known.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum RawColor {
+    /// 0xRRGGBB
+    Rgb(u32),
+    /// A theme color (by Excel's index, see [`OFFICE_THEME`]) lightened or darkened by a tint
+    /// (-1 to 1)
+    Theme(usize, f64),
+    /// The legacy palette (64 and 65 are the system's text and window colors: automatic)
+    Indexed(usize),
+    /// The automatic color
+    Auto,
+}
+
+/// Excel's theme colors in the order its `theme` attributes count them: lt1, dk1, lt2, dk2,
+/// accent1 to accent6, hlink, folHlink. Light and dark are swapped against the order the theme
+/// part lists them in (dk1, lt1, dk2, lt2): `theme="1"`, the default font's color, is dk1, the
+/// text color, and `theme="0"` the white background. These are the Office theme's, used for a
+/// workbook without a theme part.
+const OFFICE_THEME: [u32; 12] = [
+    0xFFFFFF, 0x000000, 0xE7E6E6, 0x44546A, 0x4472C4, 0xED7D31, 0xA5A5A5, 0xFFC000, 0x5B9BD5,
+    0x70AD47, 0x0563C1, 0x954F72,
+];
+
+/// The legacy indexed palette (ECMA-376 §18.8.27), for `indexed` colors a workbook doesn't
+/// redefine.
+const INDEXED: [u32; 64] = [
+    0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF, 0x00FFFF, 0x000000,
+    0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF, 0x00FFFF, 0x800000, 0x008000,
+    0x000080, 0x808000, 0x800080, 0x008080, 0xC0C0C0, 0x808080, 0x9999FF, 0x993366, 0xFFFFCC,
+    0xCCFFFF, 0x660066, 0xFF8080, 0x0066CC, 0xCCCCFF, 0x000080, 0xFF00FF, 0xFFFF00, 0x00FFFF,
+    0x800080, 0x800000, 0x008080, 0x0000FF, 0x00CCFF, 0xCCFFFF, 0xCCFFCC, 0xFFFF99, 0x99CCFF,
+    0xFF99CC, 0xCC99FF, 0xFFCC99, 0x3366FF, 0x33CCCC, 0x99CC00, 0xFFCC00, 0xFF9900, 0xFF6600,
+    0x666699, 0x969696, 0x003366, 0x339966, 0x003300, 0x333300, 0x993300, 0x993366, 0x333399,
+    0x333333,
+];
+
+/// A hex color ("FF1F497D" ARGB, or "1F497D") as 0xRRGGBB; the alpha is ignored, as Excel does.
+fn hex_rgb(value: &str) -> Option<u32> {
+    let value = value.trim();
+    let digits = value.get(value.len().saturating_sub(6)..)?;
+    u32::from_str_radix(digits, 16).ok().map(|v| v & 0xFF_FFFF)
+}
+
+/// The color a `<color>`, `<fgColor>` or `<bgColor>` element names.
+fn raw_color(e: &BytesStart) -> Option<RawColor> {
+    if attr(e, "auto").is_some_and(|v| v == "1" || v == "true") {
+        return Some(RawColor::Auto);
+    }
+    if let Some(rgb) = attr(e, "rgb") {
+        return hex_rgb(&rgb).map(RawColor::Rgb);
+    }
+    if let Some(theme) = attr(e, "theme").and_then(|v| v.parse().ok()) {
+        let tint = attr(e, "tint")
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|t| t.is_finite())
+            .unwrap_or(0.);
+        return Some(RawColor::Theme(theme, tint.clamp(-1., 1.)));
+    }
+    attr(e, "indexed")
+        .and_then(|v| v.parse().ok())
+        .map(RawColor::Indexed)
+}
+
+/// Red, green and blue (0 to 1) as hue (0 to 1), lightness and saturation.
+fn to_hls(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let l = f64::midpoint(max, min);
+    let d = max - min;
+    if d <= f64::EPSILON {
+        return (0., l, 0.);
+    }
+    let s = if l > 0.5 {
+        d / (2. - max - min)
+    } else {
+        d / (max + min)
+    };
+    let h = if (max - r).abs() <= f64::EPSILON {
+        ((g - b) / d).rem_euclid(6.)
+    } else if (max - g).abs() <= f64::EPSILON {
+        (b - r) / d + 2.
+    } else {
+        (r - g) / d + 4.
+    };
+    (h / 6., l, s)
+}
+
+/// [`to_hls`] the other way.
+fn from_hls(h: f64, l: f64, s: f64) -> (f64, f64, f64) {
+    if s <= f64::EPSILON {
+        return (l, l, l);
+    }
+    let q = if l < 0.5 { l * (1. + s) } else { l + s - l * s };
+    let p = 2. * l - q;
+    let channel = |t: f64| {
+        let t = t.rem_euclid(1.);
+        if t < 1. / 6. {
+            p + (q - p) * 6. * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2. / 3. {
+            p + (q - p) * (2. / 3. - t) * 6.
+        } else {
+            p
+        }
+    };
+    (channel(h + 1. / 3.), channel(h), channel(h - 1. / 3.))
+}
+
+/// A color lightened (tint above 0) or darkened (below) the way Excel does: in lightness, toward
+/// white or black.
+fn tinted(rgb: u32, tint: f64) -> u32 {
+    if tint.abs() < 1e-6 {
+        return rgb;
+    }
+    let [_, r, g, b] = rgb.to_be_bytes();
+    let unit = |v: u8| f64::from(v) / 255.;
+    let (h, l, s) = to_hls(unit(r), unit(g), unit(b));
+    let l = if tint < 0. {
+        l * (1. + tint)
+    } else {
+        l * (1. - tint) + tint
+    };
+    let (r, g, b) = from_hls(h, l.clamp(0., 1.), s);
+    let byte = |v: f64| (v * 255.).round().clamp(0., 255.) as u32;
+    (byte(r) << 16) | (byte(g) << 8) | byte(b)
+}
+
+/// A color as 0xRRGGBB; `None` for the automatic one.
+fn resolve_color(color: RawColor, theme: &[u32; 12], palette: &[u32]) -> Option<u32> {
+    match color {
+        RawColor::Rgb(rgb) => Some(rgb),
+        RawColor::Theme(ix, tint) => theme.get(ix).map(|&c| tinted(c, tint)),
+        RawColor::Indexed(ix) => palette.get(ix).or_else(|| INDEXED.get(ix)).copied(),
+        RawColor::Auto => None,
+    }
+}
+
+/// How much of a pattern fill is its foreground color (0: no fill). Patterns other than the
+/// solid and gray ones (stripes, hatches) are drawn as an even mix.
+fn pattern_share(pattern: &str) -> f64 {
+    match pattern {
+        "none" | "" => 0.,
+        "solid" => 1.,
+        "darkGray" => 0.75,
+        "lightGray" => 0.25,
+        "gray125" => 0.125,
+        "gray0625" => 0.0625,
+        _ => 0.5,
+    }
+}
+
+/// A border side's `style` as a width in pixels and a kind; `None` for no line.
+fn line_style(style: &str) -> Option<(u8, LineKind)> {
+    Some(match style {
+        "thin" | "hair" => (1, LineKind::Solid),
+        "medium" => (2, LineKind::Solid),
+        "thick" => (3, LineKind::Solid),
+        "dashed" | "dashDot" | "dashDotDot" => (1, LineKind::Dashed),
+        "mediumDashed" | "mediumDashDot" | "mediumDashDotDot" | "slantDashDot" => {
+            (2, LineKind::Dashed)
+        }
+        "dotted" => (1, LineKind::Dotted),
+        "double" => (3, LineKind::Double),
+        _ => return None,
+    })
+}
+
+/// One `<font>`: its switches (carried in a look), size and color.
+#[derive(Clone, Copy, Default)]
+struct FontRaw {
+    look: CellLook,
+    /// Hundredths of a point (0: not set)
+    size: u32,
+    color: Option<RawColor>,
+}
+
+/// One `<fill>`: a pattern's colors and how much of it is the foreground.
+#[derive(Clone, Copy, Default)]
+struct FillRaw {
+    fg: Option<RawColor>,
+    bg: Option<RawColor>,
+    share: f64,
+}
+
+/// One `<border>`: left, right, top and bottom, each a line style and its color.
+#[derive(Clone, Copy, Default)]
+struct BorderRaw {
+    sides: [Option<(u8, LineKind)>; 4],
+    colors: [Option<RawColor>; 4],
+}
+
+/// One `cellXfs` entry: what a cell's `s` points to.
+#[derive(Clone, Copy, Default)]
+struct XfRaw {
+    format: u32,
+    font: usize,
+    fill: usize,
+    border: usize,
+    horizontal: HAlign,
+    vertical: Option<VAlign>,
+    wrap: bool,
+}
+
+/// What `styles.xml` says about each cell style, read once. A style's colors and format are
+/// worked out only when a cell uses it ([`Styles::style`]).
+#[derive(Default)]
+struct Styles {
+    /// Custom number format codes by id
+    custom: HashMap<u32, String>,
+    fonts: Vec<FontRaw>,
+    fills: Vec<FillRaw>,
+    borders: Vec<BorderRaw>,
+    xfs: Vec<XfRaw>,
+    /// The workbook's own indexed palette, if it redefines it
+    palette: Vec<u32>,
+}
+
+impl Styles {
+    /// Whether a cell style in `used` has a theme color other than the first two, so the theme
+    /// part is worth reading. Those two are the system's window and text colors, white and black
+    /// in practically every theme, so a sheet in the default font needs no theme part.
+    fn needs_theme(&self, used: &BTreeSet<usize>) -> bool {
+        let themed = |c: Option<RawColor>| matches!(c, Some(RawColor::Theme(ix, _)) if ix >= 2);
+        used.iter().filter_map(|&s| self.xfs.get(s)).any(|xf| {
+            self.fonts.get(xf.font).is_some_and(|f| themed(f.color))
+                || self
+                    .fills
+                    .get(xf.fill)
+                    .is_some_and(|f| themed(f.fg) || themed(f.bg))
+                || self
+                    .borders
+                    .get(xf.border)
+                    .is_some_and(|b| b.colors.iter().any(|&c| themed(c)))
         })
-        .collect())
+    }
+
+    /// Cell style `ix`'s number format and look (the theme resolving its theme colors).
+    fn style(&self, ix: usize, theme: &[u32; 12]) -> (Format, CellLook) {
+        let Some(xf) = self.xfs.get(ix) else {
+            return (Format::General, CellLook::default());
+        };
+        let format = self
+            .custom
+            .get(&xf.format)
+            .map_or_else(|| builtin_format(xf.format), |c| classify_format(c));
+        let color = |c: Option<RawColor>| c.and_then(|c| resolve_color(c, theme, &self.palette));
+        let mut look = CellLook {
+            horizontal: xf.horizontal,
+            vertical: xf.vertical,
+            wrap: xf.wrap,
+            ..CellLook::default()
+        };
+        if let Some(font) = self.fonts.get(xf.font) {
+            look.bold = font.look.bold;
+            look.italic = font.look.italic;
+            look.underline = font.look.underline;
+            look.strike = font.look.strike;
+            look.color = color(font.color);
+            // Relative to the normal style's font, the first.
+            let normal = self.fonts.first().map_or(0, |f| f.size);
+            if font.size > 0 && normal > 0 {
+                look.size = (font.size * 100 / normal).clamp(50, 400) as u16;
+            }
+        }
+        if let Some(fill) = self.fills.get(xf.fill).filter(|f| f.share > 0.)
+            && let Some(fg) = color(fill.fg)
+        {
+            let bg = color(fill.bg).unwrap_or(0xFF_FFFF);
+            look.fill = Some(if fill.share >= 1. {
+                fg
+            } else {
+                mix(fg, bg, fill.share)
+            });
+        }
+        if let Some(border) = self.borders.get(xf.border) {
+            let line = |side: usize| {
+                border.sides[side].map(|(width, kind)| Line {
+                    width,
+                    kind,
+                    color: color(border.colors[side]),
+                })
+            };
+            look.borders = Borders {
+                left: line(0),
+                right: line(1),
+                top: line(2),
+                bottom: line(3),
+            };
+        }
+        (format, look)
+    }
+}
+
+/// `share` of `fg` over `bg` (both 0xRRGGBB).
+fn mix(fg: u32, bg: u32, share: f64) -> u32 {
+    let (fg, bg) = (fg.to_be_bytes(), bg.to_be_bytes());
+    let channel = |i: usize| {
+        let v = f64::from(fg[i]) * share + f64::from(bg[i]) * (1. - share);
+        u32::from(v.round().clamp(0., 255.) as u8)
+    };
+    (channel(1) << 16) | (channel(2) << 8) | channel(3)
+}
+
+/// The list in `styles.xml` being read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StyleList {
+    Fonts,
+    Fills,
+    Borders,
+    CellXfs,
+    IndexedColors,
+}
+
+/// The side of a `<border>` an element is (0 left, 1 right, 2 top, 3 bottom).
+fn border_side(name: &str) -> Option<usize> {
+    match name {
+        "left" | "start" => Some(0),
+        "right" | "end" => Some(1),
+        "top" => Some(2),
+        "bottom" => Some(3),
+        _ => None,
+    }
+}
+
+/// Reads `styles.xml`: number formats, fonts, fills, borders, the cell styles that combine them,
+/// and a redefined palette. Conditional formats' own fonts and fills (`<dxfs>`) are left out.
+fn parse_cell_styles(part: &Part) -> Result<Styles, OfficeError> {
+    let mut styles = Styles::default();
+    let mut list: Option<StyleList> = None;
+    // The border side whose `<color>` comes next
+    let mut side: Option<usize> = None;
+    let mut xml = Xml::new(part);
+    while let Some(event) = xml.next()? {
+        match event {
+            Event::Start(e) => {
+                let name = e.local_name();
+                if list.is_none() {
+                    list = match name.as_ref() {
+                        "fonts" => Some(StyleList::Fonts),
+                        "fills" => Some(StyleList::Fills),
+                        "borders" => Some(StyleList::Borders),
+                        "cellXfs" => Some(StyleList::CellXfs),
+                        "indexedColors" => Some(StyleList::IndexedColors),
+                        _ => None,
+                    };
+                }
+                if list == Some(StyleList::Borders) {
+                    side = border_side(name.as_ref()).or(side);
+                }
+                style_item(&mut styles, list, side, &e);
+            }
+            Event::Empty(e) => style_item(&mut styles, list, side, &e),
+            Event::End(e) => match e.local_name().as_ref() {
+                "fonts" | "fills" | "borders" | "cellXfs" | "indexedColors" => list = None,
+                name if border_side(name).is_some() => side = None,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    Ok(styles)
+}
+
+/// One element of `styles.xml`, inside `list` (and inside a border's `side`).
+fn style_item(styles: &mut Styles, list: Option<StyleList>, side: Option<usize>, e: &BytesStart) {
+    let name = e.local_name();
+    let name = name.as_ref();
+    let room = |len: usize| len < MAX_STYLE_ITEMS;
+    match (list, name) {
+        (_, "numFmt") => {
+            if let (Some(id), Some(code)) = (
+                attr(e, "numFmtId").and_then(|v| v.parse().ok()),
+                attr(e, "formatCode"),
+            ) {
+                styles.custom.insert(id, code);
+            }
+        }
+        (Some(StyleList::Fonts), "font") if room(styles.fonts.len()) => {
+            styles.fonts.push(FontRaw::default());
+        }
+        (Some(StyleList::Fills), "fill") if room(styles.fills.len()) => {
+            styles.fills.push(FillRaw::default());
+        }
+        (Some(StyleList::Borders), "border") if room(styles.borders.len()) => {
+            styles.borders.push(BorderRaw::default());
+        }
+        (Some(StyleList::CellXfs), "xf") if room(styles.xfs.len()) => {
+            let id = |key: &str| attr(e, key).and_then(|v| v.parse().ok()).unwrap_or(0);
+            styles.xfs.push(XfRaw {
+                format: attr(e, "numFmtId")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0),
+                font: id("fontId"),
+                fill: id("fillId"),
+                border: id("borderId"),
+                ..XfRaw::default()
+            });
+        }
+        (Some(StyleList::IndexedColors), "rgbColor") if room(styles.palette.len()) => {
+            styles
+                .palette
+                .push(attr(e, "rgb").and_then(|v| hex_rgb(&v)).unwrap_or(0));
+        }
+        (Some(StyleList::Fonts), _) => {
+            if let Some(font) = styles.fonts.last_mut() {
+                font_item(font, name, e);
+            }
+        }
+        (Some(StyleList::Fills), "patternFill" | "fgColor" | "bgColor" | "color") => {
+            let raw = raw_color(e);
+            if let Some(fill) = styles.fills.last_mut() {
+                match name {
+                    "patternFill" => {
+                        fill.share = pattern_share(&attr(e, "patternType").unwrap_or_default());
+                    }
+                    "fgColor" => fill.fg = raw,
+                    "bgColor" => fill.bg = raw,
+                    // A gradient's first stop stands for the gradient.
+                    _ if fill.fg.is_none() => {
+                        fill.fg = raw;
+                        fill.share = 1.;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (Some(StyleList::Borders), _) => {
+            let Some(border) = styles.borders.last_mut() else {
+                return;
+            };
+            if let Some(at) = border_side(name) {
+                border.sides[at] = attr(e, "style").and_then(|s| line_style(&s));
+            } else if name == "color"
+                && let Some(at) = side
+            {
+                border.colors[at] = raw_color(e);
+            }
+        }
+        (Some(StyleList::CellXfs), "alignment") => {
+            if let Some(xf) = styles.xfs.last_mut() {
+                alignment(xf, e);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A child of `<font>`: bold, italic, underline, strikethrough, size or color.
+fn font_item(font: &mut FontRaw, name: &str, e: &BytesStart) {
+    match name {
+        "b" => font.look.bold = toggle(e),
+        "i" => font.look.italic = toggle(e),
+        "strike" => font.look.strike = toggle(e),
+        "u" => font.look.underline = attr(e, "val").is_none_or(|v| v != "none"),
+        "sz" => {
+            font.size = attr(e, "val")
+                .and_then(|v| hundredths(&v, 40_900))
+                .unwrap_or(0);
+        }
+        "color" => font.color = raw_color(e),
+        _ => {}
+    }
+}
+
+/// A cell style's `<alignment>`.
+fn alignment(xf: &mut XfRaw, e: &BytesStart) {
+    let horizontal = attr(e, "horizontal").unwrap_or_default();
+    let vertical = attr(e, "vertical").unwrap_or_default();
+    xf.horizontal = match horizontal.as_str() {
+        "left" | "fill" | "justify" => HAlign::Left,
+        "center" | "centerContinuous" | "distributed" => HAlign::Center,
+        "right" => HAlign::Right,
+        _ => HAlign::General,
+    };
+    xf.vertical = match vertical.as_str() {
+        "top" => Some(VAlign::Top),
+        "center" | "justify" | "distributed" => Some(VAlign::Center),
+        "bottom" => Some(VAlign::Bottom),
+        _ => None,
+    };
+    // Justified text is wrapped text.
+    xf.wrap = attr(e, "wrapText").is_some_and(|v| v == "1" || v == "true")
+        || matches!(horizontal.as_str(), "justify" | "distributed")
+        || matches!(vertical.as_str(), "justify" | "distributed");
+}
+
+/// The color a theme slot of a theme part's `<clrScheme>` is, by Excel's index (see
+/// [`OFFICE_THEME`]).
+fn theme_slot(name: &str) -> Option<usize> {
+    Some(match name {
+        "lt1" => 0,
+        "dk1" => 1,
+        "lt2" => 2,
+        "dk2" => 3,
+        "accent1" => 4,
+        "accent2" => 5,
+        "accent3" => 6,
+        "accent4" => 7,
+        "accent5" => 8,
+        "accent6" => 9,
+        "hlink" => 10,
+        "folHlink" => 11,
+        _ => return None,
+    })
+}
+
+/// A theme part's colors (`<a:clrScheme>`) in Excel's index order; the Office theme's for those
+/// it doesn't set.
+fn parse_theme(part: &Part) -> [u32; 12] {
+    let mut colors = OFFICE_THEME;
+    let mut slot: Option<usize> = None;
+    let mut xml = Xml::new(part);
+    while let Ok(Some(event)) = xml.next() {
+        match event {
+            Event::Start(e) | Event::Empty(e) => {
+                let name = e.local_name();
+                if let Some(at) = theme_slot(name.as_ref()) {
+                    slot = Some(at);
+                    continue;
+                }
+                let value = match name.as_ref() {
+                    "srgbClr" => attr(&e, "val"),
+                    // The system's colors, as they were when the file was saved
+                    "sysClr" => attr(&e, "lastClr"),
+                    _ => None,
+                };
+                if let (Some(at), Some(rgb)) = (slot, value.and_then(|v| hex_rgb(&v))) {
+                    colors[at] = rgb;
+                    slot = None;
+                }
+            }
+            Event::End(e) if e.local_name().as_ref() == "clrScheme" => break,
+            _ => {}
+        }
+    }
+    colors
 }
 
 /// The calendar date `days` after `base` (an Excel serial's day count). `None` past year 9999.
@@ -1100,18 +2057,24 @@ fn format_date(
 }
 
 /// A stored number shown with its cell's format.
-fn format_number(raw: &str, format: Format, date1904: bool) -> String {
+fn format_number(raw: &str, format: &Format, date1904: bool) -> String {
     let Ok(value) = raw.trim().parse::<f64>() else {
         return raw.to_owned();
     };
     match format {
-        Format::General => raw.to_owned(),
-        Format::Percent(decimals) => format!("{:.decimals$}%", value * 100.0),
+        Format::Percent(decimals) => format!("{:.*}%", *decimals, value * 100.0),
         Format::Date {
             date,
             time,
             seconds,
-        } => format_date(value, date1904, (date, time, seconds)).unwrap_or_else(|| raw.to_owned()),
+        } => {
+            format_date(value, date1904, (*date, *time, *seconds)).unwrap_or_else(|| raw.to_owned())
+        }
+        Format::Number(sections) if value.is_finite() => match &**sections {
+            (_, Some(negative)) if value < 0. => show_number(-value, negative, false),
+            (positive, _) => show_number(value, positive, true),
+        },
+        Format::General | Format::Number(_) => raw.to_owned(),
     }
 }
 
@@ -1120,6 +2083,8 @@ enum RawValue {
     Number(String),
     Shared(usize),
     Text(String),
+    /// No value, only a style (kept when the style draws a border or a fill)
+    Empty,
 }
 
 struct RawCell {
@@ -1147,11 +2112,13 @@ fn parse_sheet(part: &Part, sheet: &mut Sheet) -> Result<Vec<RawCell>, OfficeErr
     let (mut in_v, mut in_is, mut in_t) = (false, false, false);
     let mut skip = 0_usize;
     let mut xml = Xml::new(part);
+    // A cell without a value is kept only when it has a style: its border or fill may show
+    // (which `read_workbook` finds out, once it has read the styles).
     let finish = |cell: Pending, cells: &mut Vec<RawCell>| {
         let value = match cell.kind.as_deref() {
             Some("s") => match cell.value.trim().parse() {
                 Ok(ix) => RawValue::Shared(ix),
-                Err(_) => return,
+                Err(_) => RawValue::Empty,
             },
             Some("inlineStr") => RawValue::Text(cell.inline),
             Some("b") => RawValue::Text(
@@ -1164,10 +2131,14 @@ fn parse_sheet(part: &Part, sheet: &mut Sheet) -> Result<Vec<RawCell>, OfficeErr
             ),
             Some("str" | "e") => RawValue::Text(cell.value),
             Some("d") => RawValue::Text(cell.value.trim_end_matches("T00:00:00").to_owned()),
-            _ if cell.value.trim().is_empty() => return,
+            _ if cell.value.trim().is_empty() => RawValue::Empty,
             _ => RawValue::Number(cell.value),
         };
-        if matches!(&value, RawValue::Text(t) if t.is_empty()) {
+        let value = match value {
+            RawValue::Text(t) if t.is_empty() => RawValue::Empty,
+            value => value,
+        };
+        if matches!(value, RawValue::Empty) && cell.style == 0 {
             return;
         }
         cells.push(RawCell {
@@ -1196,12 +2167,51 @@ fn parse_sheet(part: &Part, sheet: &mut Sheet) -> Result<Vec<RawCell>, OfficeErr
                             sheet.total_rows = parse_ref(last).1;
                         }
                     }
+                    "sheetView" => {
+                        if attr(e, "showGridLines").is_some_and(|v| v == "0" || v == "false") {
+                            sheet.no_gridlines = true;
+                        }
+                    }
+                    "sheetFormatPr" => {
+                        sheet.default_col_width = attr(e, "defaultColWidth")
+                            .and_then(|w| hundredths(&w, MAX_COL_WIDTH))
+                            .unwrap_or(0);
+                        sheet.default_row_height = attr(e, "defaultRowHeight")
+                            .and_then(|h| hundredths(&h, MAX_ROW_HEIGHT))
+                            .unwrap_or(0);
+                    }
+                    // `<col min="2" max="4" width="12.7"/>`: one entry for a run of columns.
+                    "col" => {
+                        let first = attr(e, "min").and_then(|v| v.parse::<u32>().ok());
+                        let last = attr(e, "max").and_then(|v| v.parse::<u32>().ok());
+                        if let (Some(first), Some(width)) = (
+                            first.filter(|&c| c >= 1),
+                            attr(e, "width").and_then(|w| hundredths(&w, MAX_COL_WIDTH)),
+                        ) {
+                            let last = last.unwrap_or(first).min(SHEET_COLS);
+                            if sheet.col_widths.len() < last as usize {
+                                sheet.col_widths.resize(last as usize, 0);
+                            }
+                            for c in first..=last {
+                                sheet.col_widths[c as usize - 1] = width;
+                            }
+                        }
+                    }
                     "row" => {
                         row = attr(e, "r").and_then(|r| r.parse().ok()).unwrap_or(row + 1);
                         col = 0;
                         if row > SHEET_ROWS {
                             sheet.more_rows = true;
                             break;
+                        }
+                        if let Some(height) =
+                            attr(e, "ht").and_then(|h| hundredths(&h, MAX_ROW_HEIGHT))
+                            && row >= 1
+                        {
+                            if sheet.row_heights.len() < row as usize {
+                                sheet.row_heights.resize(row as usize, 0);
+                            }
+                            sheet.row_heights[row as usize - 1] = height;
                         }
                     }
                     "c" => {
@@ -1384,13 +2394,25 @@ pub fn read_workbook(reader: impl Read + Seek, index: usize) -> Result<Workbook,
         ..Sheet::default()
     };
     let cells = parse_sheet(&part, &mut sheet)?;
+    sheet.merges = parse_merges(&part.bytes);
     drop(part);
-    let formats = match rel_of(&rels, "/styles") {
+    let styles = match rel_of(&rels, "/styles") {
         Some(styles) => pkg
             .read(&styles, MAX_STYLES)?
-            .and_then(|part| parse_number_formats(&part).ok())
+            .and_then(|part| parse_cell_styles(&part).ok())
             .unwrap_or_default(),
-        None => Vec::new(),
+        None => Styles::default(),
+    };
+    // The theme part only matters to the cells' theme colors; one that can't be read leaves
+    // Office's.
+    let used: BTreeSet<usize> = cells.iter().map(|c| c.style).collect();
+    let theme = if styles.needs_theme(&used)
+        && let Some(target) = rel_of(&rels, "/theme")
+        && let Ok(Some(part)) = pkg.read(&target, MAX_STYLES)
+    {
+        parse_theme(&part)
+    } else {
+        OFFICE_THEME
     };
     let wanted: BTreeSet<usize> = cells
         .iter()
@@ -1407,24 +2429,53 @@ pub fn read_workbook(reader: impl Read + Seek, index: usize) -> Result<Workbook,
         sheet.truncated |= part.truncated;
         shared = parse_shared_strings(&part, &wanted)?;
     }
+    // Each style the cells use is worked out once, and its look kept once (0: the plain look).
+    let mut looks = vec![CellLook::default()];
+    let mut worked_out: HashMap<usize, (Format, u16)> = HashMap::new();
     // Dense grid up to the last used row and column.
     let mut grid: BTreeMap<u32, BTreeMap<u32, Cell>> = BTreeMap::new();
     for cell in cells {
+        let (format, look_ix) = worked_out.entry(cell.style).or_insert_with(|| {
+            let (format, look) = styles.style(cell.style, &theme);
+            let ix = if look == CellLook::default() {
+                0
+            } else {
+                looks.push(look);
+                u16::try_from(looks.len() - 1).unwrap_or(0)
+            };
+            (format, ix)
+        });
+        let look_ix = *look_ix;
+        let look = looks.get(usize::from(look_ix)).copied().unwrap_or_default();
         let (text, numeric) = match cell.value {
-            RawValue::Number(raw) => {
-                let format = formats.get(cell.style).copied().unwrap_or(Format::General);
-                (format_number(&raw, format, date1904), true)
-            }
+            RawValue::Number(raw) => (format_number(&raw, format, date1904), true),
             RawValue::Shared(ix) => (shared.get(&ix).cloned().unwrap_or_default(), false),
             RawValue::Text(text) => (text, false),
+            RawValue::Empty => (String::new(), false),
         };
-        let text = text.replace(['\r', '\n', '\t'], " ");
-        if text.is_empty() {
+        // Wrapped text keeps its line breaks.
+        let text = if look.wrap {
+            text.replace("\r\n", "\n")
+                .replace('\r', "\n")
+                .replace('\t', " ")
+        } else {
+            text.replace(['\r', '\n', '\t'], " ")
+        };
+        if text.is_empty() && !look.marks_empty() {
             continue;
         }
-        grid.entry(cell.row)
-            .or_default()
-            .insert(cell.col, Cell { text, numeric });
+        let cell_at = grid.entry(cell.row).or_default();
+        cell_at.insert(
+            cell.col,
+            Cell {
+                text,
+                numeric,
+                look: look_ix,
+            },
+        );
+    }
+    if looks.len() > 1 {
+        sheet.looks = looks;
     }
     let last_row = grid.keys().next_back().copied().unwrap_or(0);
     let last_col = grid
@@ -1446,6 +2497,20 @@ pub fn read_workbook(reader: impl Read + Seek, index: usize) -> Result<Workbook,
             row
         })
         .collect();
+    sheet.row_heights.resize(sheet.rows.len(), 0);
+    // A merge reaches no further than the cells there are to draw.
+    let shown = (
+        u32::try_from(sheet.rows.len()).unwrap_or(0),
+        u32::try_from(width).unwrap_or(0),
+    );
+    sheet.merges.retain_mut(|m| {
+        if m.row >= shown.0 || m.col >= shown.1 {
+            return false;
+        }
+        m.rows = m.rows.min(shown.0 - m.row);
+        m.cols = m.cols.min(shown.1 - m.col);
+        m.rows * m.cols > 1
+    });
     book.sheet = sheet;
     Ok(book)
 }
@@ -1959,6 +3024,26 @@ pub mod fixtures {
     /// An `.xlsx` with these sheets (name, `<sheetData>` contents), shared strings and extra
     /// `styles.xml` content (`<numFmts>` and `<cellXfs>`).
     pub fn xlsx(sheets: &[(&str, &str)], shared: &[&str], styles: &str) -> Vec<u8> {
+        xlsx_with(sheets, shared, styles, "")
+    }
+
+    /// [`xlsx`] with `before_data` (`<sheetFormatPr>`, `<cols>`) ahead of every `<sheetData>`.
+    pub fn xlsx_with(
+        sheets: &[(&str, &str)],
+        shared: &[&str],
+        styles: &str,
+        before_data: &str,
+    ) -> Vec<u8> {
+        xlsx_around(sheets, shared, styles, (before_data, ""))
+    }
+
+    /// [`xlsx_with`], and `after_data` (`<mergeCells>`) after every `</sheetData>`.
+    pub fn xlsx_around(
+        sheets: &[(&str, &str)],
+        shared: &[&str],
+        styles: &str,
+        (before_data, after_data): (&str, &str),
+    ) -> Vec<u8> {
         const S: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
         let mut book = format!(
             r#"<?xml version="1.0"?><workbook xmlns="{S}" xmlns:r="{REL}"><workbookPr/><sheets>"#
@@ -1986,7 +3071,7 @@ pub mod fixtures {
             parts.push((
                 format!("xl/worksheets/sheet{n}.xml"),
                 format!(
-                    r#"<?xml version="1.0"?><worksheet xmlns="{S}"><sheetData>{data}</sheetData></worksheet>"#
+                    r#"<?xml version="1.0"?><worksheet xmlns="{S}">{before_data}<sheetData>{data}</sheetData>{after_data}</worksheet>"#
                 )
                 .into_bytes(),
             ));
@@ -2341,7 +3426,7 @@ mod tests {
             rows,
             [
                 vec!["hello", "", "inline", "", "", ""],
-                vec!["2024-03-15", "12.5%", "1234.5", "50%", "", ""],
+                vec!["2024-03-15", "12.5%", "$1,234.50", "50%", "", ""],
                 vec![""; 6],
                 vec![
                     "1900-02-29",
@@ -2364,10 +3449,338 @@ mod tests {
                 Cell::default(),
                 Cell {
                     text: "7".into(),
-                    numeric: true
+                    numeric: true,
+                    look: 0
                 }
             ]]
         );
+    }
+
+    /// #1402: the widths and heights a sheet sets reach the preview, with the default for the rest.
+    #[test]
+    fn workbook_column_widths_and_row_heights() {
+        let before = r#"<sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="1" width="4.5" customWidth="1"/><col min="3" max="4" width="20" customWidth="1"/><col min="9000" max="9100" width="50"/></cols>"#;
+        let data = r#"<row r="1" ht="30" customHeight="1"><c r="A1"><v>1</v></c><c r="E1"><v>2</v></c></row><row r="2"><c r="A2"><v>3</v></c></row><row r="3" ht="12.75"><c r="A3"><v>4</v></c></row>"#;
+        let bytes = fixtures::xlsx_with(&[("S", data)], &[], "", before);
+        let sheet = read_workbook(Cursor::new(bytes), 0).unwrap().sheet;
+        assert_eq!(sheet.columns(), 5);
+        assert_eq!(sheet.col_width(0), Some(450));
+        // Not set: the default column
+        assert_eq!(sheet.col_width(1), Some(DEFAULT_COL_WIDTH));
+        assert_eq!(sheet.col_width(2), Some(2000));
+        assert_eq!(sheet.col_width(3), Some(2000));
+        assert_eq!(sheet.col_width(4), Some(DEFAULT_COL_WIDTH));
+        // A run far past the columns shown is cut, not stored
+        assert!(sheet.col_widths.len() <= SHEET_COLS as usize);
+        assert_eq!(sheet.row_heights, [3000, 0, 1275]);
+        assert_eq!(sheet.row_height(0), Some(3000));
+        // Not set: `defaultRowHeight`
+        assert_eq!(sheet.row_height(1), Some(1500));
+        assert_eq!(sheet.row_height(2), Some(1275));
+    }
+
+    /// #1402: merged ranges are read from the list that follows the cells, cut to the cells
+    /// shown; one cell, or one outside them, isn't a merge.
+    #[test]
+    fn workbook_merged_cells() {
+        let data = r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Title</t></is></c></row><row r="2"><c r="A2"><v>1</v></c><c r="D2"><v>2</v></c></row><row r="3"><c r="A3"><v>3</v></c></row>"#;
+        let merges = r#"<mergeCells count="5"><mergeCell ref="A1:C1"/><mergeCell ref="B2:B3"/><mergeCell ref="C2:C2"/><mergeCell ref="D3:F9"/><mergeCell ref="AZ1:BA2"/></mergeCells>"#;
+        let bytes = fixtures::xlsx_around(&[("S", data)], &[], "", ("", merges));
+        let sheet = read_workbook(Cursor::new(bytes), 0).unwrap().sheet;
+        let merge = |row, col, rows, cols| Merge {
+            row,
+            col,
+            rows,
+            cols,
+        };
+        // D3:F9 is cut to the last row and column with cells (3 × 4): one cell is no merge.
+        assert_eq!(sheet.merges, [merge(0, 0, 1, 3), merge(1, 1, 2, 1)]);
+        assert_eq!(sheet.rows.len(), 3);
+        assert_eq!(sheet.columns(), 4);
+        let none = fixtures::xlsx(&[("S", data)], &[], "");
+        assert!(
+            read_workbook(Cursor::new(none), 0)
+                .unwrap()
+                .sheet
+                .merges
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_sheet_without_sizes_leaves_them_to_the_reader() {
+        let data = r#"<row r="1"><c r="A1"><v>1</v></c></row>"#;
+        let sheet = read_workbook(Cursor::new(fixtures::xlsx(&[("S", data)], &[], "")), 0)
+            .unwrap()
+            .sheet;
+        assert_eq!(sheet.col_width(0), None);
+        assert_eq!(sheet.row_height(0), None);
+        // A default column width alone is a width for every column.
+        let bytes = fixtures::xlsx_with(
+            &[("S", data)],
+            &[],
+            "",
+            r#"<sheetFormatPr defaultColWidth="12.5" defaultRowHeight="18"/>"#,
+        );
+        let sheet = read_workbook(Cursor::new(bytes), 0).unwrap().sheet;
+        assert_eq!(sheet.col_width(7), Some(1250));
+        assert_eq!(sheet.row_height(0), Some(1800));
+        // Nonsense sizes are ignored or capped.
+        let bytes = fixtures::xlsx_with(
+            &[("S", r#"<row r="1" ht="-3"><c r="A1"><v>1</v></c></row>"#)],
+            &[],
+            "",
+            r#"<cols><col min="1" max="1" width="99999"/><col min="2" max="2" width="x"/></cols>"#,
+        );
+        let sheet = read_workbook(Cursor::new(bytes), 0).unwrap().sheet;
+        assert_eq!(sheet.col_width(0), Some(MAX_COL_WIDTH));
+        assert_eq!(sheet.row_height(0), None);
+    }
+
+    #[test]
+    fn bold_cells_follow_their_font() {
+        let styles = r#"<fonts><font><sz val="11"/></font><font><b/></font><font><b val="0"/></font></fonts><cellXfs><xf numFmtId="0" fontId="0"/><xf numFmtId="0" fontId="1"/><xf numFmtId="0" fontId="2"/></cellXfs>"#;
+        let data = r#"<row r="1"><c r="A1" s="0"><v>1</v></c><c r="B1" s="1"><v>2</v></c><c r="C1" s="2"><v>3</v></c><c r="D1"><v>4</v></c></row>"#;
+        let bytes = fixtures::xlsx(&[("S", data)], &[], styles);
+        let sheet = read_workbook(Cursor::new(bytes), 0).unwrap().sheet;
+        let bold: Vec<bool> = sheet.rows[0].iter().map(|c| sheet.look(c).bold).collect();
+        assert_eq!(bold, [false, true, false, false]);
+    }
+
+    /// The `styles.xml` of the look tests: fonts, fills, borders and the cell styles combining
+    /// them (index: what it shows).
+    const LOOK_STYLES: &str = concat!(
+        r#"<numFmts count="3"><numFmt numFmtId="164" formatCode="&quot;¥&quot;#,##0.00"/><numFmt numFmtId="165" formatCode="[$€-2] #,##0.0;(#,##0.0)"/><numFmt numFmtId="166" formatCode="0.000"/></numFmts>"#,
+        r#"<fonts count="5"><font><sz val="11"/><color theme="1"/><name val="Calibri"/></font>"#,
+        r#"<font><i/><u/><strike/><sz val="22"/><color rgb="FFFF0000"/></font>"#,
+        r#"<font><color theme="4" tint="0.5"/></font><font><color indexed="10"/></font><font><color indexed="64"/></font></fonts>"#,
+        r#"<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>"#,
+        r#"<fill><patternFill patternType="solid"><fgColor theme="0" tint="-0.1499984740745262"/><bgColor indexed="64"/></patternFill></fill>"#,
+        r#"<fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/></patternFill></fill></fills>"#,
+        r#"<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border>"#,
+        r#"<border><left style="thin"><color indexed="64"/></left><right style="medium"><color rgb="FF0000FF"/></right><top style="dashed"><color auto="1"/></top><bottom style="double"><color theme="4"/></bottom><diagonal style="thick"><color rgb="FF00FF00"/></diagonal></border>"#,
+        r#"<border><left style="dotted"/><right/><top style="hair"/><bottom style="thick"/></border></borders>"#,
+        r#"<cellStyleXfs count="1"><xf numFmtId="0" fontId="1" fillId="3" borderId="1"/></cellStyleXfs>"#,
+        r#"<cellXfs count="9"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/>"#,
+        r#"<xf numFmtId="0" fontId="1" fillId="2" borderId="2"/>"#,
+        r#"<xf numFmtId="0" fontId="2" fillId="3" borderId="0"><alignment horizontal="center" vertical="top" wrapText="1"/></xf>"#,
+        r#"<xf numFmtId="164" fontId="3" fillId="0" borderId="0"><alignment horizontal="right" vertical="center"/></xf>"#,
+        r#"<xf numFmtId="165" fontId="4" fillId="0" borderId="0"><alignment horizontal="centerContinuous"/></xf>"#,
+        r#"<xf numFmtId="166" fontId="0" fillId="1" borderId="0"><alignment horizontal="justify"/></xf>"#,
+        r#"<xf numFmtId="4" fontId="0" fillId="0" borderId="0"/>"#,
+        r#"<xf numFmtId="3" fontId="0" fillId="0" borderId="0"/></cellXfs>"#,
+        r#"<dxfs count="1"><dxf><font><b/><color rgb="FF9C0006"/></font><fill><patternFill><bgColor rgb="FFFFC7CE"/></patternFill></fill><border><left style="thick"/></border></dxf></dxfs>"#,
+    );
+
+    fn look_sheet(data: &str) -> Sheet {
+        let bytes = fixtures::xlsx(&[("S", data)], &[], LOOK_STYLES);
+        read_workbook(Cursor::new(bytes), 0).unwrap().sheet
+    }
+
+    /// #1402: borders by side, with their kinds, widths and colors; Excel's automatic color and
+    /// the system text color (indexed 64) are automatic. Conditional formats don't count.
+    #[test]
+    fn borders_by_side() {
+        let sheet = look_sheet(
+            r#"<row r="1"><c r="A1" s="1" t="inlineStr"><is><t>box</t></is></c><c r="B1" s="2"><v>1</v></c></row>"#,
+        );
+        let line = |width, kind, color| Some(Line { width, kind, color });
+        assert_eq!(
+            sheet.look_at(0, 0).borders,
+            Borders {
+                left: line(1, LineKind::Solid, None),
+                right: line(2, LineKind::Solid, Some(0x0000FF)),
+                top: line(1, LineKind::Dashed, None),
+                // Theme 4 is accent1.
+                bottom: line(3, LineKind::Double, Some(0x4472C4)),
+            }
+        );
+        assert_eq!(
+            sheet.look_at(0, 1).borders,
+            Borders {
+                left: line(1, LineKind::Dotted, None),
+                right: None,
+                top: line(1, LineKind::Solid, None),
+                bottom: line(3, LineKind::Solid, None),
+            }
+        );
+        // The cell style list's own, and the conditional format's, aren't a cell's.
+        assert_eq!(sheet.look_at(5, 5).borders, Borders::default());
+        assert_eq!(
+            Line::heavier(
+                line(1, LineKind::Solid, None),
+                line(2, LineKind::Dashed, None)
+            ),
+            line(2, LineKind::Dashed, None)
+        );
+        assert_eq!(
+            Line::heavier(None, line(1, LineKind::Solid, Some(1))),
+            line(1, LineKind::Solid, Some(1))
+        );
+    }
+
+    /// #1402: solid fills by rgb and by theme color and tint; the gray125 pattern every
+    /// workbook lists second names no color, so it draws nothing. Font colors by rgb, theme and
+    /// tint, and the indexed palette.
+    #[test]
+    fn fills_and_font_colors() {
+        let sheet = look_sheet(
+            r#"<row r="1"><c r="A1" s="2"><v>1</v></c><c r="B1" s="3"><v>2</v></c><c r="C1" s="4"><v>3</v></c><c r="D1" s="5"><v>4</v></c><c r="E1" s="6"><v>5</v></c><c r="F1"><v>6</v></c></row>"#,
+        );
+        // White (lt1, theme 0) darkened by 15%
+        assert_eq!(sheet.look_at(0, 0).fill, Some(0xD9D9D9));
+        assert_eq!(sheet.look_at(0, 1).fill, Some(0xFFFF00));
+        assert_eq!(sheet.look_at(0, 2).fill, None);
+        assert_eq!(sheet.look_at(0, 4).fill, None);
+        // Patterns mix their colors.
+        assert_eq!(mix(0x000000, 0xFFFFFF, 0.5), 0x808080);
+        assert_eq!(mix(0xFF0000, 0x0000FF, 1.), 0xFF0000);
+        // Font colors: rgb, theme 1 (dk1, black), indexed 10 (red), indexed 64 (automatic)
+        assert_eq!(sheet.look_at(0, 0).color, Some(0xFF0000));
+        assert_eq!(sheet.look_at(0, 2).color, Some(0xFF0000));
+        assert_eq!(sheet.look_at(0, 3).color, None);
+        assert_eq!(sheet.look_at(0, 4).color, Some(0x000000));
+        // A cell without a style has the first cell style's look.
+        assert_eq!(sheet.look_at(0, 5).color, Some(0x000000));
+        // Accent1 (4472C4) lightened by half
+        let light = sheet.look_at(0, 1).color.unwrap();
+        let [_, r, g, b] = light.to_be_bytes();
+        assert!(r > 0x90 && g > 0xB0 && b > 0xD8 && b > r, "{light:06X}");
+        assert_eq!(tinted(0x000000, 0.5), 0x808080);
+        assert_eq!(tinted(0xFFFFFF, -0.5), 0x808080);
+        assert_eq!(tinted(0x4472C4, 0.), 0x4472C4);
+    }
+
+    /// #1402: italic, underline, strikethrough and size against the normal font; alignment and
+    /// wrapping, which keeps a cell's line breaks.
+    #[test]
+    fn fonts_and_alignment() {
+        let sheet = look_sheet(
+            r#"<row r="1"><c r="A1" s="2" t="inlineStr"><is><t>big</t></is></c><c r="B1" s="3" t="inlineStr"><is><t>two&#10;lines</t></is></c><c r="C1" s="4"><v>1</v></c><c r="D1" s="5"><v>1</v></c><c r="E1" s="6" t="inlineStr"><is><t>a&#10;b</t></is></c><c r="F1" t="inlineStr"><is><t>one&#10;line</t></is></c></row>"#,
+        );
+        let big = sheet.look_at(0, 0);
+        assert!(big.italic && big.underline && big.strike && !big.bold);
+        assert_eq!(big.size, 200);
+        assert_eq!(sheet.look_at(0, 2).size, 100);
+        let wrapped = sheet.look_at(0, 1);
+        assert_eq!(wrapped.horizontal, HAlign::Center);
+        assert_eq!(wrapped.vertical, Some(VAlign::Top));
+        assert!(wrapped.wrap);
+        assert_eq!(sheet.rows[0][1].text, "two\nlines");
+        assert_eq!(
+            (sheet.look_at(0, 2).horizontal, sheet.look_at(0, 2).vertical),
+            (HAlign::Right, Some(VAlign::Center))
+        );
+        assert_eq!(sheet.look_at(0, 3).horizontal, HAlign::Center);
+        assert_eq!(sheet.look_at(0, 3).vertical, None);
+        // Justified text wraps.
+        assert!(sheet.look_at(0, 4).wrap);
+        assert_eq!(sheet.look_at(0, 4).horizontal, HAlign::Left);
+        assert_eq!(sheet.rows[0][4].text, "a\nb");
+        // Not wrapped: one line.
+        assert_eq!(sheet.rows[0][5].text, "one line");
+        assert_eq!(sheet.look_at(0, 5).horizontal, HAlign::General);
+    }
+
+    /// #1402: thousands separators, fixed decimals, currency symbols in quotes and brackets, and
+    /// a negative section in parentheses.
+    #[test]
+    fn number_formats() {
+        let sheet = look_sheet(
+            r#"<row r="1"><c r="A1" s="4"><v>1234567.891</v></c><c r="B1" s="5"><v>-1234.56</v></c><c r="C1" s="5"><v>98.76</v></c><c r="D1" s="6"><v>3.14159</v></c><c r="E1" s="7"><v>-1234.5</v></c><c r="F1" s="8"><v>999999.5</v></c><c r="G1" s="7"><v>-0.001</v></c></row>"#,
+        );
+        let texts: Vec<&str> = sheet.rows[0].iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "¥1,234,567.89",
+                "(1,234.6)",
+                "€ 98.8",
+                "3.142",
+                "-1,234.50",
+                "1,000,000",
+                "0.00"
+            ]
+        );
+        assert!(sheet.rows[0].iter().all(|c| c.numeric));
+        let number = |code: &str, value: &str| format_number(value, &classify_format(code), false);
+        assert_eq!(number("#,##0", "1234"), "1,234");
+        assert_eq!(number("#,##0", "-999"), "-999");
+        assert_eq!(number("0.0", "2"), "2.0");
+        assert_eq!(number("#,##0.00_);[Red](#,##0.00)", "-5"), "(5.00)");
+        assert_eq!(number("#,##0,\"K\"", "1234567"), "1,235K");
+        assert_eq!(number("\"days\" 0", "5"), "days 5");
+        assert_eq!(number("$#,##0.00", "-1234.5"), "-$1,234.50");
+        // Text between the digits, a fraction or a text section: shown as stored.
+        assert_eq!(number("000-0000", "1234567"), "1234567");
+        assert_eq!(number("# ?/?", "1.5"), "1.5");
+        assert_eq!(number("@", "12"), "12");
+    }
+
+    /// #1402: an empty cell with a border or a fill is kept (a form's empty box), one with only
+    /// a font isn't, and the sheet's rows reach the last kept cell.
+    #[test]
+    fn styled_empty_cells_are_kept() {
+        let sheet = look_sheet(
+            r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" s="1"/><c r="C1" s="5"/></row><row r="3"><c r="A3" s="3"><v></v></c><c r="D3" s="1" t="s"><v></v></c></row><row r="4"><c r="A4" s="0"/></row>"#,
+        );
+        assert_eq!(sheet.rows.len(), 3);
+        assert_eq!(sheet.columns(), 4);
+        assert!(sheet.rows[0][1].text.is_empty());
+        assert!(sheet.look_at(0, 1).borders.left.is_some());
+        // Font only: dropped, so it has the plain look.
+        assert_eq!(sheet.look_at(0, 2), &CellLook::default());
+        assert_eq!(sheet.look_at(2, 0).fill, Some(0xFFFF00));
+        assert!(sheet.look_at(2, 3).borders.bottom.is_some());
+    }
+
+    /// #1402: a sheet that hides Excel's gridlines says so; a plain one draws them, and its
+    /// cells have the plain look.
+    #[test]
+    fn gridlines_can_be_hidden() {
+        let data = r#"<row r="1"><c r="A1"><v>1</v></c></row>"#;
+        let bytes = fixtures::xlsx_with(
+            &[("S", data)],
+            &[],
+            "",
+            r#"<sheetViews><sheetView showGridLines="0" tabSelected="1" workbookViewId="0"/></sheetViews>"#,
+        );
+        let sheet = read_workbook(Cursor::new(bytes), 0).unwrap().sheet;
+        assert!(sheet.no_gridlines);
+        let sheet = read_workbook(Cursor::new(fixtures::xlsx(&[("S", data)], &[], "")), 0)
+            .unwrap()
+            .sheet;
+        assert!(!sheet.no_gridlines);
+        assert!(sheet.looks.is_empty());
+        assert_eq!(sheet.look(&sheet.rows[0][0]), &CellLook::default());
+    }
+
+    /// #1402: theme colors come from the workbook's theme part, in Excel's order (light and dark
+    /// swapped against the part's).
+    #[test]
+    fn theme_colors_follow_the_theme_part() {
+        let theme = r#"<?xml version="1.0"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="Mine"><a:dk1><a:sysClr val="windowText" lastClr="111111"/></a:dk1><a:lt1><a:sysClr val="window" lastClr="FEFEFE"/></a:lt1><a:dk2><a:srgbClr val="1F497D"/></a:dk2><a:lt2><a:srgbClr val="EEECE1"/></a:lt2><a:accent1><a:srgbClr val="4F81BD"/></a:accent1></a:clrScheme><a:fontScheme name="x"><a:majorFont><a:latin typeface="Cambria"/></a:majorFont></a:fontScheme><a:fmtScheme name="x"><a:fillStyleLst><a:solidFill><a:srgbClr val="ABCDEF"/></a:solidFill></a:fillStyleLst></a:fmtScheme></a:themeElements></a:theme>"#;
+        let colors = parse_theme(&Part {
+            bytes: theme.as_bytes().to_vec(),
+            truncated: false,
+        });
+        assert_eq!(colors[0], 0xFEFEFE);
+        assert_eq!(colors[1], 0x111111);
+        assert_eq!(colors[2], 0xEEECE1);
+        assert_eq!(colors[3], 0x1F497D);
+        assert_eq!(colors[4], 0x4F81BD);
+        // Not in the part: the Office theme's
+        assert_eq!(colors[5], OFFICE_THEME[5]);
+        // The part is read only for cells whose colors need more than white and black.
+        let styles = parse_cell_styles(&Part {
+            bytes: format!("<styleSheet>{LOOK_STYLES}</styleSheet>").into_bytes(),
+            truncated: false,
+        })
+        .unwrap();
+        assert!(!styles.needs_theme(&BTreeSet::from([0, 2, 99])));
+        assert!(styles.needs_theme(&BTreeSet::from([0, 1])));
+        assert!(styles.needs_theme(&BTreeSet::from([3])));
     }
 
     #[test]
@@ -2412,10 +3825,17 @@ mod tests {
         assert_eq!(classify_format("0.00%"), Format::Percent(2));
         assert_eq!(classify_format("[Red]0%;-0%"), Format::Percent(0));
         assert_eq!(classify_format("0.00E+00"), Format::General);
-        assert_eq!(classify_format("\"days\" 0"), Format::General);
+        let days = NumberFormat {
+            prefix: "days ".into(),
+            ..NumberFormat::default()
+        };
+        assert_eq!(
+            classify_format("\"days\" 0"),
+            Format::Number(Box::new((days, None)))
+        );
         assert_eq!(
             classify_format("#,##0.00_);[Red](#,##0.00)"),
-            Format::General
+            plain_number(2, true, true)
         );
         assert_eq!(classify_format("General"), Format::General);
         assert_eq!(
@@ -2440,7 +3860,7 @@ mod tests {
             Some("1900-03-01")
         );
         assert_eq!(format_date(-1.0, false, (true, false, false)), None);
-        assert_eq!(format_number("abc", Format::Percent(1), false), "abc");
+        assert_eq!(format_number("abc", &Format::Percent(1), false), "abc");
     }
 
     #[test]

@@ -46,7 +46,8 @@ pub(super) struct Narrows {
 /// Plain name query (no filters, folders, exclusions or other syntax): can search within the
 /// previous results.
 pub(super) fn can_narrow(input: &str) -> bool {
-    !input.trim().is_empty() && !input.contains(['!', '^', '$', '\'', '\\', '/', ':', '*', '|'])
+    !input.trim().is_empty()
+        && !input.contains(['!', '^', '$', '\'', '\\', '/', ':', '*', '?', '|'])
 }
 
 /// Whether results can be kept for narrowing: every alphanumeric term has at least 3 chars

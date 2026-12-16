@@ -62,7 +62,7 @@ export function verdict(issue, comments, now = Date.now()) {
   return now - last >= wait ? close : null;
 }
 
-async function github(method, path, body) {
+export async function github(method, path, body) {
   const response = await fetch(`https://api.github.com${path}`, {
     method,
     headers: {
@@ -76,7 +76,8 @@ async function github(method, path, body) {
   return { data: await response.json(), next: /<([^>]+)>;\s*rel="next"/.exec(response.headers.get('link') ?? '')?.[1] };
 }
 
-async function all(path) {
+/** Every item of a list, through all its pages. */
+export async function all(path) {
   const items = [];
   let url = path;
   while (url) {

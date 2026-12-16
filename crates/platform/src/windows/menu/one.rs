@@ -9,7 +9,8 @@
 //! - a packaged command (or a registry one with an `ExplorerCommandHandler`) through
 //!   `IExplorerCommand`: created by its class id alone, it gives its title, icon and state, and
 //!   `Invoke` runs it. One with commands of its own (NanaZip's "Extract here", ...) becomes its
-//!   submenu, each command in it run the same way, so a pinned one shows as quickly (#283).
+//!   submenu, each command in it run the same way, so a pinned one shows as quickly (#283). Their
+//!   own submenus follow, as deep and as long as the classic menu is read (#1691).
 //!
 //! Measured: a registry command 9 to 20 ms, a packaged one 2 to 140 ms, against 0.25 to 1.8 s
 //! for the whole Windows menu, which waits for its slowest extension.
@@ -52,9 +53,7 @@ use windows::Win32::Storage::FileSystem::{
     FILE_FLAGS_AND_ATTRIBUTES, GetDriveTypeW, GetLogicalDrives,
 };
 use windows::Win32::System::Com::IDataObject;
-use windows::Win32::System::Ole::{
-    DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE,
-};
+use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
 use windows::Win32::System::WindowsProgramming::{DRIVE_REMOTE, DRIVE_REMOVABLE};
@@ -195,32 +194,64 @@ fn command(
             }
         }
     }
-    // SAFETY: plain COM call on this STA thread.
-    let flags = unsafe { command.GetFlags() }.unwrap_or(0);
-    // SAFETY: as above.
-    let state = unsafe { command.GetState(&items, true) }.unwrap_or(0);
     let verb = match handler.kind {
         HandlerKind::Command => &handler.clsid,
         _ => &handler.name,
     };
     let mut actions = Vec::new();
-    let entries = shown(&command, &items, verb, &mut actions, flags, state)
+    let entries = shown(&command, &items, verb, &mut actions)
         .into_iter()
         .collect();
     let menu: IContextMenu = Single(actions, sited).into();
     Ok((menu, entries))
 }
 
+/// A command's flags (whether it has commands of its own, or is a separator) and its state for
+/// `items`. The state is asked first: a command may only read what it holds then, and say of
+/// itself that it holds nothing before, so its submenu came out as one plain row (#1691).
+fn flags_and_state(command: &IExplorerCommand, items: &IShellItemArray) -> (u32, u32) {
+    // SAFETY: plain COM call on this STA thread.
+    let state = unsafe { command.GetState(items, true) }.unwrap_or(0);
+    // SAFETY: as above.
+    let flags = unsafe { command.GetFlags() }.unwrap_or(0);
+    (flags, state)
+}
+
+/// How much of a command's submenus is read: the classic menu's limits, so a command listing
+/// more, or deeper, than any menu shows is cut as that menu is (#1691).
+struct Reach {
+    /// The level being read: 0 for the top command's row.
+    depth: usize,
+    /// Rows still allowed, over the whole command.
+    left: usize,
+}
+
 /// `command`'s row, its action added to `actions` (the row's id is its place there plus one);
 /// `None` when it is hidden for these items or has no title. One with commands of its own is
-/// their submenu (one level: deeper ones are left to the whole menu).
+/// their submenu, and theirs in turn, as far as the classic menu reads ([`Reach`]).
 fn shown(
+    command: &IExplorerCommand,
+    items: &IShellItemArray,
+    verb: &str,
+    actions: &mut Vec<Action>,
+) -> Option<ShellMenuEntry> {
+    let (flags, state) = flags_and_state(command, items);
+    let mut reach = Reach {
+        depth: 0,
+        left: super::MAX_ITEMS,
+    };
+    shown_in(command, items, verb, actions, flags, state, &mut reach)
+}
+
+/// [`shown`] for a command `reach` levels down.
+fn shown_in(
     command: &IExplorerCommand,
     items: &IShellItemArray,
     verb: &str,
     actions: &mut Vec<Action>,
     flags: u32,
     state: u32,
+    reach: &mut Reach,
 ) -> Option<ShellMenuEntry> {
     let has = |bits: u32, flag: i32| bits & flag.cast_unsigned() != 0;
     if has(state, ECS_HIDDEN.0) {
@@ -238,11 +269,11 @@ fn shown(
         .and_then(|spec| icon_of(&spec));
     let enabled = !has(state, ECS_DISABLED.0);
     if has(flags, ECF_HASSUBCOMMANDS.0) {
-        // Only the top command opens a submenu here.
-        if !actions.is_empty() {
+        // Past the classic menu's depth: left out, as it leaves out its submenus there.
+        if reach.depth + 1 >= super::MAX_DEPTH {
             return None;
         }
-        let children = sub_commands(command, items, actions);
+        let children = sub_commands(command, items, actions, reach);
         let (label, access) = read_label(&title);
         return (!children.is_empty()).then_some(ShellMenuEntry::Submenu {
             label,
@@ -271,14 +302,28 @@ fn shown(
 /// Most rows read from one command's own commands.
 const MAX_SUB_COMMANDS: usize = 200;
 
-/// The rows of a command's own commands (`EnumSubCommands`), separators included.
+/// The rows of a command's own commands (`EnumSubCommands`), separators included, one level
+/// down in `reach`.
 fn sub_commands(
     command: &IExplorerCommand,
     items: &IShellItemArray,
     actions: &mut Vec<Action>,
+    reach: &mut Reach,
 ) -> Vec<ShellMenuEntry> {
     // Holds the submenu's place, so the rows below are never taken for the top command.
     actions.push(Action::None);
+    reach.depth += 1;
+    let rows = read_sub_commands(command, items, actions, reach);
+    reach.depth -= 1;
+    crate::types::tidy_separators(rows)
+}
+
+fn read_sub_commands(
+    command: &IExplorerCommand,
+    items: &IShellItemArray,
+    actions: &mut Vec<Action>,
+    reach: &mut Reach,
+) -> Vec<ShellMenuEntry> {
     let mut rows = Vec::new();
     // SAFETY: plain COM call on this STA thread.
     let Ok(list) = (unsafe { command.EnumSubCommands() }) else {
@@ -286,6 +331,9 @@ fn sub_commands(
     };
     // A command listing more than this is misbehaving; the whole menu still shows it.
     for _ in 0..MAX_SUB_COMMANDS {
+        if reach.left == 0 {
+            break;
+        }
         let mut next = [None];
         let mut fetched = 0u32;
         // SAFETY: one slot to fill and a count, both ours.
@@ -294,25 +342,19 @@ fn sub_commands(
             break;
         }
         let Some(sub) = next[0].take() else { break };
-        // SAFETY: plain COM call on this STA thread.
-        let flags = unsafe { sub.GetFlags() }.unwrap_or(0);
-        // SAFETY: as above.
-        let state = unsafe { sub.GetState(items, true) }.unwrap_or(0);
+        let (flags, state) = flags_and_state(&sub, items);
         if flags & ECF_ISSEPARATOR.0.cast_unsigned() != 0 {
             rows.push(ShellMenuEntry::Separator);
             continue;
         }
-        // Deeper submenus are left to the whole menu: skip them before reading anything.
-        if flags & ECF_HASSUBCOMMANDS.0.cast_unsigned() != 0 {
-            continue;
-        }
         // SAFETY: as above; the canonical name is a GUID, the row's verb.
         let verb = unsafe { sub.GetCanonicalName() }.map_or_default(|g| format!("{{{g:?}}}"));
-        if let Some(row) = shown(&sub, items, &verb, actions, flags, state) {
+        if let Some(row) = shown_in(&sub, items, &verb, actions, flags, state, reach) {
+            reach.left = reach.left.saturating_sub(1);
             rows.push(row);
         }
     }
-    crate::types::tidy_separators(rows)
+    rows
 }
 
 fn item(
@@ -765,15 +807,15 @@ fn file_icon(path: &Path) -> Option<arke_core::thumbs::Thumbnail> {
 }
 
 /// Runs a "Send to" target: `items` dropped on `target`'s drop target, as File Explorer's Send
-/// To does. A copy where the target offers one (a folder on the same drive would otherwise take a
-/// move); a program's shortcut gets the files as arguments, the "Compressed folder" target zips
-/// them (in the background: the menu host lingers after a command).
+/// To does. Never a move, which isn't offered: a folder on the items' own drive or share would
+/// choose it. A program's shortcut gets the files as arguments, the "Compressed folder" target
+/// zips them (in the background: the menu host lingers after a command).
 fn drop_on(target: &Path, items: &IShellItemArray, owner: HWND) -> windows::core::Result<()> {
     // SAFETY: plain COM call on this STA thread.
     let data: IDataObject = unsafe { items.BindToHandler(None, &BHID_DataObject) }?;
     let target = crate::windows::shell_drop::drop_target_of(target, owner)?;
     let keys = MODIFIERKEYS_FLAGS(MK_LBUTTON.0);
-    let mut effect = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
+    let mut effect = DROPEFFECT_COPY | DROPEFFECT_LINK;
     // SAFETY: plain COM call; effect is a valid in/out pointer.
     unsafe { target.DragEnter(&data, keys, POINTL::default(), &raw mut effect) }?;
     if effect == DROPEFFECT_NONE {
@@ -934,22 +976,32 @@ mod tests {
             )
             .unwrap();
         }
-        let shortcut = send_to.join("Args tool.lnk");
-        {
-            use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, IPersistFile};
-            use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
-            // SAFETY: plain COM creation of a ShellLink object.
-            let link: IShellLinkW =
-                unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.unwrap();
-            let target = wide(script.as_os_str());
-            // SAFETY: a plain call on a valid link; target is NUL-terminated.
-            unsafe { link.SetPath(PCWSTR(target.as_ptr())) }.unwrap();
-            let save = wide(shortcut.as_os_str());
-            let file = link.cast::<IPersistFile>().unwrap();
-            // SAFETY: saved through IPersistFile; save is NUL-terminated.
-            unsafe { file.Save(PCWSTR(save.as_ptr()), true) }.unwrap();
-        }
+        save_shortcut(&script, &send_to.join("Args tool.lnk"));
         send_to
+    }
+
+    /// Saves a shortcut to `target` as the file `at`.
+    fn save_shortcut(target: &Path, at: &Path) {
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, IPersistFile};
+        use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+        // SAFETY: plain COM creation of a ShellLink object.
+        let link: IShellLinkW =
+            unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.unwrap();
+        let target = wide(target.as_os_str());
+        // SAFETY: a plain call on a valid link; target is NUL-terminated.
+        unsafe { link.SetPath(PCWSTR(target.as_ptr())) }.unwrap();
+        let save = wide(at.as_os_str());
+        let file = link.cast::<IPersistFile>().unwrap();
+        // SAFETY: saved through IPersistFile; save is NUL-terminated.
+        unsafe { file.Save(PCWSTR(save.as_ptr()), true) }.unwrap();
+    }
+
+    /// `file` as the items of a "Send to" menu.
+    fn sent(file: &Path) -> IShellItemArray {
+        let pidls = parse_pidls(&[file.to_path_buf()]).unwrap();
+        let ids: Vec<*const ITEMIDLIST> = pidls.0.iter().map(|p| p.cast_const()).collect();
+        // SAFETY: the PIDLs are valid for the call.
+        unsafe { SHCreateShellItemArrayFromIDLists(&ids) }.unwrap()
     }
 
     #[test]
@@ -976,12 +1028,8 @@ mod tests {
         let send_to = send_to_folder_with_shortcut(&dir);
         let file = dir.join("sent.txt");
         std::fs::write(&file, "x").unwrap();
-        let pidls = parse_pidls(std::slice::from_ref(&file)).unwrap();
-        let ids: Vec<*const ITEMIDLIST> = pidls.0.iter().map(|p| p.cast_const()).collect();
-        // SAFETY: the PIDLs are valid for the call.
-        let items: IShellItemArray = unsafe { SHCreateShellItemArrayFromIDLists(&ids) }.unwrap();
         let (_, target) = send_to_targets(&send_to).remove(0);
-        drop_on(&target, &items, HWND::default()).unwrap();
+        drop_on(&target, &sent(&file), HWND::default()).unwrap();
         let out = dir.join("args.txt");
         let mut got = None;
         for _ in 0..50 {
@@ -993,6 +1041,224 @@ mod tests {
         }
         let got = got.expect("the program never ran");
         assert!(got.contains("sent.txt"), "{got:?}");
+    }
+
+    /// A folder on the same drive (or the same share) takes a move by default, which took the
+    /// files away from where they were; File Explorer's Send To copies.
+    #[test]
+    fn a_file_sent_to_a_folder_on_its_drive_is_copied() {
+        let tmp_dir = crate::windows::long_tempdir("arke-sendto-copy-");
+        let dir = tmp_dir.path();
+        // SAFETY: first OLE call on this test's thread, which ends with the test.
+        unsafe { windows::Win32::System::Ole::OleInitialize(None) }.unwrap();
+        let folder = dir.join("there");
+        std::fs::create_dir(&folder).unwrap();
+        let file = dir.join("sent.txt");
+        std::fs::write(&file, "x").unwrap();
+        let shortcut = dir.join("there.lnk");
+        save_shortcut(&folder, &shortcut);
+        drop_on(&shortcut, &sent(&file), HWND::default()).unwrap();
+        // The folder may carry the drop out on a thread of its own.
+        let arrived = folder.join("sent.txt");
+        for _ in 0..100 {
+            super::super::pump_messages();
+            if arrived.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(arrived.exists(), "it never arrived");
+        assert!(file.exists(), "it was moved");
+    }
+
+    /// Commands of a packaged app's own, with commands of their own.
+    #[expect(
+        clippy::inline_always,
+        clippy::ref_as_ptr,
+        reason = "code generated by windows' implement macro"
+    )]
+    mod fake {
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
+
+        use windows::Win32::Foundation::{E_NOTIMPL, S_FALSE, S_OK};
+        use windows::Win32::System::Com::IBindCtx;
+        use windows::Win32::UI::Shell::{
+            IEnumExplorerCommand, IEnumExplorerCommand_Impl, IExplorerCommand,
+            IExplorerCommand_Impl, IShellItemArray, SHStrDupW,
+        };
+        use windows::core::{BOOL, GUID, HRESULT, PCWSTR, PWSTR, Ref};
+
+        /// A command with a title, flags and commands of its own; running it notes its title in
+        /// `ran`. Like some real ones it reads what it holds when asked for its state, so it only
+        /// knows its flags from then on (#1691).
+        #[windows::core::implement(IExplorerCommand)]
+        pub(super) struct Command {
+            pub(super) read: Cell<bool>,
+            pub(super) title: &'static str,
+            pub(super) flags: u32,
+            pub(super) children: Vec<IExplorerCommand>,
+            pub(super) ran: Rc<RefCell<Vec<String>>>,
+        }
+
+        impl IExplorerCommand_Impl for Command_Impl {
+            fn GetTitle(&self, _: Ref<IShellItemArray>) -> windows::core::Result<PWSTR> {
+                let text = arke_core::wide(self.title);
+                // SAFETY: NUL-terminated; the copy is the caller's to free.
+                unsafe { SHStrDupW(PCWSTR(text.as_ptr())) }
+            }
+
+            fn GetIcon(&self, _: Ref<IShellItemArray>) -> windows::core::Result<PWSTR> {
+                Err(E_NOTIMPL.into())
+            }
+
+            fn GetToolTip(&self, _: Ref<IShellItemArray>) -> windows::core::Result<PWSTR> {
+                Err(E_NOTIMPL.into())
+            }
+
+            fn GetCanonicalName(&self) -> windows::core::Result<GUID> {
+                Err(E_NOTIMPL.into())
+            }
+
+            fn GetState(&self, _: Ref<IShellItemArray>, _: BOOL) -> windows::core::Result<u32> {
+                self.read.set(true);
+                Ok(0)
+            }
+
+            fn Invoke(
+                &self,
+                _: Ref<IShellItemArray>,
+                _: Ref<IBindCtx>,
+            ) -> windows::core::Result<()> {
+                self.ran.borrow_mut().push(self.title.to_owned());
+                Ok(())
+            }
+
+            fn GetFlags(&self) -> windows::core::Result<u32> {
+                Ok(if self.read.get() { self.flags } else { 0 })
+            }
+
+            fn EnumSubCommands(&self) -> windows::core::Result<IEnumExplorerCommand> {
+                Ok(List {
+                    items: self.children.clone(),
+                    at: Cell::new(0),
+                }
+                .into())
+            }
+        }
+
+        /// A command's own commands, one after the other.
+        #[windows::core::implement(IEnumExplorerCommand)]
+        struct List {
+            items: Vec<IExplorerCommand>,
+            at: Cell<usize>,
+        }
+
+        impl IEnumExplorerCommand_Impl for List_Impl {
+            fn Next(
+                &self,
+                celt: u32,
+                out: *mut Option<IExplorerCommand>,
+                fetched: *mut u32,
+            ) -> HRESULT {
+                let mut got = 0u32;
+                while got < celt {
+                    let Some(next) = self.items.get(self.at.get()) else {
+                        break;
+                    };
+                    // SAFETY: the caller gives room for `celt` commands.
+                    unsafe { out.wrapping_add(got as usize).write(Some(next.clone())) };
+                    self.at.set(self.at.get() + 1);
+                    got += 1;
+                }
+                if !fetched.is_null() {
+                    // SAFETY: a count the caller gave room for.
+                    unsafe { fetched.write(got) };
+                }
+                if got == celt { S_OK } else { S_FALSE }
+            }
+
+            fn Skip(&self, _: u32) -> windows::core::Result<()> {
+                Err(E_NOTIMPL.into())
+            }
+
+            fn Reset(&self) -> windows::core::Result<()> {
+                self.at.set(0);
+                Ok(())
+            }
+
+            fn Clone(&self) -> windows::core::Result<IEnumExplorerCommand> {
+                Err(E_NOTIMPL.into())
+            }
+        }
+    }
+
+    /// The rows as text: titles, `-` for a separator, a submenu's rows in brackets.
+    fn shape(entries: &[ShellMenuEntry]) -> String {
+        entries
+            .iter()
+            .map(|entry| match entry {
+                ShellMenuEntry::Item { label, .. } => label.clone(),
+                ShellMenuEntry::Separator => "-".to_owned(),
+                ShellMenuEntry::Submenu {
+                    label, children, ..
+                } => format!("{label}[{}]", shape(children)),
+            })
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+
+    /// #1691: a packaged command's own commands are listed as submenus like the classic menu's,
+    /// with their separators and the depth limit it has, and each runs by its own `Invoke`.
+    #[test]
+    fn a_packaged_command_lists_its_submenus_to_the_depth_limit() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let _com = crate::windows::fileops::Com::init().unwrap();
+        let tmp_dir = crate::windows::long_tempdir("arke-explorer-command-");
+        let file = tmp_dir.path().join("one.txt");
+        std::fs::write(&file, "x").unwrap();
+        let items = sent(&file);
+        let ran = Rc::new(RefCell::new(Vec::new()));
+        let make = |title: &'static str,
+                    flags: u32,
+                    children: Vec<IExplorerCommand>|
+         -> IExplorerCommand {
+            fake::Command {
+                read: std::cell::Cell::new(false),
+                title,
+                flags,
+                children,
+                ran: Rc::clone(&ran),
+            }
+            .into()
+        };
+        let sub = ECF_HASSUBCOMMANDS.0.cast_unsigned();
+        let separator = ECF_ISSEPARATOR.0.cast_unsigned();
+        // Tools is the first level, Too deep would be the fifth.
+        let too_deep = make("Too deep", sub, vec![make("Never", 0, vec![])]);
+        let deeper = make("Deeper", sub, vec![make("C", 0, vec![]), too_deep]);
+        let more = make("More", sub, vec![make("B", 0, vec![]), deeper]);
+        let top = make(
+            "Tools",
+            sub,
+            vec![make("A", 0, vec![]), make("", separator, vec![]), more],
+        );
+        let mut actions = Vec::new();
+        let row = shown(&top, &items, "{tools}", &mut actions).expect("a submenu");
+        assert_eq!(
+            shape(&[row]),
+            "Tools[A | - | More[B | Deeper[C]]]",
+            "nested submenus, separators, and nothing past the fourth level"
+        );
+
+        // Its places: the submenus' own (`None`), then each command in the order read.
+        let Some(Action::Command { command, items: on }) = actions.get(3) else {
+            panic!("place 3 is not a command: {} places", actions.len());
+        };
+        // SAFETY: plain COM call on the thread that made it.
+        unsafe { command.Invoke(on, None) }.unwrap();
+        assert_eq!(*ran.borrow(), ["B"]);
     }
 
     #[test]

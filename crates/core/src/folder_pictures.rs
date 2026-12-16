@@ -1,6 +1,6 @@
 //! The pictures a folder shows on its icon in the icons view (#324): which of its files are
-//! picked, and the two small prints laid out over a transparent square that the folder's front
-//! flap is drawn over.
+//! picked (images, and videos by a frame, #1001), and the two prints laid out over a transparent
+//! square that the folder's front flap is drawn over.
 //!
 //! Picking reads one directory listing and nothing else; the files are only named here. The
 //! caller makes (or finds cached) their thumbnails and hands them to [`compose`].
@@ -15,7 +15,7 @@
 use std::io;
 
 use crate::entry::Entry;
-use crate::filetype::can_thumbnail;
+use crate::filetype::{can_thumbnail, can_video_thumbnail};
 use crate::thumbs::Thumbnail;
 
 /// Pictures on a folder icon.
@@ -38,40 +38,51 @@ fn is_cover(entry: &Entry) -> bool {
 }
 
 /// The files of a folder that show on its icon, best first: at most [`MAX_CANDIDATES`] images the
-/// thumbnail pipeline can decode (never an online-only cloud file: reading it would download it).
-/// A `folder.*` or `cover.*` picture comes first, even a hidden one (media players hide theirs);
-/// then the images in File Explorer's name order, skipping hidden ones. Looks at the first
-/// [`SCAN_LIMIT`] entries of `listing`.
+/// thumbnail pipeline can decode, or videos (#1001), whose frame Windows makes (never an
+/// online-only cloud file: reading it would download it). A `folder.*` or `cover.*` picture comes
+/// first, even a hidden one (media players hide theirs); then the images in File Explorer's name
+/// order, then the videos, skipping hidden ones: a picture costs less than a video's frame, so a
+/// folder of both shows its pictures. Looks at the first [`SCAN_LIMIT`] entries of `listing`.
+/// [`is_video`] tells the two apart.
 pub fn pick(listing: impl IntoIterator<Item = io::Result<Entry>>) -> Vec<Entry> {
-    let mut images: Vec<(bool, Entry)> = listing
+    let mut found: Vec<(bool, bool, Entry)> = listing
         .into_iter()
         .take(SCAN_LIMIT)
         .filter_map(Result::ok)
-        .filter(can_thumbnail)
-        .map(|entry| (is_cover(&entry), entry))
-        .filter(|(cover, entry)| *cover || !entry.is_hidden())
+        .filter(|entry| can_thumbnail(entry) || is_video(entry))
+        .map(|entry| (is_cover(&entry), is_video(&entry), entry))
+        .filter(|(cover, _, entry)| *cover || !entry.is_hidden())
         .collect();
-    images.sort_by(|(a_cover, a), (b_cover, b)| {
+    found.sort_by(|(a_cover, a_video, a), (b_cover, b_video, b)| {
         b_cover
             .cmp(a_cover)
+            .then_with(|| a_video.cmp(b_video))
             .then_with(|| a.collation().cmp(b.collation()))
     });
-    images
+    found
         .into_iter()
         .take(MAX_CANDIDATES)
-        .map(|(_, entry)| entry)
+        .map(|(_, _, entry)| entry)
         .collect()
+}
+
+/// Whether a file [`pick`] chose is a video, whose picture is a frame Windows makes rather than an
+/// image Arke decodes.
+pub fn is_video(entry: &Entry) -> bool {
+    can_video_thumbnail(entry)
 }
 
 /// A print's place on the folder icon, in sixteenths of its side: left, top, right, bottom. The
 /// folder's front flap (see `folder-lg-front.svg`) starts at 6.3, so the top of a print shows
-/// above it; the rest is under the flap.
+/// above it; the rest is under the flap. The folder's back spans 1.5 to 14.5 across and starts at
+/// 2.3 (its tab), so the prints stay within its sides and rise a little above its top, as papers
+/// tucked into a folder do: large enough to make out what they show (#1001).
 type Slot = [f32; 4];
 
-/// One picture, centered.
-const ONE: [Slot; 1] = [[3.6, 2.8, 12.4, 9.6]];
+/// One picture, centered, with the folder's back showing at its sides.
+const ONE: [Slot; 1] = [[3.0, 1.6, 13.0, 10.2]];
 /// Two pictures: the first in front and to the right, the second behind and to the left.
-const TWO: [Slot; 2] = [[5.7, 3.3, 13.1, 10.1], [2.9, 2.5, 10.3, 9.3]];
+const TWO: [Slot; 2] = [[5.1, 2.0, 13.9, 10.6], [2.1, 1.2, 10.9, 9.8]];
 
 /// The white edge of a print and the rounding of its corners, in sixteenths of the icon's side.
 const EDGE: f32 = 0.25;
@@ -257,8 +268,9 @@ mod tests {
         icon.rgba[((y * icon.width + x) * 4 + 3) as usize]
     }
 
+    /// Images come in name order, then videos (#1001); nothing else is picked.
     #[test]
-    fn images_come_in_name_order_and_only_images() {
+    fn images_come_in_name_order_then_videos() {
         let picked = pick([
             file("notes.txt", 10, 0),
             file("b.jpg", 10, 0),
@@ -266,7 +278,16 @@ mod tests {
             file("clip.mp4", 10, 0),
             file("c.webp", 10, 0),
         ]);
-        assert_eq!(names(&picked), ["A.png", "b.jpg", "c.webp"]);
+        assert_eq!(names(&picked), ["A.png", "b.jpg", "c.webp", "clip.mp4"]);
+        assert!(is_video(&picked[3]) && !is_video(&picked[0]));
+        let picked = pick([
+            file("trip.mkv", 10, 0),
+            file("empty.mp4", 0, 0),
+            file("Beach.MOV", 10, 0),
+            file("hidden.mp4", 10, 0x2),
+            file("online.mp4", 10, 0x40_0000),
+        ]);
+        assert_eq!(names(&picked), ["Beach.MOV", "trip.mkv"]);
     }
 
     #[test]

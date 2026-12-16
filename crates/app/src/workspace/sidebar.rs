@@ -3,10 +3,11 @@
 //! Tree children are listed on a background thread (`Fs::read_dir`); the UI thread only renders results.
 //! The tree under This PC follows the active pane's folder (#241): the folders down to it expand
 //! by themselves and close again once it moves elsewhere.
-//! Favorites, This PC, Network and Tabs each collapse to their heading (remembered); Home doesn't.
-//! Home, Favorites, the Shelf, This PC and Network can be hidden from their heading's menu (Home's
-//! and the Shelf's from their rows') and
-//! shown again from the menu of the sidebar's empty space (#323). The tiles belong to Favorites,
+//! Favorites, the Windows folders, This PC and Network each collapse to their heading
+//! (remembered); Home doesn't. Every section but the tabs can be hidden from its heading's menu
+//! (Home's, the Recycle Bin's and the Shelf's from their rows'), and shown again from the menu of
+//! the sidebar's empty space (#323). The Recycle Bin, the Shelf and the Windows folders are
+//! sections of their own since 0.13 (#1026, #1028, #1081). The tiles belong to Favorites,
 //! under its heading (#648): hiding Home leaves them, hiding or collapsing Favorites takes them
 //! too (#463). Tiles drag like
 //! app icons on a phone (`workspace/tabdrag.rs`). A favorite (tile or list entry) dragged out of
@@ -48,14 +49,16 @@ mod layout;
 mod menu;
 mod pin_drag;
 mod sections;
+mod submenu;
 mod tabs;
 mod tiles;
 mod tree;
 
-pub(super) use favorites::favorite_tiles;
+pub(super) use favorites::home_favorites;
 pub(super) use layout::{SectionRuns, TABS_GIVE_WAY, scrolling};
 pub(super) use menu::{MenuFor, SidebarMenu, file_menu};
 pub(super) use sections::{section_hidden, section_menu};
+pub(super) use submenu::{OpenPlaceMenu, SubMenu};
 pub(super) use tabs::tab_layout_button;
 pub(super) use tiles::TILE_LIFT;
 pub(super) use tree::place_default_name;
@@ -63,11 +66,23 @@ pub(super) use tree::place_default_name;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SidebarAction {
     OpenInNewTab(PathBuf),
+    /// A folder in a window of its own (#940).
+    OpenInNewWindow(PathBuf),
+    /// A drive's Windows menu, for the tools Windows adds to it (#1056): the file list's menu for
+    /// the drive, with those items in it, where this menu was.
+    MoreOptions(PathBuf),
+    /// A folder in the other side of the active tab, which is split first if it isn't (#1024).
+    OpenInSplit(PathBuf),
     TogglePin(PathBuf),
+    /// Adds a file to the favorites, or takes it out (#348).
+    TogglePinFile(PathBuf),
     /// Move a tile down to the pinned list.
     MoveToList(PathBuf),
     /// Move a pinned list entry up to the tiles.
     MoveToTiles(PathBuf),
+    /// "Show all as list" in the Favorites heading's menu, checked while every favorite is a row
+    /// of the list (`true`): picked, they all go to the list, or back to the tiles (#924).
+    FavoritesAsList(bool),
     /// A folder picked in the back or forward button's menu: `steps` down that pane's history,
     /// where `loc` was when the menu opened.
     HistoryJump {
@@ -132,6 +147,10 @@ pub(super) enum SidebarAction {
     RenamePlace(PathBuf),
     /// Give a favorite a name of its own, shown on its tile or row (#259).
     RenameFavorite(PathBuf),
+    /// Take a place (a drive, the user folder, a cloud folder, a WSL distribution, a Windows
+    /// folder) off the sidebar on its own (#670, #688, #855, #947, #376); "Show hidden items" in
+    /// the sidebar's menus puts it back.
+    HidePlace(PathBuf),
     /// Remove from the sidebar Network section.
     ForgetShare(PathBuf),
     /// Remove a saved SFTP/WebDAV location (and its saved password).
@@ -152,7 +171,6 @@ pub(super) enum SidebarAction {
     EmptyRecycleBin,
     /// "Restore all" from the same menu, asked first the same way.
     RestoreAllRecycled,
-    SetRecyclePinned(bool),
     /// The collapsed sidebar opens over the content on hover (#122).
     SetSidebarPeek(bool),
     /// "Expand to open folder" in the menu of the sidebar's empty space, checked while the tree
@@ -173,6 +191,19 @@ pub(super) enum SidebarAction {
     /// Takes a recent file off Windows' recent list and off Home at once (#696).
     RemoveRecent(PathBuf),
     CopyPath(PathBuf),
+    /// Puts the folder itself on the clipboard, to be pasted as a copy of it, beside "Copy path"
+    /// (D#774: only the path was offered, and pasting it made a text file).
+    CopyItem(PathBuf),
+    /// Pastes the clipboard's files into a folder, a drive or a share.
+    PasteInto(PathBuf),
+    /// A folder of the tree itself, as the file list's commands do to one of its folders: cut it,
+    /// name it (in its row) and delete it, for good with `forever` (Shift held).
+    CutItem(PathBuf),
+    RenameFolder(PathBuf),
+    DeleteFolder {
+        path: PathBuf,
+        forever: bool,
+    },
     /// Properties of a folder (`true`: no need to ask the disk) or a file.
     Properties(PathBuf, bool),
     /// A drive (or any folder): Windows Terminal there, File Explorer there.
@@ -398,6 +429,15 @@ pub(crate) struct Sidebar {
     /// active one, once each time it changes or the list changes height).
     pub(super) tabs_bar: crate::scrollbar::ScrollbarDrag,
     pub(super) tabs_revealed: std::cell::Cell<Option<(usize, gpui::Pixels)>>,
+    /// The vertical tabs were drawn as a stack last time (`render_tab_stack`, #318).
+    pub(super) tabs_stacked: std::cell::Cell<bool>,
+    /// The tab the stack shows while the wheel turns its cards; `None` is the active tab.
+    pub(super) tab_peek: std::cell::Cell<Option<usize>>,
+    /// Each turn of the stack's cards (counted, so its animation plays once) and whether the
+    /// new card comes from below (a later tab).
+    pub(super) tab_turn: std::cell::Cell<(u64, bool)>,
+    /// What the wheel has moved over the stack short of a whole card (smooth scrolling).
+    pub(super) tab_wheel: std::cell::Cell<gpui::Pixels>,
     pub(super) rail_places_scroll: gpui::ScrollHandle,
     pub(super) rail_tabs_scroll: gpui::ScrollHandle,
     /// The column of icons' buttons for the sections arranged below the tabs.
@@ -492,6 +532,10 @@ impl Sidebar {
             placed_below: std::cell::Cell::new((false, false)),
             tabs_bar: crate::scrollbar::ScrollbarDrag::default(),
             tabs_revealed: std::cell::Cell::new(None),
+            tabs_stacked: std::cell::Cell::new(false),
+            tab_peek: std::cell::Cell::new(None),
+            tab_turn: std::cell::Cell::new((0, true)),
+            tab_wheel: std::cell::Cell::new(gpui::px(0.)),
             rail_places_scroll: ScrollHandle::new(),
             rail_tabs_scroll: ScrollHandle::new(),
             rail_below_scroll: ScrollHandle::new(),
@@ -625,9 +669,10 @@ impl Sidebar {
     }
 
     /// The box to draw in the tree for `path`, while it is the place being renamed (Home draws
-    /// it instead when it shows).
+    /// it instead when it shows) or the folder (which only the tree has a row for).
     fn place_rename_box(&self, path: &Path) -> Option<Entity<TextInput>> {
-        if self.props.home_open {
+        let folder = self.place_rename.as_ref().is_some_and(|r| r.folder);
+        if self.props.home_open && !folder {
             return None;
         }
         self.place_rename_input(path)
@@ -679,9 +724,10 @@ impl Sidebar {
     }
 
     /// Where the pinned folder `path`'s row slides in from (its offset from where it is laid
-    /// out, down), while it slides; `None` for the Recycle Bin's row.
+    /// out, down), while it slides; `None` for the first row after the favorites (the Recycle
+    /// Bin's, as built).
     pub(crate) fn list_row_slide_from(&self, path: Option<&Path>) -> Option<f32> {
-        let key = path.map_or(PlaceRow::Recycle, |p| PlaceRow::Pinned(p.to_path_buf(), 0));
+        let key = path.map_or(PlaceRow::After(0), |p| PlaceRow::Pinned(p.to_path_buf(), 0));
         self.favorite_drag.rows.sliding_from(&key).map(|(_, dy)| dy)
     }
 
@@ -1054,8 +1100,9 @@ impl Workspace {
     }
 }
 
-/// Highlight for the current location (favorite tile, tab): a paper surface (the selection's
-/// wash when the frame is the paper already, #576). Background and border are drawn on this
+/// Highlight for the current location (favorite tile, tab): a paper surface, lifted a little in
+/// the dark theme so it stands out from the frame (#1150); the selection's wash when the frame
+/// is the paper already (#576). Background and border are drawn on this
 /// layer, text above it. The tab or folder changes at once; the highlight travels to it
 /// (`motion::Glide`, see [`here_look`]) and this layer is drawn once it is there.
 fn here_layer() -> AnyElement {
@@ -1069,7 +1116,7 @@ fn here_layer() -> AnyElement {
         // The outline goes inside: a shadow outside is cut off where a tile or a row touches the
         // edge of the scrolling sidebar (#220).
         .border_1()
-        .border_color(theme::line())
+        .border_color(theme::here_line())
         .into_any_element()
 }
 
@@ -1077,7 +1124,7 @@ fn here_layer() -> AnyElement {
 fn here_look() -> crate::motion::Look {
     crate::motion::Look {
         fill: theme::here_fill(),
-        line: Some(theme::line()),
+        line: Some(theme::here_line()),
         radius: theme::r_8(),
     }
 }
@@ -1098,7 +1145,7 @@ pub(crate) fn reload_places_everywhere(cx: &mut App) {
 pub(crate) fn reload_remote_everywhere(folder: &Path, cx: &mut App) {
     for window in cx.windows() {
         if let Some(workspace) = window.downcast::<Workspace>() {
-            let _ = workspace.update(cx, |ws, _, cx| ws.reload_remote(folder, cx));
+            let _ = workspace.update(cx, |ws, _, cx| ws.reload_remote(folder, None, cx));
         }
     }
 }

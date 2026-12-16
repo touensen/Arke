@@ -179,8 +179,8 @@ fn shift_alt_moves_a_pane_bar_button_and_says_where(cx: &mut TestAppContext) {
 }
 
 /// A button's right click offers what it can do there and Hide; hidden, it isn't drawn (its keys
-/// and menus still work), and any button's menu brings it back from "Show hidden items ›", a list
-/// that opens in the same menu.
+/// and menus still work), and any button's menu brings it back from "Show hidden items ›", a
+/// submenu.
 #[gpui::test]
 fn a_hidden_button_comes_back_from_show_hidden_items(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open(cx);
@@ -212,9 +212,10 @@ fn a_hidden_button_comes_back_from_show_hidden_items(cx: &mut TestAppContext) {
     pick(cx, &show);
     assert_eq!(
         labels(cx),
-        Some(vec![show.clone(), t!("sel.cut").into_owned()]),
-        "the hidden buttons, under the way back"
+        Some(vec![t!("sel.cut").into_owned()]),
+        "the hidden buttons, in a submenu"
     );
+    assert_eq!(side_menus::first_level_labels(cx), Some(rows), "beside it");
     pick(cx, &t!("sel.cut"));
     assert!(current(cx).pane_bar_hidden.is_empty());
     assert!(drawn(cx, "sel-cut"), "back");
@@ -248,13 +249,19 @@ fn shift_alt_moves_a_sidebar_section_and_says_where(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(
         current(cx).sidebar_order,
-        ["home", "this_pc", "favorites", "network", "tabs"]
+        [
+            "home",
+            "favorites",
+            "recycle_bin",
+            "this_pc",
+            "shelf",
+            "network",
+            "tabs"
+        ]
     );
     assert_eq!(cursor(cx).as_deref(), Some("section-this-pc-header"));
-    assert!(told(cx, &crate::layout::moved_text(Item::ThisPc, 1, 5)));
-    if drawn(cx, "pin-list-label") {
-        assert!(bounds(cx, "this-pc-header").top() < bounds(cx, "pin-list-label").top());
-    }
+    assert!(told(cx, &crate::layout::moved_text(Item::ThisPc, 3, 7)));
+    assert!(bounds(cx, "this-pc-header").top() < bounds(cx, "shelf-row").top());
     // Back down: the built-in order again, nothing stored.
     cx.simulate_keystrokes("alt-shift-down");
     settle(cx);
@@ -269,9 +276,17 @@ fn shift_alt_moves_a_sidebar_section_and_says_where(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(
         current(cx).sidebar_order,
-        ["home", "favorites", "this_pc", "tabs", "network"]
+        [
+            "home",
+            "favorites",
+            "recycle_bin",
+            "shelf",
+            "this_pc",
+            "tabs",
+            "network"
+        ]
     );
-    assert!(told(cx, &crate::layout::moved_text(Item::Tabs, 3, 5)));
+    assert!(told(cx, &crate::layout::moved_text(Item::Tabs, 5, 7)));
     assert!(drawn(cx, "sidebar-places-below"));
     assert!(bounds(cx, "network-header").top() > bounds(cx, "tabs-header").top());
     // Right under the tabs, with the free room below it (#1091).

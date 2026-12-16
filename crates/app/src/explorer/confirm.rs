@@ -150,7 +150,8 @@ fn let_space_go<T: 'static>(
 /// Space and Enter press the button the keyboard is on, never one it isn't on (#564): Enter on
 /// the press, like a default button, Space on the release, like a button in Windows. Taken
 /// before the button sees the key (the capture phase), so the button doesn't press itself too,
-/// and kept from the list behind (Quick Look). Another key lets a held Space go.
+/// and kept from the list behind (Quick Look). Another key lets a held Space go. Shift makes no
+/// difference: after Shift+Delete it is often still down (#1609).
 fn confirm_key_down<T: 'static>(
     this: &mut T,
     (keys, press): ConfirmOf<T>,
@@ -161,7 +162,11 @@ fn confirm_key_down<T: 'static>(
     let Some(confirm) = keys(this) else {
         return;
     };
-    let plain = !event.keystroke.modifiers.modified();
+    let held = gpui::Modifiers {
+        shift: false,
+        ..event.keystroke.modifiers
+    };
+    let plain = !held.modified();
     match event.keystroke.key.as_str() {
         "space" if plain => {
             cx.stop_propagation();
@@ -231,6 +236,9 @@ pub(crate) enum ConfirmAction {
     /// Confirming keeps the dialog up while the system's prompt is: a "no" there comes back to
     /// it, anything else closes it.
     Elevate(Box<AdminDialog>),
+    /// Let the location of the remote file `path` send it on to `server` from now on, without
+    /// the sign-in, and open it again (#381, #1404).
+    Redirect { path: PathBuf, server: String },
 }
 
 /// The dialog asking to run a rename or a new item as administrator (#586).
@@ -257,7 +265,9 @@ impl ConfirmAction {
     fn cancel_label(&self) -> SharedString {
         match self {
             Self::DropProperties(_) => t!("conflict.skip"),
-            Self::Op(..) | Self::NoBin { .. } | Self::Elevate(_) => t!("confirm.cancel"),
+            Self::Op(..) | Self::NoBin { .. } | Self::Elevate(_) | Self::Redirect { .. } => {
+                t!("confirm.cancel")
+            }
         }
         .into_owned()
         .into()
@@ -430,6 +440,32 @@ impl Explorer {
             return;
         };
         self.ask_no_recycle_bin(Vec::new(), purge, why, follow, window, cx);
+    }
+
+    /// Asks whether to get the remote file a server sent on to another server from there
+    /// (`redirect_ask`, #381, #1404): Go allows that server for the location from now on, without
+    /// the sign-in, and opens the file again; Cancel leaves it. Called during render, since the
+    /// dialog takes focus, and only once no other dialog is open.
+    pub(super) fn poll_redirect_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.confirm_dialog.is_open() {
+            return;
+        }
+        let Some((path, server)) = self.redirect_ask.take() else {
+            return;
+        };
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let host = arke_remote::redirect::shown_server(&server);
+        self.ask(
+            t!("redirect.title").into_owned(),
+            t!("redirect.body", name = name, host = host).into_owned(),
+            t!("redirect.go").into_owned(),
+            false,
+            ConfirmAction::Redirect { path, server },
+            window,
+            cx,
+        );
     }
 
     /// Asks about the items copies and moves kept back because the destination can't keep some of
@@ -680,6 +716,10 @@ impl Explorer {
             }
             ConfirmAction::DropProperties(ask) => self.run_without_properties(*ask, cx),
             ConfirmAction::Elevate(_) => {}
+            ConfirmAction::Redirect { path, server } => {
+                crate::remote_shell::allow_redirect(&self.services.remotes, &path, &server, cx);
+                self.open_file(path, cx);
+            }
         }
         cx.notify();
     }
@@ -722,9 +762,10 @@ impl Explorer {
         if let Some(mut confirm) = self.confirm_dialog.open.take() {
             let skipped = match &mut confirm.action {
                 ConfirmAction::DropProperties(ask) => Some(std::mem::take(&mut ask.failed)),
-                ConfirmAction::Op(..) | ConfirmAction::NoBin { .. } | ConfirmAction::Elevate(_) => {
-                    None
-                }
+                ConfirmAction::Op(..)
+                | ConfirmAction::NoBin { .. }
+                | ConfirmAction::Elevate(_)
+                | ConfirmAction::Redirect { .. } => None,
             };
             crate::motion::Leaving::start(
                 self,
@@ -762,6 +803,22 @@ impl Explorer {
     #[cfg(test)]
     pub(crate) fn confirm_ok_label(&self) -> Option<String> {
         self.confirm_dialog.open.as_ref().map(|c| c.ok.to_string())
+    }
+
+    /// What this pane asks while a page covers it, for the window to draw over the page: the pane
+    /// isn't drawn then, but the sidebar's menus still work through it.
+    pub(crate) fn render_questions(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        self.poll_too_big_ask(window, cx);
+        self.poll_admin_ask(window, cx);
+        self.poll_properties_ask(window, cx);
+        self.poll_conflict_ask(window, cx);
+        let confirm = self.render_confirm(window, cx);
+        let conflicts = self.render_conflicts(window, cx);
+        confirm.into_iter().chain(conflicts).collect()
     }
 
     pub(super) fn render_confirm(
@@ -812,7 +869,7 @@ impl Explorer {
         let dialog = Dialog::new("confirm", confirm.title.clone())
             .alert(true)
             .when(admin.is_none(), |d| d.message(confirm.body.clone()))
-            .children(admin.map(|dialog| admin_item(dialog, waiting)))
+            .children(admin.map(|dialog| admin_item(&dialog.op, dialog.kind, waiting)))
             .viewport(viewport)
             .leaving(leaving)
             .focus_scope(&confirm.keys.scope);
@@ -860,9 +917,13 @@ impl Explorer {
 
 /// The item the dialog asking for administrator permission is about: its icon, its name and,
 /// fainter, the folder it is in; then, while the system's prompt is up, a line saying so.
-fn admin_item(dialog: &AdminDialog, waiting: bool) -> gpui::AnyElement {
-    let name = super::elevate::first_name(&dialog.op);
-    let parent = match &dialog.op {
+pub(crate) fn admin_item(
+    op: &FileOp,
+    kind: arke_core::filetype::FileKind,
+    waiting: bool,
+) -> gpui::AnyElement {
+    let name = super::elevate::first_name(op);
+    let parent = match op {
         FileOp::Rename { path, .. } => path.parent().map(std::path::Path::to_path_buf),
         FileOp::RenameMany { items } => items.first().and_then(|(p, _)| p.parent().map(Into::into)),
         FileOp::NewFolder { parent, .. } | FileOp::NewFile { parent, .. } => Some(parent.clone()),
@@ -879,7 +940,7 @@ fn admin_item(dialog: &AdminDialog, waiting: bool) -> gpui::AnyElement {
                 .flex()
                 .items_center()
                 .gap(theme::s_12())
-                .child(super::kind_icon(dialog.kind, theme::icon_lg()))
+                .child(super::kind_icon(kind, theme::icon_lg()))
                 .child(
                     gpui::div()
                         .flex_1()

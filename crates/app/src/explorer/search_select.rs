@@ -27,6 +27,14 @@ pub(crate) const MAX_LOCATION_TABS: usize = 8;
 /// The hits, and the same hits as entries named by `rel` (what `Selection` takes).
 type HitKeys = (Arc<Vec<Arc<SearchHit>>>, Arc<Vec<Entry>>);
 
+/// The hit as an entry named by its path below the search root, as a row of an expanded folder is
+/// named by its path from the folder shown. Reference counts only.
+pub(super) fn rel_entry(hit: &SearchHit) -> Entry {
+    let mut entry = hit.entry.clone();
+    entry.name = Arc::clone(&hit.rel);
+    entry
+}
+
 /// Selection state of the search results (see the module docs).
 #[derive(Default)]
 pub(crate) struct SearchPick {
@@ -46,22 +54,14 @@ pub(crate) struct SearchPick {
 impl Explorer {
     /// The hits as entries named by `rel`, which `Selection`'s index arguments refer to. Made
     /// again only when the hits changed (Arc clones: a few ms for 100k hits).
-    fn search_keys(&mut self) -> Option<Arc<Vec<Entry>>> {
+    pub(super) fn search_keys(&mut self) -> Option<Arc<Vec<Entry>>> {
         let hits = &self.search.results.as_ref()?.hits;
         if let Some((of, keys)) = &self.search_pick.keys
             && Arc::ptr_eq(of, hits)
         {
             return Some(Arc::clone(keys));
         }
-        let keys: Arc<Vec<Entry>> = Arc::new(
-            hits.iter()
-                .map(|hit| {
-                    let mut entry = hit.entry.clone();
-                    entry.name = Arc::clone(&hit.rel);
-                    entry
-                })
-                .collect(),
-        );
+        let keys: Arc<Vec<Entry>> = Arc::new(hits.iter().map(|hit| rel_entry(hit)).collect());
         self.search_pick.keys = Some((Arc::clone(hits), Arc::clone(&keys)));
         Some(keys)
     }
@@ -177,6 +177,36 @@ impl Explorer {
         if let Some(keys) = self.search_keys() {
             self.search_pick.selection.toggle(&keys, ix);
         }
+    }
+
+    /// Whether the user selected some hit, so that every hit's check box shows; the one that only
+    /// counts as selected until then shows its own.
+    pub(super) fn search_picked_some(&self) -> bool {
+        self.search_pick.picked && !self.search_pick.selection.is_empty()
+    }
+
+    /// A click on hit `ix`'s check box: in or out of the selection, as a Ctrl+click.
+    pub(super) fn search_check(&mut self, ix: usize) {
+        let Some(keys) = self.search_keys() else {
+            return;
+        };
+        self.adopt_implicit(&keys);
+        self.search_pick.selection.toggle(&keys, ix);
+        self.search.cursor = Some(ix);
+        self.press.on_release = None;
+        self.similar.unfocus();
+    }
+
+    /// The header's check box: every hit, or none.
+    pub(super) fn search_check_all(&mut self, all: bool) {
+        if all {
+            self.search_select_all();
+        } else {
+            self.search_pick.picked = true;
+            self.search_pick.selection.clear();
+            self.search.cursor = None;
+        }
+        self.similar.unfocus();
     }
 
     /// Selects only hit `ix` (arrow keys, a click inside a multi-selection, a right-click

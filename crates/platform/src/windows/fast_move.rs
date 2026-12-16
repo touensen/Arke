@@ -145,12 +145,16 @@ pub(crate) fn rename(sources: &[PathBuf], dest: &Path, progress: &OpProgress) ->
     let mut names = HashSet::new();
     let mut renamed = Vec::new();
     for source in sources {
+        progress.wait_if_paused();
         if progress.cancel.load(Ordering::Relaxed) {
             out.cancelled = true;
             break;
         }
+        let began = std::time::Instant::now();
         match rename_one(source, dest, &target, &mut parents, &mut names) {
             Some(done) => {
+                // Counted, not logged: the operation's summary line reads the spread.
+                progress.log.files.record(began.elapsed());
                 progress.done.fetch_add(1, Ordering::Relaxed);
                 renamed.push(done);
             }
@@ -158,6 +162,7 @@ pub(crate) fn rename(sources: &[PathBuf], dest: &Path, progress: &OpProgress) ->
         }
     }
     if !renamed.is_empty() {
+        progress.log.ran("fast move");
         log::info!(
             "fast move: {} renamed, {} left to Windows",
             renamed.len(),
@@ -212,7 +217,7 @@ fn rename_one(
     }
     let to = target.real.join(&stored);
     if let Err(error) = move_one(&real, &to) {
-        log::debug!("fast move: {} left to Windows: {error}", source.display());
+        log::info!("fast move: {} left to Windows: {error}", source.display());
         return None;
     }
     Some(Renamed {

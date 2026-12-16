@@ -116,6 +116,8 @@ struct Row {
     failures: Option<crate::shell::FailureList>,
     /// Waiting in the queue.
     queued: bool,
+    /// Its card offers Pause, or Resume while `true` ([`crate::op_center::Job::can_pause`]).
+    pause: Option<bool>,
 }
 
 /// The progress center's dropdown: whether it is open and its fade out once dismissed. Only
@@ -135,6 +137,20 @@ impl OpsList {
 }
 
 impl Explorer {
+    /// The top bar's ring for the jobs `running`: its start and length, and whether all of them
+    /// are paused. Then it stands still, grey, where they got to, as their bars do.
+    fn header_ring(
+        &self,
+        running: &[&Row],
+        overall: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> (f32, f32, bool) {
+        let paused = running.iter().all(|row| row.pause == Some(true));
+        let overall = overall.or_else(|| paused.then_some(0.));
+        let (start, sweep) = self.ring_frame(overall, cx);
+        (start, sweep, paused)
+    }
+
     /// The ring's start and length for this frame (`overall`: progress, `None` while unknown),
     /// scheduling the next frame while it moves.
     fn ring_frame(&self, overall: Option<f32>, cx: &mut Context<Self>) -> (f32, f32) {
@@ -174,12 +190,28 @@ impl Explorer {
         true
     }
 
-    /// Top bar button plus its open list; takes no space when there are no jobs.
+    /// Top bar button plus its open list, with the line a screen reader is told of the jobs
+    /// ([`crate::op_news`]); takes no space when there are no jobs.
     pub(super) fn render_op_center(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let button = self.op_center_and_list(window, cx)?;
+        let (turn, line) = OpCenter::news(cx).unzip();
+        Some(
+            div()
+                .id("op-news")
+                // For the line to be in: the button and the list have names of their own.
+                .role(gpui::Role::Group)
+                .flex_none()
+                .a11y_announce_each(turn.unwrap_or(0), || line)
+                .child(button)
+                .into_any_element(),
+        )
+    }
+
+    fn op_center_and_list(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let jobs = OpCenter::jobs(cx);
         if jobs.is_empty() {
             return None;
@@ -211,6 +243,7 @@ impl Explorer {
                     .filter(|a| a.asks() || !job.progress.approved.load(Ordering::Relaxed)),
                 failures: job.failures.clone(),
                 queued: job.queued(),
+                pause: job.can_pause().then(|| job.paused()),
             })
             .collect();
         let running: Vec<&Row> = rows
@@ -238,7 +271,7 @@ impl Explorer {
             .rev()
             .filter(|job| job.running())
             .find_map(crate::op_center::Job::speed_text);
-        let ring = busy.then(|| self.ring_frame(overall, cx));
+        let ring = busy.then(|| self.header_ring(&running, overall, cx));
         let button = button(ring, unseen, open, tip, speed, cx);
         let viewport = window.viewport_size();
         // A short window: the list ends above the window's edge (and scrolls) rather than being
@@ -316,10 +349,11 @@ impl Explorer {
     }
 }
 
-/// Top bar button: a ring while running (`ring`: its start and length in turns), a check when
-/// done, and a dot if something finished while the list was closed.
+/// Top bar button: a ring while running (`ring`: its start and length in turns, and whether every
+/// job running is paused, which greys it as their bars are), a check when done, and a dot if
+/// something finished while the list was closed.
 fn button(
-    ring: Option<(f32, f32)>,
+    ring: Option<(f32, f32, bool)>,
     unseen: Option<bool>,
     open: bool,
     tip: String,
@@ -353,8 +387,8 @@ fn button(
                 .text_color(theme::text_muted())
                 .child(speed)
         }))
-        .child(if let Some((start, sweep)) = ring {
-            self::ring(start, sweep).into_any_element()
+        .child(if let Some((start, sweep, paused)) = ring {
+            self::ring(start, sweep, paused).into_any_element()
         } else {
             svg()
                 .path(Icon::History.path())
@@ -475,8 +509,13 @@ fn rule(selector: String) -> gpui::Div {
 }
 
 /// One job (`ix`: its place in the list): the icon, then the title, status line and progress
-/// bar, then its button (Cancel, Retry, Undo or Redo) or a check. The icon and the button are
-/// centered on the text between them, so they sit with the job rather than on its first line.
+/// bar, then its button (Cancel, with Pause before it while it runs; Retry, Undo or Redo) or a
+/// check. The icon and the buttons are centered on the text between them, so they sit with the
+/// job rather than on its first line.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one job row: icon, text, bar and each button, read top to bottom"
+)]
 fn job_row(ix: usize, mut row: Row, cx: &mut Context<Explorer>) -> AnyElement {
     if let Some(ask) = row.admin.take() {
         return admin_row(ix, row, &ask, cx);
@@ -484,7 +523,19 @@ fn job_row(ix: usize, mut row: Row, cx: &mut Context<Explorer>) -> AnyElement {
     let running = row.state == JobState::Running;
     let failed = matches!(row.state, JobState::Failed(_));
     let trailing = match &row.state {
-        JobState::Running if !row.stopping => Some(cancel_button(ix, &row, cx)),
+        JobState::Running if !row.stopping => Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(theme::s_4())
+                .children(
+                    row.pause
+                        .map(|paused| pause_job_button(ix, &row, paused, cx)),
+                )
+                .child(cancel_button(ix, &row, cx))
+                .into_any_element(),
+        ),
         // Failed on some items: Retry those (what was done, if anything, stays undoable via
         // Ctrl+Z).
         JobState::Failed(_) if row.retry => Some(retry_button(ix, row.id, cx)),
@@ -567,7 +618,12 @@ fn job_row(ix: usize, mut row: Row, cx: &mut Context<Explorer>) -> AnyElement {
                                     div()
                                         .h_full()
                                         .rounded(theme::R_FULL)
-                                        .bg(theme::signal())
+                                        // Paused: grey, standing still where it got to.
+                                        .bg(if row.pause == Some(true) {
+                                            theme::text_subtle()
+                                        } else {
+                                            theme::signal()
+                                        })
                                         .w(gpui::relative(row.fraction.unwrap_or(0.3))),
                                 )
                             }),
@@ -710,7 +766,8 @@ fn cancel_button(ix: usize, row: &Row, cx: &mut Context<Explorer>) -> AnyElement
         t!("toast.cancel").into_owned(),
         true,
         cx.listener(move |_, _: &ClickEvent, _, cx| {
-            progress.cancel.store(true, Ordering::Relaxed);
+            // A paused job wakes up to stop.
+            progress.request_cancel();
             // A queued job leaves the line right away.
             crate::op_queue::wake();
             cx.notify();
@@ -718,6 +775,29 @@ fn cancel_button(ix: usize, row: &Row, cx: &mut Context<Explorer>) -> AnyElement
     )
     .debug_selector(move || format!("op-center-action-{ix}"))
     .a11y_button(t!("toast.cancel"))
+    .into_any_element()
+}
+
+/// Pause on a running row, before its Cancel, or Resume while it is `paused`: a word, as Cancel
+/// and Retry are, and as on the job's toast.
+fn pause_job_button(ix: usize, row: &Row, paused: bool, cx: &mut Context<Explorer>) -> AnyElement {
+    let progress = Arc::clone(&row.progress);
+    let label = if paused {
+        t!("ops.resume")
+    } else {
+        t!("ops.pause")
+    };
+    let id = usize::try_from(row.id).unwrap_or(0) * 2 + usize::from(paused);
+    text_button(
+        ("op-center-hold", id),
+        label.into_owned(),
+        true,
+        cx.listener(move |_, _: &ClickEvent, _, cx| {
+            OpCenter::set_paused(cx, &progress, !paused);
+            cx.notify();
+        }),
+    )
+    .debug_selector(move || format!("op-center-row-{ix}-pause"))
     .into_any_element()
 }
 
@@ -902,7 +982,7 @@ fn pause_button(enabled: bool, paused: bool, cx: &mut Context<Explorer>) -> AnyE
 /// Ring: a thin track with the done portion on top, or a short spinning arc while the total is
 /// unknown. Both are SVG layers (see `assets::ring_arc`), drawn as sprites: vector paths would
 /// need a window-sized multisampled texture each frame.
-fn ring(start: f32, sweep: f32) -> impl IntoElement {
+fn ring(start: f32, sweep: f32, paused: bool) -> impl IntoElement {
     let layer = |path: SharedString| {
         svg()
             .absolute()
@@ -918,7 +998,11 @@ fn ring(start: f32, sweep: f32) -> impl IntoElement {
         .child(layer(crate::assets::RING_TRACK.into()).text_color(theme::line_strong()))
         .child(
             layer(crate::assets::ring_arc(sweep).into())
-                .text_color(theme::signal())
+                .text_color(if paused {
+                    theme::text_subtle()
+                } else {
+                    theme::signal()
+                })
                 .with_transformation(Transformation::rotate(radians(
                     start * std::f32::consts::TAU,
                 ))),

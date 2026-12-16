@@ -38,6 +38,90 @@ fn preview_pane_empties_when_the_selection_is_cleared(cx: &mut TestAppContext) {
     });
 }
 
+/// #1625: a window tool rolls the window up to its title bar, far below the smallest size Arke
+/// asks for, and later back down, while the preview shows the file selected by its first `letter`.
+/// In Details and Icons, with the details under the preview and with them folded away: the
+/// preview's frame, no taller than a part of the window, got less than its least height, and that
+/// ended Arke. (A folder is laid out another way.)
+fn roll_up_and_down(cx: &mut TestAppContext, letter: &str, ready: fn(&PreviewBody) -> bool) {
+    use crate::explorer::ViewMode;
+    let picture = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>"#;
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\p",
+        vec![
+            dir("docs"),
+            file("art.svg", 120),
+            file("notes.txt", 5),
+            file("pages.pdf", 100),
+        ],
+    );
+    fs.set_content(Path::new(r"C:\p\art.svg"), picture.to_vec());
+    fs.set_content(Path::new(r"C:\p\notes.txt"), b"hello".to_vec());
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\p");
+    wait_until(cx, &view, "load", loaded(r"C:\p"));
+    let resize = |cx: &mut VisualTestContext, height: f32| {
+        cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(height)));
+        cx.run_until_parked();
+    };
+    resize(cx, 900.);
+    // Through the settings, which the pane follows when anything there is saved.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.preview_pane = true, cx));
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes(letter);
+    wait_until_app(cx, &view, "the preview", |v, cx| {
+        v.preview.read(cx).shown().is_some_and(|p| ready(&p.body))
+    });
+    let selected = view.update(cx, |v, _| selected_names(v));
+    assert!(selected.len() == 1 && selected[0].starts_with(letter));
+
+    for (keys, mode) in [
+        ("ctrl-shift-6", ViewMode::Details),
+        ("ctrl-shift-2", ViewMode::Icons),
+    ] {
+        cx.simulate_keystrokes(keys);
+        assert_eq!(view.update(cx, |v, _| v.view_mode), mode);
+        for details in ["shown", "folded away"] {
+            let frame = |cx: &mut VisualTestContext| {
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+                cx.debug_bounds("preview-frame").expect("the frame")
+            };
+            let before = frame(cx);
+            for height in [60., 40., 20., 8., 1., 0.] {
+                resize(cx, height);
+            }
+            resize(cx, 900.);
+            assert_eq!(frame(cx), before, "{mode:?}, details {details}");
+            assert_eq!(view.update(cx, |v, _| selected_names(v)), selected);
+            // Folded away for the second round, back for the next view.
+            cx.dispatch_action(crate::explorer::TogglePreviewDetails);
+            cx.run_until_parked();
+        }
+    }
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_window_rolled_up_keeps_its_text_preview(cx: &mut TestAppContext) {
+    roll_up_and_down(cx, "n", |body| matches!(body, PreviewBody::Text { .. }));
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_window_rolled_up_keeps_its_picture_preview(cx: &mut TestAppContext) {
+    roll_up_and_down(cx, "a", |body| matches!(body, PreviewBody::Image { .. }));
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_window_rolled_up_keeps_its_pdf_preview(cx: &mut TestAppContext) {
+    roll_up_and_down(cx, "p", |body| matches!(body, PreviewBody::Pdf(_)));
+}
+
 /// Quick Look's buttons: next moves the cursor like ↓ and the card follows; an item without a
 /// preview offers Open; Open on a folder enters it and closes Quick Look.
 #[gpui::test]

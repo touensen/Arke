@@ -29,6 +29,8 @@ use arke_core::thumbs::Thumbnail;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
+use crate::shell::CloudThumb;
+
 /// Starts arke.exe as a thumbnail host only: no window, no tray, no settings.
 pub(crate) const HOST_ARG: &str = "--thumb-host";
 /// Longest a thumbnail may take; a cold one of a large 8K video takes a few seconds.
@@ -57,6 +59,11 @@ enum Kind {
     Pdf,
     /// A video's or audio file's details, from the property system; no picture.
     Details,
+    /// What Windows' thumbnail cache holds of an online-only cloud file, running no thumbnail
+    /// provider, so it isn't downloaded for it (#1317).
+    Cached,
+    /// Such a file's, from the cache or its sync client's provider, which may still be getting it.
+    Cloud,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -76,6 +83,12 @@ struct Reply {
     /// What a [`Kind::Details`] request asked for (`None`: nothing known).
     #[serde(default)]
     details: Option<MediaDetails>,
+    /// Why there is no picture, in the words of the system's error, for the log.
+    #[serde(default)]
+    why: Option<String>,
+    /// [`Kind::Cloud`]: the picture is on its way ([`CloudThumb::pending`]).
+    #[serde(default)]
+    pending: bool,
 }
 
 /// Why no answer came about the file itself.
@@ -106,19 +119,34 @@ pub(crate) fn run() {
         });
     let mut out = std::io::stdout().lock();
     while let Ok(request) = rx.recv_timeout(IDLE) {
-        let (picture, details) = match request.kind {
-            Kind::Details => (None, details_of(&request.path)),
-            kind => (
-                make(kind, &request.path, request.max_side)
-                    .and_then(|t| arke_core::thumb_cache::encode(&t))
-                    .map(|bytes| arke_core::format::hex(&bytes)),
-                None,
-            ),
+        let mut pending = false;
+        let (picture, details, why) = match request.kind {
+            Kind::Details => (None, details_of(&request.path), None),
+            kind @ (Kind::Cached | Kind::Cloud) => {
+                let cached_only = matches!(kind, Kind::Cached);
+                let made = make_cloud(&request.path, request.max_side, cached_only);
+                pending = made.pending;
+                let bytes = made
+                    .picture
+                    .as_ref()
+                    .and_then(arke_core::thumb_cache::encode);
+                let hex = bytes.map(|bytes| arke_core::format::hex(&bytes));
+                (hex, None, made.why)
+            }
+            kind => match make(kind, &request.path, request.max_side) {
+                Ok(t) => match arke_core::thumb_cache::encode(&t) {
+                    Some(bytes) => (Some(arke_core::format::hex(&bytes)), None, None),
+                    None => (None, None, Some("the picture could not be encoded".into())),
+                },
+                Err(why) => (None, None, Some(why)),
+            },
         };
         let reply = Reply {
             id: request.id,
             picture,
             details,
+            why,
+            pending,
         };
         let Ok(line) = serde_json::to_string(&reply) else {
             continue;
@@ -130,13 +158,37 @@ pub(crate) fn run() {
 }
 
 #[cfg(not(test))]
-fn make(kind: Kind, path: &Path, max_side: u32) -> Option<Thumbnail> {
+fn make(kind: Kind, path: &Path, max_side: u32) -> Result<Thumbnail, String> {
     match kind {
         Kind::Video => crate::platform::sys::make_video_thumbnail(path, max_side),
         Kind::Pdf => crate::platform::sys::render_pdf_page(path, 0, (max_side, max_side))
-            .ok()
-            .map(|r| r.image),
-        Kind::Details => None,
+            .map(|r| r.image)
+            .map_err(|e| format!("the PDF renderer failed: {e}")),
+        Kind::Details | Kind::Cached | Kind::Cloud => Err("not a picture request".to_owned()),
+    }
+}
+
+#[cfg(not(test))]
+use crate::platform::sys::make_cloud_thumbnail as make_cloud;
+
+/// In tests: `none*` has no thumbnail, `later*` one on its way and a smaller one at hand.
+#[cfg(test)]
+fn make_cloud(path: &Path, max_side: u32, _cached_only: bool) -> CloudThumb {
+    let name = path
+        .file_name()
+        .map_or_default(|n| n.to_string_lossy().into_owned());
+    let pending = name.starts_with("later");
+    let side = if pending { max_side / 2 } else { max_side };
+    match make(Kind::Cloud, path, side) {
+        Ok(picture) => CloudThumb {
+            picture: Some(picture),
+            pending,
+            why: pending.then(|| "on its way (test)".to_owned()),
+        },
+        Err(why) => CloudThumb {
+            why: Some(why),
+            ..CloudThumb::default()
+        },
     }
 }
 
@@ -156,13 +208,14 @@ fn details_of(path: &Path) -> Option<MediaDetails> {
             std::thread::sleep(Duration::from_secs(60));
         }
     }
-    (!name.starts_with("none")).then(|| MediaDetails::from_raw(1920, 1080, 600_000_000, 5_000_000))
+    (!name.starts_with("none"))
+        .then(|| MediaDetails::from_raw(1920, 1080, 600_000_000, 5_000_000, 29_970))
 }
 
 /// In tests the host is the test binary itself, and file names choose what happens: `hang*` never
 /// answers, `crash*` ends the process, `none*` has no thumbnail, `slow*` takes a moment.
 #[cfg(test)]
-fn make(_kind: Kind, path: &Path, max_side: u32) -> Option<Thumbnail> {
+fn make(_kind: Kind, path: &Path, max_side: u32) -> Result<Thumbnail, String> {
     let name = path
         .file_name()
         .map_or_default(|n| n.to_string_lossy().into_owned());
@@ -175,13 +228,13 @@ fn make(_kind: Kind, path: &Path, max_side: u32) -> Option<Thumbnail> {
         std::process::exit(3);
     }
     if name.starts_with("none") {
-        return None;
+        return Err("no provider made a picture (test)".to_owned());
     }
     if name.starts_with("slow") {
         std::thread::sleep(Duration::from_millis(300));
     }
     let side = max_side.clamp(1, 32);
-    Some(Thumbnail {
+    Ok(Thumbnail {
         width: side,
         height: side,
         rgba: vec![200; (side * side * 4) as usize],
@@ -213,6 +266,9 @@ struct State {
 
 /// The running video host and its bookkeeping.
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+/// The host for online-only cloud files, running only while such files are on screen: a sync
+/// client that takes its time (no connection) never holds up the videos on the disk.
+static CLOUD_STATE: OnceLock<Mutex<State>> = OnceLock::new();
 /// The PDF hosts, one per PDF loader thread so PDFs render two at a time as they did in-process;
 /// separate from the video host, so a slow video never holds up PDFs and a stuck PDF never holds
 /// up videos.
@@ -230,6 +286,35 @@ pub(crate) fn video_thumbnail(path: &Path, max_side: u32) -> Result<Option<Thumb
         path,
         max_side,
     )
+}
+
+/// The thumbnail of `path`, an online-only cloud file, fitted within `max_side`, without
+/// downloading it (#1317). With `cached_only` the one Windows' thumbnail cache holds, if any: no
+/// thumbnail provider runs. Nothing known when the host hung or crashed on it.
+pub(crate) fn cloud_thumbnail(
+    path: &Path,
+    max_side: u32,
+    cached_only: bool,
+) -> Result<CloudThumb, HostError> {
+    let kind = if cached_only {
+        Kind::Cached
+    } else {
+        Kind::Cloud
+    };
+    let mut state = CLOUD_STATE.get_or_init(Mutex::default).lock();
+    let reply = exchange(&mut state, kind, path, max_side)?;
+    drop(state);
+    Ok(reply.map_or_default(|reply| CloudThumb {
+        picture: reply.picture.as_deref().and_then(picture_of),
+        pending: reply.pending,
+        why: reply.why,
+    }))
+}
+
+/// The picture of a reply.
+fn picture_of(hex: &str) -> Option<Thumbnail> {
+    let bytes = arke_core::format::from_hex(hex)?;
+    arke_core::thumb_cache::decode(&bytes)
 }
 
 /// First page of a PDF fitted within `max_side`, rendered in a host process: a malformed file
@@ -270,10 +355,48 @@ fn ask(
     path: &Path,
     max_side: u32,
 ) -> Result<Option<Thumbnail>, HostError> {
-    Ok(exchange(state, kind, path, max_side)?
+    let reply = exchange(state, kind, path, max_side)?;
+    let why = reply.as_ref().and_then(|r| r.why.clone());
+    let picture = reply
         .and_then(|reply| reply.picture)
-        .and_then(|hex| arke_core::format::from_hex(&hex))
-        .and_then(|bytes| arke_core::thumb_cache::decode(&bytes)))
+        .and_then(|hex| picture_of(&hex));
+    if picture.is_none() {
+        note_gave_up(kind, path, why.as_deref());
+    }
+    Ok(picture)
+}
+
+/// Cases of [`gave_up_note`] already logged in this run.
+static GAVE_UP_LOGGED: arke_core::once::Seen = arke_core::once::Seen::new();
+
+/// The case and the log line for a file Windows made no thumbnail of: which source was asked (the
+/// shell's thumbnail providers, or the PDF renderer), for which type, and why it gave up. The
+/// case is the source and the extension, so one type's files make one line.
+fn gave_up_note(kind: Kind, path: &Path, why: Option<&str>) -> (String, String) {
+    let ext = path
+        .extension()
+        .map_or_default(|e| e.to_string_lossy().to_ascii_lowercase());
+    let source = match kind {
+        Kind::Pdf => "the PDF renderer",
+        Kind::Video | Kind::Details | Kind::Cached | Kind::Cloud => "Windows' thumbnail providers",
+    };
+    let why = why.unwrap_or("it gave no answer (stalled or crashed)");
+    (
+        format!("{source}: .{ext}"),
+        format!(
+            "thumbnail: {source} made none for .{ext} files (first seen: {}); gave up: {why}",
+            path.display()
+        ),
+    )
+}
+
+/// Logs a file Windows made no thumbnail of ([`gave_up_note`]), once per run for each source and
+/// type: a folder of such files would otherwise fill the log.
+fn note_gave_up(kind: Kind, path: &Path, why: Option<&str>) {
+    let (case, line) = gave_up_note(kind, path, why);
+    if GAVE_UP_LOGGED.first(&case) {
+        log::info!("{line}");
+    }
 }
 
 /// Sends one request and waits for its reply; `Ok(None)` when the host stalled on it (and was
@@ -295,7 +418,10 @@ fn exchange(
                     state.host = Some(host);
                 }
                 Err(err) => {
-                    log::warn!("thumbnail host can't start: {err}");
+                    log::warn!(
+                        "thumbnail host can't start: {err} (code {})",
+                        crate::platform::os_code(&err)
+                    );
                     state.blocked_until = Some(Instant::now() + SPAWN_COOLDOWN);
                     return Err(HostError::Unavailable(err.to_string()));
                 }
@@ -452,6 +578,29 @@ pub(crate) mod tests {
             .and_then(|s| s.lock().host.as_ref().map(|h| h.child.id()))
     }
 
+    /// A file with no thumbnail is logged once per source and type, naming the source and the
+    /// reason; another type, or another source, is another line.
+    #[test]
+    fn a_gave_up_note_names_the_source_and_why() {
+        let seen = arke_core::once::Seen::new();
+        let note = |kind, name: &str, why| {
+            gave_up_note(kind, &PathBuf::from(format!(r"C:\pics\{name}")), why)
+        };
+        let (case, line) = note(Kind::Video, "IMG_1.HEIC", Some("no handler (0x80004005)"));
+        assert_eq!(case, "Windows' thumbnail providers: .heic");
+        assert!(line.contains("Windows' thumbnail providers"), "{line}");
+        assert!(line.contains(".heic"), "{line}");
+        assert!(line.contains("no handler (0x80004005)"), "{line}");
+        assert!(seen.first(&case));
+        let (again, _) = note(Kind::Video, "IMG_2.heic", None);
+        assert!(!seen.first(&again), "the same type is logged once");
+        let (other, line) = note(Kind::Video, "a.zip", None);
+        assert!(seen.first(&other), "another type is another line");
+        assert!(line.contains("stalled or crashed"), "{line}");
+        let (pdf, _) = note(Kind::Pdf, "a.pdf", Some("damaged"));
+        assert_eq!(pdf, "the PDF renderer: .pdf");
+    }
+
     /// A real host process answers; a file without a thumbnail is `Ok(None)`.
     #[test]
     fn a_host_process_answers() {
@@ -479,6 +628,26 @@ pub(crate) mod tests {
         assert_ne!(host_pid(), Some(first));
     }
 
+    /// Online-only cloud files have a host of their own, and one whose thumbnail is on its way says
+    /// so, with the smaller one there is meanwhile.
+    #[test]
+    fn a_cloud_thumbnail_may_be_on_its_way() {
+        let _serial = SERIAL.lock();
+        let cloud = |name: &str| {
+            cloud_thumbnail(&PathBuf::from(format!(r"C:\cloud\{name}")), 16, false).unwrap()
+        };
+        let there = cloud("trip.jpg");
+        assert!(!there.pending && there.picture.is_some_and(|p| p.width == 16));
+        let later = cloud("later.jpg");
+        assert!(later.pending && later.picture.is_some_and(|p| p.width == 8));
+        let none = cloud("none.jpg");
+        assert!(!none.pending && none.picture.is_none() && none.why.is_some());
+        // The host hung on one: nothing known of it, and videos go on.
+        let hung = cloud("hang.jpg");
+        assert!(!hung.pending && hung.picture.is_none() && hung.why.is_none());
+        assert!(ask_for("trip.mp4").unwrap().is_some());
+    }
+
     /// PDFs have their own host: a hung PDF is ended after the timeout and videos are unaffected.
     #[test]
     fn a_hung_pdf_does_not_block_videos() {
@@ -500,6 +669,7 @@ pub(crate) mod tests {
         let details = clip("trip.mp4").unwrap().expect("details");
         assert_eq!(details.resolution(), Some((1920, 1080)));
         assert_eq!(details.duration_ms, Some(60_000));
+        assert_eq!(details.frame_rate, Some(29_970), "read with the rest");
         assert!(
             ask_for("trip.mp4").unwrap().is_some(),
             "thumbnails still work"

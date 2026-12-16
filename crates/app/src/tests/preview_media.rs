@@ -70,9 +70,16 @@ fn grid_view_shows_the_first_page_of_pdfs(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\docs");
     wait_until(cx, &view, "load", loaded(r"C:\docs"));
     cx.simulate_keystrokes("ctrl-shift-2");
-    let expected = vec![(PathBuf::from(r"C:\docs\a.pdf"), MediaKind::Pdf)];
+    // The online-only one is never rendered (that would download it): its picture is the cloud
+    // thumbnail, which reads nothing (#1317).
+    let expected = vec![
+        (PathBuf::from(r"C:\docs\a.pdf"), MediaKind::Pdf),
+        (PathBuf::from(r"C:\docs\cloud.pdf"), MediaKind::Cloud),
+    ];
     settle(cx, "the PDF's first page never loaded", |cx| {
-        loaded_media(&view, cx) == expected
+        let mut loaded = loaded_media(&view, cx);
+        loaded.sort_by(|a, b| a.0.cmp(&b.0));
+        loaded == expected
     });
     // Let anything wrongly queued behind it run too.
     for _ in 0..20 {
@@ -370,7 +377,8 @@ fn the_preview_boundary_can_be_dragged(cx: &mut TestAppContext) {
     fs.insert_dir(r"C:\p", vec![file("a.bin", 5)]);
     let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
-    open_pane(&view, cx, (1200., 900.));
+    // Wide enough that the list's columns leave the preview its own width (#1006).
+    open_pane(&view, cx, (1800., 900.));
     cx.simulate_keystrokes("down");
     wait_until_app(cx, &view, "previewed", previewed);
     // The preview arrived after the last frame: draw until the boundary is on screen.
@@ -492,8 +500,8 @@ fn the_previous_picture_leaves_the_gpu_atlas(cx: &mut TestAppContext) {
     );
 }
 
-/// A video lists its frame size, length and bitrate (#574) under its frame, read off the UI
-/// thread and once per file. A song's cover art is its picture, but the cover's size is not the
+/// A video lists its frame size, length, bitrate (#574) and frame rate under its frame, read off
+/// the UI thread and once per file. A song's cover art is its picture, but the cover's size is not the
 /// song's: no dimensions for it, and none of the details a song the system knows nothing about
 /// lacks.
 #[gpui::test]
@@ -517,7 +525,8 @@ fn videos_and_songs_list_their_media_details(cx: &mut TestAppContext) {
     assert!(
         rows.iter().all(|(l, _)| *l != label("preview.dimensions")
             && *l != label("preview.duration")
-            && *l != label("preview.bitrate")),
+            && *l != label("preview.bitrate")
+            && *l != label("preview.frame_rate")),
         "{rows:?}"
     );
 
@@ -538,6 +547,14 @@ fn videos_and_songs_list_their_media_details(cx: &mut TestAppContext) {
     assert_eq!(value("preview.dimensions").as_deref(), Some("1920 × 1080"));
     assert_eq!(value("preview.duration").as_deref(), Some("3:07"));
     assert_eq!(value("preview.bitrate").as_deref(), Some("4,500 kbps"));
+    assert_eq!(value("preview.frame_rate").as_deref(), Some("29.97 fps"));
+    // The frame rate comes right after the bitrate, with the video's other details.
+    let at = |key: &str| rows.iter().position(|(l, _)| *l == label(key));
+    assert_eq!(
+        at("preview.frame_rate"),
+        at("preview.bitrate").map(|ix| ix + 1),
+        "{rows:?}"
+    );
 
     // Back to the song and to the video again: its details come from the cache.
     cx.simulate_keystrokes("up");

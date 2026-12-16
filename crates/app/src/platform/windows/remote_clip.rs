@@ -33,6 +33,7 @@
 use std::cell::{Cell, RefCell};
 use std::mem::ManuallyDrop;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
@@ -59,7 +60,7 @@ use windows::Win32::System::DataExchange::{
     RegisterClipboardFormatW,
 };
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
-use windows::Win32::System::Ole::{OleInitialize, OleSetClipboard};
+use windows::Win32::System::Ole::{CF_HDROP, OleInitialize, OleSetClipboard};
 use windows::Win32::UI::Shell::{
     FD_ATTRIBUTES, FD_FILESIZE, FD_PROGRESSUI, FD_UNICODE, FD_WRITESTIME, FILEDESCRIPTORW,
     SHCreateDataObject, SHCreateStdEnumFmtEtc,
@@ -67,6 +68,7 @@ use windows::Win32::UI::Shell::{
 use windows::core::{AgileReference, BOOL, HRESULT, PCWSTR, PWSTR, Ref, implement, w};
 
 use super::fileops::{DROPEFFECT_COPY, DROPEFFECT_MOVE, DragOutcome, Global};
+use super::remote_drop::{Copies, Offer, Paths};
 use crate::remote_shell::{Listing, RemoteItems, VirtualItem};
 use crate::shell::{DragImage, ShellError};
 
@@ -299,7 +301,7 @@ fn delete_moved(remotes: &Arc<Remotes>, moved: Vec<(RemoteUrl, PathBuf)>) {
 }
 
 /// What a program reading a file is told when the server fails.
-const fn hresult_of(err: &RemoteError) -> HRESULT {
+pub(super) const fn hresult_of(err: &RemoteError) -> HRESULT {
     match err {
         RemoteError::Cancelled => E_ABORT,
         RemoteError::DeviceGone => HRESULT::from_win32(ERROR_DEVICE_NOT_CONNECTED.0),
@@ -311,6 +313,8 @@ const fn hresult_of(err: &RemoteError) -> HRESULT {
         RemoteError::Denied
         | RemoteError::Locked
         | RemoteError::NeedsLogin
+        | RemoteError::NoAgentKey
+        | RemoteError::AgentRefused
         | RemoteError::LoginFailed => STG_E_ACCESSDENIED,
         _ => STG_E_READFAULT,
     }
@@ -680,6 +684,8 @@ struct RemoteData {
     /// Lists the items when first asked. A drag's are listed before (its object lives on the UI
     /// thread, which must never wait on the server).
     may_list: bool,
+    /// Also paths (`CF_HDROP`), for a program that takes nothing else (#1433).
+    paths: Option<Paths>,
 }
 
 impl RemoteData {
@@ -687,6 +693,7 @@ impl RemoteData {
         items: Arc<RemoteItems>,
         effect: u32,
         may_list: bool,
+        paths: Option<Paths>,
     ) -> windows::core::Result<IDataObject> {
         // SAFETY: an empty shell data object, no items, nothing loaded.
         let store =
@@ -696,6 +703,7 @@ impl RemoteData {
             effect,
             store,
             may_list,
+            paths,
         }
         .into())
     }
@@ -795,6 +803,14 @@ impl IDataObject_Impl for RemoteData_Impl {
             }
             return global_medium(&self.effect.to_le_bytes());
         }
+        if asked.cfFormat == CF_HDROP.0
+            && let Some(paths) = &self.paths
+        {
+            if asked.tymed & TYMED_HGLOBAL.0.cast_unsigned() == 0 {
+                return Err(DV_E_TYMED.into());
+            }
+            return global_medium(&super::fileops::hdrop_bytes(&paths.answer()?));
+        }
         // SAFETY: the caller's request, passed on as it came.
         unsafe { self.store.GetData(format) }
     }
@@ -816,7 +832,9 @@ impl IDataObject_Impl for RemoteData_Impl {
         let formats = Formats::get();
         let tymed = if asked.cfFormat == formats.contents {
             TYMED_ISTREAM
-        } else if formats.in_memory(asked.cfFormat) {
+        } else if formats.in_memory(asked.cfFormat)
+            || (asked.cfFormat == CF_HDROP.0 && self.paths.is_some())
+        {
             TYMED_HGLOBAL
         } else {
             // SAFETY: the caller's request, passed on as it came.
@@ -872,6 +890,9 @@ impl IDataObject_Impl for RemoteData_Impl {
             format_of(formats.contents, TYMED_ISTREAM),
             format_of(formats.effect, TYMED_HGLOBAL),
         ];
+        if self.paths.is_some() {
+            list.push(format_of(CF_HDROP.0, TYMED_HGLOBAL));
+        }
         // And what was set on it (a drag image), which drop targets look for.
         // SAFETY: asks the store for its formats.
         if let Ok(set) = unsafe { self.store.EnumFormatEtc(direction) } {
@@ -946,7 +967,7 @@ fn place(items: Arc<RemoteItems>) -> Result<u32, ShellError> {
         DROPEFFECT_COPY
     };
     let count = items.sources.len();
-    let data = RemoteData::create(items, effect, true)?;
+    let data = RemoteData::create(items, effect, true, None)?;
     let mut tries = 0;
     loop {
         // SAFETY: OLE is initialized on this thread, which pumps messages.
@@ -1014,25 +1035,57 @@ pub(crate) fn clear_on_quit() {
     }
 }
 
-/// Drags remote items out to another program as virtual files, offering copy only. Their
-/// listing must be made already ([`RemoteItems::listing`] on a background thread). UI thread,
-/// like `fileops::drag_out`.
+/// Drags remote items out to another program as virtual files, offering copy only; over a program
+/// that turns those down, with the paths of copies made once they are dropped, which `told`
+/// hears of ([`super::remote_drop`]). Their listing must be made already
+/// ([`RemoteItems::listing`] on a background thread). UI thread, like `fileops::drag_out`.
 pub(crate) fn drag_out(
     items: &Arc<RemoteItems>,
     image: Option<&DragImage>,
     after_lost_press: bool,
+    told: &flume::Sender<crate::remote_shell::DropCopy>,
 ) -> Result<Option<DragOutcome>, ShellError> {
     if items.listed().is_none() {
         return Ok(None);
     }
-    let data = RemoteData::create(Arc::clone(items), DROPEFFECT_COPY, false)?;
+    let fits = items.fit_a_drop();
+    let copies = Rc::new(Copies::new(Arc::clone(items), told.clone()));
     let _modal = gpui_windows::begin_modal_drag();
-    Ok(super::fileops::drag_object_out(
-        &data,
-        image,
-        after_lost_press,
-        windows::Win32::System::Ole::DROPEFFECT_COPY,
-    )?)
+    let mut offer = Offer::Contents;
+    let mut goes_on = false;
+    loop {
+        let dropped = Rc::new(Cell::new(false));
+        let paths = matches!(offer, Offer::Paths { .. }).then(|| Paths {
+            copies: Rc::clone(&copies),
+            dropped: Rc::clone(&dropped),
+        });
+        let data = RemoteData::create(Arc::clone(items), DROPEFFECT_COPY, false, paths)?;
+        let next = Rc::new(Cell::new(offer));
+        let change = {
+            let next = Rc::clone(&next);
+            move |over| {
+                next.set(offer.next(over, fits));
+                next.get() != offer
+            }
+        };
+        let outcome = super::fileops::drag_object_out_watched(
+            &data,
+            image,
+            after_lost_press,
+            windows::Win32::System::Ole::DROPEFFECT_COPY,
+            super::fileops::DragWatch {
+                dropped,
+                change: Box::new(change),
+                goes_on,
+            },
+        )?;
+        if outcome != Some(DragOutcome::Again) {
+            return Ok(outcome);
+        }
+        offer = next.get();
+        goes_on = true;
+        log::debug!(target: LOG, "the drag goes on with {offer:?}");
+    }
 }
 
 #[cfg(test)]
@@ -1040,7 +1093,7 @@ mod tests {
     use super::*;
     use crate::platform::windows::virtual_drop::{ComThread, VirtualDrop};
     use crate::remote_shell::test_remotes_with;
-    use crate::shell::OpProgress;
+    use crate::shell::{OpOutcome, OpProgress};
     use arke_remote::testing_mtp::{FakeDevices, Node};
     use windows::Win32::System::Ole::ReleaseStgMedium;
 
@@ -1156,7 +1209,7 @@ mod tests {
         let target = stage.clone();
         let extraction = std::thread::spawn(move || {
             let _com = ComThread::init();
-            let data = RemoteData::create(items, DROPEFFECT_COPY, true).unwrap();
+            let data = RemoteData::create(items, DROPEFFECT_COPY, true, None).unwrap();
             let drop = VirtualDrop::take(&data).unwrap();
             drop.extract(&target, &OpProgress::default())
         })
@@ -1184,7 +1237,7 @@ mod tests {
         let listed = Arc::clone(&items);
         std::thread::spawn(move || {
             let _com = ComThread::init();
-            let data = RemoteData::create(items, DROPEFFECT_COPY, true).unwrap();
+            let data = RemoteData::create(items, DROPEFFECT_COPY, true, None).unwrap();
             let listing = listed.listing().unwrap();
             let photo = listing
                 .items
@@ -1245,7 +1298,7 @@ mod tests {
             let listed = Arc::clone(&items);
             std::thread::spawn(move || {
                 let _com = ComThread::init();
-                let data = RemoteData::create(items, DROPEFFECT_MOVE, true).unwrap();
+                let data = RemoteData::create(items, DROPEFFECT_MOVE, true, None).unwrap();
                 let listing = listed.listing().unwrap();
                 let format = format_of(Formats::get().performed, TYMED_HGLOBAL);
                 let medium = global_medium(&DROPEFFECT_MOVE.to_le_bytes()).unwrap();
@@ -1267,7 +1320,7 @@ mod tests {
         let later = Arc::clone(&items);
         std::thread::spawn(move || {
             let _com = ComThread::init();
-            let data = RemoteData::create(items, DROPEFFECT_COPY, false).unwrap();
+            let data = RemoteData::create(items, DROPEFFECT_COPY, false, None).unwrap();
             let ask = format_of(Formats::get().descriptor, TYMED_HGLOBAL);
             // SAFETY: a valid request.
             assert!(unsafe { data.GetData(&raw const ask) }.is_err());
@@ -1277,6 +1330,146 @@ mod tests {
             let mut medium = unsafe { data.GetData(&raw const ask) }.unwrap();
             // SAFETY: releases the medium GetData returned, once.
             unsafe { ReleaseStgMedium(&raw mut medium) };
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// The paths on `data` (`CF_HDROP`), as a program that only takes files asks for them.
+    fn paths_on(data: &IDataObject) -> windows::core::Result<Vec<PathBuf>> {
+        let ask = format_of(CF_HDROP.0, TYMED_HGLOBAL);
+        // SAFETY: a valid request.
+        let offered = unsafe { data.QueryGetData(&raw const ask) };
+        offered.ok()?;
+        // SAFETY: a valid request; the medium is released below.
+        let mut medium = unsafe { data.GetData(&raw const ask) }?;
+        // SAFETY: the medium holds an HGLOBAL, as asked.
+        let global = unsafe { medium.u.hGlobal };
+        // SAFETY: a valid HGLOBAL, unlocked below.
+        let ptr = unsafe { GlobalLock(global) }.cast::<u8>();
+        // SAFETY: a valid HGLOBAL.
+        let len = unsafe { GlobalSize(global) };
+        // SAFETY: the block is locked and that long.
+        let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+        // The list starts after the header, whose first field says how long it is.
+        let start = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+        let wide: Vec<u16> = bytes[start..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|unit| u16::from_le_bytes(*unit))
+            .collect();
+        let paths = wide
+            .split(|unit| *unit == 0)
+            .take_while(|path| !path.is_empty())
+            .map(|path| PathBuf::from(String::from_utf16_lossy(path)))
+            .collect();
+        // SAFETY: pairs with the lock above.
+        let _ = unsafe { GlobalUnlock(global) };
+        // SAFETY: releases the medium GetData returned, once.
+        unsafe { ReleaseStgMedium(&raw mut medium) };
+        Ok(paths)
+    }
+
+    /// A data object offering paths too, whether its drag was dropped, and what is told.
+    fn with_paths(
+        items: &Arc<RemoteItems>,
+    ) -> (
+        IDataObject,
+        Rc<Cell<bool>>,
+        flume::Receiver<crate::remote_shell::DropCopy>,
+    ) {
+        let (told, heard) = flume::unbounded();
+        let dropped = Rc::new(Cell::new(false));
+        let paths = Paths {
+            copies: Rc::new(Copies::new(Arc::clone(items), told)),
+            dropped: Rc::clone(&dropped),
+        };
+        let data =
+            RemoteData::create(Arc::clone(items), DROPEFFECT_COPY, false, Some(paths)).unwrap();
+        (data, dropped, heard)
+    }
+
+    /// #1433: a program that only takes files gets paths. While the pointer is over it nothing
+    /// is downloaded; at the drop the files are there, once, and the window hears of it.
+    #[test]
+    fn paths_are_filled_in_at_the_drop() {
+        use crate::remote_shell::DropCopy;
+        let (remotes, _cache) = phone();
+        let items = dcim(&remotes);
+        items.listing().unwrap();
+        std::thread::spawn(move || {
+            let _com = ComThread::init();
+            let plain =
+                RemoteData::create(Arc::clone(&items), DROPEFFECT_COPY, false, None).unwrap();
+            assert!(paths_on(&plain).is_err(), "not offered from the start");
+
+            let (data, dropped, heard) = with_paths(&items);
+            let paths = paths_on(&data).unwrap();
+            assert_eq!(paths.len(), 1);
+            assert!(paths[0].ends_with("DCIM"), "{paths:?}");
+            assert!(!paths[0].exists() && heard.is_empty(), "only looked at");
+
+            dropped.set(true);
+            assert_eq!(paths_on(&data).unwrap(), paths);
+            let read = |rel: &str| std::fs::read(paths[0].join(rel)).unwrap();
+            assert_eq!(read("a.jpg"), b"jpeg bytes");
+            assert_eq!(read(r"Camera\c.jpg"), b"camera bytes");
+            let told: Vec<_> = heard.drain().collect();
+            let [
+                DropCopy::Started(progress),
+                DropCopy::Ended(Ok(OpOutcome::Done)),
+            ] = &told[..]
+            else {
+                panic!("a start and an end");
+            };
+            assert_eq!(
+                progress.work_done.load(Ordering::Relaxed),
+                progress.work_total.load(Ordering::Relaxed)
+            );
+            // Programs ask more than once.
+            assert_eq!(paths_on(&data).unwrap(), paths);
+            assert!(heard.is_empty(), "downloaded once");
+            drop(data);
+            assert!(paths[0].exists(), "the program has them");
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// Cancelled, the drop fails and nothing is left; so does one that was never let go.
+    #[test]
+    fn a_cancelled_drop_leaves_nothing() {
+        use crate::remote_shell::DropCopy;
+        let (remotes, _cache) = phone();
+        let items = dcim(&remotes);
+        items.listing().unwrap();
+        std::thread::spawn(move || {
+            let _com = ComThread::init();
+            let (data, _, _) = with_paths(&items);
+            let folder = paths_on(&data).unwrap()[0].parent().unwrap().to_owned();
+            assert!(folder.exists());
+            drop(data);
+            assert!(!folder.exists(), "dragged on elsewhere");
+
+            let (told, heard) = flume::bounded(0);
+            let copies = Copies::new(Arc::clone(&items), told);
+            let paths = copies.paths().unwrap().to_vec();
+            let cancel = std::thread::spawn(move || {
+                let Ok(DropCopy::Started(progress)) = heard.recv() else {
+                    panic!("it starts");
+                };
+                progress.request_cancel();
+                matches!(
+                    heard.recv(),
+                    Ok(DropCopy::Ended(Ok(OpOutcome::Cancelled | OpOutcome::Done)))
+                )
+            });
+            // The download may be done before the cancel is seen.
+            let made = copies.make();
+            assert!(cancel.join().unwrap());
+            drop(copies);
+            assert_eq!(paths[0].parent().unwrap().exists(), made.is_ok());
         })
         .join()
         .unwrap();

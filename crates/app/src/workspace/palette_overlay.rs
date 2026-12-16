@@ -48,7 +48,12 @@ impl Workspace {
         };
         SettingsStore::global(cx).update(cx, |store, cx| {
             store.update(
-                |s| crate::commands::remember(&mut s.recent_commands, id),
+                |s| {
+                    // Off in Settings (#977): nothing new is kept.
+                    if s.remember_commands {
+                        crate::commands::remember(&mut s.recent_commands, id);
+                    }
+                },
                 cx,
             );
         });
@@ -204,6 +209,10 @@ impl Workspace {
                 None => return,
             },
             Target::Path(path) => path.clone(),
+            Target::WebPage(url) => {
+                super::update_page::open_url(url, cx);
+                return;
+            }
             Target::Workspace(name) => {
                 self.open_saved_workspace(name, window, cx);
                 return;

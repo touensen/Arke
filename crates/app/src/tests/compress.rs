@@ -148,6 +148,18 @@ fn the_new_archive_is_selected_and_renamed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_operation_center_offers_undo(cx: &mut TestAppContext) {
+    let (dir, _guard) = sandbox("undo");
+    let (_fs, view, cx) = open(cx, &dir, Vec::new());
+    compress(&view, cx, &["a.txt"]);
+    let offered = cx.update(|_, cx| {
+        let undo = crate::op_center::OpCenter::jobs(cx).last().unwrap().undo;
+        undo.is_some_and(|id| crate::explorer::UndoHistory::has(cx, id))
+    });
+    assert!(offered, "as Ctrl+Z does");
+}
+
+#[gpui::test]
 fn typing_in_the_search_box_is_left_alone(cx: &mut TestAppContext) {
     let (dir, _guard) = sandbox("search-box");
     let (fs, view, cx) = open(cx, &dir, Vec::new());

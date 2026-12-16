@@ -24,7 +24,7 @@ use crate::explorer::{
 use crate::media::{MediaKey, MediaKind};
 use crate::shell::WindowRef;
 use crate::shell::{
-    ClipboardFiles, FileOp, KnownFolder, OpOutcome, Place, PlaceKind, Shell, ShellError,
+    ClipboardFiles, CloudThumb, FileOp, KnownFolder, OpOutcome, Place, PlaceKind, Shell, ShellError,
 };
 use crate::workspace::{CloseTab, NewTab, Workspace};
 
@@ -46,6 +46,7 @@ mod elevate;
 mod expanded_more_options;
 mod external_programs;
 mod extract_queue;
+mod extract_undo;
 mod favorites;
 mod finish_first;
 mod focus_back_by_size;
@@ -54,25 +55,30 @@ mod folder_views;
 mod follow_rename;
 mod idle;
 mod integration_api;
+mod item_decoration;
 mod keyboard_reach;
 mod known_folder_icons;
 mod layout_entry;
 mod lazy_submenus;
 mod list_inset;
+mod list_view;
 #[cfg(windows)]
 mod live_preview_save;
 #[cfg(windows)]
 mod live_recycle;
+mod made_undo;
 mod menu_content;
 mod menu_customize;
 mod menu_parts;
 mod motion;
 mod notice_timeout;
+mod op_pause;
 mod open_many;
 mod ops_panel;
 mod page_filter;
 mod paste_data;
 mod photo_wall;
+mod place_menus;
 mod place_names;
 mod popup_menus;
 mod preview_info;
@@ -295,6 +301,8 @@ impl FakeVideoHost {
 
 #[derive(Default)]
 struct FakeShell {
+    /// Drives other than `C:` that are local disks (plugged in), by root.
+    local_disks: Mutex<Vec<PathBuf>>,
     /// What Windows' Quick Access has pinned (`None`: unreadable).
     quick_access: Mutex<Option<Vec<PathBuf>>>,
     opened: Mutex<Vec<PathBuf>>,
@@ -323,8 +331,15 @@ struct FakeShell {
     type_icons: Mutex<Vec<String>>,
     /// The sizes those type icons were asked at, in the same order.
     type_icon_sizes: Mutex<Vec<u32>>,
+    /// Extensions whose default app's icon was asked for (#280).
+    app_icons: Mutex<Vec<String>>,
+    /// The extensions whose default app has an icon; none unless a test says so, so other tests'
+    /// pictures aren't joined by badges.
+    app_icon_types: Mutex<Vec<String>>,
     /// Videos asked for a thumbnail; ones named `broken*` have none.
     video_thumbs: Mutex<Vec<PathBuf>>,
+    /// Online-only cloud files asked for a thumbnail (#1317); ones named `uncached*` have none.
+    pub(crate) cloud_thumbs: Mutex<Vec<PathBuf>>,
     /// Files on a phone whose picture was asked for.
     device_thumbs: Mutex<Vec<PathBuf>>,
     /// Files asked for their details; ones named `silent*` have none.
@@ -335,6 +350,8 @@ struct FakeShell {
     resource_icons: Mutex<Vec<(PathBuf, i32, u32)>>,
     system_menus: Mutex<Vec<Vec<PathBuf>>>,
     shell_invoked: Mutex<Vec<(u64, u32)>>,
+    /// What the share panel was opened for, and the title given to it.
+    shared: Mutex<Vec<(Vec<PathBuf>, String)>>,
     shell_released: Mutex<Vec<u64>>,
     /// Folders whose background "Show more options" menu was read.
     background_menus: Mutex<Vec<Vec<PathBuf>>>,
@@ -378,6 +395,8 @@ struct FakeShell {
     revealed: Mutex<Vec<(PathBuf, bool)>>,
     /// Undos that ran.
     undone: Mutex<Vec<crate::shell::Undo>>,
+    /// Restoring an item from the fake recycle bin into a folder puts a real, empty file there.
+    restores_files: std::sync::atomic::AtomicBool,
     /// Fake recycle bin, plus names that were permanently deleted.
     recycled: Mutex<Vec<crate::shell::RecycledItem>>,
     /// The fake bin is listed this many items at a time (0: all at once).
@@ -416,6 +435,8 @@ struct FakeShell {
     ran: Mutex<Vec<(String, PathBuf)>>,
     /// Folders a terminal was opened in.
     terminals: Mutex<Vec<PathBuf>>,
+    /// A terminal and File Explorer can't be started.
+    refuse_programs: std::sync::atomic::AtomicBool,
     /// When dragging out to another app, simulate dragging back into Arke.
     drag_returns: std::sync::atomic::AtomicBool,
     /// Another program's window is on top of Arke at the cursor.
@@ -457,11 +478,14 @@ struct FakeShell {
     folder_visits: Mutex<Vec<(u64, Option<PathBuf>)>>,
     /// Panes whose announced folder was shown again (F5).
     folder_revisits: Mutex<Vec<u64>>,
+    /// Times the system's default sound was played (`beep`).
+    beeps: std::sync::atomic::AtomicUsize,
     visit_changed: Mutex<Option<Box<dyn Fn() + Send>>>,
-    /// The items each read of upload states asked about (`cloud_pending_items`), and the ones
-    /// that read as uploading.
+    /// The items each read of provider states asked about (`cloud_item_states`), the ones that
+    /// read as uploading, and the folders that read as holding something online-only.
     pub(crate) provider_reads: Mutex<Vec<Vec<Arc<str>>>>,
     pub(crate) uploading: Mutex<Vec<Arc<str>>>,
+    pub(crate) holding_online_only: Mutex<Vec<Arc<str>>>,
     visit_select: Mutex<Option<SelectCallback>>,
     /// Network probe handed to the directory service (servers and their shares).
     net_probe: Mutex<Option<Arc<dyn arke_core::net::NetProbe>>>,
@@ -504,6 +528,18 @@ struct FakeShell {
     native_properties: Mutex<Vec<Vec<PathBuf>>>,
     /// Drives holding a blank disc.
     blank_discs: Mutex<Vec<PathBuf>>,
+    /// BitLocker drives that are locked; asking to unlock one (`unlock_drive`) lists it as asked
+    /// and unlocks it.
+    pub(crate) locked_drives: Mutex<Vec<PathBuf>>,
+    /// The drives `unlock_drive` was asked for.
+    pub(crate) unlocks_asked: Mutex<Vec<PathBuf>>,
+    /// Folders whose permissions refuse the user (#1085), and how each stands; any other is
+    /// `NotDenied`.
+    pub(crate) folder_access: Mutex<Vec<(PathBuf, crate::shell::FolderAccess)>>,
+    /// What `grant_folder_access` answers (the system's prompt), and the folders it was asked
+    /// for. Granted, the folder is no longer refused.
+    pub(crate) access_answer: Mutex<Option<crate::shell::AccessGrant>>,
+    pub(crate) access_asked: Mutex<Vec<PathBuf>>,
     /// Drives that can be ejected (USB sticks); ejecting one fails as a drive in use does.
     ejectable: Mutex<Vec<PathBuf>>,
     /// Drives Arke asked to eject itself, in order.
@@ -535,6 +571,8 @@ struct FakeShell {
     elevation: std::sync::atomic::AtomicBool,
     /// While set, a file operation waits for a message on it before it does anything.
     op_gate: Mutex<Option<flume::Receiver<()>>>,
+    /// When set, putting files on the clipboard waits for a message on it.
+    clipboard_gate: Mutex<Option<flume::Receiver<()>>>,
     /// While set, an operation run as administrator reports its first item done and waits for a
     /// message on it, or for its cancel.
     elevate_gate: Mutex<Option<flume::Receiver<()>>>,
@@ -556,6 +594,7 @@ impl FakeShell {
             reason,
             detail: String::new(),
             holders,
+            code: None,
         }];
         Some(ShellError::Items { failed })
     }
@@ -854,6 +893,7 @@ impl Shell for FakeShell {
                             reason,
                             detail: String::new(),
                             holders,
+                            code: None,
                         }
                     })
                     .collect();
@@ -899,7 +939,7 @@ impl Shell for FakeShell {
         (self.file_op(op, owner), undo)
     }
 
-    fn net_connect(&self, request: &crate::shell::NetConnect) -> Result<(), ShellError> {
+    fn net_connect(&self, request: &crate::shell::NetConnect) -> Result<Option<u32>, ShellError> {
         assert!(
             !arke_core::fs::is_ui_thread(),
             "net_connect called on the UI thread"
@@ -910,7 +950,9 @@ impl Shell for FakeShell {
             Some((_, password)) if password == "wrong" => {
                 Err(crate::shell::NetError::BadLogin.into())
             }
-            _ => Ok(()),
+            // Connects, but Windows refuses to keep the credentials (error 5).
+            Some((_, password)) if password == "unsaved" && request.remember => Ok(Some(5)),
+            _ => Ok(None),
         }
     }
 
@@ -1056,6 +1098,11 @@ impl Shell for FakeShell {
             !arke_core::fs::is_ui_thread(),
             "recycle_restore_to called on the UI thread"
         );
+        if self.restores_files.load(Ordering::Relaxed) {
+            for item in items {
+                std::fs::write(dest.join(&item.name), "").unwrap();
+            }
+        }
         self.recycled.lock().retain(|kept| !items.contains(kept));
         self.undone.lock().push(crate::shell::Undo::PutBack(
             items
@@ -1126,6 +1173,7 @@ impl Shell for FakeShell {
                     reason: *reason,
                     detail: String::new(),
                     holders: holders.clone(),
+                    code: None,
                 });
             } else {
                 self.recycled.lock().retain(|kept| kept != item);
@@ -1146,6 +1194,10 @@ impl Shell for FakeShell {
             !arke_core::fs::is_ui_thread(),
             "clipboard opened on the UI thread"
         );
+        let gate = self.clipboard_gate.lock().clone();
+        if let Some(gate) = gate {
+            let _ = gate.recv();
+        }
         let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
         *self.clipboard.lock() = Some((files.clone(), seq));
         *self.remote_clipboard.lock() = None;
@@ -1245,7 +1297,7 @@ impl Shell for FakeShell {
             !arke_core::fs::is_ui_thread(),
             "is_local_disk called on the UI thread"
         );
-        path.starts_with(r"C:\")
+        path.starts_with(r"C:\") || self.local_disks.lock().iter().any(|d| path.starts_with(d))
     }
 
     fn is_fixed_disk(&self, path: &Path) -> bool {
@@ -1360,6 +1412,16 @@ impl Shell for FakeShell {
             "shell menu command run on the UI thread"
         );
         self.shell_invoked.lock().push((session, id));
+        Ok(())
+    }
+
+    fn share(
+        &self,
+        files: Vec<PathBuf>,
+        title: &str,
+        _owner: Option<WindowRef>,
+    ) -> Result<(), ShellError> {
+        self.shared.lock().push((files, title.to_owned()));
         Ok(())
     }
 
@@ -1487,6 +1549,9 @@ impl Shell for FakeShell {
             !arke_core::fs::is_ui_thread(),
             "open_terminal called on the UI thread"
         );
+        if self.refuse_programs.load(Ordering::Relaxed) {
+            return Err(ShellError::Unsupported);
+        }
         self.terminals.lock().push(dir.to_path_buf());
         Ok(())
     }
@@ -1601,7 +1666,11 @@ impl Shell for FakeShell {
         self.shortcuts_made
             .lock()
             .push((sources.to_vec(), dest.to_path_buf()));
-        Ok(Vec::new())
+        let made = sources.iter().filter_map(|source| {
+            let name = source.file_name()?.to_string_lossy();
+            Some(dest.join(format!("{name} - Shortcut.lnk")))
+        });
+        Ok(made.collect())
     }
 
     fn set_cloud_pin(
@@ -1619,6 +1688,9 @@ impl Shell for FakeShell {
 
     fn reveal_in_explorer(&self, path: &Path, select: bool) -> Result<(), ShellError> {
         assert!(!arke_core::fs::is_ui_thread());
+        if self.refuse_programs.load(Ordering::Relaxed) {
+            return Err(ShellError::Unsupported);
+        }
         self.revealed.lock().push((path.to_path_buf(), select));
         Ok(())
     }
@@ -1646,6 +1718,37 @@ impl Shell for FakeShell {
 
     fn is_optical(&self, root: &Path) -> bool {
         self.blank_discs.lock().iter().any(|d| d == root)
+    }
+
+    fn is_drive_locked(&self, root: &Path) -> bool {
+        assert!(!arke_core::fs::is_ui_thread());
+        self.locked_drives.lock().iter().any(|d| d == root)
+    }
+
+    fn unlock_drive(&self, root: &Path) -> Result<bool, ShellError> {
+        assert!(!arke_core::fs::is_ui_thread());
+        self.unlocks_asked.lock().push(root.to_path_buf());
+        self.locked_drives.lock().retain(|d| d != root);
+        Ok(true)
+    }
+
+    fn folder_access(&self, path: &Path) -> crate::shell::FolderAccess {
+        assert!(!arke_core::fs::is_ui_thread());
+        self.folder_access
+            .lock()
+            .iter()
+            .find(|(p, _)| p == path)
+            .map_or_default(|(_, access)| *access)
+    }
+
+    fn grant_folder_access(&self, path: &Path) -> Result<crate::shell::AccessGrant, ShellError> {
+        assert!(!arke_core::fs::is_ui_thread());
+        self.access_asked.lock().push(path.to_path_buf());
+        let answer = (*self.access_answer.lock()).unwrap_or(crate::shell::AccessGrant::Granted);
+        if answer == crate::shell::AccessGrant::Granted {
+            self.folder_access.lock().retain(|(p, _)| p != path);
+        }
+        Ok(answer)
     }
 
     fn is_ejectable(&self, root: &Path) -> bool {
@@ -1871,13 +1974,26 @@ impl Shell for FakeShell {
         self.cloud.lock().clone()
     }
 
-    fn cloud_pending_items(&self, _: &Path, items: &[(Arc<str>, bool)]) -> Vec<Arc<str>> {
+    fn cloud_item_states(
+        &self,
+        _: &Path,
+        items: &[(Arc<str>, bool)],
+    ) -> Vec<(Arc<str>, arke_core::entry::CloudSync)> {
+        use arke_core::entry::CloudSync;
         let names: Vec<Arc<str>> = items.iter().map(|(n, _)| Arc::clone(n)).collect();
         self.provider_reads.lock().push(names.clone());
-        let uploading = self.uploading.lock();
+        let uploading = self.uploading.lock().clone();
+        let online = self.holding_online_only.lock().clone();
+        let state = |name: &Arc<str>| {
+            if uploading.contains(name) {
+                Some(CloudSync::Syncing)
+            } else {
+                online.contains(name).then_some(CloudSync::OnlineOnly)
+            }
+        };
         names
             .into_iter()
-            .filter(|n| uploading.contains(n))
+            .filter_map(|name| state(&name).map(|state| (name, state)))
             .collect()
     }
 
@@ -1893,6 +2009,10 @@ impl Shell for FakeShell {
 
     fn folder_revisit(&self, slot: u64) {
         self.folder_revisits.lock().push(slot);
+    }
+
+    fn beep(&self) {
+        self.beeps.fetch_add(1, Ordering::Relaxed);
     }
 
     fn recent_files_enabled(&self) -> bool {
@@ -1968,6 +2088,20 @@ impl Shell for FakeShell {
         })
     }
 
+    fn app_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "app_icon called on the UI thread"
+        );
+        self.app_icons.lock().push(ext.to_owned());
+        let has = self.app_icon_types.lock().iter().any(|t| t == ext);
+        has.then(|| arke_core::thumbs::Thumbnail {
+            width: px,
+            height: px,
+            rgba: vec![255; (px * px * 4) as usize],
+        })
+    }
+
     fn device_thumbnail(&self, path: &Path) -> Result<Option<Vec<u8>>, ShellError> {
         assert!(
             !arke_core::fs::is_ui_thread(),
@@ -2005,6 +2139,36 @@ impl Shell for FakeShell {
         )
     }
 
+    fn cloud_thumbnail(&self, path: &Path, max_side: u32) -> Result<CloudThumb, ShellError> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "cloud_thumbnail called on the UI thread"
+        );
+        self.cloud_thumbs.lock().push(path.to_path_buf());
+        let times = self
+            .cloud_thumbs
+            .lock()
+            .iter()
+            .filter(|p| *p == path)
+            .count();
+        let name = path
+            .file_name()
+            .map_or_default(|n| n.to_string_lossy().into_owned());
+        // `later*`: on its way the first two times it is asked for.
+        if name.starts_with("later") && times < 3 {
+            return Ok(CloudThumb {
+                pending: true,
+                ..CloudThumb::default()
+            });
+        }
+        let picture = (!name.starts_with("uncached")).then(|| arke_core::thumbs::Thumbnail {
+            width: max_side,
+            height: max_side,
+            rgba: vec![90; (max_side * max_side * 4) as usize],
+        });
+        Ok(CloudThumb::from(picture))
+    }
+
     fn media_details(
         &self,
         path: &Path,
@@ -2018,7 +2182,13 @@ impl Shell for FakeShell {
             .file_name()
             .map_or_default(|n| n.to_string_lossy().into_owned());
         Ok((!name.starts_with("silent")).then(|| {
-            arke_core::media_info::MediaDetails::from_raw(1920, 1080, 1_870_000_000, 4_500_000)
+            arke_core::media_info::MediaDetails::from_raw(
+                1920,
+                1080,
+                1_870_000_000,
+                4_500_000,
+                29_970,
+            )
         }))
     }
 

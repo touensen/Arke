@@ -862,7 +862,7 @@ fn folders_from_explorer_dropped_on_a_tile_edge_are_still_added(cx: &mut TestApp
 }
 
 /// Files let go on the Recycle Bin's row are recycled, with Shift deleted permanently after the
-/// usual confirm; folders at its edges join the favorites above it.
+/// usual confirm. A section of its own since 0.13 (#1026), it adds nothing to the favorites.
 #[gpui::test]
 fn files_dropped_on_the_recycle_bin_are_recycled(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -894,18 +894,6 @@ fn files_dropped_on_the_recycle_bin_are_recycled(cx: &mut TestAppContext) {
             recycle: true,
         }
     );
-
-    // The folder at its top edge: pinned above it, nothing deleted.
-    start_row_drag(cx, &view, 0);
-    let bin = cx.debug_bounds("recycle-drop").unwrap();
-    let top = point(bin.center().x, bin.top() + px(2.));
-    move_to(cx, top);
-    move_to(cx, top + point(px(1.), px(0.)));
-    assert!(cx.debug_bounds("pin-insertion-mark").is_some());
-    release_at(cx, top + point(px(1.), px(0.)), Modifiers::none());
-    let pinned = cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.pinned.clone());
-    assert_eq!(pinned, [in_f("one")]);
-    assert_eq!(shell.ops().len(), 1, "nothing else deleted");
 }
 
 /// Esc while a tab is dragged puts the tabs back in the order they had when it started.

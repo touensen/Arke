@@ -1,7 +1,6 @@
 [package]
 name = "genfiles"
 description = "Generates large numbers of test files in a temp directory"
-version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -142,7 +142,7 @@ fn device(v: Pixels, scale: f32) -> u32 {
 
 /// An image rendered for a box close enough to `slot` to draw in it: inside it (give or take
 /// rounding) and touching it on one side.
-fn fills(have: (u32, u32), slot: (u32, u32)) -> bool {
+pub(super) fn fills(have: (u32, u32), slot: (u32, u32)) -> bool {
     let near = |a: u32, b: u32| a.abs_diff(b) * 10 <= b.max(1);
     let inside = |a: u32, b: u32| a <= b || near(a, b);
     inside(have.0, slot.0)

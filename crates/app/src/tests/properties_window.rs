@@ -522,6 +522,107 @@ fn the_name_is_edited_in_place(cx: &mut TestAppContext) {
     assert!(errors(cx).is_empty());
 }
 
+/// Types `name` in the window's name box and presses Enter.
+fn rename_to(cx: &mut VisualTestContext, view: &Entity<Properties>, name: &'static str) {
+    let input = view.update(cx, |v, _| v.name_input_for_test());
+    let focus = input.read_with(cx, gpui::Focusable::focus_handle);
+    cx.update(|window, cx| window.focus(&focus, cx));
+    input.update(cx, |i, cx| i.set_text(name, cx));
+    cx.simulate_keystrokes("enter");
+}
+
+/// What the window's open question asks (its title), if one is open.
+fn question(cx: &mut VisualTestContext) -> Option<String> {
+    read(cx)
+        .with_role("AlertDialog")
+        .next()
+        .map(|n| n.label().to_owned())
+}
+
+/// A new extension is asked about first, as in the list: No leaves the file and puts the old name
+/// back, Yes renames it.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_new_extension_is_asked_about(cx: &mut TestAppContext) {
+    let fs = file_fs();
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\a.txt", false)]);
+    ready(cx, &view);
+    let asked = Some(t!("confirm.ext_title").into_owned());
+
+    rename_to(cx, &view, "a.pdf");
+    wait_screen(cx, "the question, or the rename", |cx| {
+        question(cx).is_some() || !shell.ops().is_empty()
+    });
+    assert!(shell.ops().is_empty(), "renamed without asking");
+    assert_eq!(question(cx), asked);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(question(cx), None);
+    let input = view.update(cx, |v, _| v.name_input_for_test());
+    assert_eq!(input.read_with(cx, |i, _| i.text().to_owned()), "a.txt");
+    assert!(shell.ops().is_empty());
+
+    rename_to(cx, &view, "a.pdf");
+    cx.run_until_parked();
+    assert_eq!(question(cx), asked);
+    cx.simulate_keystrokes("enter");
+    wait_screen(cx, "the new name", |cx| title(cx) == "a.pdf - Properties");
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Rename {
+            path: PathBuf::from(r"C:\p\a.txt"),
+            new_name: "a.pdf".into()
+        }]
+    );
+    assert_eq!(question(cx), None);
+}
+
+/// A rename refused for lack of permission is offered as administrator, as in the list: a "no" at
+/// the system's prompt asks again, a yes renames it, and no error shows either way.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_refused_rename_is_offered_as_administrator(cx: &mut TestAppContext) {
+    let fs = file_fs();
+    let shell = Arc::new(FakeShell::default());
+    shell.elevation.store(true, Ordering::Relaxed);
+    let path = PathBuf::from(r"C:\p\a.txt");
+    shell
+        .fail_delete
+        .lock()
+        .push((path.clone(), FailReason::AccessDenied, Vec::new()));
+    let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\a.txt", false)]);
+    ready(cx, &view);
+
+    rename_to(cx, &view, "b2.txt");
+    wait_screen(cx, "the question, or the error", |cx| {
+        question(cx).is_some() || !errors(cx).is_empty()
+    });
+    let asked = Some(t!("elevate.title_rename", name = "a.txt").into_owned());
+    assert_eq!(question(cx), asked, "{:?}", errors(cx));
+
+    // A no at the prompt: the question stays, for another try.
+    shell.refuse_elevation.store(true, Ordering::Relaxed);
+    cx.simulate_keystrokes("enter");
+    wait_screen(cx, "the question again", |cx| {
+        cx.debug_bounds("confirm-admin-waiting").is_none()
+    });
+    assert_eq!(question(cx), asked);
+    assert!(shell.elevated.lock().is_empty());
+
+    shell.refuse_elevation.store(false, Ordering::Relaxed);
+    cx.simulate_keystrokes("enter");
+    wait_screen(cx, "the new name", |cx| title(cx) == "b2.txt - Properties");
+    let rename = FileOp::Rename {
+        path,
+        new_name: "b2.txt".into(),
+    };
+    let ran: Vec<FileOp> = shell.elevated.lock().iter().map(|o| o.op.clone()).collect();
+    assert_eq!(ran, [rename]);
+    assert_eq!(question(cx), None);
+    assert!(errors(cx).is_empty());
+}
+
 /// The same name is no change: nothing runs.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]

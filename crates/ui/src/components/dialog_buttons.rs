@@ -72,6 +72,13 @@ impl RenderOnce for DialogButtons {
         let mut el = div()
             // Enter on a focused button presses that button, not the dialog's default one.
             .key_context(super::dialog::BUTTONS_CONTEXT)
+            // Where the default button (the last one) is, for the dialog that moves the pointer
+            // to it. Only noted when the app asked for that.
+            .on_children_prepainted(|bounds, _, cx| {
+                if cx.has_global::<super::dialog::SnapToDefault>() {
+                    cx.set_global(super::dialog::DefaultButton(bounds.last().copied()));
+                }
+            })
             .pt(theme::s_8())
             .flex()
             .items_center()

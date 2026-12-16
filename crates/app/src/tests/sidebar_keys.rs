@@ -448,9 +448,8 @@ fn a_click_in_the_sidebar_leaves_the_keyboard_in_the_list(cx: &mut TestAppContex
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_path_bar_folders_have_the_sidebar_menu(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
-    let labels =
-        |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.menu_labels()).unwrap_or_default();
+    let (_ws, cx) = window(cx);
+    let labels = |cx: &mut VisualTestContext| side_menus::labels(cx).unwrap_or_default();
     let right_click = |cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>| {
         cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
         cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());

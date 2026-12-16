@@ -11,6 +11,7 @@ type.folder:
   ru: "Папка с файлами"
   fr: "Dossier de fichiers"
   ko: "파일 폴더"
+  th: "โฟลเดอร์"
 type.folder_link:
   en: Folder shortcut
   zh-TW: 資料夾捷徑
@@ -22,6 +23,7 @@ type.folder_link:
   ru: "Ярлык папки"
   fr: "Raccourci de dossier"
   ko: "폴더 바로 가기"
+  th: "ทางลัดโฟลเดอร์"
 type.file:
   en: File
   zh-TW: 檔案
@@ -33,6 +35,7 @@ type.file:
   ru: "Файл"
   fr: "Fichier"
   ko: "파일"
+  th: "ไฟล์"
 type.ext_file:
   en: "%{ext} File"
   zh-TW: "%{ext} 檔案"
@@ -44,6 +47,7 @@ type.ext_file:
   ru: "Файл «%{ext}»"
   fr: "Fichier %{ext}"
   ko: "%{ext} 파일"
+  th: "ไฟล์ %{ext}"
 type.text:
   en: Text Document
   zh-TW: 文字文件
@@ -55,6 +59,7 @@ type.text:
   ru: "Текстовый документ"
   fr: "Document texte"
   ko: "텍스트 문서"
+  th: "เอกสารข้อความ"
 type.markdown:
   en: Markdown Document
   zh-TW: Markdown 文件
@@ -66,6 +71,7 @@ type.markdown:
   ru: "Документ Markdown"
   fr: "Document Markdown"
   ko: "Markdown 문서"
+  th: "เอกสาร Markdown"
 type.exe:
   en: Application
   zh-TW: 應用程式
@@ -77,6 +83,7 @@ type.exe:
   ru: "Приложение"
   fr: "Application"
   ko: "응용 프로그램"
+  th: "แอปพลิเคชัน"
 type.msi:
   en: Windows Installer
   zh-TW: Windows 安裝程式
@@ -88,6 +95,7 @@ type.msi:
   ru: "Windows Installer"
   fr: "Windows Installer"
   ko: "Windows Installer"
+  th: "Windows Installer"
 type.dll:
   en: Application Extension
   zh-TW: 應用程式擴充
@@ -99,6 +107,7 @@ type.dll:
   ru: "Расширение приложения"
   fr: "Extension de l'application"
   ko: "응용 프로그램 확장"
+  th: "ส่วนขยายแอปพลิเคชัน"
 type.lnk:
   en: Shortcut
   zh-TW: 捷徑
@@ -110,6 +119,7 @@ type.lnk:
   ru: "Ярлык"
   fr: "Raccourci"
   ko: "바로 가기"
+  th: "ทางลัด"
 type.url:
   en: Internet Shortcut
   zh-TW: 網際網路捷徑
@@ -121,6 +131,7 @@ type.url:
   ru: "Интернет-ярлык"
   fr: "Raccourci Internet"
   ko: "인터넷 바로 가기"
+  th: "ทางลัดอินเทอร์เน็ต"
 type.batch:
   en: Batch File
   zh-TW: 批次檔
@@ -132,6 +143,7 @@ type.batch:
   ru: "Пакетный файл"
   fr: "Fichier de commandes"
   ko: "배치 파일"
+  th: "ไฟล์แบตช์"
 type.ps1:
   en: PowerShell Script
   zh-TW: PowerShell 指令碼
@@ -143,6 +155,7 @@ type.ps1:
   ru: "Сценарий PowerShell"
   fr: "Script PowerShell"
   ko: "PowerShell 스크립트"
+  th: "สคริปต์ PowerShell"
 type.zip:
   en: ZIP Archive
   zh-TW: ZIP 壓縮檔
@@ -154,6 +167,7 @@ type.zip:
   ru: "Архив ZIP"
   fr: "Archive ZIP"
   ko: "ZIP 압축 파일"
+  th: "ไฟล์บีบอัด ZIP"
 type.7z:
   en: 7-Zip Archive
   zh-TW: 7-Zip 壓縮檔
@@ -165,6 +179,7 @@ type.7z:
   ru: "Архив 7-Zip"
   fr: "Archive 7-Zip"
   ko: "7-Zip 압축 파일"
+  th: "ไฟล์บีบอัด 7-Zip"
 type.rar:
   en: RAR Archive
   zh-TW: RAR 壓縮檔
@@ -176,6 +191,7 @@ type.rar:
   ru: "Архив RAR"
   fr: "Archive RAR"
   ko: "RAR 압축 파일"
+  th: "ไฟล์บีบอัด RAR"
 type.jpeg:
   en: JPEG Image
   zh-TW: JPEG 影像
@@ -187,6 +203,7 @@ type.jpeg:
   ru: "Изображение JPEG"
   fr: "Image JPEG"
   ko: "JPEG 이미지"
+  th: "รูปภาพ JPEG"
 type.png:
   en: PNG Image
   zh-TW: PNG 影像
@@ -198,6 +215,7 @@ type.png:
   ru: "Изображение PNG"
   fr: "Image PNG"
   ko: "PNG 이미지"
+  th: "รูปภาพ PNG"
 type.gif:
   en: GIF Image
   zh-TW: GIF 影像
@@ -209,6 +227,7 @@ type.gif:
   ru: "Изображение GIF"
   fr: "Image GIF"
   ko: "GIF 이미지"
+  th: "รูปภาพ GIF"
 type.webp:
   en: WebP Image
   zh-TW: WebP 影像
@@ -220,6 +239,7 @@ type.webp:
   ru: "Изображение WebP"
   fr: "Image WebP"
   ko: "WebP 이미지"
+  th: "รูปภาพ WebP"
 type.svg:
   en: SVG Image
   zh-TW: SVG 影像
@@ -231,6 +251,7 @@ type.svg:
   ru: "Изображение SVG"
   fr: "Image SVG"
   ko: "SVG 이미지"
+  th: "รูปภาพ SVG"
 type.ico:
   en: Icon
   zh-TW: 圖示
@@ -242,6 +263,7 @@ type.ico:
   ru: "Значок"
   fr: "Icône"
   ko: "아이콘"
+  th: "ไอคอน"
 type.mp3:
   en: MP3 Audio
   zh-TW: MP3 音訊
@@ -253,6 +275,7 @@ type.mp3:
   ru: "Аудио MP3"
   fr: "Audio MP3"
   ko: "MP3 오디오"
+  th: "เสียง MP3"
 type.wav:
   en: WAV Audio
   zh-TW: WAV 音訊
@@ -264,6 +287,7 @@ type.wav:
   ru: "Аудио WAV"
   fr: "Audio WAV"
   ko: "WAV 오디오"
+  th: "เสียง WAV"
 type.flac:
   en: FLAC Audio
   zh-TW: FLAC 音訊
@@ -275,6 +299,7 @@ type.flac:
   ru: "Аудио FLAC"
   fr: "Audio FLAC"
   ko: "FLAC 오디오"
+  th: "เสียง FLAC"
 type.mp4:
   en: MP4 Video
   zh-TW: MP4 影片
@@ -286,6 +311,7 @@ type.mp4:
   ru: "Видео MP4"
   fr: "Vidéo MP4"
   ko: "MP4 비디오"
+  th: "วิดีโอ MP4"
 type.mkv:
   en: MKV Video
   zh-TW: MKV 影片
@@ -297,6 +323,7 @@ type.mkv:
   ru: "Видео MKV"
   fr: "Vidéo MKV"
   ko: "MKV 비디오"
+  th: "วิดีโอ MKV"
 type.mov:
   en: QuickTime Video
   zh-TW: QuickTime 影片
@@ -308,6 +335,7 @@ type.mov:
   ru: "Видео QuickTime"
   fr: "Vidéo QuickTime"
   ko: "QuickTime 비디오"
+  th: "วิดีโอ QuickTime"
 type.pdf:
   en: PDF Document
   zh-TW: PDF 文件
@@ -319,6 +347,7 @@ type.pdf:
   ru: "Документ PDF"
   fr: "Document PDF"
   ko: "PDF 문서"
+  th: "เอกสาร PDF"
 type.word:
   en: Word Document
   zh-TW: Word 文件
@@ -330,6 +359,7 @@ type.word:
   ru: "Документ Word"
   fr: "Document Word"
   ko: "Word 문서"
+  th: "เอกสาร Word"
 type.excel:
   en: Excel Spreadsheet
   zh-TW: Excel 試算表
@@ -341,6 +371,7 @@ type.excel:
   ru: "Таблица Excel"
   fr: "Feuille de calcul Excel"
   ko: "Excel 워크시트"
+  th: "สเปรดชีต Excel"
 type.powerpoint:
   en: PowerPoint Presentation
   zh-TW: PowerPoint 簡報
@@ -352,6 +383,7 @@ type.powerpoint:
   ru: "Презентация PowerPoint"
   fr: "Présentation PowerPoint"
   ko: "PowerPoint 프레젠테이션"
+  th: "งานนำเสนอ PowerPoint"
 type.csv:
   en: CSV File
   zh-TW: CSV 檔案
@@ -363,6 +395,7 @@ type.csv:
   ru: "Файл CSV"
   fr: "Fichier CSV"
   ko: "CSV 파일"
+  th: "ไฟล์ CSV"
 type.json:
   en: JSON File
   zh-TW: JSON 檔案
@@ -374,6 +407,7 @@ type.json:
   ru: "Файл JSON"
   fr: "Fichier JSON"
   ko: "JSON 파일"
+  th: "ไฟล์ JSON"
 type.xml:
   en: XML File
   zh-TW: XML 檔案
@@ -385,6 +419,7 @@ type.xml:
   ru: "Файл XML"
   fr: "Fichier XML"
   ko: "XML 파일"
+  th: "ไฟล์ XML"
 type.html:
   en: HTML Document
   zh-TW: HTML 文件
@@ -396,6 +431,7 @@ type.html:
   ru: "Документ HTML"
   fr: "Document HTML"
   ko: "HTML 문서"
+  th: "เอกสาร HTML"
 type.rust:
   en: Rust Source
   zh-TW: Rust 原始碼
@@ -407,6 +443,7 @@ type.rust:
   ru: "Исходный код Rust"
   fr: "Source Rust"
   ko: "Rust 소스"
+  th: "ซอร์สโค้ด Rust"
 type.python:
   en: Python Source
   zh-TW: Python 原始碼
@@ -418,6 +455,7 @@ type.python:
   ru: "Исходный код Python"
   fr: "Source Python"
   ko: "Python 소스"
+  th: "ซอร์สโค้ด Python"
 type.javascript:
   en: JavaScript File
   zh-TW: JavaScript 檔案
@@ -429,6 +467,7 @@ type.javascript:
   ru: "Файл JavaScript"
   fr: "Fichier JavaScript"
   ko: "JavaScript 파일"
+  th: "ไฟล์ JavaScript"
 type.typescript:
   en: TypeScript File
   zh-TW: TypeScript 檔案
@@ -440,6 +479,7 @@ type.typescript:
   ru: "Файл TypeScript"
   fr: "Fichier TypeScript"
   ko: "TypeScript 파일"
+  th: "ไฟล์ TypeScript"
 type.toml:
   en: TOML File
   zh-TW: TOML 檔案
@@ -451,6 +491,7 @@ type.toml:
   ru: "Файл TOML"
   fr: "Fichier TOML"
   ko: "TOML 파일"
+  th: "ไฟล์ TOML"
 type.yaml:
   en: YAML File
   zh-TW: YAML 檔案
@@ -462,6 +503,7 @@ type.yaml:
   ru: "Файл YAML"
   fr: "Fichier YAML"
   ko: "YAML 파일"
+  th: "ไฟล์ YAML"
 type.iso:
   en: Disc Image
   zh-TW: 光碟映像檔
@@ -473,6 +515,7 @@ type.iso:
   ru: "Образ диска"
   fr: "Image disque"
   ko: "디스크 이미지"
+  th: "อิมเมจดิสก์"
 # ─── File name validation (path::validate_file_name)
 name.empty:
   en: The name can't be empty
@@ -485,6 +528,7 @@ name.empty:
   ru: "Имя не может быть пустым"
   fr: "Le nom ne peut pas être vide"
   ko: "이름을 비워 둘 수 없습니다"
+  th: "ชื่อต้องไม่ว่างเปล่า"
 name.bad_chars:
   en: 'A name can''t contain any of these characters: \ / : * ? " < > |'
   zh-TW: '名稱不能包含下列字元：\ / : * ? " < > |'
@@ -496,6 +540,7 @@ name.bad_chars:
   ru: "Имя не может содержать ни один из следующих знаков: \\ / : * ? \" < > |"
   fr: "Un nom ne peut contenir aucun des caractères suivants : \\ / : * ? \" < > |"
   ko: "이름에 다음 문자를 사용할 수 없습니다: \\ / : * ? \" < > |"
+  th: 'ชื่อต้องไม่มีอักขระเหล่านี้: \ / : * ? " < > |'
 name.trailing:
   en: A name can't end with a period or a space
   zh-TW: 名稱結尾不能是句點或空白
@@ -507,6 +552,7 @@ name.trailing:
   ru: "Имя не может заканчиваться точкой или пробелом"
   fr: "Un nom ne peut pas se terminer par un point ou un espace"
   ko: "이름은 마침표나 공백으로 끝날 수 없습니다"
+  th: "ชื่อต้องไม่ลงท้ายด้วยจุดหรือช่องว่าง"
 name.too_long:
   en: The name is too long
   zh-TW: 名稱太長
@@ -518,6 +564,7 @@ name.too_long:
   ru: "Имя слишком длинное"
   fr: "Le nom est trop long"
   ko: "이름이 너무 깁니다"
+  th: "ชื่อยาวเกินไป"
 name.reserved:
   en: This name is reserved by Windows
   zh-TW: 這是 Windows 保留的名稱
@@ -529,6 +576,7 @@ name.reserved:
   ru: "Это имя зарезервировано Windows"
   fr: "Ce nom est réservé par Windows"
   ko: "이 이름은 Windows에서 예약되어 있습니다"
+  th: "ชื่อนี้ถูกสงวนไว้โดย Windows"
 # ─── Listing errors (service)
 io.internal:
   en: "Internal error (logged); please report it"
@@ -541,6 +589,7 @@ io.internal:
   ru: "Внутренняя ошибка (записана в журнал); сообщите о ней"
   fr: "Erreur interne (journalisée) ; merci de la signaler"
   ko: "내부 오류가 발생했습니다(로그에 기록됨). 보고해 주세요"
+  th: "เกิดข้อผิดพลาดภายใน (บันทึกไว้แล้ว) โปรดรายงาน"
 io.not_found:
   en: This location can't be found
   zh-TW: 找不到這個位置
@@ -552,6 +601,7 @@ io.not_found:
   ru: "Это расположение не найдено"
   fr: "Cet emplacement est introuvable"
   ko: "이 위치를 찾을 수 없습니다"
+  th: "ไม่พบตำแหน่งนี้"
 io.denied:
   en: Access denied
   zh-TW: 沒有存取權限
@@ -563,6 +613,7 @@ io.denied:
   ru: "Отказано в доступе"
   fr: "Accès refusé"
   ko: "액세스가 거부되었습니다"
+  th: "การเข้าถึงถูกปฏิเสธ"
 io.not_dir:
   en: "This isn't a folder"
   zh-TW: 這不是資料夾
@@ -574,6 +625,7 @@ io.not_dir:
   ru: "Это не папка"
   fr: "Ce n'est pas un dossier"
   ko: "폴더가 아닙니다"
+  th: "นี่ไม่ใช่โฟลเดอร์"
 io.too_large:
   en: The file is too large
   zh-TW: 檔案太大
@@ -585,6 +637,7 @@ io.too_large:
   ru: "Файл слишком большой"
   fr: "Le fichier est trop volumineux"
   ko: "파일이 너무 큽니다"
+  th: "ไฟล์ใหญ่เกินไป"
 # ─── Extraction (archive)
 archive.folder_fallback:
   en: Extracted
@@ -597,6 +650,7 @@ archive.folder_fallback:
   ru: "Извлечено"
   fr: "Extrait"
   ko: "압축 해제됨"
+  th: "แตกไฟล์แล้ว"
 archive.exists:
   en: "%{path} already exists"
   zh-TW: "%{path} 已經存在"
@@ -608,6 +662,7 @@ archive.exists:
   ru: "%{path} уже существует"
   fr: "%{path} existe déjà"
   ko: "%{path}이(가) 이미 있습니다"
+  th: "มี %{path} อยู่แล้ว"
 archive.zip_failed:
   en: "Couldn't create the zip file: %{error}"
   zh-TW: "無法建立 zip 檔：%{error}"
@@ -619,6 +674,7 @@ archive.zip_failed:
   ru: "Не удалось создать ZIP-файл: %{error}"
   fr: "Impossible de créer le fichier zip : %{error}"
   ko: "zip 파일을 만들 수 없습니다: %{error}"
+  th: "สร้างไฟล์ zip ไม่ได้: %{error}"
 archive.create_failed:
   en: "Couldn't create %{path}: %{error}"
   zh-TW: "無法建立 %{path}：%{error}"
@@ -630,6 +686,7 @@ archive.create_failed:
   ru: "Не удалось создать %{path}: %{error}"
   fr: "Impossible de créer %{path} : %{error}"
   ko: "%{path}을(를) 만들 수 없습니다: %{error}"
+  th: "สร้าง %{path} ไม่ได้: %{error}"
 archive.open_failed:
   en: "Couldn't open the archive: %{error}"
   zh-TW: "無法開啟壓縮檔：%{error}"
@@ -641,6 +698,7 @@ archive.open_failed:
   ru: "Не удалось открыть архив: %{error}"
   fr: "Impossible d'ouvrir l'archive : %{error}"
   ko: "압축 파일을 열 수 없습니다: %{error}"
+  th: "เปิดไฟล์บีบอัดไม่ได้: %{error}"
 archive.write_failed:
   en: "Couldn't write %{path}: %{error}"
   zh-TW: "無法寫入 %{path}：%{error}"
@@ -652,6 +710,7 @@ archive.write_failed:
   ru: "Не удалось записать %{path}: %{error}"
   fr: "Impossible d'écrire %{path} : %{error}"
   ko: "%{path}에 쓸 수 없습니다: %{error}"
+  th: "เขียน %{path} ไม่ได้: %{error}"
 archive.read_failed:
   en: "Couldn't read the archive (%{name}): %{error}"
   zh-TW: "壓縮檔讀取失敗（%{name}）：%{error}"
@@ -663,6 +722,7 @@ archive.read_failed:
   ru: "Не удалось прочитать архив (%{name}): %{error}"
   fr: "Impossible de lire l'archive (%{name}) : %{error}"
   ko: "압축 파일(%{name})을 읽을 수 없습니다: %{error}"
+  th: "อ่านไฟล์บีบอัด (%{name}) ไม่ได้: %{error}"
 archive.not_zip:
   en: "Not a valid zip file: %{error}"
   zh-TW: "不是有效的 zip 檔：%{error}"
@@ -674,6 +734,7 @@ archive.not_zip:
   ru: "Недопустимый ZIP-файл: %{error}"
   fr: "Fichier zip non valide : %{error}"
   ko: "올바른 zip 파일이 아닙니다: %{error}"
+  th: "ไม่ใช่ไฟล์ zip ที่ถูกต้อง: %{error}"
 archive.not_tar:
   en: "Not a valid tar file: %{error}"
   zh-TW: "不是有效的 tar 檔：%{error}"
@@ -685,6 +746,7 @@ archive.not_tar:
   ru: "Недопустимый TAR-файл: %{error}"
   fr: "Fichier tar non valide : %{error}"
   ko: "올바른 tar 파일이 아닙니다: %{error}"
+  th: "ไม่ใช่ไฟล์ tar ที่ถูกต้อง: %{error}"
 archive.corrupt:
   en: "The archive is damaged: %{error}"
   zh-TW: "壓縮檔損毀：%{error}"
@@ -696,6 +758,7 @@ archive.corrupt:
   ru: "Архив поврежден: %{error}"
   fr: "L'archive est endommagée : %{error}"
   ko: "압축 파일이 손상되었습니다: %{error}"
+  th: "ไฟล์บีบอัดเสียหาย: %{error}"
 archive.not_format:
   en: "Not a valid %{format} file: %{error}"
   zh-TW: "不是有效的 %{format} 檔：%{error}"
@@ -707,6 +770,7 @@ archive.not_format:
   ru: "Недопустимый файл %{format}: %{error}"
   fr: "Fichier %{format} non valide : %{error}"
   ko: "올바른 %{format} 파일이 아닙니다: %{error}"
+  th: "ไม่ใช่ไฟล์ %{format} ที่ถูกต้อง: %{error}"
 archive.encrypted:
   en: This archive is password-protected
   zh-TW: 這個壓縮檔有密碼保護
@@ -718,6 +782,7 @@ archive.encrypted:
   ru: "Этот архив защищен паролем"
   fr: "Cette archive est protégée par mot de passe"
   ko: "이 압축 파일은 암호로 보호되어 있습니다"
+  th: "ไฟล์บีบอัดนี้ป้องกันด้วยรหัสผ่าน"
 archive.wrong_password:
   en: The password is incorrect
   zh-TW: 密碼不正確
@@ -729,6 +794,7 @@ archive.wrong_password:
   ru: "Неверный пароль"
   fr: "Le mot de passe est incorrect"
   ko: "암호가 올바르지 않습니다"
+  th: "รหัสผ่านไม่ถูกต้อง"
 archive.unsupported_method:
   en: "Compressed with %{method}, which Arke can't read"
   zh-TW: "以 %{method} 壓縮，Arke 無法讀取"
@@ -740,6 +806,7 @@ archive.unsupported_method:
   ru: "Сжато методом %{method}, который Arke не может прочитать"
   fr: "Compressé avec %{method}, qu'Arke ne peut pas lire"
   ko: "%{method}(으)로 압축되어 있어 Arke에서 읽을 수 없습니다"
+  th: "บีบอัดด้วย %{method} ซึ่ง Arke อ่านไม่ได้"
 archive.system_missing:
   en: "Opening %{format} files needs Windows 11 version 23H2 or later"
   zh-TW: "開啟 %{format} 檔需要 Windows 11 23H2 以上版本"
@@ -751,6 +818,7 @@ archive.system_missing:
   ru: "Для открытия файлов %{format} требуется Windows 11 версии 23H2 или новее"
   fr: "L'ouverture des fichiers %{format} nécessite Windows 11 version 23H2 ou ultérieure"
   ko: "%{format} 파일을 열려면 Windows 11 버전 23H2 이상이 필요합니다"
+  th: "การเปิดไฟล์ %{format} ต้องใช้ Windows 11 เวอร์ชัน 23H2 ขึ้นไป"
 archive.system_unsupported:
   en: "This version of Windows can't read this %{format} file (%{error}). The file may be damaged, or it may need Windows 11 version 23H2 or later."
   zh-TW: "這個 Windows 版本無法讀取這個 %{format} 檔（%{error}）。檔案可能已損毀，或需要 Windows 11 23H2 以上版本。"
@@ -762,6 +830,7 @@ archive.system_unsupported:
   ru: "Эта версия Windows не может прочитать файл %{format} (%{error}). Файл может быть поврежден или для него требуется Windows 11 версии 23H2 или новее."
   fr: "Cette version de Windows ne peut pas lire ce fichier %{format} (%{error}). Le fichier est peut-être endommagé, ou il nécessite Windows 11 version 23H2 ou ultérieure."
   ko: "이 버전의 Windows에서는 이 %{format} 파일을 읽을 수 없습니다(%{error}). 파일이 손상되었거나 Windows 11 버전 23H2 이상이 필요할 수 있습니다."
+  th: "Windows เวอร์ชันนี้อ่านไฟล์ %{format} นี้ไม่ได้ (%{error}) ไฟล์อาจเสียหาย หรืออาจต้องใช้ Windows 11 เวอร์ชัน 23H2 ขึ้นไป"
 archive.system_names:
   en: "This version of Windows can't handle some file names in this archive (characters outside the system language). Files before them were kept; Windows 11 version 23H2 or later can extract it all."
   zh-TW: "這個 Windows 版本無法處理壓縮檔裡的部分檔名（含系統語言以外的字元）。之前的檔案已保留；Windows 11 23H2 以上版本可以完整解壓縮。"
@@ -773,6 +842,7 @@ archive.system_names:
   ru: "Эта версия Windows не может обработать некоторые имена файлов в этом архиве (знаки вне языка системы). Файлы до них сохранены; Windows 11 версии 23H2 или новее может извлечь все."
   fr: "Cette version de Windows ne peut pas gérer certains noms de fichiers de cette archive (caractères hors de la langue du système). Les fichiers qui les précèdent ont été conservés ; Windows 11 version 23H2 ou ultérieure peut tout extraire."
   ko: "이 버전의 Windows에서는 이 압축 파일의 일부 파일 이름(시스템 언어 외의 문자)을 처리할 수 없습니다. 그 앞의 파일은 유지되었으며, Windows 11 버전 23H2 이상에서는 모두 압축을 풀 수 있습니다."
+  th: "Windows เวอร์ชันนี้จัดการชื่อไฟล์บางชื่อในไฟล์บีบอัดนี้ไม่ได้ (อักขระนอกภาษาของระบบ) ไฟล์ก่อนหน้านั้นยังคงอยู่ Windows 11 เวอร์ชัน 23H2 ขึ้นไปสามารถแตกไฟล์ได้ทั้งหมด"
 archive.tar_failed:
   en: "Windows' tar.exe failed: %{error}"
   zh-TW: "Windows 的 tar.exe 執行失敗：%{error}"
@@ -784,6 +854,7 @@ archive.tar_failed:
   ru: "Ошибка tar.exe из Windows: %{error}"
   fr: "Échec de tar.exe de Windows : %{error}"
   ko: "Windows의 tar.exe가 실패했습니다: %{error}"
+  th: "tar.exe ของ Windows ล้มเหลว: %{error}"
 archive.run_failed:
   en: "Couldn't run %{path}: %{error}"
   zh-TW: "無法執行 %{path}：%{error}"
@@ -795,6 +866,7 @@ archive.run_failed:
   ru: "Не удалось запустить %{path}: %{error}"
   fr: "Impossible d'exécuter %{path} : %{error}"
   ko: "%{path}을(를) 실행할 수 없습니다: %{error}"
+  th: "เรียกใช้ %{path} ไม่ได้: %{error}"
 archive.needs_file:
   en: "%{format} archives can only be read from a file on disk"
   zh-TW: "%{format} 壓縮檔只能從磁碟上的檔案讀取"
@@ -806,6 +878,7 @@ archive.needs_file:
   ru: "Архивы %{format} можно читать только из файла на диске"
   fr: "Les archives %{format} ne peuvent être lues qu'à partir d'un fichier sur le disque"
   ko: "%{format} 압축 파일은 디스크에 있는 파일에서만 읽을 수 있습니다"
+  th: "ไฟล์บีบอัด %{format} อ่านได้จากไฟล์บนดิสก์เท่านั้น"
 archive.missing_part:
   en: "A part of this split archive is missing: %{name}"
   zh-TW: "這個分卷壓縮檔缺少一個部分：%{name}"
@@ -817,6 +890,7 @@ archive.missing_part:
   ru: "Не хватает части этого многотомного архива: %{name}"
   fr: "Une partie de cette archive fractionnée est introuvable : %{name}"
   ko: "이 분할 압축 파일의 일부가 없습니다: %{name}"
+  th: "ไฟล์บีบอัดแบบแบ่งส่วนนี้ขาดบางส่วน: %{name}"
 # ─── Date keywords for dm:… (English always works; these are the localized forms, comma-separated)
 query.dm.today:
   en: today
@@ -829,6 +903,7 @@ query.dm.today:
   ru: "сегодня"
   fr: "aujourdhui"
   ko: "오늘"
+  th: "วันนี้"
 query.dm.yesterday:
   en: yesterday
   zh-TW: 昨天
@@ -840,6 +915,7 @@ query.dm.yesterday:
   ru: "вчера"
   fr: "hier"
   ko: "어제"
+  th: "เมื่อวาน"
 query.dm.thisweek:
   en: thisweek
   zh-TW: 本週,這週
@@ -851,6 +927,7 @@ query.dm.thisweek:
   ru: "этанеделя"
   fr: "cettesemaine"
   ko: "이번주,이번 주"
+  th: "สัปดาห์นี้,อาทิตย์นี้"
 query.dm.thismonth:
   en: thismonth
   zh-TW: 本月,這個月
@@ -862,6 +939,7 @@ query.dm.thismonth:
   ru: "этотмесяц"
   fr: "cemois"
   ko: "이번달,이번 달"
+  th: "เดือนนี้"
 query.dm.thisyear:
   en: thisyear
   zh-TW: 今年
@@ -873,6 +951,7 @@ query.dm.thisyear:
   ru: "этотгод"
   fr: "cetteannée,cetteannee"
   ko: "올해"
+  th: "ปีนี้"
 # ─── Network locations (SMB)
 io.net_not_found:
   en: "Can't find the network path; check the server name and that the server is on"
@@ -885,6 +964,7 @@ io.net_not_found:
   ru: "Не удается найти сетевой путь; проверьте имя сервера и убедитесь, что сервер включен"
   fr: "Chemin réseau introuvable ; vérifiez le nom du serveur et que le serveur est allumé"
   ko: "네트워크 경로를 찾을 수 없습니다. 서버 이름과 서버 전원을 확인하세요"
+  th: "ไม่พบเส้นทางเครือข่าย ตรวจสอบชื่อเซิร์ฟเวอร์และว่าเซิร์ฟเวอร์เปิดอยู่"
 io.net_offline:
   en: "The server isn't responding; check your network or VPN connection"
   zh-TW: "伺服器沒有回應，請檢查網路或 VPN 連線"
@@ -896,6 +976,7 @@ io.net_offline:
   ru: "Сервер не отвечает; проверьте подключение к сети или VPN"
   fr: "Le serveur ne répond pas ; vérifiez votre connexion réseau ou VPN"
   ko: "서버가 응답하지 않습니다. 네트워크 또는 VPN 연결을 확인하세요"
+  th: "เซิร์ฟเวอร์ไม่ตอบสนอง ตรวจสอบการเชื่อมต่อเครือข่ายหรือ VPN"
 io.net_no_share:
   en: The server has no shared folder with this name
   zh-TW: 伺服器上沒有這個共用資料夾
@@ -907,6 +988,7 @@ io.net_no_share:
   ru: "На сервере нет общей папки с таким именем"
   fr: "Le serveur n'a aucun dossier partagé portant ce nom"
   ko: "서버에 이 이름의 공유 폴더가 없습니다"
+  th: "เซิร์ฟเวอร์ไม่มีโฟลเดอร์ที่แชร์ชื่อนี้"
 io.net_other_account:
   en: You're already connected to this server with a different account; disconnect it first
   zh-TW: "已經用其他帳戶連到這台伺服器，請先中斷該連線"
@@ -918,6 +1000,7 @@ io.net_other_account:
   ru: "Вы уже подключены к этому серверу под другой учетной записью; сначала отключитесь"
   fr: "Vous êtes déjà connecté à ce serveur avec un autre compte ; déconnectez-le d'abord"
   ko: "이미 다른 계정으로 이 서버에 연결되어 있습니다. 먼저 연결을 끊으세요"
+  th: "คุณเชื่อมต่อกับเซิร์ฟเวอร์นี้ด้วยบัญชีอื่นอยู่แล้ว ตัดการเชื่อมต่อก่อน"
 io.net_login:
   en: You need to sign in to this server
   zh-TW: 需要登入這台伺服器
@@ -929,6 +1012,7 @@ io.net_login:
   ru: "Нужно войти на этот сервер"
   fr: "Vous devez vous connecter à ce serveur"
   ko: "이 서버에 로그인해야 합니다"
+  th: "คุณต้องลงชื่อเข้าใช้เซิร์ฟเวอร์นี้"
 io.net_account:
   en: The server didn't accept your account (password expired, account locked, or restricted)
   zh-TW: "伺服器不接受這個帳戶（密碼過期、帳戶遭鎖定或受限制）"
@@ -940,6 +1024,7 @@ io.net_account:
   ru: "Сервер не принял вашу учетную запись (срок действия пароля истек, учетная запись заблокирована или ограничена)"
   fr: "Le serveur n'a pas accepté votre compte (mot de passe expiré, compte verrouillé ou restreint)"
   ko: "서버가 계정을 허용하지 않았습니다(암호 만료, 계정 잠김 또는 제한)"
+  th: "เซิร์ฟเวอร์ไม่ยอมรับบัญชีของคุณ (รหัสผ่านหมดอายุ บัญชีถูกล็อก หรือถูกจำกัด)"
 io.net_denied:
   en: Access denied; you may need to sign in with another account
   zh-TW: "沒有存取權限，可能要用其他帳戶登入"
@@ -951,6 +1036,7 @@ io.net_denied:
   ru: "Отказано в доступе; возможно, нужно войти под другой учетной записью"
   fr: "Accès refusé ; vous devez peut-être vous connecter avec un autre compte"
   ko: "액세스가 거부되었습니다. 다른 계정으로 로그인해야 할 수 있습니다"
+  th: "การเข้าถึงถูกปฏิเสธ คุณอาจต้องลงชื่อเข้าใช้ด้วยบัญชีอื่น"
 io.net_no_host:
   en: Can't find a server named %{server}
   zh-TW: 找不到名為 %{server} 的伺服器
@@ -962,6 +1048,7 @@ io.net_no_host:
   ru: "Не удается найти сервер с именем %{server}"
   fr: "Serveur nommé %{server} introuvable"
   ko: "%{server}(이)라는 서버를 찾을 수 없습니다"
+  th: "ไม่พบเซิร์ฟเวอร์ชื่อ %{server}"
 io.net_down:
   en: Can't reach %{server} (it may be off, or the network or VPN is down)
   zh-TW: 連不到 %{server}（可能沒開機，或網路、VPN 斷了）
@@ -973,3 +1060,4 @@ io.net_down:
   ru: "Не удается подключиться к %{server} (возможно, он выключен или сеть либо VPN не работает)"
   fr: "Impossible d'atteindre %{server} (il est peut-être éteint, ou le réseau ou le VPN est coupé)"
   ko: "%{server}에 연결할 수 없습니다(전원이 꺼져 있거나 네트워크 또는 VPN이 중단되었을 수 있습니다)"
+  th: "เข้าถึง %{server} ไม่ได้ (อาจปิดอยู่ หรือเครือข่ายหรือ VPN ใช้งานไม่ได้)"

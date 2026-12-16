@@ -272,6 +272,12 @@ impl Explorer {
         self.toolbar.focus.is_focused(window)
     }
 
+    /// The pane row's place for the keyboard, for what took it from there to give it back, on the
+    /// button it was on.
+    pub(crate) const fn toolbar_focus(&self) -> &FocusHandle {
+        &self.toolbar.focus
+    }
+
     /// F6: the keyboard goes to the pane row, on its first button.
     pub(crate) fn focus_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toolbar.at = None;
@@ -395,6 +401,14 @@ pub(super) enum Choice {
     SortBy(arke_core::SortColumn),
     /// Sort: ascending (`true`) or descending.
     SortOrder(bool),
+    /// Sort: where folders go (#309).
+    FolderOrder(crate::settings::FolderOrder),
+    /// Sort: not grouped.
+    GroupOff,
+    /// Sort: grouped by a column, or by the sort's (`None`, #402).
+    GroupBy(Option<arke_core::SortColumn>),
+    /// Sort: folders as a group of their own (#995).
+    FoldersOwnGroup,
     /// View options: a layout.
     Layout(ViewMode),
     /// View options: the icon size slider.
@@ -405,10 +419,11 @@ pub(super) enum Choice {
     Switch(ViewSwitch),
 }
 
-/// The view options flyout's switches (the same settings as in Settings).
+/// The view options flyout's switches: the same settings as in Settings, but grouping, which is
+/// the folder's own (#478).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ViewSwitch {
-    /// Group rows (not in Columns).
+    /// Group items, for the folder shown (not in Columns).
     GroupRows,
     /// The Details tree (Details only).
     DetailsTree,
@@ -419,23 +434,35 @@ pub(super) enum ViewSwitch {
 }
 
 impl ViewSwitch {
-    /// Whether it is on.
-    pub(super) const fn on(self, s: &Settings) -> bool {
+    /// Whether it is on: its setting, or for grouping whether the folder shown is `grouped`.
+    pub(super) const fn on(self, s: &Settings, grouped: bool) -> bool {
         match self {
-            Self::GroupRows => s.group_rows,
+            Self::GroupRows => grouped,
             Self::DetailsTree => s.details_tree,
             Self::ShowHidden => s.show_hidden,
             Self::ShowExtensions => s.show_extensions,
         }
     }
 
-    /// Turns it the other way.
+    /// Turns its setting the other way. Grouping has none: the folder shown changes instead
+    /// ([`Explorer::flip_view_switch`]).
     pub(super) const fn flip(self, s: &mut Settings) {
         match self {
-            Self::GroupRows => s.group_rows = !s.group_rows,
+            Self::GroupRows => {}
             Self::DetailsTree => s.details_tree = !s.details_tree,
             Self::ShowHidden => s.show_hidden = !s.show_hidden,
             Self::ShowExtensions => s.show_extensions = !s.show_extensions,
+        }
+    }
+}
+
+impl Explorer {
+    /// A view options switch was flipped: its setting, for every tab, or the grouping of the
+    /// folder shown (#478).
+    pub(super) fn flip_view_switch(&mut self, switch: ViewSwitch, cx: &mut Context<Self>) {
+        match switch {
+            ViewSwitch::GroupRows => self.toggle_grouping(cx),
+            _ => change(cx, |s| switch.flip(s)),
         }
     }
 }
@@ -447,7 +474,7 @@ impl Explorer {
     /// The open flyout's choices, in order; none while neither is open.
     pub(super) fn flyout_choices(&self) -> Vec<Choice> {
         if self.sort_options.is_open() {
-            super::sortopts::sort_choices()
+            super::sortopts::sort_choices(&self.sort_columns())
         } else if self.view_options.is_open() {
             self.view_choices()
         } else {
@@ -604,6 +631,10 @@ impl Explorer {
         match choice {
             Choice::SortBy(column) => self.pick_sort_column(column, cx),
             Choice::SortOrder(ascending) => self.pick_sort_direction(ascending, cx),
+            Choice::FolderOrder(order) => self.pick_folder_order(order, cx),
+            Choice::GroupOff => self.pick_group_off(cx),
+            Choice::GroupBy(by) => self.pick_group_by(by, cx),
+            Choice::FoldersOwnGroup => self.toggle_folders_own_group(cx),
             Choice::Layout(ViewMode::Details) => {
                 self.view_details(&super::ViewDetails, window, cx);
             }
@@ -614,10 +645,11 @@ impl Explorer {
             Choice::Layout(ViewMode::Photos) => {
                 self.view_photos(&super::ViewPhotos, window, cx);
             }
+            Choice::Layout(ViewMode::List) => self.view_list(&super::ViewList, window, cx),
             // The arrows move it.
             Choice::IconSize => {}
             Choice::Density(density) => change(cx, |s| s.density = density),
-            Choice::Switch(switch) => change(cx, |s| switch.flip(s)),
+            Choice::Switch(switch) => self.flip_view_switch(switch, cx),
         }
     }
 }

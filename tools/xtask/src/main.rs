@@ -20,7 +20,7 @@
 //! cargo xtask licenses                            regenerate THIRD_PARTY_LICENSES.md (cargo-about)
 //! cargo xtask build <stable|rc|nightly> [--number N] [--arch x64|arm64] [--fast]
 //!                                                 package the exes into dist/ (exe, installer,
-//!                                                 each with a .sha256, notes,
+//!                                                 each with a .sha256, the exe's .pdb, notes,
 //!                                                 THIRD_PARTY_LICENSES.md); --fast builds the
 //!                                                 `release-fast` profile into dist-fast/, for
 //!                                                 trying a build on a device, never published
@@ -904,6 +904,13 @@ fn exe_name(version: &str, arch: Arch) -> String {
     format!("arke-{version}{}.exe", arch.suffix)
 }
 
+/// Release asset name of the symbols (PDB) of the exe for `arch`: the function names that turn a
+/// crash log's `arke.exe+0x…` offsets into code (#1356). Public symbols only (`strip =
+/// "debuginfo"`): names, no source lines.
+fn pdb_name(version: &str, arch: Arch) -> String {
+    format!("arke-{version}{}.pdb", arch.suffix)
+}
+
 /// Release asset name of the installer for `arch`.
 fn setup_name(version: &str, arch: Arch) -> String {
     format!("arke-{version}{}-setup.exe", arch.suffix)
@@ -1260,6 +1267,11 @@ fn cmd_build(args: &[String]) -> Result<(String, Vec<PathBuf>)> {
             len as f64 / 1_048_576.0
         );
         packaged.push(exe.clone());
+        // Its symbols, from the same link: only these match this exe's offsets.
+        let pdb = dist.join(pdb_name(&version, arch));
+        let built_pdb = built.with_extension("pdb");
+        std::fs::copy(&built_pdb, &pdb)
+            .with_context(|| format!("copying {} to {}", built_pdb.display(), pdb.display()))?;
         match iscc() {
             Some(iscc) => {
                 let setup = build_setup(&iscc, &version, arch, &exe, &dist)?;
@@ -1347,14 +1359,54 @@ fn prebuilt_linux(dist: &Path, version: &str) -> Result<Vec<PathBuf>> {
     }
     // In every release, Linux files or not: `releases/latest/download/install.sh` must work while
     // the stable releases are for Windows alone (it then installs the newest RC).
-    let script = if found.is_empty() {
-        root().join("packaging").join("linux").join(INSTALL_SCRIPT)
-    } else {
-        dist.join(INSTALL_SCRIPT)
-    };
+    let script = dist.join(INSTALL_SCRIPT);
+    if found.is_empty() {
+        let own = root().join("packaging").join("linux").join(INSTALL_SCRIPT);
+        std::fs::copy(&own, &script)
+            .with_context(|| format!("copying {} to {}", own.display(), script.display()))?;
+        write_sha256(&script)?;
+    }
     ensure!(script.is_file(), "{} not found", script.display());
     found.push(script);
     Ok(found)
+}
+
+/// The files of `uploads` a release doesn't have yet, given the assets it has (GitHub's JSON):
+/// what is left when an earlier try stopped halfway. One that is there with other bytes is an
+/// error, not replaced: someone may have it already. A signature may differ and still be good.
+fn missing_uploads(
+    uploads: Vec<(PathBuf, String)>,
+    assets: &serde_json::Value,
+) -> Result<Vec<(PathBuf, String)>> {
+    let there = |name: &str| {
+        assets
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|a| a["name"] == name && a["state"] == "uploaded")
+    };
+    let mut missing = Vec::new();
+    for (file, name) in uploads {
+        let Some(asset) = there(&name) else {
+            missing.push((file, name));
+            continue;
+        };
+        if name.ends_with(".minisig") {
+            continue;
+        }
+        let bytes = std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
+        let digest = Sha256::digest(&bytes)
+            .iter()
+            .fold("sha256:".to_owned(), |mut s, b| {
+                let _ = write!(s, "{b:02x}");
+                s
+            });
+        ensure!(
+            asset["digest"] == digest.as_str(),
+            "the release has another {name} already"
+        );
+    }
+    Ok(missing)
 }
 
 /// Publishes to GitHub Releases: creates the v<version> release (RC and nightly marked as
@@ -1362,6 +1414,11 @@ fn prebuilt_linux(dist: &Path, version: &str) -> Result<Vec<PathBuf>> {
 /// page opens on the download table ([`download_table`]); a stable release also has the exes and
 /// installers under names without a version ([`make_latest_copies`]), each with its own .sha256
 /// and .minisig, for the README's links.
+///
+/// The release is a draft until every file is up, so a step that fails leaves nothing half
+/// published (0.13.0 was out without its fixed-name files, and the README's links were dead).
+/// Run again, it goes on with the files the release doesn't have.
+#[expect(clippy::too_many_lines, reason = "one release, step by step")]
 fn cmd_publish(args: &[String]) -> Result<()> {
     let repo = releases_repo();
     ensure!(
@@ -1422,32 +1479,72 @@ fn cmd_publish(args: &[String]) -> Result<()> {
         uploads.push((sig, format!("{name}.minisig")));
     }
     uploads.push((root().join("dist").join(LICENSES), LICENSES.to_owned()));
-    let body = serde_json::json!({
-        "tag_name": format!("v{version}"),
-        "name": format!("Arke {version}"),
-        "body": release_page(&repo, &version, &packaged, &notes),
-        "prerelease": channel != "stable",
-    });
-    let created = curl(&[
-        "-sS",
-        "-X",
-        "POST",
-        "-H",
-        &format!("Authorization: Bearer {token}"),
-        "-H",
-        "Accept: application/vnd.github+json",
-        &format!("https://api.github.com/repos/{repo}/releases"),
-        "-d",
-        &body.to_string(),
-    ])
-    .with_context(|| format!("creating release v{version} on {repo}"))?;
-    let release: serde_json::Value = serde_json::from_str(&created)
-        .with_context(|| format!("parsing the GitHub response: {created}"))?;
+    // Each Windows exe's symbols, for reading crash logs (#1356). Not signed: Arke never downloads
+    // them, and a PDB that doesn't belong to the exe simply matches nothing.
+    for arch in arches(args)? {
+        let exe = root().join("dist").join(exe_name(&version, arch));
+        if !packaged.contains(&exe) {
+            continue;
+        }
+        let name = pdb_name(&version, arch);
+        let pdb = root().join("dist").join(&name);
+        ensure!(pdb.is_file(), "{} not found", pdb.display());
+        uploads.push((pdb, name));
+    }
+    for (file, name) in &uploads {
+        ensure!(file.is_file(), "{} not found for {name}", file.display());
+    }
+    let api = |method: &str, path: &str, body: Option<&serde_json::Value>| {
+        let auth = format!("Authorization: Bearer {token}");
+        let url = format!("https://api.github.com/repos/{repo}/{path}");
+        let body = body.map(ToString::to_string);
+        let mut args = vec![
+            "-sS",
+            "-X",
+            method,
+            "-H",
+            &auth,
+            "-H",
+            "Accept: application/vnd.github+json",
+            &url,
+        ];
+        if let Some(body) = &body {
+            args.extend(["-d", body]);
+        }
+        let answer = curl(&args).with_context(|| format!("{method} {path} on {repo}"))?;
+        serde_json::from_str::<serde_json::Value>(&answer)
+            .with_context(|| format!("parsing the GitHub response: {answer}"))
+    };
+    let tag = format!("v{version}");
+    // A draft isn't found by its tag, only in the list.
+    let releases = api("GET", "releases?per_page=30", None)?;
+    let before = releases
+        .as_array()
+        .with_context(|| format!("listing the releases failed: {releases}"))?
+        .iter()
+        .find(|r| r["tag_name"] == tag.as_str());
+    let release = match before {
+        Some(release) => {
+            println!("{tag} is there already: uploading what it lacks");
+            release.clone()
+        }
+        None => api(
+            "POST",
+            "releases",
+            Some(&serde_json::json!({
+                "tag_name": tag,
+                "name": format!("Arke {version}"),
+                "body": release_page(&repo, &version, &packaged, &notes),
+                "prerelease": channel != "stable",
+                "draft": true,
+            })),
+        )?,
+    };
     let id = release["id"]
         .as_u64()
-        .with_context(|| format!("creating the release failed: {created}"))?;
-    for (file, name) in uploads {
-        curl(&[
+        .with_context(|| format!("creating the release failed: {release}"))?;
+    for (file, name) in missing_uploads(uploads, &release["assets"])? {
+        let answer = curl(&[
             "-sS",
             "-X",
             "POST",
@@ -1460,11 +1557,24 @@ fn cmd_publish(args: &[String]) -> Result<()> {
             &format!("https://uploads.github.com/repos/{repo}/releases/{id}/assets?name={name}"),
         ])
         .with_context(|| format!("uploading {}", file.display()))?;
+        // GitHub's refusal is an answer too, not an error of curl's.
+        let uploaded = serde_json::from_str::<serde_json::Value>(&answer)
+            .is_ok_and(|asset| asset["state"] == "uploaded");
+        ensure!(uploaded, "uploading {name} failed: {answer}");
         println!("uploaded {name}");
     }
+    let published = api(
+        "PATCH",
+        &format!("releases/{id}"),
+        Some(&serde_json::json!({ "draft": false })),
+    )?;
+    ensure!(
+        published["draft"] == false,
+        "publishing the release failed: {published}"
+    );
     println!(
         "published: {}",
-        release["html_url"].as_str().unwrap_or_default()
+        published["html_url"].as_str().unwrap_or_default()
     );
     Ok(())
 }
@@ -1601,8 +1711,10 @@ mod tests {
         // A release for Windows alone still has install.sh, the repo's.
         assert_eq!(
             prebuilt_linux(dir.path(), "0.13.0").unwrap(),
-            [root().join("packaging").join("linux").join(INSTALL_SCRIPT)]
+            [dir.path().join(INSTALL_SCRIPT)]
         );
+        // With its checksum, which is uploaded beside it (0.13.0 stopped there).
+        assert!(dir.path().join("install.sh.sha256").is_file());
         for name in linux_names("0.13.0", LINUX_ARCHES[0])
             .into_iter()
             .chain([INSTALL_SCRIPT.to_owned()])
@@ -1624,6 +1736,38 @@ mod tests {
                 "install.sh",
             ]
         );
+    }
+
+    /// A release that stopped halfway gets only the files it lacks, and never other bytes under a
+    /// name it has.
+    #[test]
+    fn publishing_again_uploads_what_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let uploads: Vec<(PathBuf, String)> = ["a.exe", "a.exe.minisig", "b.exe", "c.exe"]
+            .into_iter()
+            .map(|name| {
+                let file = dir.path().join(name);
+                std::fs::write(&file, name).unwrap();
+                (file, name.to_owned())
+            })
+            .collect();
+        let (hash, _) = write_sha256(&dir.path().join("a.exe")).unwrap();
+        let mut assets = serde_json::json!([
+            { "name": "a.exe", "state": "uploaded", "digest": format!("sha256:{hash}") },
+            { "name": "a.exe.minisig", "state": "uploaded", "digest": "sha256:other" },
+            // An upload that was cut off.
+            { "name": "b.exe", "state": "starter", "digest": null },
+        ]);
+        let names = |assets: &serde_json::Value| -> Result<Vec<String>> {
+            Ok(missing_uploads(uploads.clone(), assets)?
+                .into_iter()
+                .map(|(_, name)| name)
+                .collect())
+        };
+        assert_eq!(names(&assets).unwrap(), ["b.exe", "c.exe"]);
+        assert_eq!(names(&serde_json::json!([])).unwrap().len(), 4);
+        assets[0]["digest"] = "sha256:other".into();
+        assert!(names(&assets).unwrap_err().to_string().contains("a.exe"));
     }
 
     /// The fixed-name copies are the same bytes as the versioned files, and each has a checksum

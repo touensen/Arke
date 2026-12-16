@@ -16,15 +16,47 @@ fn current(cx: &mut TestAppContext) -> Settings {
     cx.update(|cx| SettingsStore::global(cx).read(cx).settings.clone())
 }
 
+/// The places read: Desktop, one of the default tiles.
+fn places() -> Vec<crate::shell::Place> {
+    vec![crate::shell::Place {
+        label: "Desktop".into(),
+        path: p("Desktop"),
+        kind: crate::shell::PlaceKind::Folder(crate::shell::KnownFolder::Desktop),
+    }]
+}
+
 /// Starts a read with the settings marked as read from the file.
 fn refresh(cx: &mut TestAppContext, shell: &Arc<FakeShell>) {
+    refresh_with(cx, shell, places());
+}
+
+fn refresh_with(cx: &mut TestAppContext, shell: &Arc<FakeShell>, places: Vec<crate::shell::Place>) {
     // The read runs on a thread of its own, like the real one.
     cx.executor().allow_parking();
     let shell: Arc<dyn Shell> = Arc::<FakeShell>::clone(shell);
     cx.update(|cx| {
         SettingsStore::global(cx).update(cx, SettingsStore::mark_loaded);
-        crate::quick_access::refresh(&shell, Vec::new(), cx);
+        crate::quick_access::refresh(&shell, places, cx);
     });
+}
+
+/// Before the places are read, the default tiles aren't known: Windows' pin of Desktop would be
+/// listed again under its tile. The read waits for them.
+#[gpui::test]
+fn the_sync_waits_for_the_places(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    *shell.quick_access.lock() = Some(vec![p("Desktop"), p("a")]);
+    refresh_with(cx, &shell, Vec::new());
+    std::thread::sleep(Duration::from_millis(200));
+    cx.run_until_parked();
+    assert_eq!(current(cx).quick_access_seen, None, "not read yet");
+    refresh(cx, &shell);
+    settle(cx, |st| st.quick_access_seen.is_some());
+    assert_eq!(
+        current(cx).pinned,
+        vec![p("a")],
+        "Desktop is a tile already"
+    );
 }
 
 /// Lets the read thread and the update that follows it finish.
@@ -47,7 +79,9 @@ fn pins_from_windows_become_favorites(cx: &mut TestAppContext) {
     refresh(cx, &shell);
     settle(cx, |st| st.quick_access_seen.is_some());
     let st = current(cx);
-    assert!(st.tiles(&[]).contains(&p("a")));
+    // Into the list under the tiles (#486).
+    assert_eq!(st.pinned, vec![p("a")]);
+    assert!(!st.tiles(&[]).contains(&p("a")));
     assert_eq!(st.quick_access_seen, Some(vec![p("a")]));
 }
 
@@ -75,5 +109,5 @@ fn reads_are_not_repeated_within_the_pause(cx: &mut TestAppContext) {
     refresh(cx, &shell);
     std::thread::sleep(Duration::from_millis(200));
     cx.run_until_parked();
-    assert!(!current(cx).tiles(&[]).contains(&p("b")), "too soon");
+    assert!(!current(cx).is_pinned(&p("b"), &[]), "too soon");
 }

@@ -202,12 +202,25 @@ impl Workspace {
                 );
             }
             NetDialogEvent::UseSystemDialog => self.system_drive_dialog(true, window, cx),
-            NetDialogEvent::Connected => {
+            NetDialogEvent::Connected { not_remembered } => {
                 // Reload the sidebar drives and reopen the path in the tab that asked to log in.
                 self.reload_all_places(cx);
+                let view = slot
+                    .after
+                    .as_ref()
+                    .map_or_else(|| self.active_view().clone(), |(view, _)| view.clone());
                 if let Some((view, path)) = slot.after {
                     view.update(cx, |v, cx| {
                         v.navigate(path, arke_core::NavKind::New, cx);
+                    });
+                }
+                // Connected all the same; the error line says what didn't work (after the
+                // navigation, which clears it).
+                if let Some(code) = *not_remembered {
+                    let text = rust_i18n::t!("net.not_remembered", code = code).into_owned();
+                    view.update(cx, |v, cx| {
+                        v.error = Some(text);
+                        cx.notify();
                     });
                 }
             }

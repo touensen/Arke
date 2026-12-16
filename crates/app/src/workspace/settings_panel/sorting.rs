@@ -21,6 +21,8 @@ use crate::theme;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::workspace) enum DefaultView {
     Details,
+    /// The List view (#364).
+    List,
     Icons(IconSize),
     Columns,
     /// The photo wall (#289), its pictures at the icon size's width.
@@ -33,17 +35,19 @@ impl DefaultView {
     pub(in crate::workspace) const fn of(s: &Settings) -> Self {
         match s.default_view {
             ViewMode::Details => Self::Details,
+            ViewMode::List => Self::List,
             ViewMode::Icons => Self::Icons(s.default_icon_size),
             ViewMode::Columns => Self::Columns,
             ViewMode::Photos => Self::Photos,
         }
     }
 
-    /// Stores the pick. Details, Columns and Photos leave the icon size as it was, so it comes
-    /// back when icons are picked again.
+    /// Stores the pick. Details, List, Columns and Photos leave the icon size as it was, so it
+    /// comes back when icons are picked again.
     pub(in crate::workspace) const fn store(self, s: &mut Settings) {
         match self {
             Self::Details => s.default_view = ViewMode::Details,
+            Self::List => s.default_view = ViewMode::List,
             Self::Icons(size) => {
                 s.default_view = ViewMode::Icons;
                 s.default_icon_size = size;
@@ -55,9 +59,10 @@ impl DefaultView {
 }
 
 /// The views a folder can open in.
-pub(super) fn default_view_options() -> [(DefaultView, Cow<'static, str>); 7] {
+pub(super) fn default_view_options() -> [(DefaultView, Cow<'static, str>); 8] {
     [
         (DefaultView::Details, t!("settings.view_details")),
+        (DefaultView::List, t!("view.list")),
         (
             DefaultView::Icons(IconSize::EXTRA_LARGE),
             t!("menu.view_icons_xl"),
@@ -267,6 +272,15 @@ pub(super) fn size_units(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEle
     )
 }
 
+pub(super) fn kb_sizes(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Dimensions,
+        t!("settings.kb_sizes"),
+        Some(t!("settings.kb_sizes_desc")),
+        switch("kb-sizes", p.s.kb_sizes, |st| st.kb_sizes = !st.kb_sizes),
+    )
+}
+
 pub(super) fn group_rows(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     card(
         Icon::ViewList,
@@ -380,6 +394,7 @@ mod default_view_tests {
             values,
             [
                 DefaultView::Details,
+                DefaultView::List,
                 DefaultView::Icons(IconSize::EXTRA_LARGE),
                 DefaultView::Icons(IconSize::LARGE),
                 DefaultView::Icons(IconSize::MEDIUM),
@@ -392,7 +407,16 @@ mod default_view_tests {
         assert!(labels.iter().all(|l| !l.is_empty()));
         labels.sort();
         labels.dedup();
-        assert_eq!(labels.len(), 7, "seven different labels");
+        assert_eq!(labels.len(), 8, "eight different labels");
+        // The List view (#364) leaves the icon size as it was.
+        let mut s = Settings::default();
+        DefaultView::Icons(IconSize::MEDIUM).store(&mut s);
+        DefaultView::List.store(&mut s);
+        assert_eq!(
+            (s.default_view, s.default_icon_size),
+            (ViewMode::List, IconSize::MEDIUM)
+        );
+        assert_eq!(DefaultView::of(&s), DefaultView::List);
         // The photo wall keeps the icon size too.
         let mut s = Settings::default();
         DefaultView::Icons(IconSize::SMALL).store(&mut s);

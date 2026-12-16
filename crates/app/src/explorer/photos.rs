@@ -1,7 +1,7 @@
 //! The photo wall (#289): a view for folders of pictures, beside Details, Icons and Columns.
 //!
-//! - Masonry (`photos/layout.rs`): each picture goes into the shortest column at its own shape,
-//!   nothing cropped, with narrow gaps. The column width follows the icon size (Ctrl+wheel and the
+//! - Masonry (`photos/layout.rs`): the pictures fill the columns from left to right, each at its own
+//!   shape, nothing cropped, with narrow gaps. The column width follows the icon size (Ctrl+wheel and the
 //!   view options' slider), remembered per folder with the view.
 //! - Shapes and days come from the pictures' headers, read in the background nearest to the screen
 //!   first and cached with the thumbnails (`photos/meta.rs`). Until a header is read, its picture
@@ -67,6 +67,9 @@ pub(crate) struct PhotoWall {
     /// Where pictures that just went were (their column, the one over them), so one that comes
     /// back (a delete undone) returns to its place.
     gone: RefCell<HashMap<Arc<str>, GoneFrom>>,
+    /// The walls before the last few changes of the list, latest last: a list that is as it was
+    /// (a delete undone) gets its wall back, the pictures that had filled its end included.
+    before: RefCell<Vec<Rc<Laid>>>,
     /// Pictures renamed in place, by their new name: what they were, so the old thumbnail shows
     /// until the new name's is loaded, and they don't fade in as if new.
     pub(super) renamed: RefCell<HashMap<Arc<str>, Entry>>,
@@ -90,6 +93,9 @@ const INTO_MIDDLE_AT_MOST: usize = 256;
 
 /// How many pictures that went the wall remembers the places of.
 const GONE_AT_MOST: usize = 512;
+
+/// How many earlier walls are kept.
+const BEFORE_AT_MOST: usize = 4;
 
 /// At most this many pictures coming and going at once slide: more, and the wall is simply
 /// drawn anew (a folder refilled, a big paste).
@@ -155,7 +161,7 @@ impl Moves {
     }
 }
 
-/// Where the wall's end is for new items (they go into the shortest columns from there): after
+/// Where the wall's end is for new items (they go on from the last picture there): after
 /// the last picture or video that stays. Documents or folders after it (a `notes.txt` sorted
 /// last) don't make new pictures before them count as coming into the middle.
 fn wall_end(list: &[Entry], places: &[Place]) -> usize {
@@ -189,9 +195,21 @@ pub(crate) struct Laid {
     /// by date instead, so it stays, and the wall doesn't move up when the order stops
     /// following time.
     pub(crate) sort_hint: bool,
+    /// A picture's header wasn't read yet.
+    waiting: bool,
+    /// A wall laid out from scratch whose shapes are still coming in: how many of its first items
+    /// have been looked at and stay in their columns, while the others are laid out anew as their
+    /// shapes are read ([`layout::settle`]). `None` once pictures came or went: all stay then.
+    settled: Option<usize>,
 }
 
 impl Laid {
+    /// How many items, from the first on, start above `bottom`.
+    fn down_to(&self, bottom: f32) -> usize {
+        let last = self.wall.cells.iter().rposition(|c| c.y < bottom);
+        last.map_or(0, |ix| ix + 1)
+    }
+
     /// The bar over the wall: the timeline, or the offer to sort by date; nothing for a list
     /// with hardly any pictures.
     pub(crate) fn bar_height(&self) -> Pixels {
@@ -237,11 +255,21 @@ impl Explorer {
             return Rc::clone(laid);
         }
         let old = self.photos.laid.borrow_mut().take();
-        let laid = Rc::new(self.lay_out_photos(list, &frame, key, old.as_deref()));
-        if let Some(old) = old.as_ref().filter(|old| {
+        let changed = old.as_ref().filter(|old| {
             !Arc::ptr_eq(&old.list, list)
                 && (old.key.0, old.key.1, old.key.2) == (key.0, key.1, key.2)
-        }) {
+        });
+        if let Some(old) = changed {
+            // Before laying out: a wall laid out anew (the list sorted anew) forgets them all, this
+            // one too, so going back to the first order doesn't bring an old patched wall back.
+            let mut before = self.photos.before.borrow_mut();
+            before.push(Rc::clone(old));
+            if before.len() > BEFORE_AT_MOST {
+                before.remove(0);
+            }
+        }
+        let laid = Rc::new(self.lay_out_photos(list, &frame, key, old.as_deref()));
+        if let Some(old) = changed {
             self.note_moves(old, &laid);
         }
         let top = self.photo_scroll_top();
@@ -301,11 +329,16 @@ impl Explorer {
         key: LayoutKey,
         old: Option<&Laid>,
     ) -> Laid {
+        let before = old
+            .filter(|old| !Arc::ptr_eq(&old.list, list))
+            .and_then(|_| self.wall_before(list, key));
         // Where each goes first: it notes the renames, whose shapes come from their old names.
-        let in_place = old
+        let in_place = before
+            .as_deref()
+            .or(old)
             .filter(|old| (old.key.0, old.key.1, old.key.2) == (key.0, key.1, key.2))
             .and_then(|old| {
-                let places = if Arc::ptr_eq(&old.list, list) {
+                let places = if before.is_some() || Arc::ptr_eq(&old.list, list) {
                     (0..list.len()).map(Place::Was).collect()
                 } else {
                     self.photo_places(old, list)?
@@ -321,15 +354,25 @@ impl Explorer {
                 aspect
             })
             .collect();
-        let wall = in_place
+        let waiting = list
+            .iter()
+            .any(|e| can_read_photo_header(e) && self.photos.headers.get(e).is_none());
+        let (wall, settled) = in_place
             .and_then(|(old, places)| {
+                let settled = self.photos_settled(old, list, &places);
+                if let Some(keep) = settled {
+                    let wall = layout::settle(&old.wall, keep, &aspects, frame)?;
+                    return Some((wall, settled));
+                }
                 let end = wall_end(list, &places);
-                layout::rearrange(&old.wall, &places, &aspects, frame, end)
+                let wall = layout::rearrange(&old.wall, &places, &aspects, frame, end)?;
+                Some((wall, settled))
             })
             .unwrap_or_else(|| {
                 self.photos.gone.borrow_mut().clear();
+                self.photos.before.borrow_mut().clear();
                 self.photos.renamed.borrow_mut().clear();
-                layout::masonry(&aspects, frame)
+                (layout::masonry(&aspects, frame), Some(0))
             });
         let timeline = self.photo_timeline(list);
         let (run_labels, year_marks) = timeline.as_ref().map_or_else(Default::default, |t| {
@@ -359,7 +402,44 @@ impl Explorer {
             run_labels,
             year_marks,
             sort_hint,
+            waiting,
+            settled,
         }
+    }
+
+    /// [`Laid::settled`] for `list` laid out again from `old`. While a folder just opened reads its
+    /// headers (the first ones first), the wall takes shape under a screen that shows no pictures
+    /// yet, and nothing is kept, also when the folder is listed again meanwhile. What was on screen
+    /// is once the wall was scrolled or all its headers were read (a thumbnail on screen gave its
+    /// video a shape, more items came).
+    fn photos_settled(
+        &self,
+        old: &Laid,
+        list: &Arc<Vec<Entry>>,
+        places: &[Place],
+    ) -> Option<usize> {
+        let settled = old.settled?;
+        let same = Arc::ptr_eq(&old.list, list);
+        let stays = |(n, place): (usize, &Place)| *place == Place::Was(n);
+        let before = places.get(..old.list.len())?;
+        if !same && !before.iter().enumerate().all(stays) {
+            return None;
+        }
+        let top = self.photo_scroll_top();
+        if old.waiting && top < 1. {
+            return Some(settled);
+        }
+        Some(settled.max(old.down_to(top + self.photo_view_height(old))))
+    }
+
+    /// The latest earlier wall of the same items in the same order as `list`, in the same frame.
+    fn wall_before(&self, list: &[Entry], key: LayoutKey) -> Option<Rc<Laid>> {
+        let same = |old: &&Rc<Laid>| {
+            (old.key.0, old.key.1, old.key.2) == (key.0, key.1, key.2)
+                && old.list.len() == list.len()
+                && old.list.iter().zip(list).all(|(a, b)| a.name == b.name)
+        };
+        self.photos.before.borrow().iter().rev().find(same).cloned()
     }
 
     /// Where each item of `list` goes when the wall `old` is laid out again in place, or `None`

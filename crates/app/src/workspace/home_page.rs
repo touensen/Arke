@@ -12,7 +12,7 @@ use std::sync::Arc;
 use super::Workspace;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::home::{Favorite, HomeEvent, HomePage};
+use crate::home::{Favorite, HomeEvent, HomePage, MenuOf};
 use crate::page_filter::FilterPage as _;
 use crate::settings::SettingsStore;
 use crate::theme;
@@ -24,10 +24,11 @@ pub(super) struct HomeView {
     _events: Subscription,
 }
 
-/// The favorites as the sidebar's tiles show them: same list and order, a name of its own first
-/// (#259), otherwise the place's (mapped drives keep their custom name) or the folder's; same icons.
+/// The favorites as the sidebar's tiles show them (or would, shown as a list): same list and order,
+/// a name of its own first (#259), otherwise the place's (mapped drives keep their custom name) or
+/// the folder's; same icons.
 fn sidebar_favorites(places: &[crate::shell::Place], cx: &mut App) -> Vec<Favorite> {
-    super::sidebar::favorite_tiles(places, cx)
+    super::sidebar::home_favorites(places, cx)
 }
 
 /// The Home row at the top of the sidebar.
@@ -326,19 +327,22 @@ impl Workspace {
     ) {
         // Right click on a card or a recent file: its menu, Home stays.
         match event {
-            HomeEvent::PlaceMenu { path, position } => {
-                let items = self.tree_menu(path, 0, cx);
-                self.open_sidebar_menu(*position, items, cx);
-                return;
-            }
-            HomeEvent::FavoriteMenu { path, position } => {
-                let items = self.folder_menu(path, super::sidebar::MenuFor::HomeFavorite, cx);
-                self.open_sidebar_menu(*position, items, cx);
-                return;
-            }
-            HomeEvent::FileMenu { path, position } => {
-                let items = super::sidebar::file_menu(path);
-                self.open_sidebar_menu(*position, items, cx);
+            HomeEvent::Menu {
+                of,
+                path,
+                position,
+                by_key,
+            } => {
+                use super::sidebar::MenuFor;
+                let items = match of {
+                    MenuOf::Place => self.tree_menu(path, 0, cx),
+                    MenuOf::Favorite => self.folder_menu(path, MenuFor::HomeFavorite, cx),
+                    MenuOf::File => {
+                        let settings = &SettingsStore::global(cx).read(cx).settings;
+                        super::sidebar::file_menu(path, false, settings)
+                    }
+                };
+                self.open_folder_menu(*position, items, *by_key, window, cx);
                 return;
             }
             HomeEvent::RenameFavorite(path) => {
@@ -348,7 +352,8 @@ impl Workspace {
             }
             // Home's favorites are the sidebar's: reordering them on Home saves the same order.
             HomeEvent::MoveFavorite { path, to } => {
-                self.move_pin(path, crate::settings::PinSlot::Tile(*to), cx);
+                let slot = SettingsStore::global(cx).read(cx).settings.home_slot(*to);
+                self.move_pin(path, slot, cx);
                 return;
             }
             HomeEvent::Search { scope, text } => {
@@ -388,9 +393,7 @@ impl Workspace {
             }
             HomeEvent::OpenRecycle => self.open_recycle(false, window, cx),
             HomeEvent::OpenInNewTab { .. }
-            | HomeEvent::PlaceMenu { .. }
-            | HomeEvent::FavoriteMenu { .. }
-            | HomeEvent::FileMenu { .. }
+            | HomeEvent::Menu { .. }
             | HomeEvent::RenameFavorite(_)
             | HomeEvent::MoveFavorite { .. }
             | HomeEvent::Search { .. } => {}
@@ -443,9 +446,7 @@ impl Workspace {
             },
             HomeEvent::OpenRecycle
             | HomeEvent::OpenInNewTab { .. }
-            | HomeEvent::PlaceMenu { .. }
-            | HomeEvent::FavoriteMenu { .. }
-            | HomeEvent::FileMenu { .. }
+            | HomeEvent::Menu { .. }
             | HomeEvent::RenameFavorite(_)
             | HomeEvent::MoveFavorite { .. }
             | HomeEvent::Search { .. } => {

@@ -17,16 +17,42 @@ use super::{
     AppEvent, DeltaMerge, ErrorAction, Explorer, ExplorerEvent, FailedNav, PendingNav, StartClock,
     cloud, short_path, spawn_thread,
 };
-use crate::shell::Place;
+use crate::shell::{Place, PlaceKind};
 
 impl Explorer {
     #[expect(clippy::too_many_lines, reason = "one short arm per background event")]
     pub(super) fn handle_event(&mut self, event: AppEvent, cx: &mut Context<Self>) {
         match event {
-            AppEvent::Places(places) => {
+            AppEvent::Places(mut places) => {
                 // The first places of a window: Quick Access pins from File Explorer (#45).
                 crate::quick_access::refresh(&self.services.shell, places.clone(), cx);
+                crate::quick_access::note_default_folders(&places, cx);
+                // The list never asks a network drive how full it is: the space read before stays
+                // until it is read again, so the bar doesn't blink out on every reload (#939).
+                for place in &mut places {
+                    if !matches!(
+                        place.kind,
+                        PlaceKind::Drive {
+                            remote: true,
+                            space: None
+                        }
+                    ) {
+                        continue;
+                    }
+                    let known = self.places.iter().find_map(|old| match old.kind {
+                        PlaceKind::Drive {
+                            remote: true,
+                            space: Some(known),
+                        } if old.path == place.path => Some(known),
+                        _ => None,
+                    });
+                    if let PlaceKind::Drive { space, .. } = &mut place.kind {
+                        *space = known;
+                    }
+                }
                 self.places = places.into();
+                self.refresh_network_space();
+                self.refresh_locked_drives();
                 self.folder_view_on_places(cx);
                 cx.notify();
             }
@@ -51,6 +77,32 @@ impl Explorer {
                     }
                     cx.notify();
                 }
+            }
+            AppEvent::DriveLocked(path) => self.drive_is_locked(&path, cx),
+            AppEvent::DriveNotLocked => self.restore_after_failed_drive(cx),
+            AppEvent::LockedDrivesChanged => cx.notify(),
+            AppEvent::FolderGone { gone, to } => self.leave_gone_folder(&gone, to, cx),
+            AppEvent::DriveUnlocked(path) => {
+                crate::locked_drives::set(&path, false);
+                cx.notify();
+                // Only while this is still what failed: not after another folder was opened.
+                let waiting = self.failed.as_ref().is_some_and(|f| f.path == path)
+                    || self.error_action == Some(ErrorAction::Unlock(path.clone()));
+                if waiting {
+                    self.error = None;
+                    self.error_action = None;
+                    self.navigate(path, NavKind::New, cx);
+                }
+            }
+            AppEvent::FolderAccess { path, access } => self.folder_access_known(path, access, cx),
+            AppEvent::AccessAsked { path, result } => self.access_asked(path, result, cx),
+            AppEvent::OpenFailed {
+                path,
+                error: crate::shell::ShellError::Elsewhere(server),
+            } => {
+                // Asked at the next frame, which has the window the dialog needs.
+                self.redirect_ask = Some((path, server));
+                cx.notify();
             }
             AppEvent::OpenFailed { path, error } => {
                 let name = path.file_name().unwrap_or(path.as_os_str());
@@ -92,8 +144,8 @@ impl Explorer {
             AppEvent::CloudItems {
                 dir,
                 checked,
-                pending,
-            } => self.handle_cloud_items(&dir, &checked, &pending, cx),
+                found,
+            } => self.handle_cloud_items(&dir, &checked, &found, cx),
             AppEvent::CloudRechecked {
                 dir,
                 generation,
@@ -130,6 +182,10 @@ impl Explorer {
                 self.notice.text = Some(msg);
                 cx.notify();
             }
+            AppEvent::Made { verb, items } => {
+                let undo = crate::shell::Undo::Remove(items);
+                super::ops::UndoHistory::push(cx, verb, undo, None, true);
+            }
             AppEvent::Notice(Err(msg)) => {
                 self.error = Some(msg);
                 cx.notify();
@@ -139,6 +195,9 @@ impl Explorer {
             }
             AppEvent::FolderSize { dir, name, bytes } => {
                 self.handle_folder_size(&dir, name, bytes, cx);
+            }
+            AppEvent::AskedFolderSize { dir, name, bytes } => {
+                self.handle_asked_size(&dir, name, bytes, cx);
             }
             AppEvent::StatusFolderTotal { request, bytes } => {
                 self.handle_status_total(request, bytes, cx);
@@ -155,8 +214,9 @@ impl Explorer {
                 job,
                 result,
                 folder,
+                undo,
             } => {
-                self.handle_extract_done(job, result, folder, cx);
+                self.handle_extract_done(job, result, folder, undo, cx);
             }
             AppEvent::ArchiveJobDropped(job) => self.handle_archive_job_dropped(job, cx),
             event @ (AppEvent::Preview { .. }
@@ -240,6 +300,10 @@ impl Explorer {
                     return;
                 }
                 self.after_content_change(cx);
+                if complete {
+                    // Mostly pictures and videos: Icons (#916), from this listing.
+                    self.folder_view_on_listed(cx);
+                }
             }
             IoEvent::ListFailed {
                 generation,
@@ -485,16 +549,160 @@ impl Explorer {
         } else if offline && let Some(error) = self.error.as_mut() {
             error.push_str(&t!("error.auto_retry"));
         }
+        // A drive that wouldn't list may be a locked BitLocker drive, which gets its own page
+        // (with Unlock) instead of the folder it was opened from: that is only known once asked,
+        // so the previous folder is relisted after the answer.
+        let drive_failed = kind == FailKind::Other && arke_core::path::parent(&path).is_none();
+        let ask_first = restore && drive_failed && self.model.is_some();
         // Navigation failed: relist the previous folder to restore watching (the old
         // watcher stopped when
         // the generation changed).
-        if restore && let Some(back) = self.current_path().map(Path::to_path_buf) {
+        if restore
+            && !ask_first
+            && let Some(back) = self.current_path().map(Path::to_path_buf)
+        {
             self.navigate(back, NavKind::Refresh, cx);
+        }
+        // A folder here whose permissions refuse the user may be one an administrator can open
+        // to them for good (#1085): asked in the background, on this error path only.
+        if kind == FailKind::Other && !drive_failed {
+            self.ask_folder_access(path.clone());
         }
         // Server unreachable: reopen automatically when it comes back (e.g. VPN connects).
         if offline {
             self.schedule_auto_retry(path, cx);
+        } else if drive_failed {
+            self.ask_if_locked(path, ask_first);
+        } else if kind == FailKind::Other && !restore && self.current_path() == Some(path.as_path())
+        {
+            // Listing the folder shown again failed: it may have been deleted.
+            self.ask_if_gone(path);
         }
+        cx.notify();
+    }
+
+    /// The folder shown couldn't be listed again: if it no longer exists (deleted, or moved away,
+    /// here or by another program), the nearest folder above it that does is found in the
+    /// background and answered with [`AppEvent::FolderGone`]. A folder that is still there (no
+    /// access any more, a drive that stopped answering) is left as it is.
+    fn ask_if_gone(&self, path: PathBuf) {
+        let fs = Arc::clone(&self.services.fs);
+        let tx = self.events_tx.clone();
+        spawn_thread("folder-gone", move || {
+            // A folder being deleted reads as "access denied" until the last handle on it (a
+            // watcher's, a program's) is closed: give that a moment before deciding it stays.
+            let mut missing = false;
+            for _ in 0..10 {
+                match fs.stat(&path) {
+                    Ok(_) => return,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        missing = true;
+                        break;
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(100)),
+                }
+            }
+            if !missing {
+                return;
+            }
+            let to = path
+                .ancestors()
+                .skip(1)
+                .find(|p| fs.stat(p).is_ok_and(|e| e.is_dir_like()))
+                .map(Path::to_path_buf);
+            if let Some(to) = to {
+                let _ = tx.send(AppEvent::FolderGone { gone: path, to });
+            }
+        });
+    }
+
+    /// The folder shown was deleted (or moved away): go to `to`, the nearest folder above it that
+    /// is still there, as File Explorer does, instead of staying on a list that can't change any
+    /// more (split panes included: each pane does this on its own).
+    fn leave_gone_folder(&mut self, gone: &Path, to: PathBuf, cx: &mut Context<Self>) {
+        if self.current_path() != Some(gone) || self.pending.is_some() {
+            return;
+        }
+        self.error = None;
+        self.error_action = None;
+        self.navigate(to, NavKind::New, cx);
+    }
+
+    /// A drive that failed to open may be a BitLocker drive that is locked (#623): asked in the
+    /// background, and answered with [`AppEvent::DriveLocked`]. With `restore` the answer "not
+    /// locked" is sent too ([`AppEvent::DriveNotLocked`]): the folder the pane was on waits for it.
+    fn ask_if_locked(&self, root: PathBuf, restore: bool) {
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.events_tx.clone();
+        spawn_thread("drive-locked", move || {
+            if shell.is_drive_locked(&root) {
+                let _ = tx.send(AppEvent::DriveLocked(root));
+            } else if restore {
+                let _ = tx.send(AppEvent::DriveNotLocked);
+            }
+        });
+    }
+
+    /// The drive that failed to open isn't locked: the folder the pane was on is listed again, to
+    /// watch it as before ([`Self::list_failed`] left that for this answer).
+    fn restore_after_failed_drive(&mut self, cx: &mut Context<Self>) {
+        // Not when something else was opened meanwhile.
+        if self.pending.is_some() {
+            return;
+        }
+        if let Some(back) = self.current_path().map(Path::to_path_buf) {
+            self.navigate(back, NavKind::Refresh, cx);
+        }
+    }
+
+    /// `path` is a locked BitLocker drive: the page that says it couldn't be opened has Unlock,
+    /// which shows Windows' own dialog. A drive opened from another folder (or from a page such as
+    /// This PC) lands on that page too, as File Explorer lands on its unlock prompt, instead of
+    /// staying where it was.
+    fn drive_is_locked(&mut self, path: &Path, cx: &mut Context<Self>) {
+        crate::locked_drives::set(path, true);
+        if let Some(failed) = self.failed.as_mut().filter(|f| f.path == path) {
+            failed.reason = t!("error.drive_locked").into_owned();
+        } else if self.pending.is_none()
+            && self.model.is_some()
+            && self
+                .error
+                .as_ref()
+                .is_some_and(|e| e.contains(&short_path(path)))
+        {
+            self.land_on_locked_drive(path, cx);
+            return;
+        } else {
+            return;
+        }
+        self.error_action = Some(ErrorAction::Unlock(path.to_path_buf()));
+        cx.notify();
+    }
+
+    /// Leaves the folder shown for the page of the locked drive `path`: the history takes the step
+    /// as for any folder opened, and the list is dropped as when a drive is gone.
+    fn land_on_locked_drive(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let from = self.here();
+        let to = Location::Folder(path.to_path_buf());
+        let stepped = from.as_ref().is_some_and(|from| *from != to);
+        self.history.commit(NavKind::New, from, &to);
+        self.page = None;
+        self.model = None;
+        self.selection = Selection::default();
+        self.cursor = None;
+        self.tree_clear();
+        self.filter.result = None;
+        self.error = None;
+        self.failed = Some(FailedNav {
+            path: path.to_path_buf(),
+            reason: t!("error.drive_locked").into_owned(),
+        });
+        self.error_action = Some(ErrorAction::Unlock(path.to_path_buf()));
+        cx.emit(ExplorerEvent::Navigated {
+            path: path.to_path_buf(),
+            stepped,
+            kind: NavKind::New,
+        });
         cx.notify();
     }
 
@@ -574,6 +782,8 @@ impl Explorer {
     fn commit_navigation(&mut self, pending: PendingNav, path: &Path, sorted_by: SortSpec) -> bool {
         self.failed = None;
         let previous = self.model.as_ref().map(|m| m.path.clone());
+        // A page over the pane (Home) is what is left, not the folder under it.
+        let from_page = self.page.is_some();
         // Where the pane was: the page over it, else the folder.
         let from = self.here();
         let to = Location::Folder(path.to_path_buf());
@@ -591,17 +801,18 @@ impl Explorer {
             }
         }
         if pending.kind != NavKind::Refresh {
-            // Going up selects the folder we came from; "Open file location" selects the given
-            // item.
+            // Going up selects the folder we came from (not from a page, Home: the folder under
+            // it was not entered from); "Open file location" selects the given item.
             let mut keep = pending.select;
             if keep.is_empty()
                 && let Some(came_from) = previous
                     .as_deref()
+                    .filter(|_| !from_page)
                     .and_then(|prev| child_toward(path, prev))
             {
                 keep.push(came_from);
             }
-            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+            self.scroll_to_top();
             // The folder we came from goes to the middle, as in Explorer.
             self.scroll_to_cursor = (!keep.is_empty()).then_some(ScrollStrategy::Center);
             self.selection = Selection::default();

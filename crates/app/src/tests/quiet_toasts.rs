@@ -54,6 +54,7 @@ pub(super) fn start_paste<'a>(
 
 /// A copy that finishes within the delay never shows a toast: not while it runs, not after.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_quick_copy_shows_no_toast_at_any_point(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let release = hold_operations(&shell);
@@ -85,6 +86,7 @@ fn a_quick_copy_shows_no_toast_at_any_point(cx: &mut TestAppContext) {
 /// An operation still running after the delay gets the progress toast, with Cancel, which goes
 /// when it ends. Finishing says nothing.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_long_operation_shows_the_progress_toast_after_two_seconds(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let release = hold_operations(&shell);

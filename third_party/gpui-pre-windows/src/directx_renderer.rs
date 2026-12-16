@@ -52,6 +52,9 @@ pub(crate) struct DirectXRenderer {
 
     width: u32,
     height: u32,
+    /// Arke: the size the window was last resized to, given to the swap chain by the next frame
+    /// (`apply_pending_resize`) instead of on every `WM_SIZE` (#1340).
+    pending_size: Option<Size<DevicePixels>>,
 
     /// Whether we want to skip drwaing due to device lost events.
     ///
@@ -273,6 +276,7 @@ impl DirectXRenderer {
             shared_textures: SharedTextures::default(),
             width: 1,
             height: 1,
+            pending_size: None,
             skip_draws: false,
         })
     }
@@ -631,6 +635,8 @@ impl DirectXRenderer {
             !self.skip_draws,
             "render_to_image unavailable while recovering from a lost device"
         );
+        // Arke: the target at the window's size, as a frame would have it (see `resize`).
+        self.apply_pending_resize()?;
         self.render(scene, background_appearance)?;
 
         let devices = self.devices.as_ref().context("devices missing")?;
@@ -745,7 +751,24 @@ impl DirectXRenderer {
         Ok(())
     }
 
-    pub(crate) fn resize(&mut self, new_size: Size<DevicePixels>) -> Result<()> {
+    /// Arke: notes the window's new size; the next frame resizes the swap chain to it
+    /// (`apply_pending_resize`). While a window edge is dragged, Windows sends a `WM_SIZE` for
+    /// every pointer move, often several per frame, and each `ResizeBuffers` reallocates the
+    /// window's back buffers; only the size a frame is drawn at needs them. Resizing in the
+    /// message also kept the size loop busy enough to hold back the `WM_PAINT` that draws (#1340).
+    pub(crate) fn resize(&mut self, new_size: Size<DevicePixels>) {
+        self.pending_size = Some(new_size);
+    }
+
+    /// Arke: gives the swap chain the size `resize` last noted, if any. Called before each frame.
+    pub(crate) fn apply_pending_resize(&mut self) -> Result<()> {
+        match self.pending_size.take() {
+            Some(new_size) => self.resize_buffers(new_size),
+            None => Ok(()),
+        }
+    }
+
+    fn resize_buffers(&mut self, new_size: Size<DevicePixels>) -> Result<()> {
         let width = new_size.width.0.max(1) as u32;
         let height = new_size.height.0.max(1) as u32;
         if self.width == width && self.height == height {
@@ -2635,6 +2658,7 @@ mod dxgi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::prelude::v1::test;
     use windows::Win32::Foundation::HMODULE;
 
     /// A software device, so the tests don't depend on this machine's GPU.

@@ -27,7 +27,7 @@ use crate::windows::long_path;
 
 pub mod lazy_clipboard;
 
-mod clipboard;
+pub(crate) mod clipboard;
 mod drag;
 mod engine;
 mod perform;
@@ -44,16 +44,19 @@ mod undo;
 
 pub use clipboard::{
     Global, clear_clipboard_if, clipboard_data, clipboard_files, clipboard_has_data,
-    clipboard_has_files, clipboard_seq, render_clipboard_on_quit, set_clipboard_files,
+    clipboard_has_files, clipboard_seq, hdrop_bytes, render_clipboard_on_quit, set_clipboard_files,
     set_clipboard_text,
 };
 pub use drag::{
-    DragOutcome, drag_object_out, drag_out, drag_out_recycled, escape_pressed,
-    other_window_at_cursor, recycle_ids, window_at_cursor,
+    DragOutcome, DragWatch, Over, drag_object_out, drag_object_out_watched, drag_out,
+    drag_out_recycled, escape_pressed, other_window_at_cursor, recycle_ids, window_at_cursor,
 };
 pub(crate) use engine::long_form;
 use engine::recycled_key;
-pub use perform::{perform, perform_elevated, perform_settled, perform_tracked, perform_undoable};
+pub use perform::{
+    perform, perform_clipboard_paste, perform_elevated, perform_settled, perform_tracked,
+    perform_undoable,
+};
 pub(crate) use recycle_bin::in_recycle_bin;
 pub use recycle_bin::purge_recycled;
 pub use undo::{undo, undo_tracked};
@@ -220,6 +223,7 @@ fn failures(failed: Vec<(Option<PathBuf>, String, HRESULT)>) -> Vec<ItemFailure>
                 arke_core::failure::from_hresult(hr.0),
                 message(&windows::core::Error::from(hr)),
             )
+            .with_code(hr.0.cast_unsigned())
         })
         .collect()
 }
@@ -261,6 +265,11 @@ pub(crate) fn explain(failed: &mut [ItemFailure]) {
 thread_local! {
     /// Hide Windows' progress window for the operation on this thread; Arke draws its own.
     static HIDE_PROGRESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Windows may have to ask whether to delete items for good that don't fit the Recycle Bin
+    /// ([`fast_recycle::Limits::take`] couldn't tell). It can only ask in its own progress window:
+    /// without one (`FOF_SILENT`) the question reads "An unknown error has occurred", and its
+    /// "Try Again" deletes everything for good (#1132). So the engine keeps its window then.
+    static WINDOWS_ASKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// What the progress sink checks before each item it is about to write ([`guard`]).

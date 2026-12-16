@@ -378,6 +378,41 @@ fn a_rebuild_asked_for_during_one_follows_it() {
     wait("done", || ready(&svc));
 }
 
+/// #1242: a rebuild that reaches its memory budget is let go: the index it was to replace keeps
+/// serving, and it is tried again later.
+#[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_rebuild_past_its_memory_budget_keeps_the_index() {
+    let me = Path::new(r"C:\Users\me");
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        me,
+        (0..50_000)
+            .map(|i| Entry::new(format!("f{i}.txt").as_str(), EntryKind::File, 1, None, 0))
+            .collect(),
+    );
+    let svc = IndexService::start(Arc::clone(&fs) as Arc<dyn Fs>, opts(None), || {});
+    wait("first build", || ready(&svc));
+    let items = svc.shared.index.read().as_ref().map(|i| i.len());
+    fs.add_file(me, "new.txt", 1);
+    // SAFETY: nextest runs each test in a process of its own, and this one reads the variable
+    // only on the rebuild it starts next.
+    unsafe { std::env::set_var("ARKE_INDEX_BUDGET_MB", "1") };
+    svc.rebuild();
+    wait("let go and scheduled again", || {
+        !svc.shared.building.load(Ordering::Acquire) && svc.shared.scheduled.lock().is_some()
+    });
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("ARKE_INDEX_BUDGET_MB") };
+    assert_eq!(svc.last_rebuild(), Some(Rebuild::Requested));
+    assert_eq!(
+        svc.shared.index.read().as_ref().map(|i| i.len()),
+        items,
+        "the index it was to replace serves on"
+    );
+    assert_eq!(found(&svc, "f49999.txt"), [r"C:\Users\me\f49999.txt"]);
+}
+
 /// Every rebuild carries its reason (it goes into the log line): first build, too many
 /// changes at once, asked for, settings changed. Too many changes since the build no longer
 /// rebuild: they are folded into the index without walking.

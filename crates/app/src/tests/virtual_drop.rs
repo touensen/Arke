@@ -294,6 +294,10 @@ fn virtual_files_on_the_clipboard_are_pasted(cx: &mut TestAppContext) {
 fn files_on_disk_are_pasted_before_virtual_ones(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\a", vec![]);
+    fs.insert_dir(
+        r"C:\other",
+        vec![Entry::new("x.txt", EntryKind::File, 1, None, 0)],
+    );
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\a");
     wait_until(cx, &view, "load", loaded(r"C:\a"));

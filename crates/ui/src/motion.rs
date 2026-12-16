@@ -801,6 +801,15 @@ impl<K: PartialEq + Clone + 'static> Glide<K> {
         };
     }
 
+    /// In place of [`Glide::target`] in a frame that draws the current item some other way, without
+    /// the layer: the highlight is where the item is. A move under way would never end there, and
+    /// the item would have none (#1588).
+    pub fn rest(&self, key: Option<&K>) {
+        let mut st = self.state.borrow_mut();
+        st.key = key.cloned();
+        (st.from, st.drawn) = (None, None);
+    }
+
     /// Whether the highlight is on its way: the current item leaves its own off meanwhile.
     pub fn moving(&self) -> bool {
         self.state.borrow().from.is_some()

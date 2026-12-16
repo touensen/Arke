@@ -4,12 +4,14 @@
 [default]
 # Translations in the locale files are other languages, not English typos (the English lines are
 # still checked).
-extend-ignore-re = ["(?m)^  (ja|de|es|pt-BR|ru|fr|ko): .*$"]
+extend-ignore-re = ["(?m)^  (ja|de|es|pt-BR|ru|fr|ko|th): .*$"]
 
 [default.extend-words]
 # Windows shell API: FOF_* flags of SHFILEOPSTRUCT, and the `fo` variable holding one
 FOF = "FOF"
 fo = "fo"
+# Notification area API: the NIN_* balloon notices Shell_NotifyIcon sends
+NIN = "NIN"
 # FORMATETC::ptd (target device pointer)
 ptd = "ptd"
 # SDDL alias for BUILTIN\Administrators
@@ -22,6 +24,8 @@ sav = "sav"
 HSA = "HSA"
 # "report" typed one key at a time in a search test
 repor = "repor"
+# "png" typed one key at a time in a search test
+pn = "pn"
 # EPUB's Open Packaging Format file (content.opf) and the variable holding it
 opf = "opf"
 OPF = "OPF"
@@ -38,6 +42,8 @@ PNGs = "PNGs"
 PnP = "PnP"
 # Windows' Security Support Provider library, secur32.dll
 secur32 = "secur32"
+# Windows networking API (mpr.dll): the usage type of WNetOpenEnumW
+WNET_OPEN_ENUM_USAGE = "WNET_OPEN_ENUM_USAGE"
 
 [files]
 # THIRD_PARTY_LICENSES.md is generated and quotes license texts and crate names verbatim

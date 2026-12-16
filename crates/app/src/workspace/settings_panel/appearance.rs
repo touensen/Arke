@@ -140,7 +140,7 @@ pub(super) fn tint(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     }
 }
 
-/// The tints: none, the accent's, the file list's, and each swatch color; a color set some other
+/// The tints: none, the accent's, the file list's, a white file list, and each swatch color; a color set some other
 /// way (the settings file) is listed too, so the current one always is.
 pub(super) fn tint_options(current: Tint) -> Vec<(Tint, Cow<'static, str>)> {
     let mut options = vec![
@@ -148,6 +148,9 @@ pub(super) fn tint_options(current: Tint) -> Vec<(Tint, Cow<'static, str>)> {
         (Tint::Accent, t!("tint.accent")),
         // The sidebar and top bar as the file list, for whoever reads best on it (#576).
         (Tint::Paper, t!("tint.paper")),
+        // The files area in pure white in the light theme, for whoever finds the near-white
+        // over the material gray.
+        (Tint::White, t!("tint.white")),
     ];
     options.extend(
         theme::ACCENT_PRESETS
@@ -290,6 +293,7 @@ pub(super) fn tint_label(tint: Tint) -> String {
         Tint::None => t!("tint.none").into_owned(),
         Tint::Accent => t!("tint.accent").into_owned(),
         Tint::Paper => t!("tint.paper").into_owned(),
+        Tint::White => t!("tint.white").into_owned(),
         Tint::Color(color) => color_label(color),
     }
 }

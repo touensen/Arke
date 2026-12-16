@@ -41,6 +41,51 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// What the app gives the dialogs to follow Windows' "move the pointer to the default button"
+/// setting: arke-ui doesn't call the system itself. Install it once with [`set_snap_to_default`].
+#[derive(Clone, Copy)]
+pub struct SnapToDefault {
+    /// Whether the setting is on, asked each time a dialog opens, never remembered.
+    pub enabled: fn() -> bool,
+    /// Puts the pointer at a point on the screen, in physical pixels.
+    pub move_to: fn(i32, i32),
+}
+
+impl gpui::Global for SnapToDefault {}
+
+/// Makes every [`Dialog`] that opens move the pointer to its default button (the filled one of its
+/// [`super::DialogButtons`]) when `snap.enabled` says so.
+pub fn set_snap_to_default(cx: &mut App, snap: SnapToDefault) {
+    cx.set_global(snap);
+}
+
+/// Where the button bar drew its default button this frame, for the dialog around it.
+#[derive(Default)]
+pub(super) struct DefaultButton(pub(super) Option<gpui::Bounds<Pixels>>);
+
+impl gpui::Global for DefaultButton {}
+
+/// Once, as a dialog first draws: moves the pointer to the center of its default button, if the
+/// setting is on and the window has the focus (a dialog opening behind another program leaves the
+/// pointer alone). Runs after the dialog's children are laid out, so the button's bounds are known.
+fn snap_once(opened: &gpui::Entity<bool>, window: &Window, cx: &mut App) {
+    if *opened.read(cx) {
+        return;
+    }
+    opened.update(cx, |opened, _| *opened = true);
+    let Some(snap) = cx.try_global::<SnapToDefault>().copied() else {
+        return;
+    };
+    let Some(bounds) = cx.try_global::<DefaultButton>().and_then(|button| button.0) else {
+        return;
+    };
+    if !window.is_window_active() || !(snap.enabled)() {
+        return;
+    }
+    let (x, y) = crate::popup::to_screen(window, bounds.center());
+    (snap.move_to)(x, y);
+}
+
 /// How wide a [`Dialog`] is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DialogWidth {
@@ -188,8 +233,22 @@ impl ParentElement for Dialog {
     }
 }
 
+/// `buttons` of a dialog that waits for an answer, moving the pointer to its default button as it
+/// opens ([`SnapToDefault`]); one fading out (`out`) doesn't. The state lives as long as the
+/// dialog is drawn.
+fn snapping(buttons: AnyElement, out: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+    if out || !cx.has_global::<SnapToDefault>() {
+        return buttons;
+    }
+    let opened = window.use_keyed_state("snap-to-default", cx, |_, _| false);
+    div()
+        .on_children_prepainted(move |_, window, cx| snap_once(&opened, window, cx))
+        .child(buttons)
+        .into_any_element()
+}
+
 impl RenderOnce for Dialog {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             title,
             alert,
@@ -248,7 +307,7 @@ impl RenderOnce for Dialog {
                     .child(message)
             }))
             .children(children)
-            .children(buttons);
+            .children(buttons.map(|buttons| snapping(buttons, out, window, cx)));
         panel.style().refine(&refine);
         let veil = div()
             .id(veil_id)
@@ -429,6 +488,77 @@ mod tests {
         redraw(cx);
         press(cx);
         assert_eq!((cancels.get(), oks.get()), (2, 1), "and round to Cancel");
+    }
+
+    thread_local! {
+        static SETTING_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+        static MOVES: std::cell::RefCell<Vec<(i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn setting_on() -> bool {
+        SETTING_ON.with(std::cell::Cell::get)
+    }
+
+    fn record_move(x: i32, y: i32) {
+        MOVES.with(|moves| moves.borrow_mut().push((x, y)));
+    }
+
+    /// Opens the confirmation in an active window with the pointer hook installed, as the app does,
+    /// once the window is up: what the hook was asked to move the pointer to.
+    fn pointer_moves(cx: &mut TestAppContext, setting: bool, install: bool) -> Vec<(i32, i32)> {
+        SETTING_ON.with(|on| on.set(setting));
+        MOVES.with(|moves| moves.borrow_mut().clear());
+        if install {
+            cx.update(|cx| {
+                set_snap_to_default(
+                    cx,
+                    SnapToDefault {
+                        enabled: setting_on,
+                        move_to: record_move,
+                    },
+                );
+            });
+        }
+        let shown = std::rc::Rc::new(std::cell::Cell::new(false));
+        let (cancels, oks) = (Count::default(), Count::default());
+        let cx = open(cx, {
+            let (shown, ask) = (std::rc::Rc::clone(&shown), ask(&cancels, &oks, None));
+            move || {
+                if shown.get() {
+                    ask()
+                } else {
+                    div().into_any_element()
+                }
+            }
+        });
+        cx.update(|window, _| window.activate_window());
+        // The test platform tells the window it is active on a task of its own.
+        cx.run_until_parked();
+        shown.set(true);
+        redraw(cx);
+        // Drawing it again, as it is every frame, doesn't move the pointer again.
+        redraw(cx);
+        let ok = cx.debug_bounds("ask-ok").expect("Delete is drawn");
+        let at = cx.update(|window, _| crate::popup::to_screen(window, ok.center()));
+        let moves = MOVES.with(|moves| moves.borrow().clone());
+        assert!(moves.iter().all(|&to| to == at), "{moves:?} vs {at:?}");
+        moves
+    }
+
+    /// With the Windows setting on, the pointer goes to the center of the default button once.
+    #[gpui::test]
+    fn the_pointer_moves_to_the_default_button_when_the_setting_is_on(cx: &mut TestAppContext) {
+        assert_eq!(pointer_moves(cx, true, true).len(), 1);
+    }
+
+    #[gpui::test]
+    fn the_pointer_stays_with_the_setting_off(cx: &mut TestAppContext) {
+        assert!(pointer_moves(cx, false, true).is_empty());
+    }
+
+    #[gpui::test]
+    fn the_pointer_stays_without_the_hook(cx: &mut TestAppContext) {
+        assert!(pointer_moves(cx, true, false).is_empty());
     }
 
     gpui::actions!(dialog_test, [Confirm]);

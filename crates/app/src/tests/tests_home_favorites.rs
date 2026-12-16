@@ -85,6 +85,51 @@ fn home_lists_the_sidebar_favorites(cx: &mut TestAppContext) {
     assert!(listed(&ws, cx).is_empty(), "no favorites, no cards");
 }
 
+/// "Show all as list" in the sidebar leaves Home's cards as they were (#1602), files of the list
+/// left out; moving a card moves the folder in the list, and the list stays one.
+#[gpui::test]
+fn home_keeps_its_cards_when_the_sidebar_lists_the_favorites(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let names = ["a", "b", "c"];
+    fs.insert_dir(r"C:\w", names.iter().map(|n| dir(n)).collect());
+    for name in names {
+        fs.insert_dir(p(name), Vec::new());
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\w");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\w"));
+    change(cx, |st| {
+        st.favorites = Some(vec![p("a"), p("b")]);
+        st.pin_file(&p("notes.txt"));
+    });
+    open_home(cx, false);
+    refresh(cx);
+    let tiles = listed(&ws, cx);
+    assert_eq!(tiles.len(), 2);
+    change(cx, |st| {
+        st.set_favorites_in_list(true, &[]);
+        st.pinned.push(p("c"));
+    });
+    refresh(cx);
+    let shown = |cx: &mut VisualTestContext| -> Vec<PathBuf> {
+        listed(&ws, cx).into_iter().map(|(p, _)| p).collect()
+    };
+    assert_eq!(shown(cx), [p("a"), p("b"), p("c")]);
+
+    // a takes c's place: past the file between them, which keeps its own.
+    change(cx, |st| {
+        let slot = st.home_slot(2);
+        st.place_pin(&p("a"), slot, &[]);
+    });
+    refresh(cx);
+    assert_eq!(shown(cx), [p("b"), p("c"), p("a")]);
+    cx.update(|_, cx| {
+        let settings = &SettingsStore::global(cx).read(cx).settings;
+        assert_eq!(settings.pinned, [p("b"), p("notes.txt"), p("c"), p("a")]);
+        assert!(settings.favorites_in_list());
+    });
+}
+
 /// A favorite card dragged over another on Home takes its place, saved as the sidebar's order.
 #[gpui::test]
 fn home_favorites_reorder_by_drag(cx: &mut TestAppContext) {

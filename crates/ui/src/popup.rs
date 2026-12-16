@@ -768,6 +768,11 @@ impl Single {
         self.state.as_ref()?.window()
     }
 
+    /// The popup, once open, for a submenu beside one of its rows ([`Anchor::Beside`]).
+    pub fn state(&self) -> Option<Rc<PopupState>> {
+        self.state.clone()
+    }
+
     /// Tests: where the popup's panel was placed on the screen (physical pixels), once placed.
     #[cfg(any(test, feature = "test-support"))]
     pub fn placed(&self) -> Option<ScreenRect> {
@@ -887,24 +892,58 @@ impl Single {
     }
 }
 
+/// How long a window that belongs to a menu's may hold the activation before the menu closes.
+const FLASH: std::time::Duration = std::time::Duration::from_millis(150);
+
 /// Runs `close` when `window` stops being the active window (a click in another program, on the
 /// taskbar, Alt+Tab) or moves or changes size, as a Windows menu closes then. Keep the
 /// subscriptions while the menu is open.
+///
+/// A window that belongs to `window`, as a context menu extension makes one while the menu fills
+/// in, can take the activation and give it back at once: the menu closed by itself, with Arke in
+/// front all along (#1707). So unless another program's window is in front, it only closes if
+/// `window` isn't back in front after [`FLASH`].
 pub fn close_with_window<T: 'static>(
     window: &mut Window,
     cx: &mut Context<T>,
     close: fn(&mut T, &mut Window, &mut Context<T>),
 ) -> Vec<gpui::Subscription> {
     let opened_at = window.bounds();
+    // Dropped with the subscription: the menu is closed, and another may be open.
+    let menu = Rc::new(());
     vec![
         cx.observe_window_activation(window, move |this, window, cx| {
-            if !window.is_window_active() {
-                close(this, window, cx);
+            if window.is_window_active() {
+                return;
             }
+            let taken_by = crate::os_popup::in_front();
+            if whose_in_front(window) == InFront::Other {
+                log::info!("menu closes: in front of its window is {taken_by}");
+                close(this, window, cx);
+                return;
+            }
+            let menu = Rc::downgrade(&menu);
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(FLASH).await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if menu.upgrade().is_none() {
+                        return;
+                    }
+                    if whose_in_front(window) == InFront::This {
+                        log::info!("menu stays: its window was inactive for a moment ({taken_by})");
+                    } else {
+                        log::info!("menu closes: in front of its window stays {taken_by}");
+                        close(this, window, cx);
+                    }
+                });
+            })
+            .detach();
         }),
         // GPUI reports bounds on activation too; only a real move or resize counts.
         cx.observe_window_bounds(window, move |this, window, cx| {
-            if window.bounds() != opened_at {
+            let now = window.bounds();
+            if now != opened_at {
+                log::info!("menu closes: its window moved from {opened_at:?} to {now:?}");
                 close(this, window, cx);
             }
         }),
@@ -1063,6 +1102,38 @@ fn hwnd_of(window: &Window) -> Option<isize> {
         RawWindowHandle::Xlib(handle) => isize::try_from(handle.window).ok(),
         _ => None,
     }
+}
+
+/// Whose window is in front, as seen from the window a menu belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InFront {
+    /// That window itself.
+    This,
+    /// One that belongs to it, as the windows of context menu extensions do.
+    Belongs,
+    /// Any other, or none.
+    Other,
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+fn whose_in_front(window: &Window) -> InFront {
+    hwnd_of(window).map_or(InFront::Other, crate::os_popup::whose_in_front)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static TEST_IN_FRONT: Cell<InFront> = const { Cell::new(InFront::Other) };
+}
+
+/// Tests: whose window is in front (another program's unless set).
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_test_in_front(front: InFront) {
+    TEST_IN_FRONT.set(front);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn whose_in_front(_: &Window) -> InFront {
+    TEST_IN_FRONT.get()
 }
 
 #[cfg(not(any(test, feature = "test-support")))]

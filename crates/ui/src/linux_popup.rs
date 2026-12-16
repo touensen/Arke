@@ -173,6 +173,20 @@ pub(crate) fn move_popup(window: isize, frame: ScreenRect) {
     }
 }
 
+/// Whose window is in front; not asked for here.
+#[cfg_attr(
+    any(test, feature = "test-support"),
+    expect(dead_code, reason = "tests say whose window is in front")
+)]
+pub(crate) const fn whose_in_front(_window: isize) -> crate::popup::InFront {
+    crate::popup::InFront::Other
+}
+
+/// The window in front, for the log; not asked for here.
+pub(crate) const fn in_front() -> &'static str {
+    "unknown"
+}
+
 /// Lets the mouse through popup window `window` to what is below it (a menu fading out).
 pub(crate) fn pass_mouse_through(window: isize) {
     set_input_shape(window, &[]);

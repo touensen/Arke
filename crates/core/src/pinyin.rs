@@ -119,6 +119,18 @@ impl Table {
     }
 }
 
+/// The first letter of `c`'s most likely reading, uppercase (报 and 報: `B`); `None` for
+/// anything but a Han character. Grouping by name files a Chinese name under it (#1403), the
+/// letter the name's initials search for (#217).
+pub(crate) fn initial(c: char) -> Option<char> {
+    slot(c)?;
+    TABLE
+        .readings(c)
+        .first()
+        .and_then(|reading| reading.chars().next())
+        .map(|letter| letter.to_ascii_uppercase())
+}
+
 /// Where `c` is in [`Table::first`], if it is a character the table covers.
 fn slot(c: char) -> Option<usize> {
     let cp = u32::from(c);

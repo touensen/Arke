@@ -142,6 +142,130 @@ fn copy_cut_paste_through_clipboard(cx: &mut TestAppContext) {
     );
 }
 
+/// A paste right after a copy that isn't on the clipboard yet (slow for a server's files) waits
+/// for it, instead of pasting what was copied before.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_paste_waits_for_the_copy_before_it(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let names = ["a.txt", "b.txt", "c.txt"];
+    fs.insert_dir(r"C:\a", names.iter().map(|n| file(n, 1)).collect());
+    fs.insert_dir(r"C:\b", vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\a");
+    wait_until(cx, &view, "load", loaded(r"C:\a"));
+
+    cx.simulate_keystrokes("down ctrl-c");
+    wait_shell("one on clipboard", || shell.clipboard().is_some());
+
+    let (open, gate) = flume::bounded(0);
+    *shell.clipboard_gate.lock() = Some(gate);
+    cx.simulate_keystrokes("ctrl-a ctrl-c");
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(r"C:\b"), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "load b", loaded(r"C:\b"));
+    cx.simulate_keystrokes("ctrl-v");
+    cx.run_until_parked();
+    assert_eq!(
+        view.update(cx, |v, _| v.running.count()),
+        0,
+        "nothing is pasted before the copy is there"
+    );
+    assert!(shell.ops().is_empty());
+
+    open.send(()).unwrap();
+    wait_until(cx, &view, "paste done", |v| {
+        v.running.count() == 0 && !shell.ops().is_empty()
+    });
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Copy {
+            sources: names.iter().map(|n| Path::new(r"C:\a").join(n)).collect(),
+            dest: PathBuf::from(r"C:\b"),
+        }]
+    );
+}
+
+/// A folder's menu has Paste while the clipboard has files, and it pastes into that folder, not
+/// the one shown (#1087); without files on the clipboard it has no Paste.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_folders_menu_pastes_into_that_folder(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\a", vec![dir("sub"), file("a.txt", 1)]);
+    fs.insert_dir(r"C:\a\sub", vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\a");
+    wait_until(cx, &view, "load", loaded(r"C:\a"));
+    let paste = t!("menu.paste").into_owned();
+
+    right_click(&view, cx, Some(0));
+    assert!(
+        !menu_labels(&view, cx).unwrap().contains(&paste),
+        "nothing to paste yet"
+    );
+    cx.simulate_keystrokes("escape");
+
+    // The file on the clipboard.
+    cx.simulate_keystrokes("down down ctrl-c");
+    wait_shell("put on clipboard", || shell.clipboard().is_some());
+    right_click(&view, cx, Some(0));
+    assert!(
+        menu_labels(&view, cx).unwrap().contains(&paste),
+        "the folder offers Paste"
+    );
+    run_command(&view, cx, MenuCommand::Paste);
+    wait_until(cx, &view, "paste done", |v| {
+        v.running.count() == 0 && !shell.ops().is_empty()
+    });
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Copy {
+            sources: vec![PathBuf::from(r"C:\a\a.txt")],
+            dest: PathBuf::from(r"C:\a\sub"),
+        }]
+    );
+}
+
+/// A folder isn't pasted into itself or a folder inside it, cut or copied, as a drop there isn't
+/// offered: nothing is handed to the copy engine, the error says why, and what was cut is still
+/// on the clipboard for another folder.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_folder_is_not_pasted_into_itself(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\a", vec![dir("docs"), file("a.txt", 1)]);
+    fs.insert_dir(r"C:\a\docs", vec![dir("in")]);
+    fs.insert_dir(r"C:\a\docs\in", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\a");
+    wait_until(cx, &view, "load", loaded(r"C:\a"));
+    let on_clipboard = |cut| ClipboardFiles {
+        paths: [r"C:\a\a.txt", r"C:\a\docs"].map(PathBuf::from).to_vec(),
+        cut,
+    };
+    for (cut, dest) in [(true, r"C:\a\docs\in"), (false, r"C:\a\docs")] {
+        view.update(cx, |v, cx| {
+            v.navigate(PathBuf::from(dest), NavKind::New, cx);
+        });
+        wait_until(cx, &view, dest, loaded(dest));
+        *shell.clipboard.lock() = Some((on_clipboard(cut), 1));
+        cx.simulate_keystrokes("ctrl-v");
+        wait_until(cx, &view, "pasted or refused", |v| v.running.count() == 0);
+        assert!(shell.ops().is_empty(), "{:?}", shell.ops());
+        let error = view.update(cx, |v, _| v.error.take());
+        let why = t!("fail.into_itself").into_owned();
+        assert!(
+            error
+                .as_ref()
+                .is_some_and(|e| e.contains("docs") && e.contains(&why)),
+            "{error:?}"
+        );
+        assert_eq!(shell.clipboard(), Some(on_clipboard(cut)));
+    }
+}
+
 /// After Copy the copied rows flash once, quietly (no toast); after Cut the cut items stay faded
 /// in every view, the column view's parent column too, once a folder beside them is opened.
 #[gpui::test]
@@ -252,6 +376,100 @@ fn delete_recycles_and_selects_next(cx: &mut TestAppContext) {
         shell.ops()[1],
         FileOp::Delete { recycle: false, .. }
     ));
+}
+
+/// `C:\several` with eight files, `a.txt` to `h.txt`, whose deletes reach the list.
+fn eight_files(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestContext) {
+    let fs = FakeFs::new();
+    let dir_path = Path::new(r"C:\several");
+    let files = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    fs.insert_dir(
+        dir_path,
+        files.iter().map(|n| file(&format!("{n}.txt"), 1)).collect(),
+    );
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    let (view, cx) = setup(cx, Arc::clone(&fs), shell, r"C:\several");
+    wait_until(cx, &view, "load", loaded(r"C:\several"));
+    wait_watcher(&fs, dir_path);
+    (view, cx)
+}
+
+/// Waits for a delete that leaves the files `left`, then returns what the list selected instead.
+fn selected_after_delete(
+    cx: &mut VisualTestContext,
+    view: &Entity<Explorer>,
+    left: &[&str],
+) -> Vec<String> {
+    wait_until(cx, view, "deleted, another item selected", |v| {
+        v.running.count() == 0 && names(v) == left && selected_name(v).is_some()
+    });
+    view.update(cx, |v, _| selected_names(v))
+}
+
+/// #1587: after several items are deleted the one after them is selected, or the last one left
+/// when nothing comes after them, wherever in the selection the cursor was.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn deleting_several_selects_the_item_after_them(cx: &mut TestAppContext) {
+    let (view, cx) = eight_files(cx);
+    // b to d, the cursor on d.
+    cx.simulate_keystrokes("home down shift-down shift-down delete");
+    let left = ["a.txt", "e.txt", "f.txt", "g.txt", "h.txt"];
+    assert_eq!(
+        selected_after_delete(cx, &view, &left),
+        ["e.txt"],
+        "the item after b, c and d"
+    );
+    // The last two: nothing comes after them.
+    cx.simulate_keystrokes("end shift-up delete");
+    let left = ["a.txt", "e.txt", "f.txt"];
+    assert_eq!(selected_after_delete(cx, &view, &left), ["f.txt"]);
+}
+
+/// #1587 in the icon view, where the selection grows sideways.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn deleting_several_icons_selects_the_one_after_them(cx: &mut TestAppContext) {
+    let (view, cx) = eight_files(cx);
+    cx.dispatch_action(crate::explorer::ViewIcons);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("home right shift-right shift-right delete");
+    let left = ["a.txt", "e.txt", "f.txt", "g.txt", "h.txt"];
+    assert_eq!(
+        selected_after_delete(cx, &view, &left),
+        ["e.txt"],
+        "the item after b, c and d"
+    );
+}
+
+/// #1587 in a grouped list, with the deleted items in several groups. An item in a collapsed
+/// group is never the one selected: it can't be seen, and the next Delete would take it.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn deleting_several_in_a_grouped_list_selects_the_item_after_them(cx: &mut TestAppContext) {
+    let (view, cx) = eight_files(cx);
+    right_click(&view, cx, None);
+    run_command(&view, cx, MenuCommand::GroupBy(None));
+    wait_until(cx, &view, "a group for each letter", |v| {
+        v.groups().is_some_and(|g| g.rows.len() == 16)
+    });
+    cx.simulate_keystrokes("home down shift-down shift-down delete");
+    let left = ["a.txt", "e.txt", "f.txt", "g.txt", "h.txt"];
+    assert_eq!(
+        selected_after_delete(cx, &view, &left),
+        ["e.txt"],
+        "the item after b, c and d"
+    );
+
+    // E and F go while G is collapsed: H is the next one on screen.
+    view.update(cx, |v, cx| {
+        v.toggle_group(&gpui::SharedString::from("G"), cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("shift-down delete");
+    let left = ["a.txt", "g.txt", "h.txt"];
+    assert_eq!(selected_after_delete(cx, &view, &left), ["h.txt"]);
 }
 
 /// A delete where one item is open in another program: the rest go, the toast names the file and
@@ -706,14 +924,14 @@ fn disk_space_updates_after_file_operations(cx: &mut TestAppContext) {
                 space: Some((60, 100)),
             })
     });
-    assert_eq!(
-        view.update(cx, |v, _| space(v, r"X:\")),
-        Some(PlaceKind::Drive {
-            remote: true,
-            space: None
-        }),
-        "network drives are not queried"
-    );
+    // A network drive is asked on a thread of its own, which a slow server can't hold up (#1082).
+    wait_until(cx, &view, "network drive's space", |v| {
+        space(v, r"X:\")
+            == Some(PlaceKind::Drive {
+                remote: true,
+                space: Some((1, 2)),
+            })
+    });
 }
 
 /// Extraction writes to a real disk, so the FakeFs folder here is a real temp folder under %TEMP%.

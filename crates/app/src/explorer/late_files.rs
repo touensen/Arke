@@ -6,6 +6,8 @@
 //! paste lists are in the temp folder and missing, or locked by whoever writes them, it waits:
 //! until they are there and the writer is done. Files that can be read, or are missing elsewhere,
 //! aren't waited for.
+//!
+//! Dropped files are waited for too, by the same signs but in their own way (`dnd/hold.rs`).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,14 +15,14 @@ use std::time::{Duration, Instant};
 
 /// How long nothing may arrive before they count as really missing.
 #[cfg(not(test))]
-const PATIENCE: Duration = Duration::from_secs(15);
+pub(super) const PATIENCE: Duration = Duration::from_secs(15);
 #[cfg(test)]
-const PATIENCE: Duration = Duration::from_secs(2);
+pub(super) const PATIENCE: Duration = Duration::from_secs(2);
 /// How long nothing may change before they count as complete.
 #[cfg(not(test))]
-const SETTLED: Duration = Duration::from_millis(1500);
+pub(super) const SETTLED: Duration = Duration::from_millis(1500);
 #[cfg(test)]
-const SETTLED: Duration = Duration::from_millis(100);
+pub(super) const SETTLED: Duration = Duration::from_millis(100);
 
 /// For a paste of `paths`: when they aren't there yet, asks the program that put them on the
 /// clipboard for them, as File Explorer asks, and waits for them. What it returns is dropped once
@@ -40,7 +42,7 @@ fn are_late(paths: &[PathBuf]) -> bool {
     super::dnd::in_temp_folder(paths) && paths.iter().any(|p| is_missing(p) || is_locked(p))
 }
 
-fn is_missing(path: &Path) -> bool {
+pub(super) fn is_missing(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
@@ -112,7 +114,7 @@ fn measure_folders(folders: &[PathBuf]) -> (u64, u64) {
 }
 
 /// Items and bytes there so far.
-fn measure(paths: &[PathBuf]) -> (u64, u64) {
+pub(super) fn measure(paths: &[PathBuf]) -> (u64, u64) {
     let mut total = (0, 0);
     let mut stack = paths.to_vec();
     while let Some(path) = stack.pop() {
@@ -136,18 +138,48 @@ fn is_locked(path: &Path) -> bool {
     is_refused(path, FILE_SHARE_ALL)
 }
 
-/// Whether a program has the file open for writing.
+/// Whether a program has the file open for writing. One that only keeps it to delete it later
+/// doesn't count, and may delete it while this looks.
 #[cfg(not(target_os = "linux"))]
-fn is_written(path: &Path) -> bool {
-    const FILE_SHARE_READ: u32 = 1;
-    is_refused(path, FILE_SHARE_READ)
+pub(super) fn is_written(path: &Path) -> bool {
+    const FILE_SHARE_READ_DELETE: u32 = 1 | 4;
+    is_refused(path, FILE_SHARE_READ_DELETE)
 }
 
 /// Whether a program has the file open for writing: Linux doesn't refuse an open for it, but
 /// tells who has the file open how.
 #[cfg(target_os = "linux")]
-fn is_written(path: &Path) -> bool {
+pub(super) fn is_written(path: &Path) -> bool {
     arke_platform::linux::open_files::is_being_written(path)
+}
+
+/// A file among `items`, or in the folders among them, that a program has open for writing.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn find_written(items: &[PathBuf]) -> Option<PathBuf> {
+    let mut folders = Vec::new();
+    for item in items {
+        match std::fs::symlink_metadata(item) {
+            Ok(meta) if meta.is_dir() => folders.push(item.clone()),
+            Ok(_) if is_written(item) => return Some(item.clone()),
+            _ => {}
+        }
+    }
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => folders.push(entry.path()),
+                Ok(_) if is_written(&entry.path()) => return Some(entry.path()),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// A file among `items`, or in the folders among them, that a program has open for writing.
+#[cfg(target_os = "linux")]
+pub(super) fn find_written(items: &[PathBuf]) -> Option<PathBuf> {
+    arke_platform::linux::open_files::written_among(items)
 }
 
 /// Whether how another program has the file open keeps it from being read while `share` is

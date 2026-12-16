@@ -48,7 +48,7 @@ use super::drop_policy::{
     Folders, Highlight, Insert, Keys, Label, Offers, Op, Payload, Source, SpringAction, Target,
     Transfer, Zone,
 };
-use super::{Explorer, kind_icon, spawn_thread};
+use super::{Explorer, spawn_thread, typed_icon};
 
 mod hold;
 mod writable;
@@ -56,7 +56,7 @@ use crate::media::MediaKey;
 use crate::recycle_bin::RecycleBin;
 use crate::shell::{DragImage, DragImageRequest, RecycledItem};
 use crate::theme::{self, UiFont as _};
-pub(crate) use hold::{hold_temp_drop, in_temp_folder, new_drop_folder};
+pub(crate) use hold::{hold_temp_drop, in_temp_folder, new_drop_folder, settle};
 pub(crate) use writable::Writable;
 
 /// Longest edge when decoding the drag image ourselves.
@@ -429,6 +429,8 @@ pub(crate) struct DragPreview {
     label: SharedString,
     count: usize,
     kind: FileKind,
+    /// The first item's extension, in lowercase, for its icon.
+    ext: String,
     /// Offset of the press from the row's top-left. GPUI draws the drag view at cursor minus this
     /// offset, so without compensating, grabbing a wide row in the middle puts the card far away.
     grab: gpui::Point<gpui::Pixels>,
@@ -688,10 +690,15 @@ impl DragPreview {
                 .map_or_default(|n| n.to_string_lossy().into_owned()),
             many => tn!("dnd.items", many.len()).into_owned(),
         };
+        let ext = paths
+            .first()
+            .and_then(|path| path.extension())
+            .map_or_default(|ext| ext.to_string_lossy().to_lowercase());
         Self {
             label: label.into(),
             count: paths.len(),
             kind,
+            ext,
             grab: gpui::Point::default(),
         }
     }
@@ -855,6 +862,10 @@ fn report<T: 'static>(
     cx: &mut App,
 ) {
     let pos = e.event.position;
+    let shows_effect = shows_ole_effect(
+        TypeId::of::<T>() == TypeId::of::<ExternalPaths>(),
+        cx.has_global::<DraggingOutside>(),
+    );
     let hover = cx.default_global::<DropHover>();
     if hover.at != pos {
         *hover = DropHover {
@@ -884,10 +895,19 @@ fn report<T: 'static>(
             });
         }
     }
-    if TypeId::of::<T>() == TypeId::of::<ExternalPaths>() {
+    if shows_effect {
         let effect = hover.place.as_ref().and_then(|p| p.decision.ole_effect);
         crate::platform::sys::show_drop_effect(effect);
     }
+}
+
+/// Whether the cursor of Windows' drag shows the drop's effect on this move: for a drag from
+/// another program, and for one of Arke's own files that Arke handed to Windows ([`DraggingOutside`])
+/// and that is now over another Arke window of this process (#1259). There Windows' drop target
+/// finds Arke's own drag still running, so the window sees the files as `DraggedFiles` and not as
+/// `ExternalPaths`; without this the cursor stayed a copy, whatever the drop did and the keys held.
+const fn shows_ole_effect(external_paths: bool, own_drag_outside: bool) -> bool {
+    external_paths || own_drag_outside
 }
 
 impl Render for DragPreview {
@@ -918,14 +938,11 @@ impl Render for DragPreview {
                     .flex()
                     .items_center()
                     .gap(theme::s_8())
-                    .child(kind_icon(
-                        if self.count > 1 {
-                            FileKind::Other
-                        } else {
-                            self.kind
-                        },
-                        theme::icon(),
-                    ))
+                    .child(if self.count > 1 {
+                        typed_icon(FileKind::Other, "", theme::icon())
+                    } else {
+                        typed_icon(self.kind, &self.ext, theme::icon())
+                    })
                     .child(self.label.clone()),
             )
             .child(action)
@@ -2550,6 +2567,15 @@ impl Explorer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cursor_follows_the_drop_for_drags_windows_carries() {
+        // From another program, or Arke's own files handed to Windows (#1259).
+        assert!(shows_ole_effect(true, false));
+        assert!(shows_ole_effect(false, true));
+        // An ordinary drag inside the window has Arke's own cursor and no OLE loop to tell.
+        assert!(!shows_ole_effect(false, false));
+    }
 
     #[test]
     #[cfg_attr(not(windows), ignore = "Windows drive letters")]

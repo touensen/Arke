@@ -218,6 +218,8 @@ pub struct Player {
     max: (u32, u32),
     /// Events found while ticking (a size change), handed out with the engine's own.
     pending: Vec<PlayerEvent>,
+    /// Whether a failed frame copy was logged already (once per video, not once per frame).
+    copy_failure_logged: bool,
     // Kept alive while the engine uses them, dropped after it in this order.
     device: ID3D11Device,
     _manager: IMFDXGIDeviceManager,
@@ -302,12 +304,25 @@ impl Player {
             arke_pid: request.arke_pid,
             max: (request.max_width, request.max_height),
             pending: Vec::new(),
+            copy_failure_logged: false,
             device,
             _manager: manager,
             _mf: mf,
             _com: com,
         };
-        player.wait_for_metadata()?;
+        // A failed open names the file's size and how long it took, to tell a slow read (a big
+        // file on a slow or scanned disk) from a codec the engine doesn't have (#1383).
+        let began = Instant::now();
+        player.wait_for_metadata().map_err(|err| match err {
+            VideoError::Media(text) => {
+                let bytes = std::fs::metadata(request.path).map_or(0, |m| m.len());
+                VideoError::Media(format!(
+                    "{text} (file {bytes} bytes, after {} ms)",
+                    began.elapsed().as_millis()
+                ))
+            }
+            other @ VideoError::Adapter(_) => other,
+        })?;
         // SAFETY: plain getters on the engine.
         let duration = unsafe { player.engine.GetDuration() };
         // SAFETY: as above.
@@ -654,7 +669,14 @@ impl Player {
             log::debug!("video: releasing a texture: {err}");
         }
         if let Err(err) = copied {
-            log::debug!("video: frame copy: {err}");
+            // The first one is in the log at the default level: a video that opens but never
+            // shows a picture (sound only) is otherwise silent there.
+            if self.copy_failure_logged {
+                log::debug!("video: frame copy: {err}");
+            } else {
+                self.copy_failure_logged = true;
+                log::info!("video: frame copy failed: {err}");
+            }
             return None;
         }
         self.next = (index + 1) % self.ring.len();

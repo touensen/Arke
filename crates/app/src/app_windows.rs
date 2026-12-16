@@ -225,8 +225,8 @@ pub(crate) fn open_explorer_window(
             && start != settings::StartLocation::LastSession)
             .then(|| store.settings.last_pinned_tabs())
             .filter(|s| !s.tabs.is_empty());
-        // Window position: the first window uses the last one; later windows are centered instead
-        // of stacking.
+        // Window position: the first window uses the last one; later windows go beside the one in
+        // use (`later_window_bounds`).
         let place = (first_window && bench.is_none())
             .then(|| store.settings.window.clone())
             .flatten();
@@ -254,14 +254,14 @@ pub(crate) fn open_explorer_window(
             Target::Folder(path) => path.clone(),
             Target::Home | Target::RecycleBin => home_folder(),
         };
-        let restored = place.and_then(|p| restored_bounds(p, cx));
+        let restored = place
+            .and_then(|p| restored_bounds(p, cx))
+            .or_else(|| later_window_bounds(first_window, remembered, cx));
         let start = WindowStart {
             path,
             default: false,
             session: None,
-            bounds: restored
-                .map(|r| r.bounds)
-                .or_else(|| later_window_bounds(first_window, remembered, cx)),
+            bounds: restored.map(|r| r.bounds),
             display: restored.and_then(|r| r.display),
             focus: true,
             on_folder: matches!(asked.target, Target::Folder(_)),
@@ -291,14 +291,14 @@ pub(crate) fn open_explorer_window(
         .or_else(|| front.as_ref().and_then(|w| w.first_folder().cloned()))
         .unwrap_or_else(home_folder);
     let place = front.as_ref().and_then(|w| w.place.clone()).or(place);
-    let restored = place.and_then(|p| restored_bounds(p, cx));
+    let restored = place
+        .and_then(|p| restored_bounds(p, cx))
+        .or_else(|| later_window_bounds(first_window, remembered, cx));
     let start = WindowStart {
         path,
         default: start_default,
         session: front.map(|w| w.session),
-        bounds: restored
-            .map(|r| r.bounds)
-            .or_else(|| later_window_bounds(first_window, remembered, cx)),
+        bounds: restored.map(|r| r.bounds),
         display: restored.and_then(|r| r.display),
         focus: true,
         on_folder: false,

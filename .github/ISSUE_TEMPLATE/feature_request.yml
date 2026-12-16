@@ -1,44 +1,39 @@
-name: Feature request
-description: Suggest something Arke should do.
-labels: [enhancement]
+name: Feature request / 功能建议
+description: Suggest something Arke should do. / 建议 Arke 做某件事。
+labels: [enhancement, triage]
 body:
   - type: markdown
     attributes:
       value: |
-        **One request per issue.** Got several ideas? Open an issue for each, so each one can be discussed, planned and closed on its own.
-
-        **Interface or design idea?** Please read [About UI and design suggestions](https://github.com/Koimsurai/Arke/discussions/620) first.
+        Someone asked for it already? Add a 👍 and your situation there; that's how I see how many people want it.
+        已经有人提过的话，请在那里按 👍 并补充你的情况，这样我才知道有多少人需要。
   - type: textarea
     id: problem
     attributes:
-      label: What are you trying to do?
-      description: The problem you run into, not only the fix you have in mind. For example, "I can't paste a path into a new tab" helps more than "put the address bar on the Home page".
+      label: What are you trying to do? / 你想做什么？
+      description: |
+        Where you get stuck, not only the fix you have in mind.
+        写你卡在哪里，不只是你想到的做法。
     validations:
       required: true
   - type: textarea
     id: idea
     attributes:
-      label: How could Arke help?
-  - type: textarea
-    id: elsewhere
-    attributes:
-      label: Seen it elsewhere?
-      description: Another file manager or app that does this well, and what you like about it.
+      label: What would help? / 怎样会更好？
+      description: |
+        If another app does it well, say which one.
+        别的软件做得好的话，写上是哪一个。
   - type: dropdown
     id: platform
     attributes:
-      label: Platform
-      description: Leave it empty if it's for both.
+      label: Platform / 系统
       options:
         - Windows
         - Linux
   - type: checkboxes
     id: searched
     attributes:
-      label: Before you submit
+      label: Before you submit / 提交前
       options:
-        - label: I searched the existing issues and this one isn't there yet.
+        - label: I searched first, this is one request, and it isn't something [Arke won't do](https://github.com/Koimsurai/Arke#what-arke-wont-do). / 我搜索过，这里只写一个建议，也不在 [Arke 不做的事](https://github.com/Koimsurai/Arke#what-arke-wont-do) 里。
           required: true
-        - label: I read [What Arke won't do](https://github.com/Koimsurai/Arke#what-arke-wont-do).
-          required: true
-        - label: If it was already suggested, I added my situation there instead of opening a new issue.

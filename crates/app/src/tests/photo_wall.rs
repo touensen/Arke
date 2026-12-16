@@ -252,9 +252,9 @@ fn the_picked_picture_stays_put_when_the_columns_change(cx: &mut TestAppContext)
     assert!(after >= 0. && bottom > 0., "on screen: {after}..{bottom}");
 }
 
-/// A picture deleted, the delete undone, one renamed in place and one added at the end: each
-/// time only the column the change is in moves; the others stay where they were, and the one
-/// put back or renamed is where it was.
+/// A picture deleted from a wall of one row: the ones before it stay and the ones after close the
+/// gap (#1148). The delete undone, one renamed in place and one added at the end: the others stay
+/// where they were, and the one put back or renamed is where it was.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn only_the_column_that_changed_moves(cx: &mut TestAppContext) {
@@ -274,17 +274,12 @@ fn only_the_column_that_changed_moves(cx: &mut TestAppContext) {
     let dir = std::path::Path::new(r"C:\wall");
     let start = cells_by_name(&view, cx);
     let full = SHAPES.len() + 1;
-    // Others stay unless they are in `column` (by its x) under `y`.
     let stays =
         |before: &std::collections::HashMap<String, crate::explorer::photos::layout::Cell>,
          after: &std::collections::HashMap<String, crate::explorer::photos::layout::Cell>,
-         x: f32,
-         y: f32,
          what: &str| {
             for (name, now) in after {
-                if let Some(was) = before.get(name)
-                    && ((was.x - x).abs() > 0.5 || was.y < y)
-                {
+                if let Some(was) = before.get(name) {
                     assert_eq!(was, now, "{what}: {name} stays");
                 }
             }
@@ -295,7 +290,17 @@ fn only_the_column_that_changed_moves(cx: &mut TestAppContext) {
     fs.remove(dir, "2026-12-05.png");
     refresh_to(&view, cx, full - 1, SHAPES.len());
     let deleted = cells_by_name(&view, cx);
-    stays(&start, &deleted, gone.x, gone.y, "a delete");
+    for (name, now) in &deleted {
+        if name.as_str() < "2026-12-05" {
+            assert_eq!(&start[name], now, "{name} is before it");
+        }
+    }
+    assert!(
+        deleted
+            .values()
+            .any(|c| (c.x - gone.x).abs() < 0.5 && (c.y - gone.y).abs() < 0.5),
+        "its place is taken"
+    );
 
     // Put back: everything as it was.
     add_picture(&fs, 4, 5, "2026-12-05.png");
@@ -308,17 +313,91 @@ fn only_the_column_that_changed_moves(cx: &mut TestAppContext) {
     refresh_to(&view, cx, full, SHAPES.len() + 1);
     let renamed = cells_by_name(&view, cx);
     assert_eq!(renamed["2026-12-07 edited.png"], start["2026-12-07.png"]);
-    stays(&start, &renamed, -1., f32::MAX, "a rename");
+    stays(&start, &renamed, "a rename");
 
     // One more at the end: the others don't move.
     add_picture(&fs, 0, 31, "2026-12-31.png");
     refresh_to(&view, cx, full + 1, SHAPES.len() + 2);
     let added = cells_by_name(&view, cx);
-    stays(&renamed, &added, -1., f32::MAX, "one added at the end");
+    stays(&renamed, &added, "one added at the end");
+}
+
+/// Sorted another way and back, the wall is laid out anew in the list's order: the wall from
+/// before, patched around a picture that came into the middle, doesn't return.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn sorting_back_lays_the_wall_out_in_order(cx: &mut TestAppContext) {
+    let fs = wall_fs();
+    let (view, cx) = setup(
+        cx,
+        Arc::clone(&fs),
+        Arc::new(FakeShell::default()),
+        r"C:\wall",
+    );
+    wait_until(cx, &view, "load", loaded(r"C:\wall"));
+    cx.simulate_keystrokes("ctrl-shift-9");
+    wait_until(cx, &view, "headers", |v| {
+        v.photo_headers_known_for_test() == SHAPES.len()
+    });
+    redraw(cx);
+    add_picture(&fs, 0, 2, "2026-12-01 b.png");
+    refresh_to(&view, cx, SHAPES.len() + 2, SHAPES.len() + 1);
+    let patched = cells(&view, cx);
+
+    for (ascending, first) in [(false, "2026-12-12"), (true, "2026-12-01")] {
+        sort_by_name(&view, cx, ascending, first);
+    }
+    let (cols, back) = view
+        .update(cx, |v, _| v.photo_cells_for_test())
+        .expect("laid out");
+    assert_ne!(back, patched, "laid out anew");
+    for pair in back[..cols].windows(2) {
+        assert!(
+            pair[0].x < pair[1].x && (pair[0].y - pair[1].y).abs() < 0.5,
+            "the first row runs in the list's order: {pair:?}"
+        );
+    }
+}
+
+/// A folder whose shapes were read while it was open looks the same after sorting it another way
+/// and back (#1545).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_wall_is_the_same_sorted_another_way_and_back(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, wall_fs(), Arc::new(FakeShell::default()), r"C:\wall");
+    wait_until(cx, &view, "load", loaded(r"C:\wall"));
+    cx.simulate_keystrokes("ctrl-shift-9");
+    // Listed again before its headers are in, which must not settle the first screen.
+    cx.simulate_keystrokes("f5");
+    wait_until(cx, &view, "headers", |v| {
+        v.photo_headers_known_for_test() == SHAPES.len()
+    });
+    redraw(cx);
+    let opened = cells(&view, cx);
+    for (ascending, first) in [(false, "2026-12-12"), (true, "2026-12-01")] {
+        sort_by_name(&view, cx, ascending, first);
+    }
+    assert_eq!(cells(&view, cx), opened);
+}
+
+/// Sorts `C:\wall` by name, and waits until picture `first` is the first one.
+fn sort_by_name(view: &Entity<Explorer>, cx: &mut VisualTestContext, ascending: bool, first: &str) {
+    view.update(cx, |v, cx| {
+        let sort = arke_core::SortSpec::by(arke_core::SortColumn::Name, ascending, false);
+        v.set_sort(sort, cx);
+    });
+    wait_until(cx, view, "sorted", |v| {
+        v.view().is_some_and(|l| {
+            l.iter()
+                .find(|e| &*e.name != "albums")
+                .is_some_and(|e| e.name.starts_with(first))
+        })
+    });
+    redraw(cx);
 }
 
 /// Many pictures at once at the end (an import), with a document sorted after them: they go
-/// into the shortest columns and nothing on the wall moves.
+/// on from the last one and nothing on the wall moves.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn many_pictures_at_the_end_leave_the_wall_alone(cx: &mut TestAppContext) {

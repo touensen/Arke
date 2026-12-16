@@ -15,6 +15,7 @@ settings.title:
   ru: "Параметры"
   fr: "Paramètres"
   ko: "설정"
+  th: "การตั้งค่า"
 settings.find_setting:
   en: Find a setting
   zh-TW: 尋找設定
@@ -26,6 +27,7 @@ settings.find_setting:
   ru: "Найти параметр"
   fr: "Rechercher un paramètre"
   ko: "설정 찾기"
+  th: "ค้นหาการตั้งค่า"
 settings.menu:
   en: Settings
   zh-TW: 設定
@@ -37,6 +39,7 @@ settings.menu:
   ru: "Параметры"
   fr: "Paramètres"
   ko: "설정"
+  th: "การตั้งค่า"
 settings.appearance:
   en: Appearance
   zh-TW: 外觀
@@ -48,6 +51,7 @@ settings.appearance:
   ru: "Оформление"
   fr: "Apparence"
   ko: "모양"
+  th: "รูปลักษณ์"
 settings.theme:
   en: Theme
   zh-TW: 主題
@@ -59,6 +63,7 @@ settings.theme:
   ru: "Тема"
   fr: "Thème"
   ko: "테마"
+  th: "ธีม"
 settings.theme_desc:
   en: "Light, dark, or follow Windows"
   zh-TW: "淺色、深色，或跟隨 Windows"
@@ -70,6 +75,7 @@ settings.theme_desc:
   ru: "Светлая, темная или как в Windows"
   fr: "Clair, sombre ou selon Windows"
   ko: "밝게, 어둡게 또는 Windows 설정에 따르기"
+  th: "สว่าง มืด หรือตามระบบ Windows"
 settings.theme_system:
   en: System
   zh-TW: "跟隨系統"
@@ -81,6 +87,7 @@ settings.theme_system:
   ru: "Системная"
   fr: "Système"
   ko: "시스템"
+  th: "ระบบ"
 settings.theme_light:
   en: Light
   zh-TW: 淺色
@@ -92,6 +99,7 @@ settings.theme_light:
   ru: "Светлая"
   fr: "Clair"
   ko: "밝게"
+  th: "สว่าง"
 settings.theme_dark:
   en: Dark
   zh-TW: 深色
@@ -103,6 +111,7 @@ settings.theme_dark:
   ru: "Темная"
   fr: "Sombre"
   ko: "어둡게"
+  th: "มืด"
 settings.group_colors:
   en: "Theme and color"
   zh-TW: "主題與顏色"
@@ -114,6 +123,7 @@ settings.group_colors:
   ru: "Тема и цвет"
   fr: "Thème et couleur"
   ko: "테마 및 색"
+  th: "ธีมและสี"
 settings.group_details:
   en: "Details view"
   zh-TW: "詳細資料檢視"
@@ -125,6 +135,7 @@ settings.group_details:
   ru: "Вид «Таблица»"
   fr: "Affichage Détails"
   ko: "자세히 보기"
+  th: "มุมมองรายละเอียด"
 settings.accent:
   en: Accent color
   zh-TW: 強調色
@@ -136,6 +147,7 @@ settings.accent:
   ru: "Цвет выделения"
   fr: "Couleur d'accentuation"
   ko: "강조 색"
+  th: "สีเน้น"
 settings.accent_desc:
   en: "Selection, focus and buttons"
   zh-TW: "選取、焦點與按鈕"
@@ -147,6 +159,7 @@ settings.accent_desc:
   ru: "Выделение, фокус и кнопки"
   fr: "Sélection, focus et boutons"
   ko: "선택, 포커스, 단추"
+  th: "การเลือก โฟกัส และปุ่ม"
 settings.accent_windows:
   en: Windows
   zh-TW: "跟隨 Windows"
@@ -158,6 +171,7 @@ settings.accent_windows:
   ru: "Windows"
   fr: "Windows"
   ko: "Windows"
+  th: "Windows"
 settings.custom:
   en: Custom
   zh-TW: 自訂
@@ -169,6 +183,7 @@ settings.custom:
   ru: "Другой"
   fr: "Personnalisée"
   ko: "사용자 지정"
+  th: "กำหนดเอง"
 settings.tint:
   en: "Background tint"
   zh-TW: "背景色調"
@@ -180,6 +195,7 @@ settings.tint:
   ru: "Оттенок фона"
   fr: "Teinte d'arrière-plan"
   ko: "배경 색조"
+  th: "สีพื้นหลัง"
 settings.tint_desc:
   en: "Color of the sidebar and top bar"
   zh-TW: "側邊欄與頂列的底色"
@@ -191,6 +207,7 @@ settings.tint_desc:
   ru: "Цвет боковой и верхней панелей"
   fr: "Couleur de la barre latérale et de la barre supérieure"
   ko: "사이드바와 위쪽 표시줄의 색"
+  th: "สีของแถบด้านข้างและแถบด้านบน"
 tint.none:
   en: Default
   zh-TW: 預設
@@ -202,6 +219,7 @@ tint.none:
   ru: "По умолчанию"
   fr: "Par défaut"
   ko: "기본값"
+  th: "ค่าเริ่มต้น"
 tint.accent:
   en: Match accent
   zh-TW: "跟隨強調色"
@@ -213,6 +231,7 @@ tint.accent:
   ru: "Как цвет выделения"
   fr: "Comme l'accentuation"
   ko: "강조 색에 맞춤"
+  th: "ตรงกับสีเน้น"
 tint.paper:
   en: Sidebar like the files area
   zh-TW: 側邊欄與檔案區同色
@@ -224,6 +243,19 @@ tint.paper:
   ru: "Боковая панель как область файлов"
   fr: "Barre latérale comme les fichiers"
   ko: "사이드바를 파일 영역과 같은 색으로"
+  th: "แถบด้านข้างเหมือนพื้นที่ไฟล์"
+tint.white:
+  en: White files area
+  zh-TW: 檔案區純白
+  zh-CN: 文件区纯白
+  de: Dateibereich in Weiß
+  es: Área de archivos en blanco
+  pt-BR: Área de arquivos em branco
+  ja: ファイル領域を白に
+  ru: "Белая область файлов"
+  fr: "Zone des fichiers en blanc"
+  ko: "파일 영역을 흰색으로"
+  th: "พื้นที่ไฟล์สีขาว"
 settings.theme_gray:
   en: Dark gray
   zh-TW: 深灰
@@ -235,6 +267,7 @@ settings.theme_gray:
   ru: "Темно-серая"
   fr: "Gris foncé"
   ko: "어두운 회색"
+  th: "เทาเข้ม"
 settings.dark_style:
   en: Dark style
   zh-TW: 深色樣式
@@ -246,6 +279,7 @@ settings.dark_style:
   ru: "Темный стиль"
   fr: "Style sombre"
   ko: "어두운 스타일"
+  th: "สไตล์มืด"
 settings.dark_style_note:
   en: "Used with Dark and System"
   zh-TW: "選深色或跟隨系統時套用"
@@ -257,6 +291,7 @@ settings.dark_style_note:
   ru: "Используется с темной и системной темой"
   fr: "Utilisé avec Sombre et Système"
   ko: "어둡게와 시스템에서 사용됩니다"
+  th: "ใช้กับธีมมืดและระบบ"
 settings.backdrop:
   en: Window background
   zh-TW: 背景質感
@@ -268,6 +303,7 @@ settings.backdrop:
   ru: "Фон окна"
   fr: "Arrière-plan de la fenêtre"
   ko: "창 배경"
+  th: "พื้นหลังหน้าต่าง"
 settings.backdrop_desc:
   en: "Sidebar and top bar"
   zh-TW: "側邊欄與頂列"
@@ -279,6 +315,7 @@ settings.backdrop_desc:
   ru: "Боковая и верхняя панели"
   fr: "Barre latérale et barre supérieure"
   ko: "사이드바와 위쪽 표시줄"
+  th: "แถบด้านข้างและแถบด้านบน"
 settings.material:
   en: "Background material"
   zh-TW: "背景材質"
@@ -290,6 +327,7 @@ settings.material:
   ru: "Материал фона"
   fr: "Matériau d'arrière-plan"
   ko: "배경 재질"
+  th: "วัสดุพื้นหลัง"
 settings.material_desc:
   en: "Transparency of the sidebar and top bar"
   zh-TW: "側邊欄與頂列的透明效果"
@@ -301,6 +339,7 @@ settings.material_desc:
   ru: "Прозрачность боковой и верхней панелей"
   fr: "Transparence de la barre latérale et de la barre supérieure"
   ko: "사이드바와 위쪽 표시줄의 투명도"
+  th: "ความโปร่งใสของแถบด้านข้างและแถบด้านบน"
 material.mica:
   en: Mica
   zh-TW: Mica
@@ -312,6 +351,7 @@ material.mica:
   ru: "Мика"
   fr: "Mica"
   ko: "Mica"
+  th: "Mica"
 material.mica_alt:
   en: Mica Alt
   zh-TW: Mica Alt
@@ -323,6 +363,7 @@ material.mica_alt:
   ru: "Мика (альтернативная)"
   fr: "Mica Alt"
   ko: "Mica Alt"
+  th: "Mica Alt"
 material.acrylic:
   en: Acrylic
   zh-TW: 壓克力（半透明）
@@ -334,6 +375,7 @@ material.acrylic:
   ru: "Акрил"
   fr: "Acrylique"
   ko: "아크릴"
+  th: "Acrylic"
 material.solid:
   en: Solid
   zh-TW: 實色
@@ -345,6 +387,7 @@ material.solid:
   ru: "Сплошной"
   fr: "Uni"
   ko: "단색"
+  th: "ทึบ"
 accent.arke:
   en: Arke orange
   zh-TW: Arke 橘
@@ -356,6 +399,7 @@ accent.arke:
   ru: "Оранжевый Arke"
   fr: "Orange Arke"
   ko: "Arke 주황"
+  th: "ส้ม Arke"
 accent.blue:
   en: Blue
   zh-TW: "藍色"
@@ -367,6 +411,7 @@ accent.blue:
   ru: "Синий"
   fr: "Bleu"
   ko: "파랑"
+  th: "น้ำเงิน"
 accent.indigo:
   en: Indigo
   zh-TW: "靛藍色"
@@ -378,6 +423,7 @@ accent.indigo:
   ru: "Индиго"
   fr: "Indigo"
   ko: "남색"
+  th: "ครามเข้ม"
 accent.purple:
   en: Purple
   zh-TW: "紫色"
@@ -389,6 +435,7 @@ accent.purple:
   ru: "Фиолетовый"
   fr: "Violet"
   ko: "보라"
+  th: "ม่วง"
 accent.pink:
   en: Pink
   zh-TW: "桃紅色"
@@ -400,6 +447,7 @@ accent.pink:
   ru: "Розовый"
   fr: "Rose"
   ko: "분홍"
+  th: "ชมพู"
 accent.red:
   en: Red
   zh-TW: "紅色"
@@ -411,6 +459,7 @@ accent.red:
   ru: "Красный"
   fr: "Rouge"
   ko: "빨강"
+  th: "แดง"
 accent.amber:
   en: Amber
   zh-TW: "琥珀色"
@@ -422,6 +471,7 @@ accent.amber:
   ru: "Янтарный"
   fr: "Ambre"
   ko: "호박색"
+  th: "เหลืองอำพัน"
 accent.green:
   en: Green
   zh-TW: "綠色"
@@ -433,6 +483,7 @@ accent.green:
   ru: "Зеленый"
   fr: "Vert"
   ko: "초록"
+  th: "เขียว"
 accent.teal:
   en: Teal
   zh-TW: "青色"
@@ -444,6 +495,7 @@ accent.teal:
   ru: "Бирюзовый"
   fr: "Sarcelle"
   ko: "청록"
+  th: "เขียวหม่น"
 accent.graphite:
   en: Graphite
   zh-TW: "石墨色"
@@ -455,6 +507,7 @@ accent.graphite:
   ru: "Графитовый"
   fr: "Graphite"
   ko: "흑연색"
+  th: "เทากราไฟต์"
 settings.font:
   en: Font
   zh-TW: 字體
@@ -466,6 +519,7 @@ settings.font:
   ru: "Шрифт"
   fr: "Police"
   ko: "글꼴"
+  th: "แบบอักษร"
 settings.font_sample:
   en: "Arke File Explorer Aa 123"
   zh-TW: "Arke 檔案總管 Aa 123"
@@ -477,6 +531,7 @@ settings.font_sample:
   ru: "Arke Проводник Aa 123"
   fr: "Arke Explorateur de fichiers Aa 123"
   ko: "Arke 파일 탐색기 Aa 123"
+  th: "Arke File Explorer Aa 123"
 settings.font_default:
   en: Default
   zh-TW: 預設
@@ -488,6 +543,7 @@ settings.font_default:
   ru: "По умолчанию"
   fr: "Par défaut"
   ko: "기본값"
+  th: "ค่าเริ่มต้น"
 settings.background:
   en: Background image
   zh-TW: 背景圖片
@@ -499,6 +555,7 @@ settings.background:
   ru: "Фоновое изображение"
   fr: "Image d'arrière-plan"
   ko: "배경 이미지"
+  th: "รูปภาพพื้นหลัง"
 settings.background_desc:
   en: "Shown behind the file list"
   zh-TW: "顯示在檔案清單後面"
@@ -510,6 +567,7 @@ settings.background_desc:
   ru: "Показывается за списком файлов"
   fr: "Affichée derrière la liste de fichiers"
   ko: "파일 목록 뒤에 표시됩니다"
+  th: "แสดงอยู่หลังรายการไฟล์"
 settings.background_none:
   en: None
   zh-TW: 無
@@ -521,6 +579,7 @@ settings.background_none:
   ru: "Нет"
   fr: "Aucune"
   ko: "없음"
+  th: "ไม่มี"
 settings.background_path:
   en: "Paste an image path and press Enter"
   zh-TW: "貼上圖片路徑後按 Enter"
@@ -532,6 +591,7 @@ settings.background_path:
   ru: "Вставьте путь к изображению и нажмите Enter"
   fr: "Collez le chemin d'une image et appuyez sur Entrée"
   ko: "이미지 경로를 붙여넣고 Enter 키를 누르세요"
+  th: "วางพาธของรูปภาพแล้วกด Enter"
 settings.background_clear:
   en: Clear
   zh-TW: 清除
@@ -543,6 +603,7 @@ settings.background_clear:
   ru: "Очистить"
   fr: "Effacer"
   ko: "지우기"
+  th: "ล้าง"
 settings.background_opacity:
   en: "Opacity"
   zh-TW: "不透明度"
@@ -554,6 +615,7 @@ settings.background_opacity:
   ru: "Непрозрачность"
   fr: "Opacité"
   ko: "불투명도"
+  th: "ความทึบ"
 settings.browse:
   en: "Browse…"
   zh-TW: "瀏覽…"
@@ -565,6 +627,7 @@ settings.browse:
   ru: "Обзор…"
   fr: "Parcourir…"
   ko: "찾아보기…"
+  th: "เรียกดู…"
 settings.background_pick_title:
   en: Choose a background image
   zh-TW: 選擇背景圖片
@@ -576,6 +639,7 @@ settings.background_pick_title:
   ru: "Выберите фоновое изображение"
   fr: "Choisir une image d'arrière-plan"
   ko: "배경 이미지 선택"
+  th: "เลือกรูปภาพพื้นหลัง"
 settings.filter_images:
   en: Images
   zh-TW: 圖片
@@ -587,6 +651,7 @@ settings.filter_images:
   ru: "Изображения"
   fr: "Images"
   ko: "이미지"
+  th: "รูปภาพ"
 settings.background_unreadable:
   en: "Can't read this image"
   zh-TW: 無法讀取這張圖片
@@ -598,6 +663,7 @@ settings.background_unreadable:
   ru: "Не удается прочитать это изображение"
   fr: "Impossible de lire cette image"
   ko: "이 이미지를 읽을 수 없습니다"
+  th: "ไม่สามารถอ่านรูปภาพนี้ได้"
 settings.background_preview:
   en: "Preview on the left: the file list over the image at this opacity"
   zh-TW: "左邊是預覽：檔案清單疊在這個不透明度的圖片上"
@@ -609,6 +675,7 @@ settings.background_preview:
   ru: "Предпросмотр слева: список файлов поверх изображения с этой непрозрачностью"
   fr: "Aperçu à gauche : la liste de fichiers sur l'image avec cette opacité"
   ko: "왼쪽 미리 보기: 이 불투명도로 이미지 위에 겹친 파일 목록"
+  th: "ตัวอย่างทางซ้าย: รายการไฟล์บนรูปภาพที่ความทึบนี้"
 settings.background_hint:
   en: "You can also right-click an image › Set as Arke background"
   zh-TW: "也可以在圖片上按右鍵 →「設為 Arke 背景」"
@@ -620,6 +687,7 @@ settings.background_hint:
   ru: "Можно также щелкнуть изображение правой кнопкой › Сделать фоном Arke"
   fr: "Vous pouvez aussi faire un clic droit sur une image › Définir comme arrière-plan d'Arke"
   ko: "이미지를 마우스 오른쪽 단추로 클릭하고 'Arke 배경으로 설정'을 선택해도 됩니다"
+  th: "คุณยังสามารถคลิกขวาที่รูปภาพ › ตั้งเป็นพื้นหลัง Arke"
 settings.checkboxes:
   en: Item check boxes
   zh-TW: 顯示核取方塊
@@ -631,6 +699,7 @@ settings.checkboxes:
   ru: "Флажки элементов"
   fr: "Cases à cocher des éléments"
   ko: "항목 확인란"
+  th: "กล่องเลือกรายการ"
 settings.checkboxes_desc:
   en: "Select several items without holding Ctrl"
   zh-TW: "不按 Ctrl 也能用滑鼠多選"
@@ -642,6 +711,7 @@ settings.checkboxes_desc:
   ru: "Выбор нескольких элементов без удержания Ctrl"
   fr: "Sélectionnez plusieurs éléments sans maintenir Ctrl"
   ko: "Ctrl 키를 누르지 않고 여러 항목 선택"
+  th: "เลือกหลายรายการโดยไม่ต้องกด Ctrl ค้างไว้"
 settings.status_chip:
   en: "Status bar under the list"
   zh-TW: "在清單下方顯示狀態列"
@@ -653,6 +723,7 @@ settings.status_chip:
   ru: "Строка состояния под списком"
   fr: "Barre d'état sous la liste"
   ko: "목록 아래에 상태 표시줄 표시"
+  th: "แถบสถานะใต้รายการ"
 checks.select_all:
   en: Select all
   zh-TW: 全選
@@ -664,6 +735,7 @@ checks.select_all:
   ru: "Выделить все"
   fr: "Tout sélectionner"
   ko: "모두 선택"
+  th: "เลือกทั้งหมด"
 settings.group_rows:
   en: "Group items"
   zh-TW: "分組顯示"
@@ -675,6 +747,7 @@ settings.group_rows:
   ru: "Группировать элементы"
   fr: "Grouper les éléments"
   ko: "항목 그룹화"
+  th: "จัดกลุ่มรายการ"
 settings.group_rows_desc:
   en: "By the sort column, such as Today, Yesterday, Last week"
   zh-TW: "依排序的欄位分段，例如今天、昨天、上週"
@@ -686,6 +759,7 @@ settings.group_rows_desc:
   ru: "По столбцу сортировки, например: Сегодня, Вчера, На прошлой неделе"
   fr: "Selon la colonne de tri, par exemple Aujourd'hui, Hier, La semaine dernière"
   ko: "정렬 열을 기준으로 오늘, 어제, 지난주 등으로 나눕니다"
+  th: "ตามคอลัมน์ที่เรียงลำดับ เช่น วันนี้ เมื่อวาน สัปดาห์ที่แล้ว"
 settings.details_tree:
   en: "Expand folders in the list"
   zh-TW: "在清單中展開資料夾"
@@ -697,6 +771,7 @@ settings.details_tree:
   ru: "Раскрывать папки в списке"
   fr: "Développer les dossiers dans la liste"
   ko: "목록에서 폴더 펼치기"
+  th: "ขยายโฟลเดอร์ในรายการ"
 settings.details_tree_desc:
   en: "In Details view, the arrow next to a folder lists its contents right below it. → and ← expand and collapse"
   zh-TW: "詳細資料檢視中，點資料夾旁的箭頭就在下方列出內容。→ 和 ← 展開或收合"
@@ -708,6 +783,7 @@ settings.details_tree_desc:
   ru: "В виде «Таблица» стрелка рядом с папкой показывает ее содержимое сразу под ней. → и ← раскрывают и сворачивают"
   fr: "En affichage Détails, la flèche à côté d'un dossier affiche son contenu juste en dessous. → et ← développent et réduisent"
   ko: "자세히 보기에서 폴더 옆의 화살표를 클릭하면 바로 아래에 내용이 표시됩니다. →는 펼치기, ←는 접기"
+  th: "ในมุมมองรายละเอียด ลูกศรข้างโฟลเดอร์จะแสดงเนื้อหาไว้ด้านล่างทันที → และ ← ใช้ขยายและยุบ"
 settings.context_menu:
   en: Context menu
   zh-TW: 右鍵選單
@@ -719,6 +795,7 @@ settings.context_menu:
   ru: "Контекстное меню"
   fr: "Menu contextuel"
   ko: "바로 가기 메뉴"
+  th: "เมนูบริบท"
 menupref.pinned_title:
   en: Pinned Windows commands
   zh-TW: 釘到主選單的 Windows 命令
@@ -730,6 +807,7 @@ menupref.pinned_title:
   ru: "Закрепленные команды Windows"
   fr: "Commandes Windows épinglées"
   ko: "고정된 Windows 명령"
+  th: "คำสั่ง Windows ที่ปักหมุด"
 menupref.pinned_desc:
   en: "In More options, click the pin next to a command or submenu to show it in the main menu"
   zh-TW: "在「更多選項」中按命令或子選單旁的圖釘，就會顯示在主選單"
@@ -741,6 +819,7 @@ menupref.pinned_desc:
   ru: "В разделе «Показать дополнительные параметры» щелкните булавку рядом с командой или подменю, чтобы показать их в главном меню"
   fr: "Dans Plus d'options, cliquez sur l'épingle à côté d'une commande ou d'un sous-menu pour l'afficher dans le menu principal"
   ko: "'추가 옵션'에서 명령이나 하위 메뉴 옆의 핀을 클릭하면 주 메뉴에 표시됩니다"
+  th: "ใน ตัวเลือกเพิ่มเติม คลิกหมุดข้างคำสั่งหรือเมนูย่อยเพื่อแสดงในเมนูหลัก"
 menupref.pinned_empty:
   en: Nothing pinned yet
   zh-TW: 還沒有釘選的命令
@@ -752,6 +831,7 @@ menupref.pinned_empty:
   ru: "Пока ничего не закреплено"
   fr: "Rien d'épinglé pour le moment"
   ko: "고정된 항목이 없습니다"
+  th: "ยังไม่มีรายการที่ปักหมุด"
 menupref.intro:
   en: "Drag to reorder, and turn off what you don't use. Open, cut, copy, paste, rename, delete and new are always shown."
   zh-TW: "拖曳可調整順序，也可以關掉用不到的項目。開啟、剪下、複製、貼上、重新命名、刪除與新增一定會顯示。"
@@ -763,6 +843,7 @@ menupref.intro:
   ru: "Перетащите, чтобы изменить порядок, и отключите ненужное. Открыть, вырезать, копировать, вставить, переименовать, удалить и создать показываются всегда."
   fr: "Faites glisser pour réorganiser et désactivez ce que vous n'utilisez pas. Ouvrir, couper, copier, coller, renommer, supprimer et nouveau sont toujours affichés."
   ko: "끌어서 순서를 바꾸고 사용하지 않는 항목은 끌 수 있습니다. 열기, 잘라내기, 복사, 붙여넣기, 이름 바꾸기, 삭제, 새로 만들기는 항상 표시됩니다."
+  th: "ลากเพื่อจัดลำดับใหม่ และปิดรายการที่คุณไม่ได้ใช้ เปิด ตัด คัดลอก วาง เปลี่ยนชื่อ ลบ และใหม่ จะแสดงเสมอ"
 menupref.preview:
   en: Right-clicking a folder
   zh-TW: 對資料夾按右鍵時
@@ -774,6 +855,7 @@ menupref.preview:
   ru: "Щелчок правой кнопкой по папке"
   fr: "Clic droit sur un dossier"
   ko: "폴더를 마우스 오른쪽 단추로 클릭할 때"
+  th: "การคลิกขวาที่โฟลเดอร์"
 menupref.reset:
   en: Reset
   zh-TW: 重設
@@ -785,6 +867,7 @@ menupref.reset:
   ru: "Сбросить"
   fr: "Réinitialiser"
   ko: "초기화"
+  th: "รีเซ็ต"
 menupref.folders:
   en: On folders
   zh-TW: 在資料夾上
@@ -796,6 +879,7 @@ menupref.folders:
   ru: "На папках"
   fr: "Sur les dossiers"
   ko: "폴더에서"
+  th: "บนโฟลเดอร์"
 menupref.tree:
   en: "Details view, with “Expand folders in the list” on"
   zh-TW: "詳細資料檢視，開啟「在清單中展開資料夾」時"
@@ -807,6 +891,7 @@ menupref.tree:
   ru: "Вид «Таблица» с включенным параметром «Раскрывать папки в списке»"
   fr: "Affichage Détails, avec « Développer les dossiers dans la liste » activé"
   ko: "자세히 보기에서 '목록에서 폴더 펼치기'가 켜져 있을 때"
+  th: "มุมมองรายละเอียด เมื่อเปิด “ขยายโฟลเดอร์ในรายการ”"
 menupref.images:
   en: On pictures
   zh-TW: 在圖片上
@@ -818,6 +903,7 @@ menupref.images:
   ru: "На изображениях"
   fr: "Sur les images"
   ko: "사진에서"
+  th: "บนรูปภาพ"
 menupref.json:
   en: On .json files
   zh-TW: 在 .json 檔上
@@ -829,6 +915,7 @@ menupref.json:
   ru: "На файлах .json"
   fr: "Sur les fichiers .json"
   ko: ".json 파일에서"
+  th: "บนไฟล์ .json"
 menupref.blank:
   en: "On empty space in a folder"
   zh-TW: 在資料夾的空白處
@@ -840,6 +927,7 @@ menupref.blank:
   ru: "На пустом месте в папке"
   fr: "Sur un espace vide d'un dossier"
   ko: "폴더의 빈 공간에서"
+  th: "บนพื้นที่ว่างในโฟลเดอร์"
 menupref.more_note:
   en: "The original Windows menu"
   zh-TW: "Windows 原本的右鍵選單"
@@ -851,28 +939,31 @@ menupref.more_note:
   ru: "Исходное меню Windows"
   fr: "Le menu Windows d'origine"
   ko: "원래 Windows 메뉴"
+  th: "เมนู Windows ดั้งเดิม"
 report.title:
-  en: Report a problem
-  zh-TW: 回報問題
-  zh-CN: 反馈问题
-  de: Problem melden
-  es: Informar de un problema
-  pt-BR: Relatar um problema
-  ja: 問題を報告
-  ru: "Сообщить о проблеме"
-  fr: "Signaler un problème"
-  ko: "문제 보고"
+  en: Report a problem or suggest an idea
+  zh-TW: 回報問題與建議
+  zh-CN: 反馈问题与建议
+  de: Problem melden oder Idee vorschlagen
+  es: Informar de un problema o sugerir una idea
+  pt-BR: Relatar um problema ou sugerir uma ideia
+  ja: 問題の報告と提案
+  ru: "Сообщить о проблеме или предложить идею"
+  fr: "Signaler un problème ou proposer une idée"
+  ko: "문제 보고 및 제안"
+  th: "รายงานปัญหาและเสนอไอเดีย"
 report.desc:
-  en: "Includes the version and recent log"
-  zh-TW: "附上版本與最近的記錄"
-  zh-CN: "附上版本和最近的日志"
-  de: Enthält die Version und das aktuelle Protokoll
-  es: Incluye la versión y el registro reciente
-  pt-BR: Inclui a versão e o log recente
-  ja: バージョンと最近のログを含みます
-  ru: "Включает версию и последние записи журнала"
-  fr: "Inclut la version et le journal récent"
-  ko: "버전과 최근 로그가 포함됩니다"
+  en: "A problem report includes the version and recent log"
+  zh-TW: "回報問題時附上版本與最近的記錄"
+  zh-CN: "报告问题时附上版本和最近的日志"
+  de: Eine Problemmeldung enthält die Version und das aktuelle Protokoll
+  es: Un informe de problema incluye la versión y el registro reciente
+  pt-BR: Um relato de problema inclui a versão e o log recente
+  ja: 問題の報告にはバージョンと最近のログを含みます
+  ru: "Сообщение о проблеме включает версию и последние записи журнала"
+  fr: "Un signalement inclut la version et le journal récent"
+  ko: "문제 보고에는 버전과 최근 로그가 포함됩니다"
+  th: "การรายงานปัญหาจะรวมเวอร์ชันและบันทึกล่าสุด"
 report.what:
   en: "Exactly this is copied or saved. Your account name, profile folder and server names are replaced; save it as a file to edit it before sending."
   zh-TW: "複製或儲存的就是下面這些內容。帳戶名稱、個人資料夾和伺服器名稱都已替換；想先修改的話可以存成檔案再編輯。"
@@ -884,17 +975,55 @@ report.what:
   ru: "Копируется или сохраняется именно это. Имя вашей учетной записи, папка профиля и имена серверов заменены; сохраните отчет в файл, чтобы изменить его перед отправкой."
   fr: "Voici exactement ce qui est copié ou enregistré. Le nom de votre compte, votre dossier de profil et les noms de serveurs sont remplacés ; enregistrez-le dans un fichier pour le modifier avant de l'envoyer."
   ko: "복사하거나 저장하는 내용은 정확히 이 내용입니다. 계정 이름, 프로필 폴더, 서버 이름은 바뀌어 들어갑니다. 보내기 전에 수정하려면 파일로 저장하세요."
+  th: "ระบบจะคัดลอกหรือบันทึกเนื้อหานี้ตามที่เห็นเท่านั้น ชื่อบัญชี โฟลเดอร์โปรไฟล์ และชื่อเซิร์ฟเวอร์ของคุณจะถูกแทนที่ บันทึกเป็นไฟล์เพื่อแก้ไขก่อนส่งได้"
+report.what_cut:
+  en: "Exactly this is saved. It is longer than a GitHub issue can be, so copying leaves out the oldest log lines. Your account name, profile folder and server names are replaced; save it as a file to edit it before sending."
+  zh-TW: "存成檔案的就是下面這些內容。它超過 GitHub 的長度上限，所以複製時會省略最舊的記錄。帳戶名稱、個人資料夾和伺服器名稱都已替換；想先修改的話可以存成檔案再編輯。"
+  zh-CN: "保存为文件的就是下面这些内容。它超过 GitHub 的长度上限，所以复制时会省略最旧的日志。账户名、个人文件夹和服务器名称都已替换；想先修改的话可以保存为文件再编辑。"
+  de: Genau dies wird gespeichert. Es ist länger, als ein GitHub-Issue sein darf, daher lässt das Kopieren die ältesten Protokollzeilen weg. Ihr Kontoname, Profilordner und Servernamen werden ersetzt; speichern Sie es als Datei, um es vor dem Senden zu bearbeiten.
+  es: Se guarda exactamente esto. Es más largo de lo que admite una incidencia de GitHub, así que al copiar se omiten las líneas más antiguas del registro. Su nombre de cuenta, carpeta de perfil y nombres de servidor se reemplazan; guárdelo como archivo para editarlo antes de enviarlo.
+  pt-BR: É exatamente isto que é salvo. É mais longo do que uma issue do GitHub permite, por isso a cópia omite as linhas mais antigas do log. Seu nome de conta, pasta de perfil e nomes de servidores são substituídos; salve como arquivo para editar antes de enviar.
+  ja: 保存される内容は、この内容そのままです。GitHub の Issue に書ける長さを超えているため、コピーでは最も古いログの行が省かれます。アカウント名、プロファイル フォルダー、サーバー名は置き換えられます。送信前に編集するには、ファイルとして保存してください。
+  ru: "Сохраняется именно это. Текст длиннее, чем допускает GitHub, поэтому при копировании самые старые строки журнала опускаются. Имя вашей учетной записи, папка профиля и имена серверов заменены; сохраните отчет в файл, чтобы изменить его перед отправкой."
+  fr: "Voici exactement ce qui est enregistré. C'est plus long que ce qu'accepte GitHub : la copie omet donc les lignes les plus anciennes du journal. Le nom de votre compte, votre dossier de profil et les noms de serveurs sont remplacés ; enregistrez-le dans un fichier pour le modifier avant de l'envoyer."
+  ko: "저장하는 내용은 정확히 이 내용입니다. GitHub 이슈에 쓸 수 있는 길이를 넘어서 복사할 때는 가장 오래된 로그 줄이 빠집니다. 계정 이름, 프로필 폴더, 서버 이름은 바뀌어 들어갑니다. 보내기 전에 수정하려면 파일로 저장하세요."
+  th: "ระบบจะบันทึกเนื้อหานี้ตามที่เห็นเท่านั้น เนื้อหายาวเกินกว่าที่ GitHub รับได้ การคัดลอกจึงตัดบรรทัดบันทึกที่เก่าที่สุดออก ชื่อบัญชี โฟลเดอร์โปรไฟล์ และชื่อเซิร์ฟเวอร์ของคุณจะถูกแทนที่ บันทึกเป็นไฟล์เพื่อแก้ไขก่อนส่งได้"
+report.paste_hint:
+  en: "The GitHub form gets only the most useful log lines. The complete report is on the clipboard: press Ctrl+V in the form's Log box to replace them. If it is too long, drag the saved file in."
+  zh-TW: "GitHub 表單只會填入最有用的記錄。完整內容在剪貼簿裡：在表單的 Log 欄按 Ctrl+V 取代；太長的話，把存好的檔案拖進去。"
+  zh-CN: "GitHub 表单里只会填入最有用的日志。完整内容在剪贴板里：在表单的 Log 框按 Ctrl+V 替换；太长的话，把保存的文件拖进去。"
+  de: "Das GitHub-Formular erhält nur die nützlichsten Protokollzeilen. Der vollständige Bericht liegt in der Zwischenablage: Drücken Sie Strg+V im Feld „Log“, um sie zu ersetzen. Ist er zu lang, ziehen Sie die gespeicherte Datei hinein."
+  es: "El formulario de GitHub recibe solo las líneas de registro más útiles. El informe completo está en el portapapeles: pulse Ctrl+V en el cuadro Log para sustituirlas. Si es demasiado largo, arrastre el archivo guardado."
+  pt-BR: "O formulário do GitHub recebe apenas as linhas de log mais úteis. O relatório completo está na área de transferência: pressione Ctrl+V na caixa Log para substituí-las. Se for longo demais, arraste o arquivo salvo para lá."
+  ja: "GitHub のフォームには、特に役立つログの行だけが入ります。完全なレポートはクリップボードにあります。フォームの Log 欄で Ctrl+V を押すと置き換えられます。長すぎる場合は、保存したファイルをドラッグしてください。"
+  ru: "В форму GitHub попадают только самые полезные строки журнала. Полный отчет находится в буфере обмена: нажмите Ctrl+V в поле Log, чтобы заменить их. Если он слишком длинный, перетащите в форму сохраненный файл."
+  fr: "Le formulaire GitHub ne reçoit que les lignes de journal les plus utiles. Le rapport complet est dans le presse-papiers : appuyez sur Ctrl+V dans la zone Log pour les remplacer. S'il est trop long, faites glisser le fichier enregistré."
+  ko: "GitHub 양식에는 가장 유용한 로그 줄만 채워집니다. 전체 보고서는 클립보드에 있으니 양식의 Log 칸에서 Ctrl+V를 눌러 바꾸세요. 너무 길면 저장한 파일을 끌어다 놓으세요."
+  th: "แบบฟอร์ม GitHub จะมีเฉพาะบรรทัดบันทึกที่มีประโยชน์ที่สุด รายงานฉบับเต็มอยู่ในคลิปบอร์ด กด Ctrl+V ในช่อง Log เพื่อแทนที่ ถ้ายาวเกินไป ให้ลากไฟล์ที่บันทึกไว้เข้าไป"
 report.github:
-  en: Open an issue on GitHub
-  zh-TW: 在 GitHub 回報
-  zh-CN: 在 GitHub 上反馈
-  de: Issue auf GitHub öffnen
-  es: Abrir una incidencia en GitHub
-  pt-BR: Abrir uma issue no GitHub
-  ja: GitHub で issue を作成
-  ru: "Открыть задачу на GitHub"
-  fr: "Ouvrir un ticket sur GitHub"
-  ko: "GitHub에서 issue 열기"
+  en: Report a problem on GitHub
+  zh-TW: 在 GitHub 回報問題
+  zh-CN: 在 GitHub 上报告问题
+  de: Problem auf GitHub melden
+  es: Informar de un problema en GitHub
+  pt-BR: Relatar um problema no GitHub
+  ja: GitHub で問題を報告
+  ru: "Сообщить о проблеме на GitHub"
+  fr: "Signaler un problème sur GitHub"
+  ko: "GitHub에서 문제 보고"
+  th: "รายงานปัญหาบน GitHub"
+report.github_idea:
+  en: Suggest an idea on GitHub
+  zh-TW: 在 GitHub 提建議
+  zh-CN: 在 GitHub 上提建议
+  de: Idee auf GitHub vorschlagen
+  es: Sugerir una idea en GitHub
+  pt-BR: Sugerir uma ideia no GitHub
+  ja: GitHub でアイデアを提案
+  ru: "Предложить идею на GitHub"
+  fr: "Proposer une idée sur GitHub"
+  ko: "GitHub에서 아이디어 제안"
+  th: "เสนอไอเดียบน GitHub"
 report.copy:
   en: Copy report
   zh-TW: 複製回報內容
@@ -906,6 +1035,7 @@ report.copy:
   ru: "Копировать отчет"
   fr: "Copier le rapport"
   ko: "보고서 복사"
+  th: "คัดลอกรายงาน"
 report.save:
   en: Save as text file
   zh-TW: 存成文字檔
@@ -917,6 +1047,7 @@ report.save:
   ru: "Сохранить как текстовый файл"
   fr: "Enregistrer dans un fichier texte"
   ko: "텍스트 파일로 저장"
+  th: "บันทึกเป็นไฟล์ข้อความ"
 report.open_log:
   en: Show log file
   zh-TW: 顯示記錄檔
@@ -928,6 +1059,7 @@ report.open_log:
   ru: "Показать файл журнала"
   fr: "Afficher le fichier journal"
   ko: "로그 파일 표시"
+  th: "แสดงไฟล์บันทึก"
 report.copied:
   en: "Copied. Paste it into the GitHub issue."
   zh-TW: "已複製，請貼到 GitHub 的回報欄位"
@@ -939,6 +1071,7 @@ report.copied:
   ru: "Скопировано. Вставьте отчет в задачу на GitHub."
   fr: "Copié. Collez-le dans le ticket GitHub."
   ko: "복사했습니다. GitHub issue에 붙여넣으세요."
+  th: "คัดลอกแล้ว วางลงใน GitHub issue"
 report.saved:
   en: "Saved: %{path}"
   zh-TW: 已存成：%{path}
@@ -950,6 +1083,7 @@ report.saved:
   ru: "Сохранено: %{path}"
   fr: "Enregistré : %{path}"
   ko: "저장했습니다: %{path}"
+  th: "บันทึกแล้ว: %{path}"
 report.file_stem:
   en: Arke problem report
   zh-TW: Arke 問題回報
@@ -961,6 +1095,7 @@ report.file_stem:
   ru: "Отчет о проблеме Arke"
   fr: "Rapport de problème Arke"
   ko: "Arke 문제 보고서"
+  th: "รายงานปัญหา Arke"
 report.environment:
   en: Environment
   zh-TW: 環境
@@ -972,6 +1107,7 @@ report.environment:
   ru: "Среда"
   fr: "Environnement"
   ko: "환경"
+  th: "สภาพแวดล้อม"
 report.settings:
   en: Settings
   zh-TW: 設定
@@ -983,6 +1119,7 @@ report.settings:
   ru: "Параметры"
   fr: "Paramètres"
   ko: "설정"
+  th: "การตั้งค่า"
 report.shell:
   en: "Open folders in Arke and Win+E"
   zh-TW: "用 Arke 開啟資料夾與 Win+E"
@@ -994,6 +1131,31 @@ report.shell:
   ru: "Открывать папки в Arke и Win+E"
   fr: "Ouvrir les dossiers dans Arke et Win+E"
   ko: "Arke로 폴더 열기 / Win+E"
+  th: "เปิดโฟลเดอร์ใน Arke และ Win+E"
+report.security:
+  en: Security software
+  zh-TW: 安全性軟體
+  zh-CN: 安全软件
+  de: Sicherheitssoftware
+  es: Software de seguridad
+  pt-BR: Software de segurança
+  ja: セキュリティ ソフトウェア
+  ru: "Защитное ПО"
+  fr: "Logiciels de sécurité"
+  ko: "보안 소프트웨어"
+  th: "ซอฟต์แวร์ความปลอดภัย"
+report.disks:
+  en: Disks
+  zh-TW: 磁碟
+  zh-CN: 磁盘
+  de: Laufwerke
+  es: Discos
+  pt-BR: Discos
+  ja: ディスク
+  ru: "Диски"
+  fr: "Disques"
+  ko: "디스크"
+  th: "ดิสก์"
 report.log:
   en: Recent log
   zh-TW: 最近的記錄
@@ -1005,6 +1167,7 @@ report.log:
   ru: "Последние записи журнала"
   fr: "Journal récent"
   ko: "최근 로그"
+  th: "บันทึกล่าสุด"
 report.no_log:
   en: (no log file; dev builds log to the console)
   zh-TW: （沒有記錄檔；開發版的記錄在主控台）
@@ -1016,17 +1179,7 @@ report.no_log:
   ru: "(файла журнала нет; сборки для разработки пишут журнал в консоль)"
   fr: "(aucun fichier journal ; les builds de développement journalisent dans la console)"
   ko: "(로그 파일 없음. 개발 빌드는 콘솔에 기록합니다)"
-report.default_title:
-  en: "Problem: "
-  zh-TW: 問題：
-  zh-CN: 问题：
-  de: "Problem: "
-  es: "Problema: "
-  pt-BR: "Problema: "
-  ja: "問題:"
-  ru: "Проблема: "
-  fr: "Problème : "
-  ko: "문제: "
+  th: "(ไม่มีไฟล์บันทึก บิลด์สำหรับนักพัฒนาจะบันทึกลงคอนโซล)"
 channel.stable:
   en: Stable
   zh-TW: 正式版
@@ -1038,6 +1191,7 @@ channel.stable:
   ru: "Stable"
   fr: "Stable"
   ko: "Stable"
+  th: "เสถียร"
 channel.rc:
   en: RC
   zh-TW: RC
@@ -1049,6 +1203,7 @@ channel.rc:
   ru: "RC"
   fr: "RC"
   ko: "RC"
+  th: "RC"
 channel.nightly:
   en: Nightly
   zh-TW: Nightly
@@ -1060,6 +1215,7 @@ channel.nightly:
   ru: "Nightly"
   fr: "Nightly"
   ko: "Nightly"
+  th: "Nightly"
 channel.dev:
   en: Dev build
   zh-TW: 開發版
@@ -1071,6 +1227,7 @@ channel.dev:
   ru: "Сборка для разработки"
   fr: "Build de développement"
   ko: "개발 빌드"
+  th: "บิลด์สำหรับนักพัฒนา"
 backup.title:
   en: Back up settings
   zh-TW: 備份設定
@@ -1082,6 +1239,7 @@ backup.title:
   ru: "Резервная копия параметров"
   fr: "Sauvegarder les paramètres"
   ko: "설정 백업"
+  th: "สำรองการตั้งค่า"
 backup.desc:
   en: "Move your settings to another computer or restore them"
   zh-TW: "把設定帶到另一台電腦，或從備份還原"
@@ -1093,6 +1251,7 @@ backup.desc:
   ru: "Перенесите параметры на другой компьютер или восстановите их"
   fr: "Transférez vos paramètres vers un autre ordinateur ou restaurez-les"
   ko: "설정을 다른 컴퓨터로 옮기거나 복원합니다"
+  th: "ย้ายการตั้งค่าของคุณไปยังคอมพิวเตอร์เครื่องอื่นหรือกู้คืน"
 backup.summary:
   en: Export · Import
   zh-TW: 匯出 · 匯入
@@ -1104,6 +1263,7 @@ backup.summary:
   ru: "Экспорт · Импорт"
   fr: "Exporter · Importer"
   ko: "내보내기 · 가져오기"
+  th: "ส่งออก · นำเข้า"
 backup.export_title:
   en: Export
   zh-TW: 匯出
@@ -1115,6 +1275,7 @@ backup.export_title:
   ru: "Экспорт"
   fr: "Exporter"
   ko: "내보내기"
+  th: "ส่งออก"
 backup.export_desc:
   en: "All settings and favorites, not open tabs"
   zh-TW: "所有設定與最愛，不含開著的分頁"
@@ -1126,6 +1287,7 @@ backup.export_desc:
   ru: "Все параметры и избранное, но не открытые вкладки"
   fr: "Tous les paramètres et favoris, pas les onglets ouverts"
   ko: "모든 설정과 즐겨찾기(열려 있는 탭 제외)"
+  th: "การตั้งค่าและรายการโปรดทั้งหมด ไม่รวมแท็บที่เปิดอยู่"
 backup.export:
   en: Export to Downloads
   zh-TW: 匯出到「下載」
@@ -1137,6 +1299,7 @@ backup.export:
   ru: "Экспортировать в «Загрузки»"
   fr: "Exporter vers Téléchargements"
   ko: "다운로드 폴더로 내보내기"
+  th: "ส่งออกไปยังดาวน์โหลด"
 backup.import_title:
   en: Import
   zh-TW: 匯入
@@ -1148,6 +1311,7 @@ backup.import_title:
   ru: "Импорт"
   fr: "Importer"
   ko: "가져오기"
+  th: "นำเข้า"
 backup.import_desc:
   en: "Browse for a .json file or paste its path and press Enter. You can also right-click the file › Import as Arke settings"
   zh-TW: "瀏覽選擇 .json 檔，或貼上路徑後按 Enter；也可以在檔案上按右鍵 →「匯入 Arke 設定」"
@@ -1159,6 +1323,7 @@ backup.import_desc:
   ru: "Выберите файл .json или вставьте путь к нему и нажмите Enter. Можно также щелкнуть файл правой кнопкой › Импортировать как параметры Arke"
   fr: "Parcourez pour choisir un fichier .json ou collez son chemin et appuyez sur Entrée. Vous pouvez aussi faire un clic droit sur le fichier › Importer comme paramètres d'Arke"
   ko: ".json 파일을 찾아보거나 경로를 붙여넣고 Enter 키를 누르세요. 파일을 마우스 오른쪽 단추로 클릭하고 'Arke 설정으로 가져오기'를 선택해도 됩니다"
+  th: "เรียกดูไฟล์ .json หรือวางพาธแล้วกด Enter คุณยังสามารถคลิกขวาที่ไฟล์ › นำเข้าเป็นการตั้งค่า Arke"
 backup.pick_title:
   en: Choose an Arke settings file
   zh-TW: 選擇 Arke 設定檔
@@ -1170,6 +1335,7 @@ backup.pick_title:
   ru: "Выберите файл параметров Arke"
   fr: "Choisir un fichier de paramètres Arke"
   ko: "Arke 설정 파일 선택"
+  th: "เลือกไฟล์การตั้งค่า Arke"
 backup.filter:
   en: Arke settings (JSON)
   zh-TW: Arke 設定（JSON）
@@ -1181,6 +1347,7 @@ backup.filter:
   ru: "Параметры Arke (JSON)"
   fr: "Paramètres Arke (JSON)"
   ko: "Arke 설정 (JSON)"
+  th: "การตั้งค่า Arke (JSON)"
 backup.import_placeholder:
   en: Path to the .json file
   zh-TW: .json 檔的路徑
@@ -1192,6 +1359,7 @@ backup.import_placeholder:
   ru: "Путь к файлу .json"
   fr: "Chemin du fichier .json"
   ko: ".json 파일의 경로"
+  th: "พาธของไฟล์ .json"
 backup.file_stem:
   en: Arke settings
   zh-TW: Arke 設定
@@ -1203,6 +1371,7 @@ backup.file_stem:
   ru: "Параметры Arke"
   fr: "Paramètres Arke"
   ko: "Arke 설정"
+  th: "การตั้งค่า Arke"
 backup.file_stem_dated:
   en: Arke settings %{date}
   zh-TW: Arke 設定 %{date}
@@ -1214,6 +1383,7 @@ backup.file_stem_dated:
   ru: "Параметры Arke %{date}"
   fr: "Paramètres Arke %{date}"
   ko: "Arke 설정 %{date}"
+  th: "การตั้งค่า Arke %{date}"
 backup.exported:
   en: "Exported: %{path}"
   zh-TW: 已匯出：%{path}
@@ -1225,6 +1395,7 @@ backup.exported:
   ru: "Экспортировано: %{path}"
   fr: "Exporté : %{path}"
   ko: "내보냈습니다: %{path}"
+  th: "ส่งออกแล้ว: %{path}"
 backup.reveal:
   en: Show in Arke
   zh-TW: 在 Arke 裡顯示
@@ -1236,6 +1407,7 @@ backup.reveal:
   ru: "Показать в Arke"
   fr: "Afficher dans Arke"
   ko: "Arke에서 표시"
+  th: "แสดงใน Arke"
 backup.imported:
   en: Imported settings from “%{name}”
   zh-TW: 已從「%{name}」匯入設定
@@ -1247,6 +1419,7 @@ backup.imported:
   ru: "Параметры импортированы из «%{name}»"
   fr: "Paramètres importés depuis « %{name} »"
   ko: "“%{name}”에서 설정을 가져왔습니다"
+  th: "นำเข้าการตั้งค่าจาก “%{name}” แล้ว"
 backup.undo:
   en: Undo
   zh-TW: 復原
@@ -1258,6 +1431,7 @@ backup.undo:
   ru: "Отменить"
   fr: "Annuler"
   ko: "실행 취소"
+  th: "เลิกทำ"
 backup.undone:
   en: "Restored the settings from before the import"
   zh-TW: "已還原成匯入前的設定"
@@ -1269,6 +1443,7 @@ backup.undone:
   ru: "Параметры восстановлены до импорта"
   fr: "Paramètres d'avant l'importation restaurés"
   ko: "가져오기 전의 설정을 복원했습니다"
+  th: "กู้คืนการตั้งค่าก่อนการนำเข้าแล้ว"
 backup.no_folder:
   en: Couldn't find the Downloads folder
   zh-TW: 找不到「下載」資料夾
@@ -1280,6 +1455,7 @@ backup.no_folder:
   ru: "Не удалось найти папку «Загрузки»"
   fr: "Dossier Téléchargements introuvable"
   ko: "다운로드 폴더를 찾을 수 없습니다"
+  th: "ไม่พบโฟลเดอร์ดาวน์โหลด"
 backup.export_failed:
   en: "Couldn't export: %{error}"
   zh-TW: 無法匯出：%{error}
@@ -1291,6 +1467,7 @@ backup.export_failed:
   ru: "Не удалось экспортировать: %{error}"
   fr: "Échec de l'exportation : %{error}"
   ko: "내보낼 수 없습니다: %{error}"
+  th: "ส่งออกไม่สำเร็จ: %{error}"
 backup.import_failed:
   en: "Couldn't import “%{name}”: %{error}"
   zh-TW: 無法匯入「%{name}」：%{error}
@@ -1302,6 +1479,7 @@ backup.import_failed:
   ru: "Не удалось импортировать «%{name}»: %{error}"
   fr: "Échec de l'importation de « %{name} » : %{error}"
   ko: "“%{name}”을(를) 가져올 수 없습니다: %{error}"
+  th: "นำเข้า “%{name}” ไม่สำเร็จ: %{error}"
 backup.missing:
   en: the file doesn't exist
   zh-TW: 找不到這個檔案
@@ -1313,6 +1491,7 @@ backup.missing:
   ru: "файл не существует"
   fr: "le fichier n'existe pas"
   ko: "파일이 없습니다"
+  th: "ไม่มีไฟล์นี้อยู่"
 backup.not_json:
   en: this isn't a JSON file
   zh-TW: 這不是 JSON 檔
@@ -1324,6 +1503,7 @@ backup.not_json:
   ru: "это не файл JSON"
   fr: "ce n'est pas un fichier JSON"
   ko: "JSON 파일이 아닙니다"
+  th: "นี่ไม่ใช่ไฟล์ JSON"
 backup.not_arke:
   en: this isn't an Arke settings backup
   zh-TW: 這不是 Arke 的設定備份
@@ -1335,6 +1515,7 @@ backup.not_arke:
   ru: "это не резервная копия параметров Arke"
   fr: "ce n'est pas une sauvegarde de paramètres Arke"
   ko: "Arke 설정 백업이 아닙니다"
+  th: "นี่ไม่ใช่ไฟล์สำรองการตั้งค่า Arke"
 backup.broken:
   en: "the backup is damaged (%{error})"
   zh-TW: 備份的內容有問題（%{error}）
@@ -1346,6 +1527,7 @@ backup.broken:
   ru: "резервная копия повреждена (%{error})"
   fr: "la sauvegarde est endommagée (%{error})"
   ko: "백업이 손상되었습니다(%{error})"
+  th: "ไฟล์สำรองเสียหาย (%{error})"
 settings.ui_scale:
   en: Interface scale
   zh-TW: 介面縮放
@@ -1357,6 +1539,7 @@ settings.ui_scale:
   ru: "Масштаб интерфейса"
   fr: "Échelle de l'interface"
   ko: "인터페이스 배율"
+  th: "ขนาดอินเทอร์เฟซ"
 settings.list_density:
   en: List density
   zh-TW: 清單密度
@@ -1368,6 +1551,7 @@ settings.list_density:
   ru: "Плотность списка"
   fr: "Densité de la liste"
   ko: "목록 밀도"
+  th: "ความหนาแน่นของรายการ"
 settings.layout:
   en: "Layout"
   zh-TW: "版面"
@@ -1379,6 +1563,7 @@ settings.layout:
   ru: "Макет"
   fr: "Disposition"
   ko: "레이아웃"
+  th: "เลย์เอาต์"
 settings.layout_reset:
   en: "Reset layout"
   zh-TW: "重設版面"
@@ -1390,6 +1575,7 @@ settings.layout_reset:
   ru: "Сбросить макет"
   fr: "Réinitialiser la disposition"
   ko: "레이아웃 초기화"
+  th: "รีเซ็ตเลย์เอาต์"
 settings.layout_reset_done:
   en: "Layout reset"
   zh-TW: "已重設版面"
@@ -1401,6 +1587,7 @@ settings.layout_reset_done:
   ru: "Макет сброшен"
   fr: "Disposition réinitialisée"
   ko: "레이아웃을 초기화했습니다"
+  th: "รีเซ็ตเลย์เอาต์แล้ว"
 settings.layout_show:
   en: "Show"
   zh-TW: "顯示"
@@ -1412,6 +1599,7 @@ settings.layout_show:
   ru: "Показывать"
   fr: "Afficher"
   ko: "표시"
+  th: "แสดง"
 settings.tabs:
   en: "Tab position"
   zh-TW: "分頁位置"
@@ -1423,6 +1611,7 @@ settings.tabs:
   ru: "Расположение вкладок"
   fr: "Position des onglets"
   ko: "탭 위치"
+  th: "ตำแหน่งแท็บ"
 settings.tabs_side:
   en: Sidebar
   zh-TW: 側邊欄
@@ -1434,6 +1623,7 @@ settings.tabs_side:
   ru: "Боковая панель"
   fr: "Barre latérale"
   ko: "사이드바"
+  th: "แถบด้านข้าง"
 settings.tabs_top:
   en: Top
   zh-TW: 上方
@@ -1445,6 +1635,7 @@ settings.tabs_top:
   ru: "Сверху"
   fr: "Haut"
   ko: "위쪽"
+  th: "ด้านบน"
 settings.one_tab_per_folder:
   en: One tab per folder
   zh-TW: 每個資料夾只開一個分頁
@@ -1456,6 +1647,7 @@ settings.one_tab_per_folder:
   ru: "Одна вкладка на папку"
   fr: "Un onglet par dossier"
   ko: "폴더당 탭 1개"
+  th: "หนึ่งแท็บต่อโฟลเดอร์"
 settings.new_tab:
   en: "When you press Ctrl+T or +"
   zh-TW: "按 Ctrl+T 或「+」時"
@@ -1467,6 +1659,7 @@ settings.new_tab:
   ru: "При нажатии Ctrl+T или «+»"
   fr: "Quand vous appuyez sur Ctrl+T ou « + »"
   ko: "Ctrl+T 또는 +를 누를 때"
+  th: "เมื่อกด Ctrl+T หรือ +"
 settings.new_tab_box:
   en: Go to folder
   zh-TW: 前往資料夾
@@ -1478,6 +1671,7 @@ settings.new_tab_box:
   ru: "Перейти к папке"
   fr: "Aller au dossier"
   ko: "폴더로 이동"
+  th: "ไปยังโฟลเดอร์"
 settings.new_tab_home:
   en: New tab with Home
   zh-TW: 新分頁開首頁
@@ -1489,6 +1683,7 @@ settings.new_tab_home:
   ru: "Новая вкладка с главной страницей"
   fr: "Nouvel onglet avec Accueil"
   ko: "홈으로 새 탭 열기"
+  th: "แท็บใหม่ที่หน้าแรก"
 settings.new_tab_here:
   en: New tab here
   zh-TW: 在目前的資料夾開新分頁
@@ -1500,6 +1695,7 @@ settings.new_tab_here:
   ru: "Новая вкладка здесь"
   fr: "Nouvel onglet ici"
   ko: "여기서 새 탭 열기"
+  th: "แท็บใหม่ที่นี่"
 settings.last_tab:
   en: When the last tab is closed
   zh-TW: 關閉最後一個分頁時
@@ -1511,6 +1707,7 @@ settings.last_tab:
   ru: "При закрытии последней вкладки"
   fr: "À la fermeture du dernier onglet"
   ko: "마지막 탭을 닫을 때"
+  th: "เมื่อปิดแท็บสุดท้าย"
 settings.last_tab_close:
   en: Close the window
   zh-TW: 關閉視窗
@@ -1522,6 +1719,7 @@ settings.last_tab_close:
   ru: "Закрыть окно"
   fr: "Fermer la fenêtre"
   ko: "창 닫기"
+  th: "ปิดหน้าต่าง"
 settings.last_tab_home:
   en: Open Home
   zh-TW: 開啟首頁
@@ -1533,6 +1731,7 @@ settings.last_tab_home:
   ru: "Открыть главную страницу"
   fr: "Ouvrir Accueil"
   ko: "홈 열기"
+  th: "เปิดหน้าแรก"
 settings.portable:
   en: "Portable mode: everything stays in the data folder next to arke.exe, so the options that would write to Windows (Start menu, startup, folder handling, the search service) are off."
   zh-TW: "可攜模式：所有檔案都放在 arke.exe 旁的 data 資料夾，所以會寫入 Windows 的選項（開始功能表、開機啟動、資料夾接管、搜尋服務）都已關閉。"
@@ -1544,17 +1743,19 @@ settings.portable:
   ru: "Переносной режим: все хранится в папке данных рядом с arke.exe, поэтому параметры, которые записывали бы данные в Windows (меню «Пуск», автозапуск, обработка папок, служба поиска), отключены."
   fr: "Mode portable : tout reste dans le dossier de données à côté d'arke.exe ; les options qui écriraient dans Windows (menu Démarrer, démarrage, gestion des dossiers, service de recherche) sont donc désactivées."
   ko: "포터블 모드: 모든 파일이 arke.exe 옆의 data 폴더에 저장되므로 Windows에 기록하는 옵션(시작 메뉴, 시작 프로그램, 폴더 처리, 검색 서비스)은 꺼져 있습니다."
+  th: "โหมดพกพา: ทุกอย่างอยู่ในโฟลเดอร์ข้อมูลข้าง arke.exe ดังนั้นตัวเลือกที่จะเขียนลง Windows (เมนูเริ่ม การเริ่มต้นระบบ การจัดการโฟลเดอร์ บริการค้นหา) จึงปิดอยู่"
 settings.sidebar_peek:
-  en: Open the collapsed sidebar when the pointer rests on it
-  zh-TW: 收起的側邊欄在滑鼠停住時展開
-  zh-CN: 收起的侧边栏在鼠标停住时展开
-  de: Eingeklappte Seitenleiste öffnen, wenn der Zeiger darauf verweilt
-  es: Abrir la barra lateral contraída al dejar el puntero sobre ella
-  pt-BR: Abrir a barra lateral recolhida ao pausar o ponteiro sobre ela
-  ja: 折りたたんだサイドバーをポインターを置いたときに開く
-  ru: "Открывать свернутую боковую панель при наведении указателя"
-  fr: "Ouvrir la barre latérale réduite quand le pointeur reste dessus"
-  ko: "포인터를 올리면 접힌 사이드바 열기"
+  en: Open the collapsed sidebar when the pointer rests at the window's left edge
+  zh-TW: 滑鼠停在視窗左緣時展開收起的側邊欄
+  zh-CN: 鼠标停在窗口左边缘时展开收起的侧边栏
+  de: Eingeklappte Seitenleiste öffnen, wenn der Zeiger am linken Fensterrand verweilt
+  es: Abrir la barra lateral contraída al dejar el puntero en el borde izquierdo de la ventana
+  pt-BR: Abrir a barra lateral recolhida ao pausar o ponteiro na borda esquerda da janela
+  ja: ポインターをウィンドウの左端に置いたときに折りたたんだサイドバーを開く
+  ru: "Открывать свернутую боковую панель, когда указатель у левого края окна"
+  fr: "Ouvrir la barre latérale réduite quand le pointeur reste au bord gauche de la fenêtre"
+  ko: "포인터를 창 왼쪽 가장자리에 두면 접힌 사이드바 열기"
+  th: "เปิดแถบด้านข้างที่ยุบไว้เมื่อวางเมาส์ค้างที่ขอบซ้ายของหน้าต่าง"
 settings.sidebar_follow:
   en: Open This PC to the current folder
   zh-TW: 此電腦跟著目前資料夾展開
@@ -1566,6 +1767,7 @@ settings.sidebar_follow:
   ru: "Раскрывать «Этот компьютер» до текущей папки"
   fr: "Ouvrir Ce PC sur le dossier actuel"
   ko: "내 PC를 현재 폴더까지 펼치기"
+  th: "เปิดพีซีเครื่องนี้ไปยังโฟลเดอร์ปัจจุบัน"
 settings.list:
   en: List
   zh-TW: 清單
@@ -1577,6 +1779,7 @@ settings.list:
   ru: "Список"
   fr: "Liste"
   ko: "목록"
+  th: "รายการ"
 settings.show_hidden:
   en: Show hidden items
   zh-TW: 顯示隱藏的項目
@@ -1588,6 +1791,7 @@ settings.show_hidden:
   ru: "Показывать скрытые элементы"
   fr: "Afficher les éléments masqués"
   ko: "숨김 항목 표시"
+  th: "แสดงรายการที่ซ่อน"
 settings.show_protected:
   en: "Show protected system files"
   zh-TW: "顯示受保護的系統檔案"
@@ -1599,6 +1803,7 @@ settings.show_protected:
   ru: "Показывать защищенные системные файлы"
   fr: "Afficher les fichiers système protégés"
   ko: "보호된 운영 체제 파일 표시"
+  th: "แสดงไฟล์ระบบที่ได้รับการป้องกัน"
 settings.show_protected_desc:
   en: "Such as pagefile.sys and $Recycle.Bin"
   zh-TW: "例如 pagefile.sys、$Recycle.Bin"
@@ -1610,6 +1815,7 @@ settings.show_protected_desc:
   ru: "Например, pagefile.sys и $Recycle.Bin"
   fr: "Comme pagefile.sys et $Recycle.Bin"
   ko: "pagefile.sys, $Recycle.Bin 등"
+  th: "เช่น pagefile.sys และ $Recycle.Bin"
 settings.hide_dotfiles:
   en: "Treat names starting with a dot as hidden"
   zh-TW: "將以點開頭的項目視為隱藏"
@@ -1621,6 +1827,7 @@ settings.hide_dotfiles:
   ru: "Считать скрытыми имена, начинающиеся с точки"
   fr: "Considérer les noms commençant par un point comme masqués"
   ko: "점으로 시작하는 이름을 숨김으로 취급"
+  th: "ถือว่าชื่อที่ขึ้นต้นด้วยจุดเป็นรายการที่ซ่อน"
 settings.hide_dotfiles_desc:
   en: "Such as .git and .vscode"
   zh-TW: "例如 .git、.vscode"
@@ -1632,6 +1839,7 @@ settings.hide_dotfiles_desc:
   ru: "Например, .git и .vscode"
   fr: "Comme .git et .vscode"
   ko: ".git, .vscode 등"
+  th: "เช่น .git และ .vscode"
 settings.single_click:
   en: "Open items with a single click"
   zh-TW: "按一下就開啟"
@@ -1643,6 +1851,7 @@ settings.single_click:
   ru: "Открывать элементы одним щелчком"
   fr: "Ouvrir les éléments d'un seul clic"
   ko: "한 번 클릭하여 항목 열기"
+  th: "เปิดรายการด้วยการคลิกครั้งเดียว"
 settings.single_click_desc:
   en: "Ctrl+click or Shift+click to select"
   zh-TW: "按住 Ctrl 或 Shift 再按一下即可選取"
@@ -1654,6 +1863,7 @@ settings.single_click_desc:
   ru: "Для выделения — щелчок с Ctrl или Shift"
   fr: "Ctrl+clic ou Shift+clic pour sélectionner"
   ko: "Ctrl+클릭 또는 Shift+클릭으로 선택"
+  th: "Ctrl+คลิก หรือ Shift+คลิก เพื่อเลือก"
 settings.point_to_select:
   en: Select an item when the pointer rests on it
   zh-TW: 滑鼠停在項目上時選取
@@ -1665,6 +1875,7 @@ settings.point_to_select:
   ru: "Выделять элемент при наведении указателя"
   fr: "Sélectionner un élément quand le pointeur reste dessus"
   ko: "포인터를 올린 항목 선택"
+  th: "เลือกรายการเมื่อวางเมาส์ค้างบนรายการ"
 settings.preview:
   en: Preview pane
   zh-TW: 預覽窗格
@@ -1676,6 +1887,7 @@ settings.preview:
   ru: "Область предварительного просмотра"
   fr: "Volet d'aperçu"
   ko: "미리 보기 창"
+  th: "บานหน้าต่างแสดงตัวอย่าง"
 settings.preview_desc:
   en: "Shows the selected item on the right; Space for quick look"
   zh-TW: "在右側預覽選取的項目；空白鍵快速預覽"
@@ -1687,6 +1899,7 @@ settings.preview_desc:
   ru: "Показывает выбранный элемент справа; пробел — быстрый просмотр"
   fr: "Affiche l'élément sélectionné à droite ; Espace pour l'aperçu rapide"
   ko: "선택한 항목을 오른쪽에 표시합니다. 빠른 미리 보기는 Space 키"
+  th: "แสดงรายการที่เลือกทางขวา กด Space เพื่อดูด่วน"
 settings.external_preview:
   en: Preview program for Space
   zh-TW: 空白鍵用的預覽程式
@@ -1698,6 +1911,7 @@ settings.external_preview:
   ru: "Программа просмотра для пробела"
   fr: "Programme d'aperçu pour Espace"
   ko: "Space 키용 미리 보기 프로그램"
+  th: "โปรแกรมแสดงตัวอย่างสำหรับ Space"
 settings.external_preview_desc:
   en: 'Or a pipe: pipe:\\.\pipe\name message {file} || command to start it'
   zh-TW: '或具名管道：pipe:\\.\pipe\name 訊息 {file} || 啟動用的命令'
@@ -1709,6 +1923,7 @@ settings.external_preview_desc:
   ru: "Либо канал: pipe:\\\\.\\pipe\\name message {file} || команда для запуска"
   fr: "Ou un tube : pipe:\\\\.\\pipe\\nom message {file} || commande à lancer"
   ko: "또는 파이프: pipe:\\\\.\\pipe\\name 메시지 {file} || 시작 명령"
+  th: 'หรือไปป์: pipe:\\.\pipe\name message {file} || command to start it'
 settings.external_preview_switch:
   en: Message on selection change
   zh-TW: 選取改變時送出的訊息
@@ -1720,6 +1935,7 @@ settings.external_preview_switch:
   ru: "Сообщение при смене выбора"
   fr: "Message au changement de sélection"
   ko: "선택이 바뀔 때 보낼 메시지"
+  th: "ข้อความเมื่อการเลือกเปลี่ยน"
 settings.external_preview_switch_desc:
   en: "Sent to the pipe while its preview is open; empty: off"
   zh-TW: "預覽開著時送到管道；留空：不送"
@@ -1731,6 +1947,7 @@ settings.external_preview_switch_desc:
   ru: "Отправляется в канал, пока открыт просмотр; пусто — выключено"
   fr: "Envoyé au tube tant que l'aperçu est ouvert ; vide : désactivé"
   ko: "미리 보기가 열려 있는 동안 파이프로 보냅니다. 비어 있으면 끔"
+  th: "ส่งไปยังไปป์ขณะที่ตัวอย่างเปิดอยู่ ว่าง: ปิด"
 settings.start:
   en: "New windows open to"
   zh-TW: "新視窗開啟位置"
@@ -1742,6 +1959,7 @@ settings.start:
   ru: "При открытии окна показывать"
   fr: "Les nouvelles fenêtres s'ouvrent sur"
   ko: "새 창에서 열 위치"
+  th: "หน้าต่างใหม่เปิดไปที่"
 settings.keep_running_alone:
   en: "Not while Arke runs as administrator or as another account: it then quits with its last window"
   zh-TW: "以系統管理員或其他帳號執行時不適用：關掉最後一個視窗就會結束"
@@ -1753,6 +1971,7 @@ settings.keep_running_alone:
   ru: "Не работает, пока Arke запущен от имени администратора или другой учётной записи: он закрывается вместе с последним окном"
   fr: "Pas tant qu'Arke s'exécute en tant qu'administrateur ou sous un autre compte : il se ferme alors avec sa dernière fenêtre"
   ko: "관리자나 다른 계정으로 실행 중일 때는 적용되지 않습니다. 마지막 창을 닫으면 종료됩니다"
+  th: "ไม่ใช้ขณะที่ Arke ทำงานในฐานะผู้ดูแลระบบหรือบัญชีอื่น: Arke จะออกพร้อมหน้าต่างสุดท้าย"
 settings.start_words:
   en: "startup, session, restore, reopen, previous tabs, last tabs"
   zh-TW: "啟動, 開啟時, 工作階段, 還原, 恢復, 上次的分頁"
@@ -1764,6 +1983,7 @@ settings.start_words:
   ru: "запуск, при запуске, сеанс, сессия, восстановить, вкладки"
   fr: "démarrage, session, restaurer, rouvrir, onglets précédents"
   ko: "시작, 세션, 복원, 이전 탭"
+  th: "startup, session, restore, reopen, previous tabs, last tabs, เริ่มต้น, เซสชัน, กู้คืน, เปิดใหม่, แท็บก่อนหน้า, แท็บล่าสุด"
 settings.start_home:
   en: User folder
   zh-TW: 使用者資料夾
@@ -1775,6 +1995,7 @@ settings.start_home:
   ru: "Папку пользователя"
   fr: "Dossier utilisateur"
   ko: "사용자 폴더"
+  th: "โฟลเดอร์ผู้ใช้"
 settings.start_last:
   en: Last location
   zh-TW: 上次的位置
@@ -1786,6 +2007,7 @@ settings.start_last:
   ru: "Последнее расположение"
   fr: "Dernier emplacement"
   ko: "마지막 위치"
+  th: "ตำแหน่งล่าสุด"
 settings.search:
   en: Search
   zh-TW: 搜尋
@@ -1797,6 +2019,7 @@ settings.search:
   ru: "Поиск"
   fr: "Recherche"
   ko: "검색"
+  th: "ค้นหา"
 settings.global_search:
   en: "Search this PC"
   zh-TW: "搜尋整台電腦"
@@ -1808,6 +2031,7 @@ settings.global_search:
   ru: "Поиск на этом компьютере"
   fr: "Rechercher dans ce PC"
   ko: "내 PC 검색"
+  th: "ค้นหาพีซีเครื่องนี้"
 settings.global_search_desc:
   en: "Indexes file names on local drives"
   zh-TW: "為本機磁碟的檔名建立索引"
@@ -1819,6 +2043,7 @@ settings.global_search_desc:
   ru: "Индексирует имена файлов на локальных дисках"
   fr: "Indexe les noms de fichiers des lecteurs locaux"
   ko: "로컬 드라이브의 파일 이름을 인덱싱합니다"
+  th: "สร้างดัชนีชื่อไฟล์บนไดรฟ์ในเครื่อง"
 settings.show_extensions:
   en: "Show file name extensions"
   zh-TW: "顯示副檔名"
@@ -1830,6 +2055,7 @@ settings.show_extensions:
   ru: "Показывать расширения имен файлов"
   fr: "Afficher les extensions de noms de fichiers"
   ko: "파일 확장명 표시"
+  th: "แสดงนามสกุลไฟล์"
 settings.show_thumbnails:
   en: "Show thumbnails"
   zh-TW: "顯示縮圖"
@@ -1841,6 +2067,7 @@ settings.show_thumbnails:
   ru: "Показывать эскизы"
   fr: "Afficher les miniatures"
   ko: "미리 보기 그림 표시"
+  th: "แสดงภาพขนาดย่อ"
 settings.show_thumbnails_desc:
   en: "For pictures in Large icons view"
   zh-TW: "大圖示檢視中的圖片"
@@ -1852,6 +2079,7 @@ settings.show_thumbnails_desc:
   ru: "Для изображений в виде «Крупные значки»"
   fr: "Pour les images en affichage Grandes icônes"
   ko: "큰 아이콘 보기의 사진용"
+  th: "สำหรับรูปภาพในมุมมองไอคอนขนาดใหญ่"
 settings.clear_thumbnail_cache:
   en: "Clear cache (%{size})"
   zh-TW: "清除快取（%{size}）"
@@ -1863,6 +2091,7 @@ settings.clear_thumbnail_cache:
   ru: "Очистить кэш (%{size})"
   fr: "Vider le cache (%{size})"
   ko: "캐시 지우기 (%{size})"
+  th: "ล้างแคช (%{size})"
 settings.network_thumbnails:
   en: "Thumbnails on network locations"
   zh-TW: "網路位置也顯示縮圖"
@@ -1874,6 +2103,7 @@ settings.network_thumbnails:
   ru: "Эскизы в сетевых расположениях"
   fr: "Miniatures sur les emplacements réseau"
   ko: "네트워크 위치의 미리 보기 그림"
+  th: "ภาพขนาดย่อบนตำแหน่งเครือข่าย"
 settings.network_thumbnails_desc:
   en: "Slower, since they're read from the server"
   zh-TW: "需從伺服器讀取，速度較慢"
@@ -1885,6 +2115,19 @@ settings.network_thumbnails_desc:
   ru: "Медленнее, так как читаются с сервера"
   fr: "Plus lent, car elles sont lues depuis le serveur"
   ko: "서버에서 읽어 오므로 더 느립니다"
+  th: "ช้ากว่า เนื่องจากอ่านจากเซิร์ฟเวอร์"
+settings.network_thumbnails_words:
+  en: "network, nas, share, smb, unc, mapped drive, network drive, server, photos, pictures, previews, no thumbnails"
+  zh-TW: "網路, 網路磁碟機, 網路磁碟, 網路芳鄰, 共用資料夾, 伺服器, 縮圖, 預覽, 圖片, 照片, 沒有縮圖"
+  zh-CN: "网络, 网络磁盘, 网络驱动器, 网络位置, 共享文件夹, 服务器, 缩略图, 预览, 图片, 照片, 没有缩略图"
+  de: "Netzwerk, NAS, Freigabe, SMB, Netzlaufwerk, Server, Miniaturen, Vorschau, Fotos, Bilder"
+  es: "red, NAS, recurso compartido, SMB, unidad de red, servidor, miniaturas, vista previa, fotos, imágenes"
+  pt-BR: "rede, NAS, compartilhamento, SMB, unidade de rede, servidor, miniaturas, pré-visualização, fotos, imagens"
+  ja: "ネットワーク, NAS, 共有, SMB, ネットワークドライブ, サーバー, サムネイル, プレビュー, 写真, 画像"
+  ru: "сеть, NAS, общая папка, SMB, сетевой диск, сервер, эскизы, предпросмотр, фото, изображения"
+  fr: "réseau, NAS, partage, SMB, lecteur réseau, serveur, miniatures, aperçu, photos, images"
+  ko: "네트워크, NAS, 공유, SMB, 네트워크 드라이브, 서버, 미리 보기, 썸네일, 사진, 이미지"
+  th: "เครือข่าย, NAS, แชร์, SMB, ไดรฟ์เครือข่าย, เซิร์ฟเวอร์, ภาพขนาดย่อ, ตัวอย่าง, รูปภาพ"
 settings.default_view:
   en: "Default view"
   zh-TW: "預設檢視"
@@ -1896,6 +2139,7 @@ settings.default_view:
   ru: "Вид по умолчанию"
   fr: "Affichage par défaut"
   ko: "기본 보기"
+  th: "มุมมองเริ่มต้น"
 settings.view_details:
   en: "Details"
   zh-TW: "詳細資料"
@@ -1907,6 +2151,7 @@ settings.view_details:
   ru: "Таблица"
   fr: "Détails"
   ko: "자세히"
+  th: "รายละเอียด"
 settings.view_icons:
   en: "Large icons"
   zh-TW: "大圖示"
@@ -1918,6 +2163,7 @@ settings.view_icons:
   ru: "Крупные значки"
   fr: "Grandes icônes"
   ko: "큰 아이콘"
+  th: "ไอคอนขนาดใหญ่"
 settings.view_columns:
   en: "Columns"
   zh-TW: "分欄"
@@ -1929,6 +2175,7 @@ settings.view_columns:
   ru: "Столбцы"
   fr: "Colonnes"
   ko: "열"
+  th: "คอลัมน์"
 settings.view_photos:
   en: "Photos"
   zh-TW: "相片"
@@ -1940,6 +2187,7 @@ settings.view_photos:
   ru: "Фото"
   fr: "Photos"
   ko: "사진"
+  th: "รูปภาพ"
 settings.sort_by:
   en: "Sort by"
   zh-TW: "排序方式"
@@ -1951,6 +2199,7 @@ settings.sort_by:
   ru: "Сортировать по"
   fr: "Trier par"
   ko: "정렬 기준"
+  th: "เรียงลำดับตาม"
 settings.sort_by_desc:
   en: "For tabs you haven't sorted yourself"
   zh-TW: "套用到未手動排序的分頁"
@@ -1962,6 +2211,7 @@ settings.sort_by_desc:
   ru: "Для вкладок, которые вы не сортировали сами"
   fr: "Pour les onglets que vous n'avez pas triés vous-même"
   ko: "직접 정렬하지 않은 탭용"
+  th: "สำหรับแท็บที่คุณยังไม่ได้เรียงลำดับเอง"
 settings.sort_by_desc_folders:
   en: "For folders you haven't sorted yourself"
   zh-TW: "套用到未手動排序的資料夾"
@@ -1973,6 +2223,7 @@ settings.sort_by_desc_folders:
   ru: "Для папок, которые вы не сортировали сами"
   fr: "Pour les dossiers que vous n'avez pas triés vous-même"
   ko: "직접 정렬하지 않은 폴더용"
+  th: "สำหรับโฟลเดอร์ที่คุณยังไม่ได้เรียงลำดับเอง"
 settings.folder_views:
   en: "Remember view for each folder"
   zh-TW: "記住每個資料夾的檢視"
@@ -1984,17 +2235,19 @@ settings.folder_views:
   ru: "Запоминать вид для каждой папки"
   fr: "Mémoriser l'affichage de chaque dossier"
   ko: "폴더별로 보기 기억"
+  th: "จำมุมมองของแต่ละโฟลเดอร์"
 settings.folder_views_desc:
-  en: "Folders reopen with the view and sort you last picked there"
-  zh-TW: "資料夾會以上次選擇的檢視與排序開啟"
-  zh-CN: "文件夹会以上次选择的视图和排序打开"
-  de: Ordner öffnen sich mit der zuletzt dort gewählten Ansicht und Sortierung
-  es: Las carpetas se reabren con la vista y el orden que eligió por última vez
-  pt-BR: As pastas reabrem com a exibição e a ordenação que você escolheu por último
-  ja: フォルダーを開くと、前回選んだ表示と並べ替えが適用されます
-  ru: "Папки открываются с видом и сортировкой, выбранными там в последний раз"
-  fr: "Les dossiers se rouvrent avec l'affichage et le tri choisis la dernière fois"
-  ko: "폴더를 다시 열면 마지막으로 선택한 보기와 정렬이 적용됩니다"
+  en: "Folders reopen with the view, sort, grouping and columns you last picked there, and folders inside them follow"
+  zh-TW: "資料夾會以上次選擇的檢視、排序、分組與欄位開啟，裡面的資料夾也跟著"
+  zh-CN: "文件夹会以上次选择的视图、排序、分组和列打开，里面的文件夹也跟着"
+  de: Ordner öffnen sich mit der zuletzt dort gewählten Ansicht, Sortierung, Gruppierung und den Spalten, Unterordner folgen ihnen
+  es: Las carpetas se reabren con la vista, el orden, la agrupación y las columnas que eligió por última vez, y las carpetas que contienen las siguen
+  pt-BR: As pastas reabrem com a exibição, a ordenação, o agrupamento e as colunas que você escolheu por último, e as pastas dentro delas seguem
+  ja: フォルダーを開くと、前回選んだ表示、並べ替え、グループ化、列が適用され、中のフォルダーも同じになります
+  ru: "Папки открываются с видом, сортировкой, группировкой и столбцами, выбранными там в последний раз; вложенные папки следуют им"
+  fr: "Les dossiers se rouvrent avec l'affichage, le tri, le regroupement et les colonnes choisis la dernière fois, et leurs sous-dossiers suivent"
+  ko: "폴더를 다시 열면 마지막으로 선택한 보기, 정렬, 그룹화와 열이 적용되고 안의 폴더도 따라갑니다"
+  th: "โฟลเดอร์จะเปิดใหม่ด้วยมุมมอง การเรียงลำดับ การจัดกลุ่ม และคอลัมน์ที่คุณเลือกไว้ล่าสุด และโฟลเดอร์ภายในจะทำตาม"
 settings.folder_views_reset:
   en: "Reset folder views"
   zh-TW: "重設資料夾檢視"
@@ -2006,6 +2259,7 @@ settings.folder_views_reset:
   ru: "Сбросить виды папок"
   fr: "Réinitialiser les affichages des dossiers"
   ko: "폴더 보기 초기화"
+  th: "รีเซ็ตมุมมองโฟลเดอร์"
 settings.folder_views_none:
   en: "None remembered yet"
   zh-TW: "還沒有記住的資料夾"
@@ -2017,6 +2271,7 @@ settings.folder_views_none:
   ru: "Пока ничего не запомнено"
   fr: "Aucun mémorisé pour l'instant"
   ko: "기억된 항목이 아직 없습니다"
+  th: "ยังไม่มีที่จำไว้"
 settings.search_ranking:
   en: "Results"
   zh-TW: "結果排序"
@@ -2028,6 +2283,7 @@ settings.search_ranking:
   ru: "Результаты"
   fr: "Résultats"
   ko: "결과"
+  th: "ผลลัพธ์"
 settings.search_default:
   en: Default search scope
   zh-TW: 搜尋框預設範圍
@@ -2039,6 +2295,7 @@ settings.search_default:
   ru: "Область поиска по умолчанию"
   fr: "Portée de recherche par défaut"
   ko: "기본 검색 범위"
+  th: "ขอบเขตการค้นหาเริ่มต้น"
 settings.search_default_desc:
   en: Where an empty search box starts, whether you press Ctrl+F or click into it
   zh-TW: 空的搜尋框從哪個範圍開始，不論按 Ctrl+F 或用滑鼠點進去
@@ -2050,6 +2307,7 @@ settings.search_default_desc:
   ru: "С чего начинается пустое поле поиска — по Ctrl+F или по щелчку в нём"
   fr: "Où commence une zone de recherche vide, que vous appuyiez sur Ctrl+F ou cliquiez dedans"
   ko: "Ctrl+F를 누르거나 클릭할 때 빈 검색 상자가 시작하는 범위"
+  th: "จุดเริ่มต้นของช่องค้นหาที่ว่าง ไม่ว่าคุณจะกด Ctrl+F หรือคลิกเข้าไป"
 settings.search_history:
   en: "Put what you open first"
   zh-TW: "常用的排前面"
@@ -2061,6 +2319,7 @@ settings.search_history:
   ru: "Показывать открываемое первым"
   fr: "Placer en premier ce que vous ouvrez"
   ko: "연 항목을 먼저 표시"
+  th: "เรียงสิ่งที่คุณเปิดไว้ก่อน"
 settings.search_history_desc:
   en: "Files you open often come first; the history stays on this PC"
   zh-TW: "常開的檔案排前面；記錄只存在這台電腦"
@@ -2072,6 +2331,67 @@ settings.search_history_desc:
   ru: "Часто открываемые файлы идут первыми; история остается на этом компьютере"
   fr: "Les fichiers que vous ouvrez souvent apparaissent en premier ; l'historique reste sur ce PC"
   ko: "자주 여는 파일이 먼저 표시됩니다. 기록은 이 PC에만 저장됩니다"
+  th: "ไฟล์ที่คุณเปิดบ่อยจะอยู่ก่อน ประวัติจะอยู่บนพีซีเครื่องนี้"
+settings.remember_folders:
+  en: "Remember folders you visit"
+  zh-TW: "記住造訪過的資料夾"
+  zh-CN: "记住访问过的文件夹"
+  de: Besuchte Ordner merken
+  es: Recordar las carpetas que visito
+  pt-BR: Lembrar as pastas visitadas
+  ja: 訪問したフォルダーを記憶
+  ru: "Запоминать посещенные папки"
+  fr: "Mémoriser les dossiers visités"
+  ko: "방문한 폴더 기억"
+  th: "จำโฟลเดอร์ที่คุณเยี่ยมชม"
+settings.remember_folders_desc:
+  en: "Listed by the path bar, the command palette and the taskbar jump list; nothing new is kept while off"
+  zh-TW: "顯示在路徑列、命令面板與工作列的跳躍清單；關閉後不再記錄新的"
+  zh-CN: "显示在路径栏、命令面板和任务栏的跳转列表；关闭后不再记录新的"
+  de: "In der Pfadleiste, der Befehlspalette und der Sprungliste der Taskleiste aufgeführt; solange es aus ist, wird nichts Neues gespeichert"
+  es: "Aparecen en la barra de ruta, la paleta de comandos y la lista de salto de la barra de tareas; mientras esté desactivado no se guarda nada nuevo"
+  pt-BR: "Aparecem na barra de caminho, na paleta de comandos e na lista de atalhos da barra de tarefas; nada novo é guardado enquanto estiver desligado"
+  ja: "パスバー、コマンド パレット、タスク バーのジャンプ リストに表示されます。オフの間は新しく記録しません"
+  ru: "Показываются в адресной строке, палитре команд и списке переходов на панели задач; пока выключено, новое не сохраняется"
+  fr: "Affichés par la barre d'adresse, la palette de commandes et la liste de raccourcis de la barre des tâches ; rien de nouveau n'est conservé tant que c'est désactivé"
+  ko: "경로 표시줄, 명령 팔레트, 작업 표시줄 점프 목록에 표시됩니다. 끄면 새로 기록하지 않습니다"
+  th: "แสดงในแถบพาธ ชุดคำสั่ง และจัมพ์ลิสต์ของทาสก์บาร์ จะไม่เก็บรายการใหม่ขณะที่ปิดอยู่"
+settings.remember_commands:
+  en: "Remember commands you run"
+  zh-TW: "記住執行過的指令"
+  zh-CN: "记住运行过的命令"
+  de: Ausgeführte Befehle merken
+  es: Recordar los comandos que ejecuto
+  pt-BR: Lembrar os comandos executados
+  ja: 実行したコマンドを記憶
+  ru: "Запоминать выполненные команды"
+  fr: "Mémoriser les commandes exécutées"
+  ko: "실행한 명령 기억"
+  th: "จำคำสั่งที่คุณเรียกใช้"
+settings.remember_commands_desc:
+  en: "The command palette lists them first; nothing new is kept while off"
+  zh-TW: "命令面板會把它們排在最前面；關閉後不再記錄新的"
+  zh-CN: "命令面板会把它们排在最前面；关闭后不再记录新的"
+  de: "Die Befehlspalette zeigt sie zuerst; solange es aus ist, wird nichts Neues gespeichert"
+  es: "La paleta de comandos los muestra primero; mientras esté desactivado no se guarda nada nuevo"
+  pt-BR: "A paleta de comandos os mostra primeiro; nada novo é guardado enquanto estiver desligado"
+  ja: "コマンド パレットで先頭に表示されます。オフの間は新しく記録しません"
+  ru: "Палитра команд показывает их первыми; пока выключено, новое не сохраняется"
+  fr: "La palette de commandes les affiche en premier ; rien de nouveau n'est conservé tant que c'est désactivé"
+  ko: "명령 팔레트에서 먼저 표시됩니다. 끄면 새로 기록하지 않습니다"
+  th: "ชุดคำสั่งจะแสดงคำสั่งเหล่านี้ก่อน จะไม่เก็บรายการใหม่ขณะที่ปิดอยู่"
+settings.home_recent_files:
+  en: "Recent files on Home"
+  zh-TW: "在首頁顯示最近的檔案"
+  zh-CN: "在主页显示最近的文件"
+  de: Zuletzt verwendete Dateien auf der Startseite
+  es: Archivos recientes en Inicio
+  pt-BR: Arquivos recentes na página inicial
+  ja: ホームに最近使ったファイルを表示
+  ru: "Недавние файлы на главной"
+  fr: "Fichiers récents sur l'accueil"
+  ko: "홈에 최근 파일 표시"
+  th: "ไฟล์ล่าสุดในหน้าแรก"
 settings.search_history_clear:
   en: "Clear history"
   zh-TW: "清除記錄"
@@ -2083,6 +2403,7 @@ settings.search_history_clear:
   ru: "Очистить историю"
   fr: "Effacer l'historique"
   ko: "기록 지우기"
+  th: "ล้างประวัติ"
 settings.search_history_none:
   en: "No history yet"
   zh-TW: "還沒有記錄"
@@ -2094,6 +2415,7 @@ settings.search_history_none:
   ru: "Истории пока нет"
   fr: "Aucun historique pour l'instant"
   ko: "기록이 아직 없습니다"
+  th: "ยังไม่มีประวัติ"
 settings.sort_direction:
   en: "Order"
   zh-TW: "排序方向"
@@ -2105,6 +2427,7 @@ settings.sort_direction:
   ru: "Порядок"
   fr: "Ordre"
   ko: "순서"
+  th: "ลำดับ"
 settings.ascending:
   en: "Ascending"
   zh-TW: "遞增"
@@ -2116,6 +2439,7 @@ settings.ascending:
   ru: "По возрастанию"
   fr: "Croissant"
   ko: "오름차순"
+  th: "จากน้อยไปมาก"
 settings.descending:
   en: "Descending"
   zh-TW: "遞減"
@@ -2127,6 +2451,7 @@ settings.descending:
   ru: "По убыванию"
   fr: "Décroissant"
   ko: "내림차순"
+  th: "จากมากไปน้อย"
 settings.folders:
   en: "Folders"
   zh-TW: "資料夾"
@@ -2138,6 +2463,7 @@ settings.folders:
   ru: "Папки"
   fr: "Dossiers"
   ko: "폴더"
+  th: "โฟลเดอร์"
 settings.folders_first:
   en: "Before files"
   zh-TW: "排在檔案前面"
@@ -2149,6 +2475,7 @@ settings.folders_first:
   ru: "Перед файлами"
   fr: "Avant les fichiers"
   ko: "파일보다 앞"
+  th: "ก่อนไฟล์"
 settings.folders_always_first:
   en: "Always first"
   zh-TW: "永遠在最前面"
@@ -2160,6 +2487,7 @@ settings.folders_always_first:
   ru: "Всегда первыми"
   fr: "Toujours en premier"
   ko: "항상 맨 앞"
+  th: "อยู่ก่อนเสมอ"
 settings.folders_mixed:
   en: "Mixed with files"
   zh-TW: "和檔案一起排"
@@ -2171,6 +2499,7 @@ settings.folders_mixed:
   ru: "Вместе с файлами"
   fr: "Mêlés aux fichiers"
   ko: "파일과 섞기"
+  th: "ปะปนกับไฟล์"
 settings.language:
   en: "Language"
   zh-TW: "語言"
@@ -2182,6 +2511,7 @@ settings.language:
   ru: "Язык"
   fr: "Langue"
   ko: "언어"
+  th: "ภาษา"
 settings.language_system:
   en: "System"
   zh-TW: "跟隨系統"
@@ -2193,6 +2523,7 @@ settings.language_system:
   ru: "Системный"
   fr: "Système"
   ko: "시스템"
+  th: "ระบบ"
 settings.columns:
   en: "Visible columns"
   zh-TW: 顯示的欄位
@@ -2204,6 +2535,7 @@ settings.columns:
   ru: "Видимые столбцы"
   fr: "Colonnes visibles"
   ko: "표시할 열"
+  th: "คอลัมน์ที่แสดง"
 settings.columns_desc:
   en: "Name is always shown. Drag headers to reorder"
   zh-TW: "名稱一定會顯示，拖曳欄位標題可調整順序"
@@ -2215,6 +2547,7 @@ settings.columns_desc:
   ru: "Имя показывается всегда. Перетащите заголовки, чтобы изменить порядок"
   fr: "Le nom est toujours affiché. Faites glisser les en-têtes pour réorganiser"
   ko: "이름은 항상 표시됩니다. 머리글을 끌어 순서를 바꿀 수 있습니다"
+  th: "ชื่อจะแสดงเสมอ ลากส่วนหัวเพื่อจัดลำดับใหม่"
 settings.dates:
   en: "Date format"
   zh-TW: "日期格式"
@@ -2226,6 +2559,7 @@ settings.dates:
   ru: "Формат даты"
   fr: "Format de date"
   ko: "날짜 형식"
+  th: "รูปแบบวันที่"
 settings.dates_short:
   en: "Short (%{example})"
   zh-TW: "簡短（%{example}）"
@@ -2237,6 +2571,7 @@ settings.dates_short:
   ru: "Краткий (%{example})"
   fr: "Court (%{example})"
   ko: "짧게 (%{example})"
+  th: "แบบสั้น (%{example})"
 settings.dates_full:
   en: "Full (%{example})"
   zh-TW: "完整（%{example}）"
@@ -2248,6 +2583,7 @@ settings.dates_full:
   ru: "Полный (%{example})"
   fr: "Complet (%{example})"
   ko: "전체 (%{example})"
+  th: "แบบเต็ม (%{example})"
 settings.size_units:
   en: "File size units"
   zh-TW: "檔案大小單位"
@@ -2259,6 +2595,7 @@ settings.size_units:
   ru: "Единицы размера файлов"
   fr: "Unités de taille de fichier"
   ko: "파일 크기 단위"
+  th: "หน่วยขนาดไฟล์"
 settings.size_units_binary:
   en: "1 KB = 1024 bytes (like Windows)"
   zh-TW: "1 KB = 1024 位元組（同 Windows）"
@@ -2270,6 +2607,7 @@ settings.size_units_binary:
   ru: "1 КБ = 1024 байт (как в Windows)"
   fr: "1 Ko = 1024 octets (comme Windows)"
   ko: "1 KB = 1024바이트 (Windows와 동일)"
+  th: "1 KB = 1024 ไบต์ (เหมือน Windows)"
 settings.size_units_decimal:
   en: "1 KB = 1000 bytes"
   zh-TW: "1 KB = 1000 位元組"
@@ -2281,6 +2619,31 @@ settings.size_units_decimal:
   ru: "1 КБ = 1000 байт"
   fr: "1 Ko = 1000 octets"
   ko: "1 KB = 1000바이트"
+  th: "1 KB = 1000 ไบต์"
+settings.kb_sizes:
+  en: "Always show sizes in KB"
+  zh-TW: "大小一律以 KB 顯示"
+  zh-CN: "大小一律以 KB 显示"
+  de: Größen immer in KB anzeigen
+  es: Mostrar siempre los tamaños en KB
+  pt-BR: Sempre mostrar tamanhos em KB
+  ja: サイズを常に KB で表示
+  ru: "Всегда показывать размеры в КБ"
+  fr: "Toujours afficher les tailles en Ko"
+  ko: "크기를 항상 KB로 표시"
+  th: "แสดงขนาดเป็น KB เสมอ"
+settings.kb_sizes_desc:
+  en: "In the Size column, like File Explorer"
+  zh-TW: "在大小欄，同檔案總管"
+  zh-CN: "在大小列，与文件资源管理器相同"
+  de: In der Spalte „Größe“, wie im Datei-Explorer
+  es: En la columna Tamaño, como en el Explorador de archivos
+  pt-BR: Na coluna Tamanho, como no Explorador de Arquivos
+  ja: "「サイズ」列で、エクスプローラーと同じ"
+  ru: "В столбце «Размер», как в Проводнике"
+  fr: "Dans la colonne Taille, comme dans l'Explorateur de fichiers"
+  ko: "크기 열에서 파일 탐색기처럼"
+  th: "ในคอลัมน์ขนาด เหมือน File Explorer"
 settings.autostart:
   en: "Start when I sign in to Windows"
   zh-TW: "登入 Windows 時啟動"
@@ -2292,6 +2655,7 @@ settings.autostart:
   ru: "Запускать при входе в Windows"
   fr: "Démarrer à l'ouverture de session Windows"
   ko: "Windows에 로그인할 때 시작"
+  th: "เริ่มทำงานเมื่อฉันลงชื่อเข้าใช้ Windows"
 settings.autostart_desc:
   en: "Waits in the background without a window"
   zh-TW: "在背景待命，不開視窗"
@@ -2303,6 +2667,7 @@ settings.autostart_desc:
   ru: "Ждет в фоне без окна"
   fr: "Attend en arrière-plan sans fenêtre"
   ko: "창 없이 백그라운드에서 대기합니다"
+  th: "รออยู่เบื้องหลังโดยไม่แสดงหน้าต่าง"
 settings.autostart_linux:
   en: "Start when I log in"
   zh-TW: "登入時啟動"
@@ -2314,6 +2679,7 @@ settings.autostart_linux:
   ru: "Запускать при входе в систему"
   fr: "Démarrer à l'ouverture de session"
   ko: "로그인할 때 시작"
+  th: "เริ่มทำงานเมื่อฉันลงชื่อเข้าใช้"
 settings.start_menu_linux:
   en: "Show Arke in the application menu"
   zh-TW: "在應用程式選單顯示 Arke"
@@ -2325,6 +2691,7 @@ settings.start_menu_linux:
   ru: "Показывать Arke в меню приложений"
   fr: "Afficher Arke dans le menu des applications"
   ko: "애플리케이션 메뉴에 Arke 표시"
+  th: "แสดง Arke ในเมนูแอปพลิเคชัน"
 # Arke's entry in the Linux application menu (its desktop file): what kind of program it is, what
 # it does, and the action that opens a new window.
 settings.menu_entry_kind:
@@ -2338,6 +2705,7 @@ settings.menu_entry_kind:
   ru: "Файловый менеджер"
   fr: "Gestionnaire de fichiers"
   ko: "파일 관리자"
+  th: "ตัวจัดการไฟล์"
 settings.menu_entry_comment:
   en: "Browse and manage your files"
   zh-TW: "瀏覽與管理檔案"
@@ -2349,6 +2717,7 @@ settings.menu_entry_comment:
   ru: "Просмотр файлов и управление ими"
   fr: "Parcourir et gérer vos fichiers"
   ko: "파일을 탐색하고 관리합니다"
+  th: "เรียกดูและจัดการไฟล์ของคุณ"
 settings.menu_entry_new_window:
   en: "New Window"
   zh-TW: "開新視窗"
@@ -2360,6 +2729,7 @@ settings.menu_entry_new_window:
   ru: "Новое окно"
   fr: "Nouvelle fenêtre"
   ko: "새 창"
+  th: "หน้าต่างใหม่"
 settings.tray:
   en: "Show icon in the notification area"
   zh-TW: "在通知區域顯示圖示"
@@ -2371,6 +2741,7 @@ settings.tray:
   ru: "Показывать значок в области уведомлений"
   fr: "Afficher l'icône dans la zone de notification"
   ko: "알림 영역에 아이콘 표시"
+  th: "แสดงไอคอนในพื้นที่แจ้งเตือน"
 settings.tray_missing:
   en: "This desktop shows no notification area icons right now. GNOME needs its AppIndicator extension; the icon appears as soon as there is one."
   zh-TW: "這個桌面目前沒有顯示通知區域圖示。GNOME 需要 AppIndicator 擴充功能；一旦有了，圖示就會出現。"
@@ -2382,6 +2753,7 @@ settings.tray_missing:
   ru: "Сейчас этот рабочий стол не показывает значки в области уведомлений. Для GNOME нужно расширение AppIndicator; значок появится, как только область уведомлений станет доступна."
   fr: "Ce bureau n'affiche pas d'icônes dans la zone de notification pour le moment. GNOME a besoin de son extension AppIndicator ; l'icône apparaît dès qu'il y en a une."
   ko: "이 데스크톱은 지금 알림 영역 아이콘을 표시하지 않습니다. GNOME에는 AppIndicator 확장이 필요하며, 사용할 수 있게 되면 아이콘이 나타납니다."
+  th: "ขณะนี้เดสก์ท็อปนี้ไม่แสดงไอคอนในพื้นที่แจ้งเตือน GNOME ต้องใช้ส่วนขยาย AppIndicator ไอคอนจะปรากฏทันทีที่มีพื้นที่แจ้งเตือน"
 settings.keep_running:
   en: "Keep running after closing windows"
   zh-TW: "關閉視窗後繼續在背景執行"
@@ -2393,6 +2765,7 @@ settings.keep_running:
   ru: "Продолжать работу после закрытия окон"
   fr: "Continuer à s'exécuter après la fermeture des fenêtres"
   ko: "창을 닫아도 계속 실행"
+  th: "ทำงานต่อหลังจากปิดหน้าต่าง"
 settings.keep_running_takeover:
   en: "Turning this off also stops opening folders in Arke"
   zh-TW: "關閉後，也會停止用 Arke 開啟資料夾"
@@ -2404,6 +2777,7 @@ settings.keep_running_takeover:
   ru: "Если выключить, папки также перестанут открываться в Arke"
   fr: "Si vous désactivez cette option, les dossiers ne s'ouvriront plus dans Arke"
   ko: "끄면 폴더를 Arke에서 여는 기능도 꺼집니다"
+  th: "การปิดตัวเลือกนี้จะหยุดการเปิดโฟลเดอร์ใน Arke ด้วย"
 settings.keep_running_desc:
   en: "Opens faster next time"
   zh-TW: "下次開啟更快"
@@ -2415,6 +2789,7 @@ settings.keep_running_desc:
   ru: "В следующий раз откроется быстрее"
   fr: "S'ouvre plus vite la fois suivante"
   ko: "다음에 더 빠르게 열립니다"
+  th: "เปิดครั้งถัดไปได้เร็วขึ้น"
 settings.takeover:
   en: "Open folders in Arke"
   zh-TW: "用 Arke 開啟資料夾"
@@ -2426,6 +2801,7 @@ settings.takeover:
   ru: "Открывать папки в Arke"
   fr: "Ouvrir les dossiers dans Arke"
   ko: "Arke에서 폴더 열기"
+  th: "เปิดโฟลเดอร์ใน Arke"
 settings.takeover_desc:
   en: "Folders other apps open, \"Show in folder\" included, open in Arke; turn it off to undo it"
   zh-TW: "其他程式開的資料夾（含「在資料夾中顯示」）也用 Arke；關閉即還原"
@@ -2437,6 +2813,7 @@ settings.takeover_desc:
   ru: "Папки, которые открывают другие приложения, включая «Показать в папке», открываются в Arke; отключите, чтобы отменить"
   fr: "Les dossiers ouverts par d'autres applications, « Afficher dans le dossier » compris, s'ouvrent dans Arke ; désactivez l'option pour annuler"
   ko: "다른 앱이 여는 폴더('폴더에서 보기' 포함)를 Arke에서 엽니다. 끄면 원래대로 돌아갑니다"
+  th: "โฟลเดอร์ที่แอปอื่นเปิด รวมถึง \"แสดงในโฟลเดอร์\" จะเปิดใน Arke ปิดตัวเลือกนี้เพื่อยกเลิก"
 settings.takeover_admin:
   en: "Programs run as administrator, like Task Manager, still open File Explorer"
   zh-TW: "工作管理員等以系統管理員執行的程式還會用檔案總管開"
@@ -2448,6 +2825,7 @@ settings.takeover_admin:
   ru: "Программы, запущенные от имени администратора, например Диспетчер задач, по-прежнему открывают Проводник"
   fr: "Les programmes exécutés en tant qu'administrateur, comme le Gestionnaire des tâches, ouvrent toujours l'Explorateur de fichiers"
   ko: "작업 관리자처럼 관리자 권한으로 실행되는 프로그램에서는 아직 파일 탐색기가 열립니다"
+  th: "โปรแกรมที่เรียกใช้ในฐานะผู้ดูแลระบบ เช่น ตัวจัดการงาน จะยังเปิด File Explorer"
 settings.takeover_admin_fix:
   en: "Fix"
   zh-TW: "修正"
@@ -2459,6 +2837,19 @@ settings.takeover_admin_fix:
   ru: "Исправить"
   fr: "Corriger"
   ko: "해결"
+  th: "แก้ไข"
+settings.takeover_icon:
+  en: "On this PC the taskbar's File Explorer icon still opens File Explorer; unpin it and pin Arke instead"
+  zh-TW: "這台電腦工作列上的檔案總管圖示仍會開啟檔案總管；可取消釘選它，改把 Arke 釘選到工作列"
+  zh-CN: "这台电脑任务栏上的文件资源管理器图标仍会打开文件资源管理器；可取消固定它，改把 Arke 固定到任务栏"
+  de: "Auf diesem PC öffnet das Datei-Explorer-Symbol der Taskleiste weiterhin den Datei-Explorer; lösen Sie es und heften Sie stattdessen Arke an"
+  es: "En este equipo el icono del Explorador de archivos de la barra de tareas sigue abriendo el Explorador de archivos; desancle ese icono y ancle Arke en su lugar"
+  pt-BR: "Neste PC, o ícone do Explorador de Arquivos na barra de tarefas ainda abre o Explorador de Arquivos; desafixe-o e fixe o Arke no lugar"
+  ja: "この PC では、タスク バーのエクスプローラーのアイコンは引き続きエクスプローラーを開きます。ピン留めを外し、代わりに Arke をピン留めしてください"
+  ru: "На этом ПК значок Проводника на панели задач по-прежнему открывает Проводник; открепите его и закрепите вместо него Arke"
+  fr: "Sur ce PC, l'icône de l'Explorateur de fichiers de la barre des tâches ouvre toujours l'Explorateur de fichiers ; détachez-la et épinglez Arke à la place"
+  ko: "이 PC에서는 작업 표시줄의 파일 탐색기 아이콘이 여전히 파일 탐색기를 엽니다. 고정을 해제하고 대신 Arke를 고정하세요"
+  th: "บนเครื่องนี้ ไอคอน File Explorer บนแถบงานยังเปิด File Explorer อยู่ ให้เลิกปักหมุดแล้วปักหมุด Arke แทน"
 settings.single_window:
   en: "Single window"
   zh-TW: "單一視窗"
@@ -2470,6 +2861,7 @@ settings.single_window:
   ru: "Одно окно"
   fr: "Fenêtre unique"
   ko: "단일 창"
+  th: "หน้าต่างเดียว"
 settings.single_window_desc:
   en: "Folders opened from elsewhere open as tabs, not new windows"
   zh-TW: "從別處開的資料夾加成分頁，不另開視窗"
@@ -2481,6 +2873,7 @@ settings.single_window_desc:
   ru: "Папки, открытые из других мест, открываются во вкладках, а не в новых окнах"
   fr: "Les dossiers ouverts depuis ailleurs s'ouvrent en onglets, pas dans de nouvelles fenêtres"
   ko: "다른 곳에서 연 폴더는 새 창이 아니라 탭으로 엽니다"
+  th: "โฟลเดอร์ที่เปิดจากที่อื่นจะเปิดเป็นแท็บ ไม่ใช่หน้าต่างใหม่"
 settings.win_e:
   en: "Win+E and the File Explorer icon open Arke too"
   zh-TW: "Win+E 和檔案總管圖示也開 Arke"
@@ -2492,6 +2885,7 @@ settings.win_e:
   ru: "Win+E и значок Проводника тоже открывают Arke"
   fr: "Win+E et l'icône de l'Explorateur de fichiers ouvrent aussi Arke"
   ko: "Win+E와 파일 탐색기 아이콘으로도 Arke 열기"
+  th: "Win+E และไอคอน File Explorer จะเปิด Arke ด้วย"
 settings.win_e_desc:
   en: "Off: File Explorer you start yourself stays File Explorer"
   zh-TW: "關閉時，自己開的檔案總管仍是檔案總管"
@@ -2503,6 +2897,7 @@ settings.win_e_desc:
   ru: "Выкл.: запущенный вами Проводник остается Проводником"
   fr: "Désactivé : l'Explorateur de fichiers que vous lancez vous-même reste l'Explorateur de fichiers"
   ko: "끄면 직접 실행한 파일 탐색기는 파일 탐색기로 유지됩니다"
+  th: "ปิด: File Explorer ที่คุณเปิดเองจะยังเป็น File Explorer"
 settings.nav_scope:
   en: "Back and forward"
   zh-TW: "上一頁／下一頁"
@@ -2514,6 +2909,7 @@ settings.nav_scope:
   ru: "Назад и вперед"
   fr: "Précédent et suivant"
   ko: "뒤로 및 앞으로"
+  th: "ย้อนกลับและไปข้างหน้า"
 settings.nav_scope_desc:
   en: "Once a tab has gone back as far as it can, Back returns to the tab you came from"
   zh-TW: "分頁退到底時，回到你來之前的分頁"
@@ -2525,6 +2921,7 @@ settings.nav_scope_desc:
   ru: "Когда вкладка вернулась назад до предела, «Назад» возвращает к вкладке, с которой вы пришли"
   fr: "Quand un onglet est revenu aussi loin que possible, Précédent ramène à l'onglet d'où vous veniez"
   ko: "탭에서 더 이상 뒤로 갈 수 없으면 이전에 있던 탭으로 돌아갑니다"
+  th: "เมื่อแท็บย้อนกลับจนสุดแล้ว ย้อนกลับจะกลับไปยังแท็บที่คุณมา"
 settings.nav_scope_across:
   en: "Across tabs, in the order you went"
   zh-TW: "跨分頁，依你走過的順序"
@@ -2536,6 +2933,7 @@ settings.nav_scope_across:
   ru: "Между вкладками, в порядке переходов"
   fr: "D'un onglet à l'autre, dans l'ordre de votre parcours"
   ko: "탭 간에 이동한 순서대로"
+  th: "ข้ามแท็บ ตามลำดับที่คุณเปิด"
 settings.nav_scope_within:
   en: "Within the current tab"
   zh-TW: "只在目前分頁"
@@ -2547,6 +2945,7 @@ settings.nav_scope_within:
   ru: "Внутри текущей вкладки"
   fr: "Dans l'onglet actuel"
   ko: "현재 탭 안에서만"
+  th: "ภายในแท็บปัจจุบัน"
 settings.swipe_nav:
   en: "Swipe to go back and forward"
   zh-TW: "滑動切換上一頁／下一頁"
@@ -2558,6 +2957,7 @@ settings.swipe_nav:
   ru: "Смахивание для перехода назад и вперед"
   fr: "Balayer pour revenir en arrière et avancer"
   ko: "살짝 밀어 뒤로 및 앞으로 이동"
+  th: "ปัดเพื่อย้อนกลับและไปข้างหน้า"
 settings.swipe_nav_desc:
   en: "Swipe left or right with two fingers on the touchpad"
   zh-TW: "在觸控板上用兩指左右滑動"
@@ -2569,6 +2969,7 @@ settings.swipe_nav_desc:
   ru: "Проведите двумя пальцами влево или вправо по сенсорной панели"
   fr: "Balayez vers la gauche ou la droite avec deux doigts sur le pavé tactile"
   ko: "터치패드에서 두 손가락으로 왼쪽 또는 오른쪽으로 살짝 밉니다"
+  th: "ปัดไปทางซ้ายหรือขวาด้วยสองนิ้วบนทัชแพด"
 settings.fast_recycle:
   en: "Fast Recycle Bin"
   zh-TW: "快速丟回收筒"
@@ -2580,6 +2981,7 @@ settings.fast_recycle:
   ru: "Быстрая корзина"
   fr: "Corbeille rapide"
   ko: "빠른 휴지통"
+  th: "ถังรีไซเคิลแบบเร็ว"
 settings.fast_recycle_desc:
   en: "Deleting big folders doesn't wait; restoring works the same"
   zh-TW: "大資料夾刪除不用等，還原方式不變"
@@ -2591,6 +2993,7 @@ settings.fast_recycle_desc:
   ru: "Удаление больших папок не заставляет ждать; восстановление работает так же"
   fr: "La suppression de gros dossiers n'attend pas ; la restauration fonctionne de la même façon"
   ko: "큰 폴더도 기다리지 않고 삭제합니다. 복원 방법은 같습니다"
+  th: "การลบโฟลเดอร์ขนาดใหญ่ไม่ต้องรอ การกู้คืนทำงานเหมือนเดิม"
 settings.fast_copy:
   en: "Fast copy"
   zh-TW: "快速複製"
@@ -2602,6 +3005,7 @@ settings.fast_copy:
   ru: "Быстрое копирование"
   fr: "Copie rapide"
   ko: "빠른 복사"
+  th: "คัดลอกแบบเร็ว"
 settings.fast_copy_desc:
   en: "Copies several files at once on local SSDs; Windows handles the rest"
   zh-TW: "在本機 SSD 上同時複製多個檔案，其他情況交給 Windows"
@@ -2613,6 +3017,7 @@ settings.fast_copy_desc:
   ru: "Копирует несколько файлов одновременно на локальных SSD; остальное делает Windows"
   fr: "Copie plusieurs fichiers à la fois sur les SSD locaux ; Windows s'occupe du reste"
   ko: "로컬 SSD에서는 여러 파일을 동시에 복사하고 나머지는 Windows가 처리합니다"
+  th: "คัดลอกหลายไฟล์พร้อมกันบน SSD ในเครื่อง ส่วนที่เหลือให้ Windows จัดการ"
 settings.language_zh:
   en: "繁體中文"
   zh-TW: "繁體中文"
@@ -2624,6 +3029,7 @@ settings.language_zh:
   ru: "繁體中文"
   fr: "繁體中文"
   ko: "繁體中文"
+  th: "繁體中文"
 settings.language_zh_cn:
   en: "简体中文"
   zh-TW: "简体中文"
@@ -2635,6 +3041,7 @@ settings.language_zh_cn:
   ru: "简体中文"
   fr: "简体中文"
   ko: "简体中文"
+  th: "简体中文"
 settings.language_en:
   en: "English"
   zh-TW: "English"
@@ -2646,6 +3053,7 @@ settings.language_en:
   ru: "English"
   fr: "English"
   ko: "English"
+  th: "English"
 settings.language_ja:
   en: "日本語"
   zh-TW: "日本語"
@@ -2657,6 +3065,7 @@ settings.language_ja:
   ru: "日本語"
   fr: "日本語"
   ko: "日本語"
+  th: "日本語"
 settings.language_de:
   en: "Deutsch"
   zh-TW: "Deutsch"
@@ -2668,6 +3077,7 @@ settings.language_de:
   ru: "Deutsch"
   fr: "Deutsch"
   ko: "Deutsch"
+  th: "Deutsch"
 settings.language_es:
   en: "Español"
   zh-TW: "Español"
@@ -2679,6 +3089,7 @@ settings.language_es:
   ru: "Español"
   fr: "Español"
   ko: "Español"
+  th: "Español"
 settings.language_pt_br:
   en: "Português (Brasil)"
   zh-TW: "Português (Brasil)"
@@ -2690,6 +3101,7 @@ settings.language_pt_br:
   ru: "Português (Brasil)"
   fr: "Português (Brasil)"
   ko: "Português (Brasil)"
+  th: "Português (Brasil)"
 settings.language_ru:
   en: "Русский"
   zh-TW: "Русский"
@@ -2701,6 +3113,7 @@ settings.language_ru:
   ru: "Русский"
   fr: "Русский"
   ko: "Русский"
+  th: "Русский"
 settings.language_fr:
   en: "Français"
   zh-TW: "Français"
@@ -2712,6 +3125,7 @@ settings.language_fr:
   ru: "Français"
   fr: "Français"
   ko: "Français"
+  th: "Français"
 settings.language_ko:
   en: "한국어"
   zh-TW: "한국어"
@@ -2723,6 +3137,19 @@ settings.language_ko:
   ru: "한국어"
   fr: "한국어"
   ko: "한국어"
+  th: "한국어"
+settings.language_th:
+  en: "ภาษาไทย"
+  zh-TW: "ภาษาไทย"
+  zh-CN: "ภาษาไทย"
+  ja: "ภาษาไทย"
+  de: "ภาษาไทย"
+  es: "ภาษาไทย"
+  pt-BR: "ภาษาไทย"
+  ru: "ภาษาไทย"
+  fr: "ภาษาไทย"
+  ko: "ภาษาไทย"
+  th: "ภาษาไทย"
 settings.start_session:
   en: "Last tabs"
   zh-TW: "上次的分頁"
@@ -2734,6 +3161,7 @@ settings.start_session:
   ru: "Вкладки прошлого сеанса"
   fr: "Derniers onglets"
   ko: "마지막 탭"
+  th: "แท็บล่าสุด"
 settings.confirm_recycle:
   en: "Ask before moving to the Recycle Bin"
   zh-TW: "移到資源回收筒前先確認"
@@ -2745,6 +3173,7 @@ settings.confirm_recycle:
   ru: "Спрашивать перед перемещением в корзину"
   fr: "Demander avant de déplacer vers la Corbeille"
   ko: "휴지통으로 이동하기 전에 확인"
+  th: "ถามก่อนย้ายไปยังถังรีไซเคิล"
 settings.confirm_recycle_desc:
   en: "Permanent deletion always needs confirmation"
   zh-TW: "永久刪除一律會先確認"
@@ -2756,6 +3185,7 @@ settings.confirm_recycle_desc:
   ru: "Окончательное удаление всегда требует подтверждения"
   fr: "La suppression définitive demande toujours une confirmation"
   ko: "영구 삭제는 항상 확인이 필요합니다"
+  th: "การลบถาวรต้องมีการยืนยันเสมอ"
 settings.drag_default:
   en: "Dragging files with no key held"
   zh-TW: "不按任何鍵拖曳檔案時"
@@ -2767,6 +3197,7 @@ settings.drag_default:
   ru: "Перетаскивание файлов без нажатых клавиш"
   fr: "Glisser des fichiers sans touche enfoncée"
   ko: "키를 누르지 않고 파일을 끌 때"
+  th: "ลากไฟล์โดยไม่กดปุ่มใด"
 settings.drag_default_explorer:
   en: "Move on the same drive, copy to another"
   zh-TW: "同一磁碟內移動，到其他磁碟則複製"
@@ -2778,6 +3209,7 @@ settings.drag_default_explorer:
   ru: "Перемещать в пределах диска, копировать на другой"
   fr: "Déplacer sur le même lecteur, copier vers un autre"
   ko: "같은 드라이브에서는 이동, 다른 드라이브로는 복사"
+  th: "ย้ายเมื่ออยู่ในไดรฟ์เดียวกัน คัดลอกเมื่อไปยังอีกไดรฟ์"
 settings.drag_default_copy:
   en: "Always copy"
   zh-TW: "一律複製"
@@ -2789,6 +3221,7 @@ settings.drag_default_copy:
   ru: "Всегда копировать"
   fr: "Toujours copier"
   ko: "항상 복사"
+  th: "คัดลอกเสมอ"
 settings.warn_extension:
   en: "Warn when changing a file extension"
   zh-TW: "變更副檔名時先提醒"
@@ -2800,6 +3233,7 @@ settings.warn_extension:
   ru: "Предупреждать при изменении расширения файла"
   fr: "Avertir lors de la modification d'une extension de fichier"
   ko: "파일 확장명을 바꿀 때 경고"
+  th: "เตือนเมื่อเปลี่ยนนามสกุลไฟล์"
 settings.double_click_up:
   en: "Double-click empty space to go up"
   zh-TW: "在空白處按兩下回到上一層"
@@ -2811,6 +3245,7 @@ settings.double_click_up:
   ru: "Двойной щелчок по пустому месту — вверх"
   fr: "Double-cliquer sur un espace vide pour remonter"
   ko: "빈 공간을 두 번 클릭하여 위로 이동"
+  th: "ดับเบิลคลิกพื้นที่ว่างเพื่อขึ้นไปหนึ่งระดับ"
 settings.folder_sizes:
   en: "Calculate folder sizes"
   zh-TW: "計算資料夾大小"
@@ -2822,6 +3257,7 @@ settings.folder_sizes:
   ru: "Вычислять размеры папок"
   fr: "Calculer la taille des dossiers"
   ko: "폴더 크기 계산"
+  th: "คำนวณขนาดโฟลเดอร์"
 settings.folder_sizes_desc:
   en: "Local drives only"
   zh-TW: "只計算本機磁碟"
@@ -2833,6 +3269,7 @@ settings.folder_sizes_desc:
   ru: "Только локальные диски"
   fr: "Lecteurs locaux uniquement"
   ko: "로컬 드라이브만"
+  th: "เฉพาะไดรฟ์ในเครื่อง"
 settings.about:
   en: "About and updates"
   zh-TW: "關於與更新"
@@ -2844,6 +3281,7 @@ settings.about:
   ru: "О программе и обновления"
   fr: "À propos et mises à jour"
   ko: "정보 및 업데이트"
+  th: "เกี่ยวกับและการอัปเดต"
 settings.about_tagline:
   en: A fast file explorer for Windows
   zh-TW: 快速的 Windows 檔案總管
@@ -2855,6 +3293,7 @@ settings.about_tagline:
   ru: "Быстрый проводник для Windows"
   fr: "Un explorateur de fichiers rapide pour Windows"
   ko: "Windows용 빠른 파일 탐색기"
+  th: "ตัวจัดการไฟล์ที่รวดเร็วสำหรับ Windows"
 # The same line on Linux.
 settings.about_tagline_linux:
   en: A fast file explorer for Linux
@@ -2867,6 +3306,7 @@ settings.about_tagline_linux:
   ru: "Быстрый файловый менеджер для Linux"
   fr: "Un explorateur de fichiers rapide pour Linux"
   ko: "Linux용 빠른 파일 관리자"
+  th: "ตัวจัดการไฟล์ที่รวดเร็วสำหรับ Linux"
 settings.version_line:
   en: "Version %{version}"
   zh-TW: "版本 %{version}"
@@ -2878,6 +3318,7 @@ settings.version_line:
   ru: "Версия %{version}"
   fr: "Version %{version}"
   ko: "버전 %{version}"
+  th: "เวอร์ชัน %{version}"
 settings.about_legal:
   en: "Arke is free software under the AGPL-3.0 and comes with no warranty."
   zh-TW: "Arke 是採用 AGPL-3.0 授權的自由軟體，不提供任何擔保。"
@@ -2889,6 +3330,7 @@ settings.about_legal:
   ru: "Arke — свободное программное обеспечение по лицензии AGPL-3.0, поставляется без гарантий."
   fr: "Arke est un logiciel libre sous licence AGPL-3.0 et est fourni sans aucune garantie."
   ko: "Arke는 AGPL-3.0에 따른 자유 소프트웨어이며 어떠한 보증도 제공하지 않습니다."
+  th: "Arke เป็นซอฟต์แวร์เสรีภายใต้ AGPL-3.0 และไม่มีการรับประกันใด ๆ"
 settings.source_code:
   en: "Source code"
   zh-TW: "原始碼"
@@ -2900,6 +3342,7 @@ settings.source_code:
   ru: "Исходный код"
   fr: "Code source"
   ko: "소스 코드"
+  th: "ซอร์สโค้ด"
 settings.licenses:
   en: "Licenses"
   zh-TW: "授權"
@@ -2911,6 +3354,7 @@ settings.licenses:
   ru: "Лицензии"
   fr: "Licences"
   ko: "라이선스"
+  th: "สัญญาอนุญาต"
 settings.star_on_github:
   en: "Star Arke on GitHub"
   zh-TW: "到 GitHub 幫 Arke 點星"
@@ -2922,6 +3366,7 @@ settings.star_on_github:
   ru: "Поставить звезду Arke на GitHub"
   fr: "Mettre une étoile à Arke sur GitHub"
   ko: "GitHub에서 Arke에 별 달기"
+  th: "ติดดาว Arke บน GitHub"
 settings.settings_file:
   en: Settings file
   zh-TW: 設定檔
@@ -2933,6 +3378,7 @@ settings.settings_file:
   ru: "Файл параметров"
   fr: "Fichier de paramètres"
   ko: "설정 파일"
+  th: "ไฟล์การตั้งค่า"
 settings.version:
   en: "Arke %{version}"
   zh-TW: "Arke %{version}"
@@ -2944,6 +3390,7 @@ settings.version:
   ru: "Arke %{version}"
   fr: "Arke %{version}"
   ko: "Arke %{version}"
+  th: "Arke %{version}"
 settings.open_folder:
   en: Show settings file
   zh-TW: 開啟設定檔位置
@@ -2955,6 +3402,7 @@ settings.open_folder:
   ru: "Показать файл параметров"
   fr: "Afficher le fichier de paramètres"
   ko: "설정 파일 표시"
+  th: "แสดงไฟล์การตั้งค่า"
 settings.service:
   en: Live updates (background service)
   zh-TW: 即時更新（背景服務）
@@ -2966,6 +3414,7 @@ settings.service:
   ru: "Обновления в реальном времени (фоновая служба)"
   fr: "Mises à jour en direct (service en arrière-plan)"
   ko: "실시간 업데이트(백그라운드 서비스)"
+  th: "อัปเดตแบบสด (บริการเบื้องหลัง)"
 settings.service_desc:
   en: "Changes made while Arke is closed are caught up too; needs administrator approval"
   zh-TW: "Arke 關閉時的變更也會補上；需系統管理員同意"
@@ -2977,6 +3426,7 @@ settings.service_desc:
   ru: "Изменения, сделанные при закрытом Arke, тоже учитываются; требуется разрешение администратора"
   fr: "Les modifications effectuées pendant qu'Arke est fermé sont aussi rattrapées ; nécessite l'approbation d'un administrateur"
   ko: "Arke가 닫혀 있는 동안의 변경 사항도 반영합니다. 관리자 승인이 필요합니다"
+  th: "การเปลี่ยนแปลงที่เกิดขึ้นขณะปิด Arke จะถูกตามให้ทันด้วย ต้องได้รับอนุมัติจากผู้ดูแลระบบ"
 settings.service_outdated:
   en: "Installed with another version of Arke, so it misses this version's improvements. Update it to match; needs administrator approval."
   zh-TW: "是用另一個版本的 Arke 安裝的，沒有這個版本的改進。請更新成相同版本；需要系統管理員同意。"
@@ -2988,6 +3438,7 @@ settings.service_outdated:
   ru: "Установлена с другой версией Arke, поэтому в ней нет улучшений этой версии. Обновите ее; требуется разрешение администратора."
   fr: "Installé avec une autre version d'Arke, il ne bénéficie donc pas des améliorations de cette version. Mettez-le à jour pour qu'il corresponde ; nécessite l'approbation d'un administrateur."
   ko: "다른 버전의 Arke로 설치되어 이 버전의 개선 사항이 반영되지 않습니다. 업데이트하여 맞추세요. 관리자 승인이 필요합니다."
+  th: "ติดตั้งไว้กับ Arke คนละเวอร์ชัน จึงไม่ได้รับการปรับปรุงของเวอร์ชันนี้ อัปเดตให้ตรงกัน ต้องได้รับอนุมัติจากผู้ดูแลระบบ"
 settings.service_from_config:
   en: "On NixOS, your system's configuration turns this on: import the NixOS module of Arke's flake (github:Koimsurai/arke-packages) and set programs.arke.searchService.enable = true."
   zh-TW: "在 NixOS 上，這要在系統設定裡開啟：匯入 Arke 的 flake（github:Koimsurai/arke-packages）的 NixOS 模組，並設定 programs.arke.searchService.enable = true。"
@@ -2999,6 +3450,7 @@ settings.service_from_config:
   ru: "В NixOS это включается в конфигурации системы: импортируйте модуль NixOS из flake Arke (github:Koimsurai/arke-packages) и задайте programs.arke.searchService.enable = true."
   fr: "Sous NixOS, cela s'active dans la configuration du système : importez le module NixOS du flake d'Arke (github:Koimsurai/arke-packages) et définissez programs.arke.searchService.enable = true."
   ko: "NixOS에서는 시스템 구성에서 켭니다. Arke flake(github:Koimsurai/arke-packages)의 NixOS 모듈을 가져오고 programs.arke.searchService.enable = true로 설정하세요."
+  th: "บน NixOS การตั้งค่าระบบของคุณเป็นตัวเปิดใช้สิ่งนี้: นำเข้าโมดูล NixOS จาก flake ของ Arke (github:Koimsurai/arke-packages) และตั้งค่า programs.arke.searchService.enable = true"
 settings.service_by_config:
   en: Set in your system's configuration
   zh-TW: 由系統設定決定
@@ -3010,6 +3462,7 @@ settings.service_by_config:
   ru: "Задаётся в конфигурации системы"
   fr: "Défini dans la configuration du système"
   ko: "시스템 구성에서 설정됨"
+  th: "กำหนดในการตั้งค่าระบบของคุณ"
 settings.service_update:
   en: Update
   zh-TW: 更新
@@ -3021,6 +3474,7 @@ settings.service_update:
   ru: "Обновить"
   fr: "Mettre à jour"
   ko: "업데이트"
+  th: "อัปเดต"
 settings.service_install:
   en: Install
   zh-TW: 安裝
@@ -3032,6 +3486,7 @@ settings.service_install:
   ru: "Установить"
   fr: "Installer"
   ko: "설치"
+  th: "ติดตั้ง"
 settings.service_remove:
   en: Remove
   zh-TW: 移除
@@ -3043,6 +3498,7 @@ settings.service_remove:
   ru: "Удалить"
   fr: "Supprimer"
   ko: "제거"
+  th: "ถอดออก"
 settings.skip_build_dirs:
   en: "Skip build folders"
   zh-TW: "略過建置資料夾"
@@ -3054,6 +3510,7 @@ settings.skip_build_dirs:
   ru: "Пропускать папки сборки"
   fr: "Ignorer les dossiers de build"
   ko: "빌드 폴더 건너뛰기"
+  th: "ข้ามโฟลเดอร์บิลด์"
 settings.skip_build_dirs_desc:
   en: "Such as node_modules, .git and target. The folders themselves still show up in search."
   zh-TW: "node_modules、.git、target 等；資料夾本身仍搜尋得到"
@@ -3065,6 +3522,7 @@ settings.skip_build_dirs_desc:
   ru: "Например, node_modules, .git и target. Сами папки по-прежнему находятся поиском."
   fr: "Comme node_modules, .git et target. Les dossiers eux-mêmes apparaissent toujours dans la recherche."
   ko: "node_modules, .git, target 등. 폴더 자체는 검색에 표시됩니다."
+  th: "เช่น node_modules, .git และ target ตัวโฟลเดอร์เองยังคงแสดงในการค้นหา"
 settings.search_network:
   en: "Network locations"
   zh-TW: "網路位置"
@@ -3076,6 +3534,7 @@ settings.search_network:
   ru: "Сетевые расположения"
   fr: "Emplacements réseau"
   ko: "네트워크 위치"
+  th: "ตำแหน่งเครือข่าย"
 settings.search_network_desc:
   en: "Only updated after you open a location, so idle NAS drives aren't woken up"
   zh-TW: "開啟過的位置才會在背景更新，不會喚醒閒置的 NAS"
@@ -3087,6 +3546,7 @@ settings.search_network_desc:
   ru: "Обновляются только после того, как вы откроете расположение, чтобы не будить простаивающие NAS"
   fr: "Mis à jour seulement après l'ouverture d'un emplacement, afin de ne pas réveiller les NAS inactifs"
   ko: "위치를 연 후에만 업데이트되므로 사용하지 않는 NAS를 깨우지 않습니다"
+  th: "อัปเดตเฉพาะหลังจากที่คุณเปิดตำแหน่งนั้น เพื่อไม่ให้ NAS ที่ไม่ได้ใช้งานตื่นขึ้นมา"
 settings.search_index:
   en: Index
   zh-TW: 索引
@@ -3098,6 +3558,7 @@ settings.search_index:
   ru: "Индекс"
   fr: "Index"
   ko: "인덱스"
+  th: "ดัชนี"
 settings.index_status:
   en: Index status
   zh-TW: 索引狀態
@@ -3109,6 +3570,7 @@ settings.index_status:
   ru: "Состояние индекса"
   fr: "État de l'index"
   ko: "인덱스 상태"
+  th: "สถานะดัชนี"
 settings.index_status_off:
   en: This PC search is off, so no index is kept
   zh-TW: 「搜尋整台電腦」已關閉，沒有建立索引
@@ -3120,6 +3582,7 @@ settings.index_status_off:
   ru: "Поиск на этом компьютере выключен, поэтому индекс не ведется"
   fr: "La recherche dans ce PC est désactivée : aucun index n'est conservé"
   ko: "내 PC 검색이 꺼져 있어 인덱스를 유지하지 않습니다"
+  th: "การค้นหาพีซีเครื่องนี้ปิดอยู่ จึงไม่มีการเก็บดัชนี"
 settings.index_status_starting:
   en: Starting…
   zh-TW: "啟動中…"
@@ -3131,6 +3594,7 @@ settings.index_status_starting:
   ru: "Запуск…"
   fr: "Démarrage…"
   ko: "시작하는 중…"
+  th: "กำลังเริ่มต้น…"
 settings.index_status_updating:
   en: Updating
   zh-TW: 更新中
@@ -3142,6 +3606,7 @@ settings.index_status_updating:
   ru: "Обновление"
   fr: "Mise à jour"
   ko: "업데이트하는 중"
+  th: "กำลังอัปเดต"
 settings.index_status_counting:
   en: Counting…
   zh-TW: "計算中…"
@@ -3153,6 +3618,7 @@ settings.index_status_counting:
   ru: "Подсчет…"
   fr: "Comptage…"
   ko: "집계하는 중…"
+  th: "กำลังนับ…"
 settings.index_status_changed:
   en: "Last change: %{when}"
   zh-TW: "最近變更：%{when}"
@@ -3164,6 +3630,7 @@ settings.index_status_changed:
   ru: "Последнее изменение: %{when}"
   fr: "Dernière modification : %{when}"
   ko: "마지막 변경: %{when}"
+  th: "เปลี่ยนแปลงล่าสุด: %{when}"
 settings.index_status_items_one:
   en: 1 item
   zh-TW: "%{count} 項"
@@ -3175,6 +3642,7 @@ settings.index_status_items_one:
   ru: "1 элемент"
   fr: "1 élément"
   ko: "항목 1개"
+  th: "1 รายการ"
 settings.index_status_items_other:
   en: "%{count} items"
   zh-TW: "%{count} 項"
@@ -3186,6 +3654,7 @@ settings.index_status_items_other:
   ru: "Элементов: %{count}"
   fr: "%{count} éléments"
   ko: "항목 %{count}개"
+  th: "%{count} รายการ"
 settings.index_hot:
   en: Folders updated most in the last hour
   zh-TW: 最近一小時更新最多的資料夾
@@ -3197,6 +3666,7 @@ settings.index_hot:
   ru: "Папки, чаще всего менявшиеся за последний час"
   fr: "Dossiers les plus mis à jour durant la dernière heure"
   ko: "최근 1시간 동안 가장 많이 변경된 폴더"
+  th: "โฟลเดอร์ที่มีการอัปเดตมากที่สุดในชั่วโมงที่ผ่านมา"
 settings.index_hot_desc:
   en: "Only folders with more than %{count} changes are listed. Excluding one leaves what is inside it out of the search results; the folder itself can still be found."
   zh-TW: 只列出變更超過 %{count} 次的資料夾。排除後，裡面的內容不會出現在搜尋結果，資料夾本身仍搜尋得到。
@@ -3208,6 +3678,7 @@ settings.index_hot_desc:
   ru: "Перечислены только папки с более чем %{count} изменениями. Если исключить папку, ее содержимое не попадет в результаты поиска; сама папка по-прежнему будет находиться."
   fr: "Seuls les dossiers avec plus de %{count} modifications sont listés. En exclure un retire son contenu des résultats de recherche ; le dossier lui-même reste trouvable."
   ko: "변경이 %{count}회를 넘은 폴더만 표시됩니다. 제외하면 그 안의 항목은 검색 결과에 나타나지 않지만 폴더 자체는 검색할 수 있습니다."
+  th: "แสดงเฉพาะโฟลเดอร์ที่มีการเปลี่ยนแปลงมากกว่า %{count} ครั้ง การยกเว้นโฟลเดอร์จะทำให้สิ่งที่อยู่ข้างในไม่ปรากฏในผลการค้นหา แต่ยังคงค้นหาตัวโฟลเดอร์เองได้"
 settings.index_hot_changes_one:
   en: 1 change
   zh-TW: "%{count} 次變更"
@@ -3219,6 +3690,7 @@ settings.index_hot_changes_one:
   ru: "1 изменение"
   fr: "1 modification"
   ko: "변경 1회"
+  th: "เปลี่ยนแปลง 1 ครั้ง"
 settings.index_hot_changes_other:
   en: "%{count} changes"
   zh-TW: "%{count} 次變更"
@@ -3230,6 +3702,7 @@ settings.index_hot_changes_other:
   ru: "Изменений: %{count}"
   fr: "%{count} modifications"
   ko: "변경 %{count}회"
+  th: "เปลี่ยนแปลง %{count} ครั้ง"
 settings.index_hot_exclude:
   en: Exclude from search
   zh-TW: 從搜尋排除
@@ -3241,6 +3714,7 @@ settings.index_hot_exclude:
   ru: "Исключить из поиска"
   fr: "Exclure de la recherche"
   ko: "검색에서 제외"
+  th: "ยกเว้นจากการค้นหา"
 settings.search_network_auto:
   en: "Add network drives and recently opened shares automatically"
   zh-TW: "自動加入網路磁碟機與最近開啟的共用資料夾"
@@ -3252,6 +3726,7 @@ settings.search_network_auto:
   ru: "Автоматически добавлять сетевые диски и недавно открытые общие папки"
   fr: "Ajouter automatiquement les lecteurs réseau et les partages ouverts récemment"
   ko: "네트워크 드라이브와 최근에 연 공유를 자동으로 추가"
+  th: "เพิ่มไดรฟ์เครือข่ายและที่แชร์ที่เปิดล่าสุดโดยอัตโนมัติ"
 settings.search_network_skip:
   en: "Exclude"
   zh-TW: "排除"
@@ -3263,6 +3738,7 @@ settings.search_network_skip:
   ru: "Исключить"
   fr: "Exclure"
   ko: "제외"
+  th: "ยกเว้น"
 settings.search_scope:
   en: "Drives"
   zh-TW: "要搜尋的磁碟"
@@ -3274,6 +3750,7 @@ settings.search_scope:
   ru: "Диски"
   fr: "Lecteurs"
   ko: "드라이브"
+  th: "ไดรฟ์"
 settings.search_exclude:
   en: "Exclude a folder"
   zh-TW: "排除資料夾"
@@ -3285,6 +3762,7 @@ settings.search_exclude:
   ru: "Исключить папку"
   fr: "Exclure un dossier"
   ko: "폴더 제외"
+  th: "ยกเว้นโฟลเดอร์"
 settings.search_exclude_hint:
   en: "Folder name or path"
   zh-TW: "資料夾名稱或路徑"
@@ -3296,6 +3774,7 @@ settings.search_exclude_hint:
   ru: "Имя папки или путь"
   fr: "Nom ou chemin du dossier"
   ko: "폴더 이름 또는 경로"
+  th: "ชื่อโฟลเดอร์หรือพาธ"
 settings.search_exclude_none:
   en: "No folder found to exclude"
   zh-TW: "找不到可以排除的資料夾"
@@ -3307,6 +3786,7 @@ settings.search_exclude_none:
   ru: "Нет папок для исключения"
   fr: "Aucun dossier à exclure trouvé"
   ko: "제외할 폴더를 찾을 수 없습니다"
+  th: "ไม่พบโฟลเดอร์ที่จะยกเว้น"
 settings.search_network_readd:
   en: "Add back"
   zh-TW: "加回"
@@ -3318,6 +3798,7 @@ settings.search_network_readd:
   ru: "Добавить обратно"
   fr: "Rajouter"
   ko: "다시 추가"
+  th: "เพิ่มกลับ"
 settings.search_network_excluded:
   en: "Excluded"
   zh-TW: "已排除"
@@ -3329,6 +3810,7 @@ settings.search_network_excluded:
   ru: "Исключено"
   fr: "Exclu"
   ko: "제외됨"
+  th: "ยกเว้นแล้ว"
 settings.search_network_empty:
   en: "No network locations yet"
   zh-TW: "還沒有網路位置"
@@ -3340,6 +3822,7 @@ settings.search_network_empty:
   ru: "Сетевых расположений пока нет"
   fr: "Aucun emplacement réseau pour l'instant"
   ko: "네트워크 위치가 아직 없습니다"
+  th: "ยังไม่มีตำแหน่งเครือข่าย"
 menupref.cloud_note:
   en: Only in OneDrive and other cloud folders
   zh-TW: 只在 OneDrive 等雲端資料夾裡
@@ -3351,6 +3834,7 @@ menupref.cloud_note:
   ru: "Только в OneDrive и других облачных папках"
   fr: "Uniquement dans OneDrive et les autres dossiers cloud"
   ko: "OneDrive 및 기타 클라우드 폴더에서만"
+  th: "เฉพาะใน OneDrive และโฟลเดอร์คลาวด์อื่น ๆ"
 # ─── Density
 density.compact:
   en: Compact
@@ -3363,6 +3847,7 @@ density.compact:
   ru: "Компактная"
   fr: "Compacte"
   ko: "간단히"
+  th: "กะทัดรัด"
 density.standard:
   en: Standard
   zh-TW: 標準
@@ -3374,6 +3859,7 @@ density.standard:
   ru: "Стандартная"
   fr: "Standard"
   ko: "표준"
+  th: "มาตรฐาน"
 density.comfortable:
   en: Comfortable
   zh-TW: 寬鬆
@@ -3385,6 +3871,7 @@ density.comfortable:
   ru: "Свободная"
   fr: "Confortable"
   ko: "넉넉하게"
+  th: "สบายตา"
 settings.group_file_ops:
   en: "Copy and move"
   zh-TW: "複製與移動"
@@ -3396,6 +3883,7 @@ settings.group_file_ops:
   ru: "Копирование и перемещение"
   fr: "Copie et déplacement"
   ko: "복사 및 이동"
+  th: "คัดลอกและย้าย"
 settings.queue_same_drive:
   en: "One job at a time per drive"
   zh-TW: "同一個磁碟一次只做一項工作"
@@ -3407,17 +3895,19 @@ settings.queue_same_drive:
   ru: "Одно задание на диск за раз"
   fr: "Une tâche à la fois par lecteur"
   ko: "드라이브당 한 번에 작업 1개"
+  th: "ทีละงานต่อไดรฟ์"
 settings.queue_same_drive_desc:
-  en: "Copies and moves on the same drive wait their turn instead of running at once"
-  zh-TW: "同一個磁碟上的複製和移動會依序進行，不會同時搶著跑"
-  zh-CN: "同一个磁盘上的复制和移动会依次进行，不会同时抢着跑"
-  de: Kopieren und Verschieben auf demselben Laufwerk warten, bis sie an der Reihe sind, statt gleichzeitig zu laufen
-  es: Las copias y los movimientos en la misma unidad esperan su turno en lugar de ejecutarse a la vez
-  pt-BR: Cópias e movimentações na mesma unidade esperam a vez em vez de rodar ao mesmo tempo
-  ja: 同じドライブ上のコピーと移動は、同時に実行せず順番を待ちます
-  ru: "Копирование и перемещение на одном диске ждут своей очереди, а не идут одновременно"
-  fr: "Les copies et déplacements sur le même lecteur attendent leur tour au lieu de s'exécuter en même temps"
-  ko: "같은 드라이브에서의 복사와 이동은 동시에 실행하지 않고 차례를 기다립니다"
+  en: "Large copies and moves on the same drive wait their turn instead of running at once"
+  zh-TW: "同一個磁碟上的大量複製和移動會依序進行，不會同時搶著跑"
+  zh-CN: "同一个磁盘上的大量复制和移动会依次进行，不会同时抢着跑"
+  de: Große Kopier- und Verschiebevorgänge auf demselben Laufwerk warten, bis sie an der Reihe sind, statt gleichzeitig zu laufen
+  es: Las copias y los movimientos grandes en la misma unidad esperan su turno en lugar de ejecutarse a la vez
+  pt-BR: Cópias e movimentações grandes na mesma unidade esperam a vez em vez de rodar ao mesmo tempo
+  ja: 同じドライブ上の大きなコピーと移動は、同時に実行せず順番を待ちます
+  ru: "Большие операции копирования и перемещения на одном диске ждут своей очереди, а не идут одновременно"
+  fr: "Les grosses copies et les gros déplacements sur le même lecteur attendent leur tour au lieu de s'exécuter en même temps"
+  ko: "같은 드라이브에서의 큰 복사와 이동은 동시에 실행하지 않고 차례를 기다립니다"
+  th: "การคัดลอกและย้ายขนาดใหญ่ในไดรฟ์เดียวกันจะรอตามลำดับ แทนที่จะทำพร้อมกัน"
 settings.verify_copies:
   en: "Verify after copy"
   zh-TW: "複製後驗證"
@@ -3429,6 +3919,7 @@ settings.verify_copies:
   ru: "Проверять после копирования"
   fr: "Vérifier après la copie"
   ko: "복사 후 확인"
+  th: "ตรวจสอบหลังคัดลอก"
 settings.verify_copies_desc:
   en: "Reads each copy back and compares it with the original. Takes longer."
   zh-TW: "把每個複本讀回來和原檔比對，會比較久"
@@ -3440,6 +3931,7 @@ settings.verify_copies_desc:
   ru: "Читает каждую копию обратно и сравнивает с оригиналом. Занимает больше времени."
   fr: "Relit chaque copie et la compare à l'original. Prend plus de temps."
   ko: "각 복사본을 다시 읽어 원본과 비교합니다. 시간이 더 걸립니다."
+  th: "อ่านสำเนาแต่ละไฟล์กลับมาเปรียบเทียบกับต้นฉบับ ใช้เวลานานขึ้น"
 settings.external_copy:
   en: External copy program
   zh-TW: 外部複製程式
@@ -3451,6 +3943,7 @@ settings.external_copy:
   ru: "Внешняя программа копирования"
   fr: "Programme de copie externe"
   ko: "외부 복사 프로그램"
+  th: "โปรแกรมคัดลอกภายนอก"
 settings.expand_more_options:
   en: Show More options in the menu itself
   zh-TW: 直接在選單中顯示「更多選項」的項目
@@ -3462,6 +3955,7 @@ settings.expand_more_options:
   ru: "Показывать дополнительные параметры прямо в меню"
   fr: "Afficher Plus d'options dans le menu lui-même"
   ko: "'추가 옵션' 항목을 메뉴에 바로 표시"
+  th: "แสดงตัวเลือกเพิ่มเติมในเมนูเลย"
 settings.expand_more_options_desc:
   en: Items from Windows and other programs go under a line in the main menu, filled in as they are read
   zh-TW: Windows 與其他程式加的項目放在主選單分隔線下，讀好再補上
@@ -3473,6 +3967,67 @@ settings.expand_more_options_desc:
   ru: "Элементы Windows и других программ идут под чертой в главном меню и добавляются по мере чтения"
   fr: "Les éléments de Windows et des autres programmes passent sous une ligne dans le menu principal, ajoutés au fur et à mesure de leur lecture"
   ko: "Windows 및 다른 프로그램의 항목을 읽는 대로 주 메뉴의 구분선 아래에 추가합니다"
+  th: "รายการจาก Windows และโปรแกรมอื่นจะอยู่ใต้เส้นคั่นในเมนูหลัก และเติมเข้ามาเมื่ออ่านเสร็จ"
+settings.copy_path_style:
+  en: Copy path as
+  zh-TW: 複製路徑的格式
+  zh-CN: 复制路径的格式
+  de: Pfad kopieren als
+  es: Copiar la ruta como
+  pt-BR: Copiar caminho como
+  ja: パスのコピー形式
+  ru: "Формат копируемого пути"
+  fr: "Copier le chemin sous la forme"
+  ko: "경로 복사 형식"
+  th: "คัดลอกพาธเป็น"
+settings.copy_path_style_desc:
+  en: How Copy path, and Ctrl+Shift+C, write a path to the clipboard
+  zh-TW: 「複製路徑」與 Ctrl+Shift+C 寫進剪貼簿的路徑格式
+  zh-CN: “复制路径”与 Ctrl+Shift+C 写入剪贴板的路径格式
+  de: Wie Pfad kopieren und Strg+Umschalt+C einen Pfad in die Zwischenablage schreiben
+  es: Cómo escriben una ruta en el portapapeles Copiar ruta y Ctrl+Mayús+C
+  pt-BR: Como Copiar caminho e Ctrl+Shift+C gravam um caminho na área de transferência
+  ja: 「パスのコピー」と Ctrl+Shift+C がクリップボードに書き込むパスの形式
+  ru: "Как «Копировать путь» и Ctrl+Shift+C записывают путь в буфер обмена"
+  fr: "La forme sous laquelle Copier le chemin et Ctrl+Maj+C écrivent un chemin dans le presse-papiers"
+  ko: "'경로 복사'와 Ctrl+Shift+C가 클립보드에 경로를 쓰는 형식"
+  th: "วิธีที่คัดลอกเป็นพาธ และ Ctrl+Shift+C เขียนพาธลงในคลิปบอร์ด"
+settings.copy_path_quoted:
+  en: In quotes (C:\a\b)
+  zh-TW: 加引號（C:\a\b）
+  zh-CN: 加引号（C:\a\b）
+  de: In Anführungszeichen (C:\a\b)
+  es: Entre comillas (C:\a\b)
+  pt-BR: Entre aspas (C:\a\b)
+  ja: 引用符付き（C:\a\b）
+  ru: "В кавычках (C:\\a\\b)"
+  fr: "Entre guillemets (C:\\a\\b)"
+  ko: "따옴표 포함 (C:\\a\\b)"
+  th: "ในเครื่องหมายคำพูด (C:\\a\\b)"
+settings.copy_path_plain:
+  en: Plain (C:\a\b)
+  zh-TW: 不加引號（C:\a\b）
+  zh-CN: 不加引号（C:\a\b）
+  de: Ohne Anführungszeichen (C:\a\b)
+  es: Sin comillas (C:\a\b)
+  pt-BR: Sem aspas (C:\a\b)
+  ja: 引用符なし（C:\a\b）
+  ru: "Без кавычек (C:\\a\\b)"
+  fr: "Sans guillemets (C:\\a\\b)"
+  ko: "따옴표 없음 (C:\\a\\b)"
+  th: "แบบธรรมดา (C:\\a\\b)"
+settings.copy_path_slash:
+  en: With / (C:/a/b)
+  zh-TW: 使用 /（C:/a/b）
+  zh-CN: 使用 /（C:/a/b）
+  de: Mit / (C:/a/b)
+  es: Con / (C:/a/b)
+  pt-BR: Com / (C:/a/b)
+  ja: / を使用（C:/a/b）
+  ru: "С / (C:/a/b)"
+  fr: "Avec / (C:/a/b)"
+  ko: "/ 사용 (C:/a/b)"
+  th: "ใช้ / (C:/a/b)"
 # ─── Start menu (Settings > Startup, first-run card)
 settings.start_menu:
   en: "Show Arke in the Start menu"
@@ -3485,6 +4040,7 @@ settings.start_menu:
   ru: "Показывать Arke в меню «Пуск»"
   fr: "Afficher Arke dans le menu Démarrer"
   ko: "시작 메뉴에 Arke 표시"
+  th: "แสดง Arke ในเมนูเริ่ม"
 # ─── Uninstall (Settings > About, arke --uninstall)
 uninstall.title:
   en: "Remove Arke from this PC"
@@ -3497,6 +4053,7 @@ uninstall.title:
   ru: "Удалить Arke с этого компьютера"
   fr: "Supprimer Arke de ce PC"
   ko: "이 PC에서 Arke 제거"
+  th: "ถอด Arke ออกจากพีซีเครื่องนี้"
 uninstall.desc:
   en: "Removes the program, its shortcuts and everything it saved"
   zh-TW: "移除程式、捷徑和它存下的所有資料"
@@ -3508,6 +4065,7 @@ uninstall.desc:
   ru: "Удаляет программу, ее ярлыки и все, что она сохранила"
   fr: "Supprime le programme, ses raccourcis et tout ce qu'il a enregistré"
   ko: "프로그램, 바로 가기 및 저장한 모든 데이터를 제거합니다"
+  th: "ลบโปรแกรม ทางลัด และทุกสิ่งที่บันทึกไว้"
 uninstall.button:
   en: "Remove…"
   zh-TW: "移除…"
@@ -3519,6 +4077,7 @@ uninstall.button:
   ru: "Удалить…"
   fr: "Supprimer…"
   ko: "제거…"
+  th: "ถอดออก…"
 uninstall.confirm_title:
   en: "Remove Arke from this PC?"
   zh-TW: "要從這台電腦移除 Arke 嗎？"
@@ -3530,6 +4089,7 @@ uninstall.confirm_title:
   ru: "Удалить Arke с этого компьютера?"
   fr: "Supprimer Arke de ce PC ?"
   ko: "이 PC에서 Arke를 제거하시겠습니까?"
+  th: "ถอด Arke ออกจากพีซีเครื่องนี้ไหม"
 uninstall.intro:
   en: "This removes:"
   zh-TW: "會移除："
@@ -3541,6 +4101,7 @@ uninstall.intro:
   ru: "Будет удалено:"
   fr: "Ceci supprime :"
   ko: "다음 항목을 제거합니다:"
+  th: "สิ่งที่จะถูกลบ:"
 uninstall.keep:
   en: "Keep my settings"
   zh-TW: "保留我的設定"
@@ -3552,6 +4113,7 @@ uninstall.keep:
   ru: "Сохранить мои параметры"
   fr: "Conserver mes paramètres"
   ko: "내 설정 유지"
+  th: "เก็บการตั้งค่าของฉันไว้"
 uninstall.keep_desc:
   en: "Settings, favorites, workspaces and trusted hosts stay for a later reinstall"
   zh-TW: "設定、最愛、工作區和信任的主機都會留著，之後重新安裝可以接著用"
@@ -3563,6 +4125,7 @@ uninstall.keep_desc:
   ru: "Параметры, избранное, рабочие области и доверенные узлы останутся до повторной установки"
   fr: "Les paramètres, favoris, espaces de travail et hôtes approuvés sont conservés pour une réinstallation ultérieure"
   ko: "설정, 즐겨찾기, 작업 영역, 신뢰하는 호스트는 나중에 다시 설치할 때를 위해 남겨 둡니다"
+  th: "การตั้งค่า รายการโปรด พื้นที่ทำงาน และโฮสต์ที่เชื่อถือจะยังคงอยู่สำหรับการติดตั้งใหม่ภายหลัง"
 uninstall.uac_note:
   en: "Windows will ask for administrator approval to remove the search service."
   zh-TW: "移除搜尋服務時，Windows 會要求系統管理員核准。"
@@ -3574,6 +4137,7 @@ uninstall.uac_note:
   ru: "Windows запросит разрешение администратора, чтобы удалить службу поиска."
   fr: "Windows demandera l'approbation d'un administrateur pour supprimer le service de recherche."
   ko: "검색 서비스를 제거하려면 Windows에서 관리자 승인을 요청합니다."
+  th: "Windows จะขออนุมัติจากผู้ดูแลระบบเพื่อถอดบริการค้นหา"
 uninstall.closes_note:
   en: "Arke closes now, finishes in the background and then shows what was removed."
   zh-TW: "Arke 會先關閉，在背景完成後顯示移除了哪些項目。"
@@ -3585,6 +4149,7 @@ uninstall.closes_note:
   ru: "Arke закроется, завершит удаление в фоне и затем покажет, что было удалено."
   fr: "Arke se ferme maintenant, termine en arrière-plan puis affiche ce qui a été supprimé."
   ko: "Arke가 지금 닫히고 백그라운드에서 작업을 마친 다음 제거된 항목을 표시합니다."
+  th: "Arke จะปิดตอนนี้ ดำเนินการต่อให้เสร็จในเบื้องหลัง แล้วแสดงสิ่งที่ถูกลบ"
 uninstall.ok:
   en: "Remove Arke"
   zh-TW: "移除 Arke"
@@ -3596,6 +4161,7 @@ uninstall.ok:
   ru: "Удалить Arke"
   fr: "Supprimer Arke"
   ko: "Arke 제거"
+  th: "ถอด Arke ออก"
 uninstall.start_failed:
   en: "Couldn't start the removal: %{error}"
   zh-TW: "無法開始移除：%{error}"
@@ -3607,6 +4173,7 @@ uninstall.start_failed:
   ru: "Не удалось начать удаление: %{error}"
   fr: "Impossible de lancer la suppression : %{error}"
   ko: "제거를 시작할 수 없습니다: %{error}"
+  th: "เริ่มการถอดไม่สำเร็จ: %{error}"
 uninstall.step_quit:
   en: "Close Arke"
   zh-TW: "關閉 Arke"
@@ -3618,6 +4185,7 @@ uninstall.step_quit:
   ru: "Закрытие Arke"
   fr: "Fermer Arke"
   ko: "Arke 닫기"
+  th: "ปิด Arke"
 uninstall.step_service:
   en: "The search service"
   zh-TW: "搜尋服務"
@@ -3629,6 +4197,7 @@ uninstall.step_service:
   ru: "Служба поиска"
   fr: "Le service de recherche"
   ko: "검색 서비스"
+  th: "บริการค้นหา"
 uninstall.step_takeover:
   en: "\"Open folders in Arke\" (folders open in File Explorer again)"
   zh-TW: "「在 Arke 開啟資料夾」（資料夾改回由檔案總管開啟）"
@@ -3640,6 +4209,7 @@ uninstall.step_takeover:
   ru: "«Открывать папки в Arke» (папки снова будут открываться в Проводнике)"
   fr: "« Ouvrir les dossiers dans Arke » (les dossiers s'ouvrent à nouveau dans l'Explorateur de fichiers)"
   ko: "'Arke에서 폴더 열기'(폴더가 다시 파일 탐색기에서 열립니다)"
+  th: "\"เปิดโฟลเดอร์ใน Arke\" (โฟลเดอร์จะเปิดใน File Explorer เหมือนเดิม)"
 uninstall.step_start_menu:
   en: "The Start menu shortcut"
   zh-TW: "開始功能表的捷徑"
@@ -3651,6 +4221,7 @@ uninstall.step_start_menu:
   ru: "Ярлык в меню «Пуск»"
   fr: "Le raccourci du menu Démarrer"
   ko: "시작 메뉴 바로 가기"
+  th: "ทางลัดในเมนูเริ่ม"
 uninstall.step_startup:
   en: "The shortcut that starts Arke when you sign in"
   zh-TW: "登入時啟動 Arke 的捷徑"
@@ -3662,6 +4233,7 @@ uninstall.step_startup:
   ru: "Ярлык, запускающий Arke при входе в систему"
   fr: "Le raccourci qui lance Arke à l'ouverture de session"
   ko: "로그인할 때 Arke를 시작하는 바로 가기"
+  th: "ทางลัดที่เริ่ม Arke เมื่อคุณลงชื่อเข้าใช้"
 uninstall.step_passwords:
   en: "Saved SFTP and WebDAV passwords"
   zh-TW: "記住的 SFTP 與 WebDAV 密碼"
@@ -3673,6 +4245,7 @@ uninstall.step_passwords:
   ru: "Сохраненные пароли SFTP и WebDAV"
   fr: "Mots de passe SFTP et WebDAV enregistrés"
   ko: "저장된 SFTP 및 WebDAV 암호"
+  th: "รหัสผ่าน SFTP และ WebDAV ที่บันทึกไว้"
 uninstall.step_jump_list:
   en: "The taskbar jump list"
   zh-TW: "工作列的捷徑清單"
@@ -3684,6 +4257,7 @@ uninstall.step_jump_list:
   ru: "Список переходов на панели задач"
   fr: "La liste de raccourcis de la barre des tâches"
   ko: "작업 표시줄 점프 목록"
+  th: "จัมป์ลิสต์ของแถบงาน"
 uninstall.step_data:
   en: "Search index, log and downloaded updates (%{path})"
   zh-TW: "搜尋索引、記錄與下載的更新（%{path}）"
@@ -3695,6 +4269,7 @@ uninstall.step_data:
   ru: "Индекс поиска, журнал и скачанные обновления (%{path})"
   fr: "Index de recherche, journal et mises à jour téléchargées (%{path})"
   ko: "검색 인덱스, 로그, 다운로드한 업데이트(%{path})"
+  th: "ดัชนีการค้นหา บันทึก และการอัปเดตที่ดาวน์โหลดไว้ (%{path})"
 uninstall.step_settings:
   en: "Settings, favorites, workspaces and trusted hosts (%{path})"
   zh-TW: "設定、最愛、工作區與信任的主機（%{path}）"
@@ -3706,6 +4281,7 @@ uninstall.step_settings:
   ru: "Параметры, избранное, рабочие области и доверенные узлы (%{path})"
   fr: "Paramètres, favoris, espaces de travail et hôtes approuvés (%{path})"
   ko: "설정, 즐겨찾기, 작업 영역, 신뢰하는 호스트(%{path})"
+  th: "การตั้งค่า รายการโปรด พื้นที่ทำงาน และโฮสต์ที่เชื่อถือ (%{path})"
 uninstall.step_keep_settings:
   en: "Your settings stay in %{path}"
   zh-TW: "你的設定會留在 %{path}"
@@ -3717,6 +4293,7 @@ uninstall.step_keep_settings:
   ru: "Ваши параметры остаются в %{path}"
   fr: "Vos paramètres restent dans %{path}"
   ko: "설정은 %{path}에 남습니다"
+  th: "การตั้งค่าของคุณจะยังอยู่ใน %{path}"
 uninstall.step_keep_for_retry:
   en: "Keep %{path}: it holds what folders are handed back with"
   zh-TW: "保留 %{path}：還原資料夾關聯需要裡面的備份"
@@ -3728,6 +4305,7 @@ uninstall.step_keep_for_retry:
   ru: "Сохранить %{path}: там хранится то, с чем папки возвращаются Проводнику"
   fr: "Conserver %{path} : il contient ce qui permet de rendre les dossiers à l'Explorateur de fichiers"
   ko: "%{path}은(는) 남겨 둡니다. 폴더를 파일 탐색기에 되돌리기 위한 백업이 들어 있습니다"
+  th: "เก็บ %{path} ไว้: ที่นั่นมีข้อมูลที่ใช้ส่งโฟลเดอร์คืน"
 uninstall.kept_for_retry:
   en: "folders weren't handed back yet; run the removal again to finish"
   zh-TW: "資料夾還沒還給檔案總管，再執行一次移除即可完成"
@@ -3739,6 +4317,7 @@ uninstall.kept_for_retry:
   ru: "папки еще не возвращены; запустите удаление снова, чтобы завершить"
   fr: "les dossiers n'ont pas encore été rendus ; relancez la suppression pour terminer"
   ko: "폴더가 아직 파일 탐색기로 되돌려지지 않았습니다. 제거를 다시 실행하면 마무리됩니다"
+  th: "โฟลเดอร์ยังไม่ถูกส่งคืน ให้ถอดอีกครั้งเพื่อทำให้เสร็จ"
 uninstall.step_exe:
   en: "The program (%{path})"
   zh-TW: "程式本身（%{path}）"
@@ -3750,6 +4329,7 @@ uninstall.step_exe:
   ru: "Программа (%{path})"
   fr: "Le programme (%{path})"
   ko: "프로그램(%{path})"
+  th: "โปรแกรม (%{path})"
 uninstall.step_keep_exe:
   en: "The program stays, since %{manager} installed it: remove it with %{command}"
   zh-TW: "程式本身由 %{manager} 管理，會留著：請用 %{command} 移除"
@@ -3761,6 +4341,7 @@ uninstall.step_keep_exe:
   ru: "Программа остается, так как ее установил %{manager}: удалите ее командой %{command}"
   fr: "Le programme reste, car %{manager} l'a installé : supprimez-le avec %{command}"
   ko: "%{manager}에서 설치했으므로 프로그램은 남겨 둡니다. %{command}(으)로 제거하세요"
+  th: "โปรแกรมจะยังอยู่ เพราะ %{manager} เป็นผู้ติดตั้ง: ให้ถอดด้วย %{command}"
 uninstall.step_leave_to_setup:
   en: "The program files, Start menu shortcut and entry in Settings › Apps go with Arke's uninstaller"
   zh-TW: "程式檔案、開始功能表捷徑和「設定 › 應用程式」裡的項目，由 Arke 的解除安裝程式移除"
@@ -3772,6 +4353,7 @@ uninstall.step_leave_to_setup:
   ru: "Файлы программы, ярлык в меню «Пуск» и запись в Параметры › Приложения удаляются деинсталлятором Arke"
   fr: "Les fichiers du programme, le raccourci du menu Démarrer et l'entrée dans Paramètres › Applications sont supprimés avec le désinstallateur d'Arke"
   ko: "프로그램 파일, 시작 메뉴 바로 가기, 설정 › 앱의 항목은 Arke 제거 프로그램에서 제거됩니다"
+  th: "ไฟล์โปรแกรม ทางลัดในเมนูเริ่ม และรายการในการตั้งค่า › แอป จะถูกลบไปพร้อมกับตัวถอนการติดตั้งของ Arke"
 uninstall.step_keep_shared:
   en: "Another Arke stays at %{path}, so the search service, settings, saved passwords and index are kept for it"
   zh-TW: "另一份 Arke 還在（%{path}），所以搜尋服務、設定、儲存的密碼和索引都留給它"
@@ -3783,6 +4365,7 @@ uninstall.step_keep_shared:
   ru: "Другая копия Arke остается в %{path}, поэтому служба поиска, параметры, сохраненные пароли и индекс сохраняются для нее"
   fr: "Un autre Arke reste dans %{path} ; le service de recherche, les paramètres, les mots de passe enregistrés et l'index sont donc conservés pour lui"
   ko: "다른 Arke가 %{path}에 남아 있으므로 검색 서비스, 설정, 저장된 암호, 인덱스는 그쪽을 위해 남겨 둡니다"
+  th: "มี Arke อีกชุดอยู่ที่ %{path} จึงเก็บบริการค้นหา การตั้งค่า รหัสผ่านที่บันทึกไว้ และดัชนีไว้ให้ชุดนั้น"
 uninstall.other_running:
   en: "the Arke running now is another copy (%{path}), left open"
   zh-TW: "正在執行的是另一份 Arke（%{path}），保持開著"
@@ -3794,6 +4377,7 @@ uninstall.other_running:
   ru: "сейчас запущена другая копия Arke (%{path}), она оставлена открытой"
   fr: "l'Arke en cours d'exécution est une autre copie (%{path}), laissée ouverte"
   ko: "현재 실행 중인 Arke는 다른 복사본(%{path})이므로 열어 둡니다"
+  th: "Arke ที่กำลังทำงานอยู่ตอนนี้เป็นอีกสำเนาหนึ่ง (%{path}) จึงปล่อยให้เปิดอยู่"
 uninstall.none:
   en: "nothing to remove"
   zh-TW: "沒有需要移除的"
@@ -3805,6 +4389,7 @@ uninstall.none:
   ru: "нечего удалять"
   fr: "rien à supprimer"
   ko: "제거할 항목이 없습니다"
+  th: "ไม่มีอะไรให้ลบ"
 uninstall.passwords_removed_one:
   en: "%{count} removed"
   zh-TW: "移除了 %{count} 個"
@@ -3816,6 +4401,7 @@ uninstall.passwords_removed_one:
   ru: "удалено: %{count}"
   fr: "%{count} supprimé"
   ko: "%{count}개 제거됨"
+  th: "ลบแล้ว %{count} รายการ"
 uninstall.passwords_removed_other:
   en: "%{count} removed"
   zh-TW: "移除了 %{count} 個"
@@ -3827,6 +4413,7 @@ uninstall.passwords_removed_other:
   ru: "удалено: %{count}"
   fr: "%{count} supprimés"
   ko: "%{count}개 제거됨"
+  th: "ลบแล้ว %{count} รายการ"
 uninstall.exe_later:
   en: "deleted as soon as Arke has closed"
   zh-TW: "Arke 關閉後就會刪除"
@@ -3838,6 +4425,7 @@ uninstall.exe_later:
   ru: "будет удалено сразу после закрытия Arke"
   fr: "supprimé dès qu'Arke sera fermé"
   ko: "Arke를 닫는 즉시 삭제됩니다"
+  th: "จะลบทันทีที่ Arke ปิด"
 uninstall.still_running:
   en: "Arke is still running; close it and try again"
   zh-TW: "Arke 還在執行，請關閉後再試一次"
@@ -3849,6 +4437,7 @@ uninstall.still_running:
   ru: "Arke еще работает; закройте его и повторите попытку"
   fr: "Arke est toujours en cours d'exécution ; fermez-le et réessayez"
   ko: "Arke가 아직 실행 중입니다. 닫은 다음 다시 시도하세요"
+  th: "Arke ยังทำงานอยู่ ปิดแล้วลองอีกครั้ง"
 uninstall.exit_code:
   en: "not removed (exit code %{code})"
   zh-TW: "沒有移除（結束代碼 %{code}）"
@@ -3860,6 +4449,7 @@ uninstall.exit_code:
   ru: "не удалено (код завершения %{code})"
   fr: "non supprimé (code de sortie %{code})"
   ko: "제거되지 않음(종료 코드 %{code})"
+  th: "ยังไม่ได้ลบ (รหัสออก %{code})"
 uninstall.settings_unreadable:
   en: "the settings file could not be read, so the setting is left as it was"
   zh-TW: "讀不到設定檔，這個設定維持原狀"
@@ -3871,6 +4461,7 @@ uninstall.settings_unreadable:
   ru: "не удалось прочитать файл параметров, поэтому параметр оставлен как был"
   fr: "le fichier de paramètres n'a pas pu être lu, le paramètre est donc laissé tel quel"
   ko: "설정 파일을 읽을 수 없어 설정을 그대로 두었습니다"
+  th: "อ่านไฟล์การตั้งค่าไม่ได้ จึงปล่อยการตั้งค่าไว้ตามเดิม"
 uninstall.refused:
   en: "not deleted, %{path} is not Arke's own folder"
   zh-TW: "沒有刪除，%{path} 不是 Arke 自己的資料夾"
@@ -3882,6 +4473,7 @@ uninstall.refused:
   ru: "не удалено, %{path} — не собственная папка Arke"
   fr: "non supprimé, %{path} n'est pas le dossier d'Arke"
   ko: "%{path}은(는) Arke 자체의 폴더가 아니므로 삭제하지 않았습니다"
+  th: "ไม่ได้ลบ เพราะ %{path} ไม่ใช่โฟลเดอร์ของ Arke"
 uninstall.summary_ok:
   en: "Arke was removed from this PC."
   zh-TW: "已從這台電腦移除 Arke。"
@@ -3893,6 +4485,7 @@ uninstall.summary_ok:
   ru: "Arke удален с этого компьютера."
   fr: "Arke a été supprimé de ce PC."
   ko: "이 PC에서 Arke를 제거했습니다."
+  th: "ถอด Arke ออกจากพีซีเครื่องนี้แล้ว"
 uninstall.summary_failed:
   en: "Arke was removed, but some steps didn't go through:"
   zh-TW: "Arke 已移除，但有些步驟沒有完成："
@@ -3904,6 +4497,7 @@ uninstall.summary_failed:
   ru: "Arke удален, но некоторые шаги не выполнены:"
   fr: "Arke a été supprimé, mais certaines étapes n'ont pas abouti :"
   ko: "Arke를 제거했지만 일부 단계는 완료되지 않았습니다:"
+  th: "ถอด Arke ออกแล้ว แต่บางขั้นตอนไม่สำเร็จ:"
 # ─── Report a problem: privacy
 report.mask_names:
   en: "Hide file and folder names"
@@ -3916,6 +4510,7 @@ report.mask_names:
   ru: "Скрыть имена файлов и папок"
   fr: "Masquer les noms de fichiers et de dossiers"
   ko: "파일 및 폴더 이름 숨기기"
+  th: "ซ่อนชื่อไฟล์และโฟลเดอร์"
 report.include_log:
   en: "Include the recent log"
   zh-TW: "附上最近的記錄"
@@ -3927,6 +4522,7 @@ report.include_log:
   ru: "Включить последние записи журнала"
   fr: "Inclure le journal récent"
   ko: "최근 로그 포함"
+  th: "รวมบันทึกล่าสุด"
 report.preview_loading:
   en: "Preparing the report…"
   zh-TW: "正在準備回報內容…"
@@ -3938,6 +4534,7 @@ report.preview_loading:
   ru: "Подготовка отчета…"
   fr: "Préparation du rapport…"
   ko: "보고서를 준비하는 중…"
+  th: "กำลังเตรียมรายงาน…"
 report.refresh:
   en: "Refresh"
   zh-TW: "重新整理"
@@ -3949,6 +4546,7 @@ report.refresh:
   ru: "Обновить"
   fr: "Actualiser"
   ko: "새로 고침"
+  th: "รีเฟรช"
 report.email:
   en: "Problems can also be sent to %{address}"
   zh-TW: "也可以把問題寄到 %{address}"
@@ -3960,6 +4558,7 @@ report.email:
   ru: "О проблемах можно также сообщить на %{address}"
   fr: "Les problèmes peuvent aussi être envoyés à %{address}"
   ko: "문제는 %{address}(으)로 보낼 수도 있습니다"
+  th: "สามารถส่งปัญหาไปที่ %{address} ได้เช่นกัน"
 report.email_copied:
   en: "Address copied"
   zh-TW: "已複製地址"
@@ -3971,6 +4570,7 @@ report.email_copied:
   ru: "Адрес скопирован"
   fr: "Adresse copiée"
   ko: "주소를 복사했습니다"
+  th: "คัดลอกที่อยู่แล้ว"
 settings.shortcuts:
   en: Keyboard shortcuts
   zh-TW: 鍵盤快速鍵
@@ -3982,6 +4582,7 @@ settings.shortcuts:
   ru: "Сочетания клавиш"
   fr: "Raccourcis clavier"
   ko: "키보드 바로 가기"
+  th: "แป้นพิมพ์ลัด"
 shortcuts.search:
   en: Search commands or keys
   zh-TW: 搜尋命令或按鍵
@@ -3993,17 +4594,31 @@ shortcuts.search:
   ru: "Поиск команд или клавиш"
   fr: "Rechercher des commandes ou des touches"
   ko: "명령 또는 키 검색"
+  th: "ค้นหาคำสั่งหรือปุ่ม"
 shortcuts.press:
-  en: Press a key (Esc to cancel, Backspace to clear)
-  zh-TW: 請按下按鍵（Esc 取消，Backspace 清除）
-  zh-CN: 请按下按键（Esc 取消，Backspace 清除）
-  de: Taste drücken (Esc zum Abbrechen, Rücktaste zum Löschen)
-  es: Presione una tecla (Esc para cancelar, Retroceso para borrar)
-  pt-BR: Pressione uma tecla (Esc para cancelar, Backspace para limpar)
-  ja: キーを押してください (Esc でキャンセル、Backspace で解除)
-  ru: "Нажмите клавишу (Esc — отмена, Backspace — очистить)"
-  fr: "Appuyez sur une touche (Échap pour annuler, Retour arrière pour effacer)"
-  ko: "키를 누르세요(취소는 Esc, 지우기는 Backspace)"
+  en: Press a key (Esc to cancel)
+  zh-TW: 請按下按鍵（Esc 取消）
+  zh-CN: 请按下按键（Esc 取消）
+  de: Taste drücken (Esc zum Abbrechen)
+  es: Presione una tecla (Esc para cancelar)
+  pt-BR: Pressione uma tecla (Esc para cancelar)
+  ja: キーを押してください (Esc でキャンセル)
+  ru: "Нажмите клавишу (Esc — отмена)"
+  fr: "Appuyez sur une touche (Échap pour annuler)"
+  ko: "키를 누르세요(취소는 Esc)"
+  th: "กดปุ่ม (Esc เพื่อยกเลิก)"
+shortcuts.clear:
+  en: "Remove the shortcut of %{name}"
+  zh-TW: 移除「%{name}」的快速鍵
+  zh-CN: 移除“%{name}”的快捷键
+  de: "Tastenkombination von %{name} entfernen"
+  es: "Quitar el atajo de %{name}"
+  pt-BR: "Remover o atalho de %{name}"
+  ja: "%{name} のショートカットを解除"
+  ru: "Убрать сочетание клавиш для «%{name}»"
+  fr: "Retirer le raccourci de %{name}"
+  ko: "%{name}의 단축키 제거"
+  th: "ลบแป้นพิมพ์ลัดของ %{name}"
 shortcuts.none:
   en: Not set
   zh-TW: 未設定
@@ -4015,6 +4630,7 @@ shortcuts.none:
   ru: "Не задано"
   fr: "Non défini"
   ko: "설정 안 됨"
+  th: "ไม่ได้ตั้งค่า"
 shortcuts.no_match:
   en: No command or key matches
   zh-TW: 沒有符合的指令或按鍵
@@ -4026,6 +4642,7 @@ shortcuts.no_match:
   ru: "Нет подходящей команды или клавиши"
   fr: "Aucune commande ni touche ne correspond"
   ko: "일치하는 명령이나 키가 없습니다"
+  th: "ไม่พบคำสั่งหรือปุ่มที่ตรงกัน"
 shortcuts.taken:
   en: "%{key} is already used by %{command}"
   zh-TW: "%{key} 已被「%{command}」使用"
@@ -4037,6 +4654,7 @@ shortcuts.taken:
   ru: "%{key} уже используется: %{command}"
   fr: "%{key} est déjà utilisé par %{command}"
   ko: "%{key}은(는) 이미 %{command}에서 사용 중입니다"
+  th: "%{key} ถูกใช้โดย %{command} อยู่แล้ว"
 shortcuts.global:
   en: Works in any program
   zh-TW: 在任何程式裡都有效
@@ -4048,6 +4666,7 @@ shortcuts.global:
   ru: "Работает в любой программе"
   fr: "Fonctionne dans tous les programmes"
   ko: "모든 프로그램에서 작동합니다"
+  th: "ใช้ได้ในทุกโปรแกรม"
 shortcuts.global_taken:
   en: "%{key} is already used by another program"
   zh-TW: "%{key} 已被其他程式使用"
@@ -4059,6 +4678,7 @@ shortcuts.global_taken:
   ru: "%{key} уже используется другой программой"
   fr: "%{key} est déjà utilisé par un autre programme"
   ko: "%{key}은(는) 이미 다른 프로그램에서 사용 중입니다"
+  th: "%{key} ถูกใช้โดยโปรแกรมอื่นอยู่แล้ว"
 shortcuts.global_failed:
   en: "%{key} can't be used in every program"
   zh-TW: "%{key} 無法用在所有程式"
@@ -4070,6 +4690,7 @@ shortcuts.global_failed:
   ru: "%{key} нельзя использовать во всех программах"
   fr: "%{key} ne peut pas être utilisé dans tous les programmes"
   ko: "%{key}은(는) 모든 프로그램에서 사용할 수 없습니다"
+  th: "ไม่สามารถใช้ %{key} ในทุกโปรแกรมได้"
 shortcuts.swap:
   en: Swap
   zh-TW: 互換
@@ -4081,6 +4702,7 @@ shortcuts.swap:
   ru: "Поменять"
   fr: "Échanger"
   ko: "서로 바꾸기"
+  th: "สลับ"
 shortcuts.cancel:
   en: Cancel
   zh-TW: 取消
@@ -4092,6 +4714,7 @@ shortcuts.cancel:
   ru: "Отмена"
   fr: "Annuler"
   ko: "취소"
+  th: "ยกเลิก"
 shortcuts.reset_all:
   en: Reset all
   zh-TW: 全部還原
@@ -4103,6 +4726,7 @@ shortcuts.reset_all:
   ru: "Сбросить все"
   fr: "Tout réinitialiser"
   ko: "모두 초기화"
+  th: "รีเซ็ตทั้งหมด"
 # ─── Settings: pages, groups and resets (registry.rs, reset.rs)
 settings.page_general:
   en: "General"
@@ -4115,6 +4739,7 @@ settings.page_general:
   ru: "Общие"
   fr: "Général"
   ko: "일반"
+  th: "ทั่วไป"
 settings.page_browsing:
   en: "Browsing"
   zh-TW: "瀏覽"
@@ -4126,6 +4751,7 @@ settings.page_browsing:
   ru: "Просмотр"
   fr: "Navigation"
   ko: "탐색"
+  th: "การเรียกดู"
 settings.page_tabs_windows:
   en: "Tabs and windows"
   zh-TW: "分頁與視窗"
@@ -4137,6 +4763,7 @@ settings.page_tabs_windows:
   ru: "Вкладки и окна"
   fr: "Onglets et fenêtres"
   ko: "탭 및 창"
+  th: "แท็บและหน้าต่าง"
 settings.page_sidebar_home:
   en: "Sidebar and Home"
   zh-TW: "側邊欄與首頁"
@@ -4148,6 +4775,7 @@ settings.page_sidebar_home:
   ru: "Боковая панель и главная страница"
   fr: "Barre latérale et Accueil"
   ko: "사이드바 및 홈"
+  th: "แถบด้านข้างและหน้าแรก"
 settings.page_file_ops:
   en: "File operations"
   zh-TW: "檔案操作"
@@ -4159,6 +4787,7 @@ settings.page_file_ops:
   ru: "Файловые операции"
   fr: "Opérations sur les fichiers"
   ko: "파일 작업"
+  th: "การดำเนินการกับไฟล์"
 settings.page_integration:
   en: "Integration"
   zh-TW: "整合"
@@ -4170,6 +4799,7 @@ settings.page_integration:
   ru: "Интеграция"
   fr: "Intégration"
   ko: "통합"
+  th: "การผสานรวม"
 settings.group_startup:
   en: "Startup and background"
   zh-TW: "啟動與背景"
@@ -4181,6 +4811,7 @@ settings.group_startup:
   ru: "Запуск и фоновая работа"
   fr: "Démarrage et arrière-plan"
   ko: "시작 및 백그라운드"
+  th: "การเริ่มต้นและเบื้องหลัง"
 settings.group_advanced:
   en: "Network and file locations"
   zh-TW: "網路與檔案位置"
@@ -4192,6 +4823,7 @@ settings.group_advanced:
   ru: "Сеть и расположения файлов"
   fr: "Réseau et emplacements de fichiers"
   ko: "네트워크 및 파일 위치"
+  th: "เครือข่ายและตำแหน่งไฟล์"
 settings.group_data:
   en: "Settings data"
   zh-TW: "設定資料"
@@ -4203,6 +4835,7 @@ settings.group_data:
   ru: "Данные параметров"
   fr: "Données des paramètres"
   ko: "설정 데이터"
+  th: "ข้อมูลการตั้งค่า"
 settings.group_type:
   en: "Font and size"
   zh-TW: "字體與大小"
@@ -4214,6 +4847,7 @@ settings.group_type:
   ru: "Шрифт и размер"
   fr: "Police et taille"
   ko: "글꼴 및 크기"
+  th: "แบบอักษรและขนาด"
 settings.group_shown:
   en: "Shown items"
   zh-TW: "顯示的項目"
@@ -4225,6 +4859,7 @@ settings.group_shown:
   ru: "Показываемые элементы"
   fr: "Éléments affichés"
   ko: "표시할 항목"
+  th: "รายการที่แสดง"
 settings.group_clicking:
   en: "Clicking and navigating"
   zh-TW: "點按與導覽"
@@ -4236,6 +4871,7 @@ settings.group_clicking:
   ru: "Щелчки и навигация"
   fr: "Clics et navigation"
   ko: "클릭 및 이동"
+  th: "การคลิกและการนำทาง"
 settings.group_view_sort:
   en: "View and sort"
   zh-TW: "檢視與排序"
@@ -4247,6 +4883,7 @@ settings.group_view_sort:
   ru: "Вид и сортировка"
   fr: "Affichage et tri"
   ko: "보기 및 정렬"
+  th: "มุมมองและการเรียงลำดับ"
 settings.group_view_sort_note:
   en: "For folders without a remembered view"
   zh-TW: "套用到沒有記住檢視的資料夾"
@@ -4258,6 +4895,7 @@ settings.group_view_sort_note:
   ru: "Для папок без запомненного вида"
   fr: "Pour les dossiers sans affichage mémorisé"
   ko: "기억된 보기가 없는 폴더에 적용"
+  th: "สำหรับโฟลเดอร์ที่ไม่มีมุมมองที่จำไว้"
 settings.group_tabs:
   en: "Tabs"
   zh-TW: "分頁"
@@ -4269,6 +4907,7 @@ settings.group_tabs:
   ru: "Вкладки"
   fr: "Onglets"
   ko: "탭"
+  th: "แท็บ"
 settings.group_windows:
   en: "Windows"
   zh-TW: "視窗"
@@ -4280,6 +4919,7 @@ settings.group_windows:
   ru: "Окна"
   fr: "Fenêtres"
   ko: "창"
+  th: "หน้าต่าง"
 settings.group_sidebar:
   en: "Sidebar"
   zh-TW: "側邊欄"
@@ -4291,6 +4931,7 @@ settings.group_sidebar:
   ru: "Боковая панель"
   fr: "Barre latérale"
   ko: "사이드바"
+  th: "แถบด้านข้าง"
 settings.group_delete:
   en: "Delete and rename"
   zh-TW: "刪除與重新命名"
@@ -4302,6 +4943,7 @@ settings.group_delete:
   ru: "Удаление и переименование"
   fr: "Suppression et renommage"
   ko: "삭제 및 이름 바꾸기"
+  th: "ลบและเปลี่ยนชื่อ"
 settings.group_windows_shell:
   en: "Windows"
   zh-TW: "Windows"
@@ -4313,6 +4955,7 @@ settings.group_windows_shell:
   ru: "Windows"
   fr: "Windows"
   ko: "Windows"
+  th: "Windows"
 # The same group on Linux: opening folders in Arke and its entry in the application menu.
 settings.group_desktop_linux:
   en: "Desktop"
@@ -4325,6 +4968,7 @@ settings.group_desktop_linux:
   ru: "Рабочий стол"
   fr: "Bureau"
   ko: "데스크톱"
+  th: "เดสก์ท็อป"
 settings.group_programs:
   en: "Other programs"
   zh-TW: "其他程式"
@@ -4336,17 +4980,19 @@ settings.group_programs:
   ru: "Другие программы"
   fr: "Autres programmes"
   ko: "다른 프로그램"
+  th: "โปรแกรมอื่น"
 settings.recycle_pinned:
-  en: "Recycle Bin in favorites"
-  zh-TW: "資源回收筒放在最愛"
-  zh-CN: "回收站放在收藏夹"
-  de: "Papierkorb in den Favoriten"
-  es: "Papelera de reciclaje en favoritos"
-  pt-BR: "Lixeira nos favoritos"
-  ja: "お気に入りにごみ箱を表示"
-  ru: "Корзина в избранном"
-  fr: "Corbeille dans les favoris"
-  ko: "즐겨찾기에 휴지통 표시"
+  en: "Recycle Bin in the sidebar"
+  zh-TW: "資源回收筒放在側邊欄"
+  zh-CN: "回收站放在侧边栏"
+  de: "Papierkorb in der Seitenleiste"
+  es: "Papelera de reciclaje en la barra lateral"
+  pt-BR: "Lixeira na barra lateral"
+  ja: "サイドバーにごみ箱を表示"
+  ru: "Корзина на боковой панели"
+  fr: "Corbeille dans la barre latérale"
+  ko: "사이드바에 휴지통 표시"
+  th: "ถังรีไซเคิลในแถบด้านข้าง"
 settings.value_none:
   en: "None"
   zh-TW: "無"
@@ -4358,6 +5004,7 @@ settings.value_none:
   ru: "Нет"
   fr: "Aucun"
   ko: "없음"
+  th: "ไม่มี"
 settings.reset_row:
   en: "Reset %{name} to default"
   zh-TW: "將「%{name}」重設為預設值"
@@ -4369,6 +5016,7 @@ settings.reset_row:
   ru: "Сбросить «%{name}» к значению по умолчанию"
   fr: "Rétablir la valeur par défaut de %{name}"
   ko: "%{name}을(를) 기본값으로 되돌리기"
+  th: "รีเซ็ต %{name} เป็นค่าเริ่มต้น"
 settings.reset_to:
   en: "Reset to default: %{value}"
   zh-TW: "重設為預設值：%{value}"
@@ -4380,6 +5028,7 @@ settings.reset_to:
   ru: "Сбросить к значению по умолчанию: %{value}"
   fr: "Rétablir la valeur par défaut : %{value}"
   ko: "기본값으로 되돌리기: %{value}"
+  th: "รีเซ็ตเป็นค่าเริ่มต้น: %{value}"
 settings.reset_all:
   en: "Reset all to defaults"
   zh-TW: "全部重設為預設值"
@@ -4391,6 +5040,7 @@ settings.reset_all:
   ru: "Сбросить все к значениям по умолчанию"
   fr: "Tout rétablir par défaut"
   ko: "모두 기본값으로 되돌리기"
+  th: "รีเซ็ตทั้งหมดเป็นค่าเริ่มต้น"
 settings.reset_all_none:
   en: "Every setting is at its default"
   zh-TW: "所有設定都是預設值"
@@ -4402,6 +5052,7 @@ settings.reset_all_none:
   ru: "Все параметры имеют значения по умолчанию"
   fr: "Tous les paramètres ont leur valeur par défaut"
   ko: "모든 설정이 기본값입니다"
+  th: "ทุกการตั้งค่าเป็นค่าเริ่มต้นอยู่แล้ว"
 settings.reset_all_changed_one:
   en: "1 setting differs from the default"
   zh-TW: "目前有 %{count} 項跟預設不同"
@@ -4413,6 +5064,7 @@ settings.reset_all_changed_one:
   ru: "1 параметр отличается от значения по умолчанию"
   fr: "1 paramètre diffère de la valeur par défaut"
   ko: "설정 1개가 기본값과 다릅니다"
+  th: "มี 1 การตั้งค่าที่ต่างจากค่าเริ่มต้น"
 settings.reset_all_changed_other:
   en: "%{count} settings differ from the default"
   zh-TW: "目前有 %{count} 項跟預設不同"
@@ -4424,6 +5076,7 @@ settings.reset_all_changed_other:
   ru: "Параметров, отличающихся от значений по умолчанию: %{count}"
   fr: "%{count} paramètres diffèrent de la valeur par défaut"
   ko: "설정 %{count}개가 기본값과 다릅니다"
+  th: "มี %{count} การตั้งค่าที่ต่างจากค่าเริ่มต้น"
 settings.reset_all_button:
   en: "Reset…"
   zh-TW: "重設…"
@@ -4435,6 +5088,7 @@ settings.reset_all_button:
   ru: "Сбросить…"
   fr: "Réinitialiser…"
   ko: "초기화…"
+  th: "รีเซ็ต…"
 settings.reset_all_title_one:
   en: "Reset 1 setting to its default?"
   zh-TW: "要把 %{count} 項設定重設為預設值嗎？"
@@ -4446,6 +5100,7 @@ settings.reset_all_title_one:
   ru: "Сбросить 1 параметр к значению по умолчанию?"
   fr: "Rétablir la valeur par défaut de 1 paramètre ?"
   ko: "설정 1개를 기본값으로 되돌리시겠습니까?"
+  th: "รีเซ็ต 1 การตั้งค่าเป็นค่าเริ่มต้นไหม"
 settings.reset_all_title_other:
   en: "Reset %{count} settings to their defaults?"
   zh-TW: "要把 %{count} 項設定都重設為預設值嗎？"
@@ -4457,6 +5112,7 @@ settings.reset_all_title_other:
   ru: "Сбросить параметры (%{count}) к значениям по умолчанию?"
   fr: "Rétablir la valeur par défaut de %{count} paramètres ?"
   ko: "설정 %{count}개를 기본값으로 되돌리시겠습니까?"
+  th: "รีเซ็ต %{count} การตั้งค่าเป็นค่าเริ่มต้นไหม"
 settings.reset_all_message:
   en: "Appearance, browsing, tabs and the other settings go back to their defaults. Your favorites, context menu, keyboard shortcuts, the folders left out of search and how Arke works with Windows (opening folders, Win+E, the Start menu, starting at sign-in, running in the background) stay as they are."
   zh-TW: "外觀、瀏覽、分頁等設定會回到預設。最愛、右鍵選單、快速鍵、搜尋排除的資料夾，以及與 Windows 的整合（開啟資料夾、Win+E、開始功能表、登入時啟動、背景執行）不會變。"
@@ -4468,6 +5124,7 @@ settings.reset_all_message:
   ru: "Оформление, просмотр, вкладки и остальные параметры вернутся к значениям по умолчанию. Избранное, контекстное меню, сочетания клавиш, папки, исключенные из поиска, и способ работы Arke с Windows (открытие папок, Win+E, меню «Пуск», запуск при входе, работа в фоне) останутся как есть."
   fr: "L'apparence, la navigation, les onglets et les autres paramètres reviennent à leurs valeurs par défaut. Vos favoris, le menu contextuel, les raccourcis clavier, les dossiers exclus de la recherche et la façon dont Arke fonctionne avec Windows (ouverture des dossiers, Win+E, menu Démarrer, démarrage à l'ouverture de session, exécution en arrière-plan) restent tels quels."
   ko: "모양, 탐색, 탭 등의 설정이 기본값으로 돌아갑니다. 즐겨찾기, 바로 가기 메뉴, 키보드 바로 가기, 검색에서 제외한 폴더, Windows와의 연동 방식(폴더 열기, Win+E, 시작 메뉴, 로그인할 때 시작, 백그라운드 실행)은 그대로 유지됩니다."
+  th: "รูปลักษณ์ การเรียกดู แท็บ และการตั้งค่าอื่น ๆ จะกลับเป็นค่าเริ่มต้น รายการโปรด เมนูบริบท แป้นพิมพ์ลัด โฟลเดอร์ที่ยกเว้นจากการค้นหา และวิธีที่ Arke ทำงานร่วมกับ Windows (การเปิดโฟลเดอร์ Win+E เมนูเริ่ม การเริ่มทำงานเมื่อลงชื่อเข้าใช้ การทำงานเบื้องหลัง) จะคงไว้ตามเดิม"
 settings.reset_page_one:
   en: "Reset this page (1 changed)"
   zh-TW: "重設這頁（%{count} 項已變更）"
@@ -4479,6 +5136,7 @@ settings.reset_page_one:
   ru: "Сбросить эту страницу (изменен 1)"
   fr: "Réinitialiser cette page (1 modifié)"
   ko: "이 페이지 초기화(1개 변경됨)"
+  th: "รีเซ็ตหน้านี้ (เปลี่ยนไป 1 รายการ)"
 settings.reset_page_other:
   en: "Reset this page (%{count} changed)"
   zh-TW: "重設這頁（%{count} 項已變更）"
@@ -4490,6 +5148,7 @@ settings.reset_page_other:
   ru: "Сбросить эту страницу (изменено: %{count})"
   fr: "Réinitialiser cette page (%{count} modifiés)"
   ko: "이 페이지 초기화(%{count}개 변경됨)"
+  th: "รีเซ็ตหน้านี้ (เปลี่ยนไป %{count} รายการ)"
 settings.reset_page_title_one:
   en: "Reset 1 setting on %{page}?"
   zh-TW: "要把「%{page}」的 %{count} 項設定重設為預設值嗎？"
@@ -4501,6 +5160,7 @@ settings.reset_page_title_one:
   ru: "Сбросить 1 параметр на странице «%{page}»?"
   fr: "Réinitialiser 1 paramètre sur %{page} ?"
   ko: "“%{page}”의 설정 1개를 기본값으로 되돌리시겠습니까?"
+  th: "รีเซ็ต 1 การตั้งค่าใน %{page} ไหม"
 settings.reset_page_title_other:
   en: "Reset %{count} settings on %{page}?"
   zh-TW: "要把「%{page}」的 %{count} 項設定重設為預設值嗎？"
@@ -4512,6 +5172,7 @@ settings.reset_page_title_other:
   ru: "Сбросить параметры (%{count}) на странице «%{page}»?"
   fr: "Réinitialiser %{count} paramètres sur %{page} ?"
   ko: "“%{page}”의 설정 %{count}개를 기본값으로 되돌리시겠습니까?"
+  th: "รีเซ็ต %{count} การตั้งค่าใน %{page} ไหม"
 settings.reset_page_message:
   en: "These go back to their defaults: %{names}."
   zh-TW: "這些會回到預設值：%{names}。"
@@ -4523,6 +5184,7 @@ settings.reset_page_message:
   ru: "Они вернутся к значениям по умолчанию: %{names}."
   fr: "Ils reviennent à leurs valeurs par défaut : %{names}."
   ko: "다음 설정이 기본값으로 돌아갑니다: %{names}."
+  th: "รายการเหล่านี้จะกลับเป็นค่าเริ่มต้น: %{names}"
 settings.reset_names_separator:
   en: ", "
   zh-TW: "、"
@@ -4534,6 +5196,7 @@ settings.reset_names_separator:
   ru: ", "
   fr: ", "
   ko: ", "
+  th: ","
 settings.reset_more_one:
   en: " and 1 more"
   zh-TW: "，以及其他 %{count} 項"
@@ -4545,6 +5208,7 @@ settings.reset_more_one:
   ru: " и еще 1"
   fr: " et 1 autre"
   ko: " 외 1개"
+  th: " และอีก 1 รายการ"
 settings.reset_more_other:
   en: " and %{count} more"
   zh-TW: "，以及其他 %{count} 項"
@@ -4556,6 +5220,7 @@ settings.reset_more_other:
   ru: " и еще %{count}"
   fr: " et %{count} autres"
   ko: " 외 %{count}개"
+  th: " และอีก %{count} รายการ"
 settings.reset_confirm:
   en: "Reset"
   zh-TW: "重設"
@@ -4567,6 +5232,7 @@ settings.reset_confirm:
   ru: "Сбросить"
   fr: "Réinitialiser"
   ko: "초기화"
+  th: "รีเซ็ต"
 settings.reset_export_first:
   en: "Export a backup first"
   zh-TW: "先匯出備份"
@@ -4578,6 +5244,7 @@ settings.reset_export_first:
   ru: "Сначала экспортировать резервную копию"
   fr: "Exporter d'abord une sauvegarde"
   ko: "먼저 백업 내보내기"
+  th: "ส่งออกข้อมูลสำรองก่อน"
 settings.reset_done_one:
   en: "Reset 1 setting"
   zh-TW: "已重設 %{count} 項設定"
@@ -4589,6 +5256,7 @@ settings.reset_done_one:
   ru: "Сброшен 1 параметр"
   fr: "1 paramètre réinitialisé"
   ko: "설정 1개를 초기화했습니다"
+  th: "รีเซ็ต 1 การตั้งค่าแล้ว"
 settings.reset_done_other:
   en: "Reset %{count} settings"
   zh-TW: "已重設 %{count} 項設定"
@@ -4600,6 +5268,7 @@ settings.reset_done_other:
   ru: "Сброшено параметров: %{count}"
   fr: "%{count} paramètres réinitialisés"
   ko: "설정 %{count}개를 초기화했습니다"
+  th: "รีเซ็ต %{count} การตั้งค่าแล้ว"
 settings.reset_undo:
   en: "Undo"
   zh-TW: "復原"
@@ -4611,3 +5280,4 @@ settings.reset_undo:
   ru: "Отменить"
   fr: "Annuler"
   ko: "실행 취소"
+  th: "เลิกทำ"

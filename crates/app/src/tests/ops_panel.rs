@@ -69,6 +69,68 @@ fn open_list(cx: &mut VisualTestContext, view: &Entity<Explorer>) {
     );
 }
 
+/// A copy that took a while is said to be done in a status line, which a screen reader reads
+/// without the keyboard going there; a short one isn't.
+#[gpui::test]
+fn a_screen_reader_hears_that_a_long_copy_is_done(cx: &mut TestAppContext) {
+    fn heard(cx: &mut VisualTestContext) -> Vec<String> {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        super::screen::Screen::read(cx)
+            .labels("Status")
+            .into_iter()
+            .filter(|label| label.contains(LONG_NAME))
+            .collect()
+    }
+    let (_view, cx) = pane(cx, 1200., 800.);
+    super::screen::connect(cx);
+    let copy = |cx: &mut VisualTestContext, took: Duration| {
+        cx.update(|_, cx| {
+            let (id, _) = OpCenter::begin(cx, "op.copy", Some((LONG_NAME.to_owned(), 1)));
+            OpCenter::backdate(cx, took);
+            OpCenter::finish::<String>(cx, id, "op.copy", &Ok(OpOutcome::Done));
+        });
+    };
+    copy(cx, Duration::from_secs(1));
+    assert_eq!(heard(cx), Vec::<String>::new());
+    copy(cx, Duration::from_secs(30));
+    let lines = heard(cx);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+}
+
+/// A copy that took a while ends with a system notification when Arke isn't the program in front;
+/// not while it is, nor for a short one or one that was cancelled.
+#[gpui::test]
+fn a_long_copy_done_in_the_background_is_notified(cx: &mut TestAppContext) {
+    let (_view, cx) = pane(cx, 1200., 800.);
+    let end = |cx: &mut VisualTestContext, took: u64, result: &Result<OpOutcome, String>| {
+        cx.update(|_, cx| {
+            let (id, _) = OpCenter::begin(cx, "op.copy", Some(("a.txt".to_owned(), 2)));
+            OpCenter::backdate(cx, Duration::from_secs(took));
+            OpCenter::finish(cx, id, "op.copy", result);
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| OpCenter::notified_for_test(cx))
+    };
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert_eq!(end(cx, 30, &Ok(OpOutcome::Done)), [], "Arke is in front");
+
+    cx.deactivate_window();
+    assert_eq!(end(cx, 3, &Ok(OpOutcome::Done)), [], "too short");
+    assert_eq!(end(cx, 30, &Ok(OpOutcome::Cancelled)), [], "cancelled");
+    let told = end(cx, 30, &Ok(OpOutcome::Done));
+    assert_eq!(told.len(), 1, "{told:?}");
+    let job = cx.update(|_, cx| {
+        let job = OpCenter::jobs(cx).last().unwrap();
+        (job.title(), job.detail())
+    });
+    assert_eq!(told[0], job);
+    let told = end(cx, 30, &Err("No room left".to_owned()));
+    assert_eq!(told.len(), 2, "a failure too: {told:?}");
+    assert!(told[1].1.contains("No room left"), "{told:?}");
+}
+
 /// The header spans the rows' width and its buttons end where the rows' buttons do, set apart
 /// from them by a hairline; jobs are separated by hairlines (none after the last); a job's icon
 /// and Cancel sit on the middle of its text; and the title keeps "(4 items)" whole while the

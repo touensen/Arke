@@ -14,20 +14,21 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::{
     FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NO_UI, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR,
-    FOF_RENAMEONCOLLISION, FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE, FOFX_REQUIREELEVATION,
-    FileOperation, IFileOperation, IFileOperationProgressSink, IShellItem,
+    FOF_NOERRORUI, FOF_RENAMEONCOLLISION, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE,
+    FOFX_REQUIREELEVATION, FileOperation, IFileOperation, IFileOperationProgressSink, IShellItem,
     SHCreateItemFromParsingName,
 };
-use windows::core::PCWSTR;
+use windows::core::{Interface as _, PCWSTR};
 
 use super::recorder::{CancelWindow, Done, Recorder};
 use super::{
-    COPYENGINE_E_USER_CANCELLED, Com, Guard, HIDE_PROGRESS, TopItems, explain, failures, message,
-    shell_item,
+    COPYENGINE_E_USER_CANCELLED, Com, Guard, HIDE_PROGRESS, TopItems, WINDOWS_ASKS, explain,
+    failures, message, shell_item,
 };
 use crate::error::PlatformError;
 use crate::types::WindowRef;
 use crate::types::{FileOp, ItemFailure, Landing, OpOutcome, PutBack, SettledOp, Undo};
+use crate::windows::stuck_io::{Cutter, IoThreads};
 use crate::windows::{long_path, shell_notify};
 
 /// Turns completed items into undo steps.
@@ -149,6 +150,13 @@ pub(super) fn perform_recorded(
         _ if elevate && !settled.renames_on_collision() => Some(Guard::new(Vec::new())),
         _ => None,
     });
+    if let Some(progress) = &progress {
+        progress.log.ran(if elevate {
+            "copy engine (admin)"
+        } else {
+            "copy engine"
+        });
+    }
     let cancel = progress.clone();
     let recorder: IFileOperationProgressSink = Recorder {
         done: std::cell::RefCell::new(Vec::new()),
@@ -202,6 +210,78 @@ pub(super) fn perform_recorded(
     let result = match result {
         Ok(_) if !failed.is_empty() => Err(PlatformError::Items { failed }),
         Err(_) if refused => Err(PlatformError::Items { failed }),
+        other => other,
+    };
+    if unrecorded {
+        return (result, EngineUndo::Unrecorded);
+    }
+    (result, EngineUndo::Recorded(undo_from(done)))
+}
+
+/// Copies the items of `data`, the clipboard's data object, into `dest` through the copy engine,
+/// with the [`Recorder`] as its progress sink, as File Explorer's paste does (#678).
+///
+/// For the files a virtual machine's tools put on the clipboard: they list paths that aren't
+/// there (just a name, or a folder of theirs that is still empty), and bring the files over only
+/// once the copy engine takes the data object itself. Nothing else does it: reading the list,
+/// asking for the data, saying the paste happened or copying the listed paths (fast copy, or the
+/// engine given the paths). Handed the data object, the engine gets them, and runs as any copy
+/// here does: Arke's progress, no window of its own. A name already taken gets a new one, as
+/// Arke can't settle names it only learns as they land.
+pub(super) fn perform_data_object(
+    data: &windows::Win32::System::Com::IDataObject,
+    dest: &Path,
+    owner: Option<WindowRef>,
+    progress: std::sync::Arc<crate::types::OpProgress>,
+) -> (Result<OpOutcome, PlatformError>, EngineUndo) {
+    let recorder: IFileOperationProgressSink = Recorder {
+        done: std::cell::RefCell::new(Vec::new()),
+        progress: Some(progress),
+        failed: std::cell::RefCell::new(Vec::new()),
+        top: None,
+        guard: None,
+    }
+    .into();
+    let mut unrecorded = false;
+    let result = (|| {
+        let _com = Com::init()?;
+        // SAFETY: COM is initialized on this thread.
+        let fo: IFileOperation = unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_ALL) }?;
+        let items: windows::core::IUnknown = data.cast()?;
+        // SAFETY: valid interfaces that outlive the call.
+        unsafe { fo.CopyItems(&items, &shell_item(dest)?) }?;
+        // SAFETY: valid interfaces; the sink stays registered until Unadvise below.
+        let cookie = unsafe { fo.Advise(&recorder) }
+            .inspect_err(|e| {
+                log::warn!("copy engine didn't take the progress sink: {e}");
+                unrecorded = true;
+            })
+            .ok();
+        // SAFETY: the sink is a Recorder of this process.
+        unsafe { cancel_anytime(&fo, &recorder) };
+        // SAFETY: COM is initialized on this thread and fo was created on it.
+        let result = unsafe {
+            finish(
+                &fo,
+                FOF_RENAMEONCOLLISION | FOF_NOCONFIRMMKDIR,
+                owner,
+                false,
+                false,
+            )
+        };
+        if let Some(cookie) = cookie {
+            // SAFETY: the cookie came from Advise on this operation.
+            let _ = unsafe { fo.Unadvise(cookie) };
+        }
+        result
+    })();
+    // SAFETY: recorder wraps the Recorder created above on this thread; as_impl returns it.
+    let sink = unsafe { windows::core::AsImpl::<Recorder>::as_impl(&recorder) };
+    let done = sink.done.take();
+    let mut failed = failures(sink.failed.take());
+    explain(&mut failed);
+    let result = match result {
+        Ok(_) if !failed.is_empty() => Err(PlatformError::Items { failed }),
         other => other,
     };
     if unrecorded {
@@ -355,11 +435,14 @@ fn direct_rename(
                 p.done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
         }
-        Err(error) => failed.push(ItemFailure::new(
-            path.to_path_buf(),
-            arke_core::failure::from_hresult(error.code().0),
-            message(&error),
-        )),
+        Err(error) => failed.push(
+            ItemFailure::new(
+                path.to_path_buf(),
+                arke_core::failure::from_hresult(error.code().0),
+                message(&error),
+            )
+            .with_code(error.code().0.cast_unsigned()),
+        ),
     }
 }
 
@@ -436,15 +519,18 @@ fn unqueued(path: &Path, error: &windows::core::Error) -> Option<ItemFailure> {
         || reason == FailReason::Gone
         || error.code() == windows::Win32::Foundation::ERROR_BAD_DEVICE.to_hresult()
         || error.code() == windows::Win32::Foundation::ERROR_INVALID_NAME.to_hresult();
-    Some(ItemFailure::new(
-        path.to_path_buf(),
-        if bad_name {
-            FailReason::BadName
-        } else {
-            reason
-        },
-        message(error),
-    ))
+    Some(
+        ItemFailure::new(
+            path.to_path_buf(),
+            if bad_name {
+                FailReason::BadName
+            } else {
+                reason
+            },
+            message(error),
+        )
+        .with_code(error.code().0.cast_unsigned()),
+    )
 }
 
 /// Runs `op` through the copy engine. Items to delete that the engine can't even take (their
@@ -530,13 +616,10 @@ pub(super) fn run(
         }
         FileOp::Delete { paths, recycle } => {
             if *recycle {
-                flags |= FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE;
-                if elevate {
-                    // With no window of the engine's own (FOF_NO_UI), an item that can't go to
-                    // the Recycle Bin after all would be deleted for good without a word; this
-                    // makes the engine warn first instead (#586).
-                    flags |= FOF_WANTNUKEWARNING;
-                }
+                // Arke hands over only what fits its drive's bin (`Limits::take`). Where it can't
+                // tell, Windows asks before deleting anything for good, as in File Explorer
+                // (`WINDOWS_ASKS`), instead of doing it without a word (#586, #1132).
+                flags |= FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING;
             } else {
                 // Arke has already confirmed the permanent delete.
                 flags |= FOF_NOCONFIRMATION;
@@ -752,12 +835,74 @@ fn settled_flags(settled: &SettledOp) -> FILEOPERATION_FLAGS {
     }
 }
 
+/// Logs while the copy engine is still in `PerformOperations` after [`EngineWatch::FIRST`] and
+/// then every [`EngineWatch::EVERY`], so an operation that hangs inside it (a lock, a shell
+/// extension, a dialog nobody sees) shows in the log while it hangs, not only once it ends. Once
+/// the operation is cancelled (`progress`), cuts short the I/O the engine's thread (`io`) is stuck
+/// in (`stuck_io.rs`): the engine looks at a cancel only between two reads or writes. Dropping it
+/// stops the watch.
+struct EngineWatch(Option<std::sync::mpsc::Sender<()>>);
+
+impl EngineWatch {
+    const FIRST: std::time::Duration = std::time::Duration::from_secs(10);
+    const EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+    fn start(
+        flags: FILEOPERATION_FLAGS,
+        progress: Option<std::sync::Arc<crate::types::OpProgress>>,
+        io: std::sync::Arc<IoThreads>,
+    ) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let spawned = std::thread::Builder::new()
+            .name("copy engine watch".into())
+            .spawn(move || {
+                let started = std::time::Instant::now();
+                let mut log_at = Self::FIRST;
+                let mut cutter = Cutter::default();
+                while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                    rx.recv_timeout(Cutter::EVERY)
+                {
+                    if let Some(progress) = &progress {
+                        cutter.look(&progress.cancel, &io);
+                    }
+                    if started.elapsed() >= log_at {
+                        log::info!(
+                            "copy engine: still running after {:?} (flags {:#x})",
+                            started.elapsed(),
+                            flags.0
+                        );
+                        log_at += Self::EVERY;
+                    }
+                }
+            });
+        Self(spawned.is_ok().then_some(tx))
+    }
+}
+
+thread_local! {
+    /// The progress of the operation about to run on this thread, from its sink
+    /// ([`cancel_anytime`]), for [`finish`]'s watch.
+    static WATCHED: std::cell::RefCell<Option<std::sync::Arc<crate::types::OpProgress>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+impl Drop for EngineWatch {
+    fn drop(&mut self) {
+        if let Some(tx) = self.0.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
 /// With Arke's progress, lets a cancel stop the engine in the middle of an item ([`CancelWindow`]).
 ///
 /// # Safety
 /// `fo` must be valid on this thread and `sink` wrap a [`Recorder`] of this process.
 pub(super) unsafe fn cancel_anytime(fo: &IFileOperation, sink: &IFileOperationProgressSink) {
-    if !HIDE_PROGRESS.get() {
+    // SAFETY: guaranteed by the caller.
+    let progress = unsafe { CancelWindow::progress_of(sink) };
+    WATCHED.with(|watched| *watched.borrow_mut() = progress);
+    if !HIDE_PROGRESS.get() || WINDOWS_ASKS.get() {
         return;
     }
     // SAFETY: guaranteed by the caller.
@@ -796,7 +941,13 @@ pub(super) unsafe fn finish(
     // about a paste's names). So nothing that can meet a taken name runs here without
     // FOF_NOCONFIRMATION or FOF_RENAMEONCOLLISION (`settled_flags`, `undo_with`).
     let flags = if HIDE_PROGRESS.get() {
-        flags | windows::Win32::UI::Shell::FOF_SILENT | windows::Win32::UI::Shell::FOF_NOERRORUI
+        flags | FOF_SILENT | FOF_NOERRORUI
+    } else {
+        flags
+    };
+    // Its question about items that don't fit the Recycle Bin needs its window (#1132).
+    let flags = if WINDOWS_ASKS.get() {
+        FILEOPERATION_FLAGS(flags.0 & !FOF_SILENT.0)
     } else {
         flags
     };
@@ -807,10 +958,27 @@ pub(super) unsafe fn finish(
         // SAFETY: guaranteed by the caller; the window handle is only a parent for dialogs.
         let _ = unsafe { fo.SetOwnerWindow(HWND(hwnd.raw() as *mut _)) };
     }
+    let started = std::time::Instant::now();
+    let io = std::sync::Arc::new(IoThreads::default());
+    let entered = io.enter();
+    let progress = WATCHED.with(|watched| watched.borrow_mut().take());
+    let watch = EngineWatch::start(flags, progress, std::sync::Arc::clone(&io));
     // SAFETY: guaranteed by the caller, see `# Safety`.
     let result = unsafe { fo.PerformOperations() };
+    drop(watch);
+    drop(entered);
     // SAFETY: guaranteed by the caller, see `# Safety`.
     let aborted = unsafe { fo.GetAnyOperationsAborted() }.is_ok_and(windows::core::BOOL::as_bool);
+    log::info!(
+        "copy engine: {} in {:?} (flags {:#x})",
+        match &result {
+            Ok(()) if aborted => "aborted".to_owned(),
+            Ok(()) => "done".to_owned(),
+            Err(e) => format!("failed {:#010x}", e.code().0),
+        },
+        started.elapsed(),
+        flags.0
+    );
     match result {
         Ok(()) if aborted => Ok(OpOutcome::Cancelled),
         Ok(()) => Ok(OpOutcome::Done),

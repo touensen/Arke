@@ -521,6 +521,91 @@ mod tests {
         assert!(!text.contains("/old/arke"));
     }
 
+    /// A script `name` in `dir` that can be run.
+    fn script(dir: &Path, name: &str, body: &str) {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::create_dir_all(dir).unwrap();
+        let path = dir.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// The other way the entry and its icons get there: `install.sh`, which tells the icon theme's
+    /// cache about them, once there and once gone. A desktop that started earlier reads only the
+    /// cache, and showed a generic icon (#1704). Without a cache there is nothing to tell, and a
+    /// tool that fails doesn't fail the install.
+    #[test]
+    fn the_installer_refreshes_an_icon_cache_that_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let icon = format!("icons/hicolor/48x48/apps/{APP_ID}.png");
+        // A bundle with nothing in it but what the installer looks for.
+        let app = root.join("bundle/arke.app");
+        script(&app.join("bin"), "arke", "echo arke 0.0.0");
+        for (file, text) in [
+            (icon.clone(), "png"),
+            (format!("applications/{APP_ID}.desktop"), "Exec=arke %U\n"),
+        ] {
+            let path = app.join("share").join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let tarball = root.join("arke.tar.gz");
+        let packed = std::process::Command::new("tar")
+            .arg("-czf")
+            .arg(&tarball)
+            .arg("-C")
+            .arg(root.join("bundle"))
+            .arg("arke.app")
+            .status()
+            .unwrap();
+        assert!(packed.success());
+
+        let home = root.join("home");
+        let theme = home.join(".local/share/icons/hicolor");
+        let calls = root.join("calls");
+        // Writes down what it was asked and whether the icon was there, then fails.
+        script(
+            &root.join("tools"),
+            "gtk-update-icon-cache",
+            &format!(
+                "[ -e \"$HOME/.local/share/{icon}\" ] && there=yes || there=no\n\
+                 echo \"$* $there\" >>'{}'\nexit 1",
+                calls.display()
+            ),
+        );
+        let path = format!(
+            "{}:{}",
+            root.join("tools").display(),
+            std::env::var("PATH").unwrap()
+        );
+        let run = |args: &[&str]| {
+            let installer =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/linux/install.sh");
+            let done = std::process::Command::new("sh")
+                .arg(installer)
+                .args(args)
+                .env("HOME", &home)
+                .env("PATH", &path)
+                .env("ARKE_BUNDLE_PATH", &tarball)
+                .env_remove("XDG_DATA_HOME")
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "install.sh {args:?}: {done:?}");
+            fs::read_to_string(&calls).unwrap_or_default()
+        };
+
+        fs::create_dir_all(&home).unwrap();
+        assert_eq!(run(&[]), "", "no cache, nothing to refresh");
+        fs::write(theme.join("icon-theme.cache"), b"old").unwrap();
+        let installed = format!("-f -t {} yes\n", theme.display());
+        assert_eq!(run(&[]), installed);
+        assert_eq!(
+            run(&["--uninstall"]),
+            format!("{installed}-f -t {} no\n", theme.display())
+        );
+    }
+
     fn ico(entries: &[(u8, &[u8])]) -> Vec<u8> {
         let mut out = vec![0, 0, 1, 0];
         out.extend_from_slice(&u16::try_from(entries.len()).unwrap().to_le_bytes());

@@ -1,7 +1,6 @@
 [package]
 name = "arke-formats"
 description = "File formats Arke previews and reads text from: Office Open XML, Markdown, EXIF, text encodings, syntax highlighting"
-version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

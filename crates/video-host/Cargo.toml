@@ -1,7 +1,6 @@
 [package]
 name = "arke-video-host"
 description = "Arke's video host on Linux: plays Quick Look's videos with GStreamer in a process of its own, and reads videos' details and thumbnails for Arke"
-version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

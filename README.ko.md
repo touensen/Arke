@@ -9,7 +9,13 @@ GPU 렌더링, Rust로 작성, 작은 exe 하나.</p>
   <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=version&color=c2410c" alt="최신 릴리스"></a>
   <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?style=flat&label=stars&color=c2410c" alt="GitHub 별"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-c2410c" alt="Windows 10 및 11">
+  <a href="#linux-미리-보기"><img src="https://img.shields.io/badge/Linux-beta-c2410c" alt="Linux(베타)"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-c2410c" alt="AGPL-3.0"></a>
+</p>
+
+<p align="center">
+  <a href="https://trendshift.io/repositories/358399"><picture><source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/358399/daily?language=Rust&theme=dark"><img src="https://trendshift.io/api/badge/trendshift/repositories/358399/daily?language=Rust" width="250" height="55" alt="Trendshift: 오늘의 Rust 저장소 1위"></picture></a>
+  <a href="https://upstar.dev/r/Koimsurai/Arke"><picture><source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/Koimsurai/Arke/award/windows-dark.svg"><img src="https://upstar.dev/badge/Koimsurai/Arke/award/windows.svg" width="250" height="55" alt="Upstar, Windows: 주간 급상승 1위"></picture></a>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.ru.md">Русский</a> · <a href="README.fr.md">Français</a> · <b>한국어</b></p>
@@ -28,7 +34,9 @@ GPU 렌더링, Rust로 작성, 작은 exe 하나.</p>
 | **설치 프로그램** | [arke-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe) | [arke-arm64-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64-setup.exe) |
 | **휴대용** | [arke.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke.exe) | [arke-arm64.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64.exe) |
 
-[모든 릴리스](https://github.com/Koimsurai/Arke/releases) · [Scoop](#설치)
+어느 것인지 모르겠다면, 대부분의 PC는 x64입니다.
+
+[모든 릴리스](https://github.com/Koimsurai/Arke/releases) · [Scoop](#설치) · [Linux 미리 보기](#linux-미리-보기)
 
 </div>
 
@@ -78,10 +86,11 @@ Arke가 도움이 되었다면 GitHub에서 ⭐를 눌러 다른 사람들이 �
 
 - **검색**: 입력하는 대로 폴더 또는 컴퓨터 전체를 검색하며, 종류, 크기, 날짜 필터와 파일 내용
   검색을 지원합니다([검색 구문](docs/search.md), 영어).
-- **파일**: 일시 중지할 수 있는 작업 대기열, 실행 취소와 다시 실행, 일괄 이름 바꾸기, 파일을
+- **보기**: 자세히, 목록, 아이콘, 열, 사진. 폴더마다 보기, 정렬, 그룹, 열을 기억합니다.
+- **파일**: 하나씩 일시 중지할 수 있는 작업, 실행 취소와 다시 실행, 일괄 이름 바꾸기, 파일을
   모아 두는 임시 보관함.
-- **위치**: 오프라인일 때 즉시 실패하는 네트워크 공유, OneDrive 상태, 휴대폰, SFTP 및 WebDAV
-  (실험적), zip, 7z, tar, RAR 압축 파일.
+- **위치**: 오프라인일 때 즉시 실패하고 작은 파일 여러 개를 동시에 전송하는 네트워크 공유, OneDrive
+  상태, 휴대폰, SFTP 및 WebDAV(실험적), zip, 7z, tar, RAR 압축 파일.
 - **Windows**: 원하면 파일 탐색기 대신 폴더를 열고, 스크립트와 런처가 Arke와 연동할 수 있습니다
   ([연동](docs/integration.md), 영어).
 - **키보드와 화면 읽기 프로그램**: 모든 기능을 키보드로 사용할 수 있고, 모든 바로 가기 키를
@@ -131,6 +140,17 @@ scoop install arke/arke
 Arke는 약 1시간마다 GitHub에서 새 버전을 확인하며, 자체 키로 서명된 파일만 설치합니다. exe에는
 Windows용 코드 서명이 없으므로 처음 실행할 때 SmartScreen이 확인을 요청할 수 있습니다.
 
+### Linux 미리 보기
+
+Arke는 Linux에서도 실행됩니다. 지금은 릴리스 후보(RC)와 함께 나오는 미리 보기 버전이며 X11과 Wayland,
+x86_64와 ARM64를 지원합니다. 다음 명령은 root 없이 홈 폴더에 설치합니다.
+
+```bash
+curl -fsSL https://github.com/Koimsurai/Arke/releases/latest/download/install.sh | sh
+```
+
+[패키지, 지원 배포판, 현재 사용할 수 있는 기능](https://github.com/Koimsurai/Arke/issues/65)(영어)
+
 ## FAQ
 
 <details>
@@ -168,8 +188,8 @@ SHA-256 체크섬과 VirusTotal 검사 결과가 함께 제공되고,
 <details>
 <summary><b>Linux 버전이나 macOS 버전도 나오나요?</b></summary>
 
-아직은 계획이 없습니다. `crates/core`는 대부분 플랫폼에 의존하지 않지만, Arke를 Windows에서 빠르게
-만드는 부분(MFT 인덱스, 셸 통합)은 Windows 전용입니다. 필요한 것을 issue로 알려 주세요.
+Linux는 [미리 보기](#linux-미리-보기) 버전이 있습니다. macOS는 그다음입니다. 첫 조사에서 Mac에서도 실행할 수
+있음을 확인했지만 아직 일정은 없습니다([현재 상황](https://github.com/Koimsurai/Arke/discussions/1314)).
 
 </details>
 
@@ -180,9 +200,12 @@ SHA-256 체크섬과 VirusTotal 검사 결과가 함께 제공되고,
 
 - **Arke 안에서 실행되는 플러그인.** 다른 프로그램은 [연동 API](docs/integration.md)를 통해
   Arke와 함께 작동합니다.
-- **다른 프로그램에 코드를 넣는 것**, 예를 들어 열기 및 저장 대화 상자를 대체하는 것.
+- **기본적으로 다른 프로그램에 코드를 넣는 것.** 열기 및 저장 대화 상자를 대체하려면 그래야 합니다
+  ([현재 상황](https://github.com/Koimsurai/Arke/discussions/1288)).
 - **스스로 관리자 권한으로 실행하는 것.** 필요한 작업에서만 권한을 요청합니다.
 - **특정 프로그램만을 위한 특별 대응.**
+- **Windows 자체의 바로 가기 메뉴로 바꾸는 것.** 다른 프로그램의 항목은 Arke 메뉴에도 있으며,
+  원하면 모두 첫 단계에 표시할 수 있습니다.
 - **요청하지 않은 네트워크 연결**, 그리고 원격 분석.
 - Arke 안의 **웹 브라우저**.
 - **취향마다의 설정**, 그리고 **Arke를 느리게 하는 모든 것**.
@@ -191,9 +214,19 @@ SHA-256 체크섬과 VirusTotal 검사 결과가 함께 제공되고,
 ## 피드백
 
 **설정 › 정보 및 업데이트 › 문제 보고**는 사용 중인 버전, 주요 설정, 최신 로그 줄을 채운 issue를
-만들며, 계정, 컴퓨터, 서버, 파일 이름은 제거됩니다. Arke가 시작되지 않으면 로그는
+만들며, 계정, 컴퓨터, 서버, 파일 이름은 제거됩니다. Arke 설치 방식(폴더 이름은 가림)과 메모리
+사용량, Windows 보안에 표시되는 바이러스 백신 제품과 켜짐 여부, 바이러스 백신 파일 시스템 필터,
+드라이브마다 종류, 파일 시스템, Dev Drive 여부, BitLocker 잠금, 남은 공간(레이블은 가림)도
+포함됩니다. 보내기 전에 정확한 내용을 볼 수 있습니다. Arke가 시작되지 않으면 로그는
 `%LOCALAPPDATA%\Arke\arke.log`에 있습니다. 아이디어와 표현 수정도
 [issue](https://github.com/Koimsurai/Arke/issues)로 환영합니다.
+
+## Arke 후원하기
+
+Arke는 무료 오픈 소스이고 유료 버전이 없으며, 모든 기능을 누구나 쓸 수 있습니다. 감사의 마음을 전하고 싶다면
+[Ko-fi](https://ko-fi.com/koimsurai)나 [爱发电(Afdian)](https://afdian.com/a/koimsurai)(WeChat Pay, Alipay)에서
+후원할 수 있습니다. 받은 돈은 개발에 쓰는
+AI 도구와 테스트용 컴퓨터에만 씁니다. 후원해도 추가되는 기능은 없고, 후원하지 않아도 전혀 괜찮습니다.
 
 ## 소스에서 빌드
 
@@ -225,12 +258,34 @@ Arke는 Zed 편집기의 UI 프레임워크인 [GPUI](https://github.com/zed-ind
 [Files](https://files.community/) 앱에서 많이 배웠으며, 탭 사이드바는 Arc 브라우저에 대한
 오마주입니다. [LINUX DO](https://linux.do) 커뮤니티에 감사드립니다.
 
-Arke는 [阮一峰의 기술 주간지 #420](https://www.ruanyifeng.com/blog/2026/11/weekly-issue-420.html)에
-소개되었고, [awesome-rust](https://github.com/rust-unofficial/awesome-rust),
+Arke는 [Windows Weekly 1013](https://twit.tv/shows/windows-weekly/episodes/1013)의 추천 앱으로 선정되었고,
+[Thurrott](https://www.thurrott.com/windows/windows-11/344630/tip-get-this-free-rust-based-file-explorer-replacement)(영어),
+[Neowin](https://www.neowin.net/news/all-new-windows-11-file-explorer-shows-insane-speed-feats-vs-official-microsoft-app/)(영어),
+[Wccftech](https://wccftech.com/this-free-rust-based-windows-11-file-explorer-alternative-sends-20000-files-to-the-recycle-bin-in-just-0-2-seconds-over-200x-faster-than-microsofts-own/)(영어),
+[窓の杜](https://forest.watch.impress.co.jp/docs/review/2163895.html)(일본어),
+[WinFuture](https://winfuture.de/news,163197.html)(독일어),
+[IT-Connect](https://www.it-connect.fr/arke-alternative-explorateur-fichiers-windows/)(프랑스어),
+[阮一峰의 기술 주간지 #420](https://www.ruanyifeng.com/blog/2026/11/weekly-issue-420.html)(중국어)에
+소개되었습니다. [awesome-rust](https://github.com/rust-unofficial/awesome-rust),
 [awesome-gpui](https://github.com/zed-industries/awesome-gpui), 그리고
 [AlternativeTo](https://alternativeto.net/software/arke/about/)에 등록되어 있습니다.
 
-이름은 그리스 신화에서 유래했습니다. 아르케는 이리스의 쌍둥이 자매이며, 둘 다 날개 달린 전령입니다.
+## 이름의 유래
+
+아르케(Arke)는 그리스 신화에서 무지개의 여신이자 신들의 전령인 이리스의 쌍둥이 자매입니다. 처음에는
+Iris라고 부르려고 했습니다. 빠르고 아름다우며, 늘 무언가를 이곳에서 저곳으로 나르니까요. 하지만
+이리스는 이미 모두가 압니다. 아르케에게도 무지갯빛 날개가 있었지만, 티탄의 편에 서면서 제우스에게
+빼앗겼습니다. 이리스의 무지개 옆에 희미하게 보이는 두 번째 무지개가 아르케라는 이야기도 있으니,
+다음에 쌍무지개를 보면 찾아보세요. 이 이름은 Arc 브라우저에 대한 오마주이기도 합니다.
+
+## 스타 수 변화
+
+<a href="https://www.star-history.com/#Koimsurai/Arke&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Koimsurai/Arke&type=Date&theme=dark">
+    <img src="https://api.star-history.com/svg?repos=Koimsurai/Arke&type=Date" alt="Arke의 GitHub 스타 수 변화">
+  </picture>
+</a>
 
 ## 라이선스
 

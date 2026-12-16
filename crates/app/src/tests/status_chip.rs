@@ -113,6 +113,38 @@ fn the_row_shows_the_item_count_under_the_list(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("status-row-selection").is_none());
 }
 
+/// One item selected also says when it was changed and made; two don't (there is no one date).
+#[gpui::test]
+fn one_selected_item_adds_its_dates(cx: &mut TestAppContext) {
+    let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let mut dated = Entry::new("dated.txt", EntryKind::File, 5, Some(stamp), 0);
+    dated.created = Some(stamp);
+    let fs = FakeFs::new();
+    fs.insert_dir(DIR, vec![dated, file("plain.txt", 7)]);
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), DIR);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(DIR));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    settle(cx);
+    select(cx, &view, &["dated.txt"]);
+    let text = row_text(cx).unwrap_or_default();
+    assert!(text.contains(" · Modified "), "{text}");
+    assert!(text.contains(" · Created "), "{text}");
+    // No dates known: nothing after the size.
+    select(cx, &view, &["plain.txt"]);
+    let text = row_text(cx).unwrap_or_default();
+    assert!(
+        !text.contains("Modified") && !text.contains("Created"),
+        "{text}"
+    );
+    select(cx, &view, &["dated.txt", "plain.txt"]);
+    let text = row_text(cx).unwrap_or_default();
+    assert!(
+        !text.contains("Modified") && !text.contains("Created"),
+        "{text}"
+    );
+}
+
 /// With files selected: their count and size after the item count; with nothing selected again,
 /// the count alone.
 #[gpui::test]
@@ -133,6 +165,138 @@ fn a_selection_adds_its_count_and_size(cx: &mut TestAppContext) {
     );
     select(cx, &view, &[]);
     assert_eq!(row_text(cx).as_deref(), Some("3 items"));
+}
+
+/// With "Calculate folder sizes" off, a selection with folders says how many of them its size
+/// leaves out, with "Calculate size" after it. A click works out just those folders: their sizes
+/// join the total and show in the Size column, and the offer goes (#991). Leaving the folder
+/// forgets them.
+#[gpui::test]
+fn the_row_offers_to_calculate_the_selected_folders(cx: &mut TestAppContext) {
+    use crate::explorer::FolderSize;
+    let fs = FakeFs::new();
+    fs.insert_dir(DIR, vec![file("a.txt", 12), dir("sub"), dir("big")]);
+    // Joined as the walk joins them: on Linux `C:\chip` is a folder name of its own.
+    fs.insert_dir(Path::new(DIR).join("sub"), vec![file("x.bin", 100)]);
+    fs.insert_dir(Path::new(DIR).join("big"), vec![file("y.bin", 1000)]);
+    fs.insert_many(OTHER, 2);
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), DIR);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.folder_sizes = false, cx));
+    });
+    wait_until(cx, &view, "load", loaded(DIR));
+    cx.simulate_resize(size(px(1200.), px(650.)));
+    settle(cx);
+    // Files only: nothing is left out, nothing offered.
+    select(cx, &view, &["a.txt"]);
+    assert!(cx.debug_bounds("status-row-calculate").is_none());
+    select(cx, &view, &["a.txt", "sub", "big"]);
+    let three = t!("sel.count", count = "3");
+    let left_out = tn!("sel.left_out", 2usize);
+    assert_eq!(
+        row_text(cx),
+        Some(format!("3 items, {three} · {}{left_out}", format_size(12)))
+    );
+    assert!(cx.debug_bounds("status-row-calculate").is_some());
+    assert_eq!(
+        view.read_with(cx, |v, _| v.folder_size("sub")),
+        FolderSize::Unknown,
+        "nothing walked before the click"
+    );
+    click_drawn(cx, "status-row-calculate");
+    wait_until(cx, &view, "sizes", |v| {
+        matches!(v.folder_size("sub"), FolderSize::Known { bytes: 100, .. })
+            && matches!(v.folder_size("big"), FolderSize::Known { bytes: 1000, .. })
+    });
+    settle(cx);
+    assert_eq!(
+        row_text(cx),
+        Some(format!("3 items, {three} · {}", format_size(1112)))
+    );
+    assert!(cx.debug_bounds("status-row-calculate").is_none());
+    // Somewhere else and back: forgotten, offered again.
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(OTHER), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "other", loaded(OTHER));
+    view.update(cx, |v, cx| v.navigate(PathBuf::from(DIR), NavKind::New, cx));
+    wait_until(cx, &view, "back", loaded(DIR));
+    settle(cx);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.folder_size("sub")),
+        FolderSize::Unknown
+    );
+}
+
+/// A folder's size asked for in the preview pane shows in the Size column and the status row
+/// too, and the other way round: neither place offers what the other has worked out (#991). The
+/// pane's summary of several items says what its total leaves out only while it does.
+#[gpui::test]
+fn the_preview_and_the_row_share_the_sizes_asked_for(cx: &mut TestAppContext) {
+    use super::preview_info::info_value;
+    use crate::explorer::FolderSize;
+    let known = |v: &Explorer, name: &str, want: u64| matches!(v.folder_size(name), FolderSize::Known { bytes, .. } if bytes == want);
+    let fs = FakeFs::new();
+    fs.insert_dir(DIR, vec![dir("big"), dir("sub"), file("a.txt", 12)]);
+    fs.insert_dir(Path::new(DIR).join("big"), vec![file("y.bin", 1000)]);
+    fs.insert_dir(Path::new(DIR).join("sub"), vec![file("x.bin", 100)]);
+    fs.insert_many(OTHER, 2);
+    // Opened elsewhere: the list would work out (and remember) the sizes until they are off.
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), OTHER);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "elsewhere", loaded(OTHER));
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.folder_sizes = false;
+                    st.preview_pane = true;
+                },
+                cx,
+            );
+        });
+    });
+    view.update(cx, |v, cx| {
+        v.display.preview_pane = true;
+        v.navigate(PathBuf::from(DIR), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "load", loaded(DIR));
+    cx.simulate_resize(size(px(1400.), px(800.)));
+    settle(cx);
+
+    let label = t!("col.size").to_string();
+    let calculate = t!("sel.calculate").to_string();
+    // Asked for in the pane: the list and the row have it.
+    cx.simulate_keystrokes("down");
+    wait_screen(cx, "big offered", |cx| {
+        info_value(cx, &label).as_deref() == Some(calculate.as_str())
+    });
+    click_drawn(cx, "pane-calculate-size");
+    wait_until(cx, &view, "big in the list", |v| known(v, "big", 1000));
+    settle(cx);
+    assert!(cx.debug_bounds("status-row-calculate").is_none());
+
+    // Asked for in the row: the pane has it.
+    cx.simulate_keystrokes("down");
+    wait_screen(cx, "sub offered", |cx| {
+        info_value(cx, &label).as_deref() == Some(calculate.as_str())
+    });
+    click_drawn(cx, "status-row-calculate");
+    wait_screen(cx, "sub in the pane", |cx| {
+        info_value(cx, &label).as_deref() == Some(format_size(100).as_str())
+    });
+    assert!(view.read_with(cx, |v, _| known(v, "sub", 100)));
+
+    // All of them known: nothing is left out of the total.
+    select(cx, &view, &["big", "sub", "a.txt"]);
+    let totals = view.read_with(cx, |v, _| v.selection_totals()).unwrap();
+    assert_eq!((totals.size, totals.uncounted_dirs), (Some(1112), 0));
+    // F5 forgets them.
+    cx.simulate_keystrokes("f5");
+    settle(cx);
+    assert!(view.read_with(cx, |v, _| !known(v, "big", 1000)));
 }
 
 /// Settings › Files and folders hides the row and the list takes its room; turned on again it

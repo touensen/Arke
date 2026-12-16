@@ -1,76 +1,56 @@
-name: Bug report
-description: Something in Arke doesn't work as it should.
-labels: [bug]
+name: Bug report / 问题回报
+description: Something in Arke doesn't work as it should. / Arke 有地方不正常。
+labels: [bug, triage]
+# Arke's "Report a problem" fills in `version`, `windows`, `arch` and `log` by these ids, and tells
+# people to paste the whole report in the Log box: keep the ids and that label.
 body:
   - type: markdown
     attributes:
       value: |
-        The quickest way to report a bug is from Arke itself: **Settings › About › Report a problem › Open an issue on GitHub**. It opens this form with your version, system, settings and recent log already filled in, with your account, computer, server and file names taken out. Fill it in yourself if Arke won't start.
-
-        **One problem per issue.** Unrelated problems go in separate issues, so each one can be fixed and closed on its own.
+        Best sent from Arke: Settings › About and updates › Report a problem. It fills in most of this.
+        最好从 Arke 里发：设置 › 关于与更新 › 反馈问题，大部分会自动填好。
   - type: textarea
     id: what-happened
     attributes:
-      label: What happened?
-    validations:
-      required: true
-  - type: textarea
-    id: steps
-    attributes:
-      label: Steps to reproduce
-      placeholder: |
-        1. Open a folder with ...
-        2. Press ...
-        3. ...
-  - type: textarea
-    id: expected
-    attributes:
-      label: What did you expect?
-  - type: input
-    id: version
-    attributes:
-      label: Arke version
-      description: Shown in Settings › About.
-      placeholder: "0.1.0"
-    validations:
-      required: true
-  - type: dropdown
-    id: platform
-    attributes:
-      label: Platform
-      options:
-        - Windows
-        - Linux
-    validations:
-      required: true
-  # The id stays `windows`: Arke's "Report a problem" fills this field in by that name.
-  - type: input
-    id: windows
-    attributes:
-      label: System version
-      description: On Windows, run `winver` to see it. On Linux, the distribution, kernel and desktop.
-      placeholder: "Windows 11 24H2 (26100.2033), or Ubuntu 24.04, kernel 6.8, GNOME on Wayland"
-    validations:
-      required: true
-  - type: dropdown
-    id: arch
-    attributes:
-      label: Build
-      options:
-        - x64
-        - ARM64
+      label: What happened? / 发生了什么？
+      description: |
+        What you did, what happened, and what you expected.
+        你做了什么、结果怎样、你预期会怎样。
     validations:
       required: true
   - type: textarea
     id: log
     attributes:
-      label: Log
-      description: Filled in when you report from Arke (Settings › About › Report a problem), with names taken out. Otherwise the last lines of `%LOCALAPPDATA%\Arke\arke.log` (Windows) or `~/.local/state/arke/arke.log` (Linux); check them for names you'd rather not share.
+      label: Log / 日志
+      description: |
+        Coming from Arke? Press Ctrl+V here for the whole report, or drag the saved file in.
+        从 Arke 过来的话，在这里按 Ctrl+V 贴上完整报告，或把保存的文件拖进来。
       render: text
+  - type: input
+    id: version
+    attributes:
+      label: Arke version / Arke 版本
+      placeholder: "0.13.2"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: System version / 系统版本
+      placeholder: "Windows 11 24H2 (26100.2033), Ubuntu 24.04"
+    validations:
+      required: true
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Build / 版本类型
+      options:
+        - x64
+        - ARM64
   - type: checkboxes
     id: searched
     attributes:
-      label: Before you submit
+      label: Before you submit / 提交前
       options:
-        - label: I searched the existing issues and this one isn't there yet.
+        - label: I searched first, and this is one problem. / 我搜索过，而且这里只写一个问题。
           required: true

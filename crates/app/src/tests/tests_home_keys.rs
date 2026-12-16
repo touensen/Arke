@@ -147,9 +147,7 @@ fn a_recent_file_is_removed_from_the_recent_files(cx: &mut TestAppContext) {
     key(cx, "end");
     assert_eq!(cursor(&ws, cx).as_deref(), Some(RECENT_B));
     key(cx, "shift-f10");
-    let labels = ws
-        .update(cx, |ws, _| ws.menu_labels())
-        .expect("the file's menu is open");
+    let labels = side_menus::labels(cx).expect("the file's menu is open");
     assert_eq!(
         labels.last().cloned(),
         Some(t!("menu.remove_recent").into_owned())
@@ -299,18 +297,15 @@ fn the_first_key_shows_the_ring(cx: &mut TestAppContext) {
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn shift_f10_opens_the_home_cards_menu(cx: &mut TestAppContext) {
     let (ws, _shell, cx) = window(cx);
-    let menu = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        ws.update(cx, |ws, _| ws.menu_labels())
-    };
     key(cx, "home");
     key(cx, "right");
-    assert_eq!(menu(&ws, cx), None);
+    assert_eq!(side_menus::labels(cx), None);
     key(cx, "shift-f10");
-    let labels = menu(&ws, cx).expect("the favorite's menu");
+    let labels = side_menus::labels(cx).expect("the favorite's menu");
     assert!(!labels.is_empty());
     // The menu has the keys while it is open (#795); Esc gives them back to the card.
     key(cx, "escape");
-    assert_eq!(menu(&ws, cx), None);
+    assert_eq!(side_menus::labels(cx), None);
     assert_eq!(cursor(&ws, cx).as_deref(), Some(WORK), "on the same card");
 }
 

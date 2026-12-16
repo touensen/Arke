@@ -28,10 +28,12 @@ pub(crate) fn sidebar_mark() -> impl IntoElement {
         .child(img(SMALL.clone()).size(theme::icon()))
 }
 
-/// About page mark, shown next to the app name and version.
+/// About page mark, shown next to the app name and version. 62 px: the drawing sits within its
+/// canvas with more room around it since it was centered for the taskbar (#1012), and at 56 px it
+/// looked smaller than before; 62 gives it the area it had (its box 88×73 of 96 against 93×84).
 pub(crate) fn about_mark() -> AnyElement {
     img(LARGE.clone())
-        .size(crate::theme::scaled_px(56.))
+        .size(crate::theme::scaled_px(62.))
         .flex_none()
         .into_any_element()
 }

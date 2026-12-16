@@ -75,7 +75,9 @@
 //! the folder the items are in already, or into one of the dragged folders ([`Dest::useful`]).
 //! With Alt or the right button, the folder the items are in already ([`Dest::here`]) asks
 //! with a copy first and shortcuts, and no move, as File Explorer's right drag offers "Copy
-//! here" and "Create shortcuts here" there (#667).
+//! here" and "Create shortcuts here" there (#667). Ctrl alone there makes a copy beside the items
+//! ("a - Copy.txt", which Windows names), as File Explorer's Ctrl drag does; Shift and
+//! Ctrl+Shift do nothing there.
 //!
 //! # The Recycle Bin
 //!
@@ -757,7 +759,13 @@ const fn insert_at(zone: Zone) -> Insert {
 fn into_folder(input: &DropInput<'_>, role: Role) -> DropDecision {
     let spring = folder_spring(role);
     let asks = input.keys.alt || input.button == Button::Right;
-    let Some(dest) = input.dest.filter(|d| d.useful || (asks && d.here)) else {
+    // Ctrl alone in the folder the items are in already makes a copy beside them, as File Explorer
+    // does ("a - Copy.txt"). Without a key, or with Shift, there is still nothing to do there.
+    let duplicates = input.keys.ctrl && !input.keys.shift && !asks;
+    let Some(dest) = input
+        .dest
+        .filter(|d| d.useful || ((asks || duplicates) && d.here))
+    else {
         return refused(Some(Label::NoTarget), spring);
     };
     if input.source == Source::Shell && !dest.kind.in_shell() {
@@ -1427,6 +1435,29 @@ mod tests {
                     .button(Button::Right)
                     .useless(),
                 takes(ask(Transfer::Copy, COPY_OR_LINK), OFF, CHOOSE),
+            ),
+            (
+                "Ctrl in the folder they are in makes a copy beside them, as File Explorer does",
+                drag(Files, folder(Role::ListBackground)).ctrl().useless(),
+                takes(COPY, OFF, COPY_TO),
+            ),
+            (
+                "Ctrl+Shift there still does nothing",
+                drag(Files, folder(Role::ListBackground))
+                    .ctrl()
+                    .shift()
+                    .useless(),
+                refuses(Some(NO_TARGET)),
+            ),
+            (
+                "Shift there does nothing either",
+                drag(Files, folder(Role::ListBackground)).shift().useless(),
+                refuses(Some(NO_TARGET)),
+            ),
+            (
+                "Ctrl into one of the dragged folders: nothing",
+                drag(Files, ROW).ctrl().into_itself(),
+                refuses(Some(NO_TARGET)),
             ),
             (
                 "Alt in the folder they are in asks the same",
@@ -2407,7 +2438,7 @@ mod tests {
             Label::NoTarget,
         ];
         for locale in [
-            "en", "zh-TW", "zh-CN", "de", "es", "pt-BR", "ja", "ru", "fr", "ko",
+            "en", "zh-TW", "zh-CN", "de", "es", "pt-BR", "ja", "ru", "fr", "ko", "th",
         ] {
             for label in labels {
                 let key = label.key();

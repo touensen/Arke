@@ -95,11 +95,14 @@ fn every_tab_showing_the_folder_follows(cx: &mut TestAppContext) {
     wait_until(cx, &views[2], "other", loaded(r"C:\other"));
 }
 
-/// A folder that is deleted is not a rename: the tab stays on it, and the refresh that finds it
-/// gone reports it as before. An unrelated rename changes nothing.
+/// A folder that is deleted is not a rename: the tab doesn't follow an unrelated rename, and the
+/// refresh that finds it gone goes up to the nearest folder still there, as any deleted folder
+/// shown does.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_deleted_folder_is_not_followed(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
+    fs.insert_dir(r"C:\a", vec![dir("x")]);
     fs.insert_dir(r"C:\a\x", vec![file("f.txt", 1)]);
     let (ws, cx) = setup_workspace(cx, Arc::clone(&fs), r"C:\a\x");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
@@ -110,8 +113,99 @@ fn a_deleted_folder_is_not_followed(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| {
         v.navigate(PathBuf::from(r"C:\a\x"), NavKind::Refresh, cx);
     });
-    wait_until(cx, &view, "the refresh fails", |v| v.error.is_some());
-    view.update(cx, |v, _| {
-        assert_eq!(v.display_path(), Some(Path::new(r"C:\a\x")));
+    wait_until(cx, &view, "the tab leaves the deleted folder", |v| {
+        v.display_path() != Some(Path::new(r"C:\a\x"))
     });
+    view.update(cx, |v, _| {
+        assert_eq!(v.display_path(), Some(Path::new(r"C:\a")));
+    });
+}
+
+/// However a folder is renamed in Arke (in the list, with several others, as administrator, or
+/// by undoing or redoing that), a pinned tab behind that shows it follows, and so does the
+/// favorite, with the name the user gave it. The system's notices, which tests don't have, only
+/// tell of some of these, and of none to the favorites.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn every_rename_is_followed_by_tabs_and_favorites(cx: &mut TestAppContext) {
+    use crate::explorer::ops::OpFollowUp;
+    use crate::settings::SettingsStore;
+
+    type Step = fn(&Entity<Explorer>, &mut VisualTestContext);
+    fn rename_op(from: &str, to: &str) -> FileOp {
+        FileOp::Rename {
+            path: Path::new(r"C:\a").join(from),
+            new_name: to.into(),
+        }
+    }
+    fn run(view: &Entity<Explorer>, cx: &mut VisualTestContext, op: FileOp) {
+        view.update(cx, |v, cx| v.run_op(op, OpFollowUp::default(), cx));
+    }
+
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\a", vec![dir("x"), dir("other")]);
+    for name in ["x", "y", "z", "w"] {
+        fs.insert_dir(Path::new(r"C:\a").join(name), vec![file("f.txt", 1)]);
+    }
+    let (ws, cx) = setup_workspace(cx, Arc::clone(&fs), r"C:\a");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\a"));
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_tab(PathBuf::from(r"C:\a\x"), 1, false, window, cx);
+    });
+    let beside = ws.update(cx, |ws, _| ws.tab_views().nth(1).cloned().unwrap());
+    wait_until(cx, &beside, "beside", loaded(r"C:\a\x"));
+    ws.update(cx, |ws, cx| ws.toggle_pin(1, cx));
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |s| {
+                    s.favorites = Some(vec![r"C:\a\x\sub".into(), r"C:\a".into()]);
+                    s.pinned = vec![r"C:\a\x".into()];
+                    let key = crate::place_names::key(Path::new(r"C:\a\x"));
+                    s.favorite_names.insert(key, "Work".into());
+                },
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+
+    let steps: [(&str, &str, Step); 5] = [
+        ("renamed in the list", "y", |view, cx| {
+            run(view, cx, rename_op("x", "y"));
+        }),
+        ("undone", "x", |_, cx| cx.simulate_keystrokes("ctrl-z")),
+        ("redone", "y", |_, cx| cx.simulate_keystrokes("ctrl-y")),
+        ("renamed with another", "z", |view, cx| {
+            let items = [("y", "z"), ("other", "another")]
+                .map(|(from, to)| (Path::new(r"C:\a").join(from), to.to_owned()))
+                .to_vec();
+            run(view, cx, FileOp::RenameMany { items });
+        }),
+        ("renamed as administrator", "w", |view, cx| {
+            view.update(cx, |v, cx| v.run_elevated_for_test(rename_op("z", "w"), cx));
+        }),
+    ];
+    for (how, name, step) in steps {
+        step(&view, cx);
+        wait_until(cx, &view, how, |v| v.running.count() == 0);
+        cx.run_until_parked();
+        let now = Path::new(r"C:\a").join(name);
+        let shown = beside.update(cx, |v, _| v.display_path().map(Path::to_path_buf));
+        assert_eq!(shown.as_deref(), Some(now.as_path()), "the tab, {how}");
+        let settings = settings(cx);
+        assert_eq!(
+            settings.pinned,
+            std::slice::from_ref(&now),
+            "the favorite, {how}"
+        );
+        assert_eq!(
+            settings.favorites,
+            Some(vec![now.join("sub"), PathBuf::from(r"C:\a")]),
+            "a favorite inside it, {how}"
+        );
+        let given = settings.favorite_names.get(&crate::place_names::key(&now));
+        assert_eq!(given.map(String::as_str), Some("Work"), "its name, {how}");
+    }
 }

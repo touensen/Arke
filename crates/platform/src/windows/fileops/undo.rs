@@ -15,10 +15,11 @@ use super::engine::{finish, run};
 use super::perform::with_failures;
 use super::recorder::Recorder;
 use super::recycle_bin::forget_recycled;
-use super::{Com, Guard, HIDE_PROGRESS, TopItems, failures, message, shell_item};
+use super::{Com, Guard, HIDE_PROGRESS, TopItems, WINDOWS_ASKS, failures, message, shell_item};
 use crate::error::PlatformError;
 use crate::types::WindowRef;
 use crate::types::{FileOp, ItemFailure, OpOutcome, PutBack, Undo};
+use crate::windows::fast_recycle::{self, Fit};
 use crate::windows::{long_path, shell_notify};
 
 /// Undoes an operation: moves items back, or recycles newly created ones.
@@ -80,20 +81,31 @@ fn undo_with(
     let _watches = arke_core::watches::hold(touched.iter().map(PathBuf::as_path));
     match undo {
         // Created items already gone count as undone.
-        Undo::Remove(paths) => run(
-            &FileOp::Delete {
-                paths: paths.clone(),
-                recycle: true,
-            },
-            owner,
-            silent,
-            sink,
-            &mut Vec::new(),
-            // An undo isn't offered for undo itself: without the sink only its progress is lost.
-            &mut false,
-            None,
-            false,
-        ),
+        Undo::Remove(paths) => {
+            // More than the Recycle Bin holds: Windows asks about it, as for its own undo.
+            let mut limits = fast_recycle::Limits::default();
+            let fits = paths
+                .iter()
+                .all(|path| matches!(limits.take(path, None, 0), Fit::Bin(_)));
+            WINDOWS_ASKS.set(!fits);
+            let result = run(
+                &FileOp::Delete {
+                    paths: paths.clone(),
+                    recycle: true,
+                },
+                owner,
+                silent,
+                sink,
+                &mut Vec::new(),
+                // An undo isn't offered for undo itself: without the sink only its progress is
+                // lost.
+                &mut false,
+                None,
+                false,
+            );
+            WINDOWS_ASKS.set(false);
+            result
+        }
         Undo::PutBack(items) => {
             let _com = Com::init()?;
             // SAFETY: COM is initialized on this thread.

@@ -155,6 +155,9 @@ pub(crate) struct SettingsPanel {
     pub(super) focus: FocusHandle,
     /// The categories, one tab stop: Up and Down pick the category (#322).
     nav_focus: FocusHandle,
+    /// The categories with their names open over the page while the pointer rests on them as
+    /// icons (#772), as the collapsed sidebar opens over the content.
+    nav_flyout: NavFlyout,
     /// The theme tiles and the accent swatches, one tab stop each (#322).
     radios: [FocusHandle; 2],
     scroll: ScrollHandle,
@@ -222,6 +225,9 @@ pub(crate) struct SettingsPanel {
     #[cfg(windows)]
     pub(super) uninstall_closing:
         Option<crate::motion::Leaving<super::uninstall_page::UninstallAsk>>,
+    /// Whether Windows sends the taskbar's File Explorer icon straight to File Explorer, read once
+    /// when the page opens (#1281); Integration says so under "Open folders in Arke".
+    pub(super) direct_launch: bool,
     /// The search box in the title bar and what it found (#400).
     search: search::Search,
     /// Each modified row's "↺" focus, made the first time the row is modified (`reset.rs`).
@@ -313,6 +319,128 @@ fn nav_line() -> AnyElement {
         .mx(theme::s_12())
         .my(theme::s_4())
         .bg(theme::line())
+        .into_any_element()
+}
+
+/// The categories' names open over the page while the pointer rests on their icons (#772).
+#[derive(Default)]
+struct NavFlyout {
+    /// Shown over the page.
+    open: bool,
+    /// Bumped by every move over the icons and by leaving them, so a pending open no longer
+    /// wanted drops.
+    rest: u64,
+    /// A close is pending (the pointer is outside the open names).
+    closing: bool,
+    /// Bumped when a close is asked for or the pointer comes back, so a pending close no longer
+    /// wanted drops.
+    close: u64,
+}
+
+/// How the categories are drawn.
+#[derive(Clone, Copy)]
+enum NavLook {
+    /// The list itself: icons only (`compact`); `held` while it has the keyboard, `ring` with
+    /// its focus ring shown.
+    List {
+        compact: bool,
+        held: bool,
+        ring: bool,
+    },
+    /// The names' flyout over the page.
+    Flyout,
+}
+
+/// The categories' column: the list, or its flyout over the page laid out the same way, so each
+/// name's row is where its icon is.
+fn nav_column(column: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    column
+        .h_full()
+        .p(theme::s_8())
+        .flex()
+        .flex_col()
+        .gap(theme::s_2())
+}
+
+/// One category's row: its icon, and its name unless the list is icons only. As tall as the
+/// sidebar's rows, with the same gap between icon and name and the same plain selection, so the
+/// two lists read as one design (#772).
+fn nav_category(
+    ix: usize,
+    def: &PageDef,
+    on: bool,
+    look: NavLook,
+    cx: &mut Context<SettingsPanel>,
+) -> AnyElement {
+    let title = page_title(def);
+    let (compact, flyout, held, ring) = match look {
+        NavLook::List {
+            compact,
+            held,
+            ring,
+        } => (compact, false, held, ring),
+        NavLook::Flyout => (false, true, false, false),
+    };
+    let id = if flyout {
+        ("settings-category-flyout", ix)
+    } else {
+        ("settings-category", ix)
+    };
+    div()
+        .id(id)
+        // The flyout repeats the list for the pointer; a screen reader has the list itself.
+        .when(!flyout, |d| {
+            d.a11y_lazy(gpui::Role::Tab, {
+                let title = title.clone();
+                move || title.to_string()
+            })
+            .aria_selected(on)
+            // Read as focused while the categories have the focus, not while a control on the
+            // page under them does.
+            .when(
+                on && held,
+                gpui::StatefulInteractiveElement::aria_active_descendant,
+            )
+        })
+        .when(on && ring, |d| d.shadow(theme::focus_ring()))
+        .relative()
+        .h(theme::h_row_side())
+        .px(theme::s_12())
+        .flex()
+        .items_center()
+        .gap(theme::s_8())
+        .rounded(theme::r_8())
+        .cursor_pointer()
+        .when(on, |d| d.bg(theme::selection()).text_color(theme::text()))
+        .when(!on, |d| {
+            d.text_color(theme::text_muted())
+                .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
+        })
+        .when(compact, |d| d.tooltip(super::tooltip(title.clone())))
+        .child(
+            svg()
+                .path(def.icon.path())
+                .flex_none()
+                .size(theme::icon())
+                .text_color(if on {
+                    theme::text()
+                } else {
+                    theme::text_subtle()
+                }),
+        )
+        .when(!compact, |d| {
+            d.child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(title),
+            )
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.show_category(ix, cx);
+        }))
         .into_any_element()
 }
 
@@ -749,6 +877,7 @@ impl SettingsPanel {
             shell,
             focus: cx.focus_handle(),
             nav_focus: stop_handle(cx),
+            nav_flyout: NavFlyout::default(),
             radios: std::array::from_fn(|_| stop_handle(cx)),
             scroll: ScrollHandle::new(),
             scrollbar_drag: ScrollbarDrag::default(),
@@ -790,6 +919,7 @@ impl SettingsPanel {
             uninstall: None,
             #[cfg(windows)]
             uninstall_closing: None,
+            direct_launch: crate::platform::takeover::icon_skips_handler(cx),
             search,
             reset_keys: RefCell::default(),
             row_bounds: Rc::default(),
@@ -1057,96 +1187,172 @@ impl SettingsPanel {
             .child(crate::explorer::caption_buttons(window))
     }
 
-    /// The category list on the left of the paper.
+    /// The category list on the left of the paper. As icons (`compact`), resting the pointer on
+    /// it opens the list with the names over the page (#772).
     fn render_nav(&self, compact: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let selected = self.category.min(PAGES.len() - 1);
         let nav_held = self.nav_focus.is_focused(window);
         // The ring goes on the selected category rather than round the whole column.
         let nav_ring = nav_held && window.last_input_was_keyboard();
-        div()
-            .id("settings-nav")
+        let look = NavLook::List {
+            compact,
+            held: nav_held,
+            ring: nav_ring,
+        };
+        let flyout = (compact && self.nav_flyout.open).then(|| self.render_nav_flyout(cx));
+        nav_column(div().id("settings-nav"))
+            .debug_selector(|| "settings-nav".to_owned())
             .a11y(gpui::Role::TabList, t!("settings.title"))
             .track_focus(&self.nav_focus)
             .key_stop_plain()
             .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
-                if !event.keystroke.modifiers.modified() && this.nav_key(&event.keystroke.key, cx)
-                {
+                if !event.keystroke.modifiers.modified() && this.nav_key(&event.keystroke.key, cx) {
                     cx.stop_propagation();
                 }
             }))
             .flex_none()
             .w(if compact { nav_w_compact() } else { nav_w() })
-            .h_full()
-            .p(theme::s_8())
-            .flex()
-            .flex_col()
-            .gap(theme::s_2())
+            .relative()
             .border_r_1()
             .border_color(theme::line())
-            .children(
-                PAGES
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(ix, def)| {
-                        let title = page_title(def);
-                        let on = ix == selected;
-                        let line = (ix + 1 == PAGES.len()).then(nav_line);
-                        let category = div()
-                            .id(("settings-category", ix))
-                            .a11y_lazy(gpui::Role::Tab, {
-                                let title = title.clone();
-                                move || title.to_string()
-                            })
-                            .aria_selected(on)
-                            // Read as focused while the categories have the focus, not while a
-                            // control on the page under them does.
-                            .when(on && nav_held, gpui::StatefulInteractiveElement::aria_active_descendant)
-                            .when(on && nav_ring, |d| d.shadow(crate::theme::focus_ring()))
-                            .relative()
-                            .h(theme::h_row() + theme::s_4())
-                            .px(theme::s_12())
-                            .flex()
-                            .items_center()
-                            .gap(theme::s_12())
-                            .rounded(theme::r_8())
-                            .cursor_pointer()
-                            .when(on, |d| d.bg(theme::selection()))
-                            .when(!on, |d| {
-                                d.text_color(theme::text_muted())
-                                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
-                            })
-                            .when(compact, |d| d.tooltip(super::tooltip(title.clone())))
-                            .child(
-                                svg()
-                                    .path(def.icon.path())
-                                    .flex_none()
-                                    .size(theme::icon())
-                                    .text_color(if on {
-                                        theme::text()
-                                    } else {
-                                        theme::text_subtle()
-                                    }),
-                            )
-                            .when(!compact, |d| {
-                                d.child(
-                                    div()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .when(on, |d| d.font_weight(theme::FW_STRONG))
-                                        .child(title),
-                                )
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.show_category(ix, cx);
-                            }))
-                            .into_any_element();
-                        line.into_iter().chain(std::iter::once(category))
-                    })
-                    .collect::<Vec<_>>(),
-            )
+            .when(compact, |d| {
+                // Leaving cancels a rest under way; each move starts it over.
+                d.on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    if !*hovered {
+                        this.nav_hovered(false, cx);
+                    }
+                }))
+                .on_mouse_move(cx.listener(
+                    |this, _: &gpui::MouseMoveEvent, _, cx| {
+                        this.nav_hovered(true, cx);
+                    },
+                ))
+            })
+            .children(self.nav_categories(look, cx))
+            .children(flyout)
             .into_any_element()
+    }
+
+    /// The categories with their names, over the page and over their icons, each name's row
+    /// where its icon is (#772): a click lands on the category it was aimed at whether or not it
+    /// opened. It closes a moment after the pointer leaves it, as the collapsed sidebar does.
+    fn render_nav_flyout(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = NavLook::Flyout;
+        gpui::deferred(
+            nav_column(div().id("settings-nav-flyout"))
+                .debug_selector(|| "settings-nav-flyout".to_owned())
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(nav_w())
+                .occlude()
+                // On the paper's own color, solid: the page under it doesn't show through.
+                .bg(theme::surface())
+                .rounded(theme::r_paper())
+                .border_r_1()
+                .border_color(theme::line())
+                .shadow(theme::elev_float())
+                .child(Self::flyout_watch(cx))
+                .children(self.nav_categories(look, cx)),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+
+    /// While the names are open, every move in the window says whether the pointer is still over
+    /// them, and the pointer leaving the window closes them: a move straight out of them can be
+    /// the first one they see, which their own hover wouldn't report.
+    fn flyout_watch(cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.weak_entity();
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let moved = this.clone();
+                window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        let inside = bounds.contains(&e.position);
+                        let _ = moved.update(cx, |this, cx| this.nav_flyout_moved(inside, cx));
+                    }
+                });
+                window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Bubble {
+                        let _ = this.update(cx, |this, cx| this.nav_flyout_moved(false, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .into_any_element()
+    }
+
+    /// The categories' rows, with the line before the last one.
+    fn nav_categories(&self, look: NavLook, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let selected = self.category.min(PAGES.len() - 1);
+        PAGES
+            .iter()
+            .enumerate()
+            .flat_map(|(ix, def)| {
+                let line = (ix + 1 == PAGES.len()).then(nav_line);
+                let category = nav_category(ix, def, ix == selected, look, cx);
+                line.into_iter().chain(std::iter::once(category))
+            })
+            .collect()
+    }
+
+    /// The pointer moved over or left the categories drawn as icons (`rest`: moved over them):
+    /// their names open over the page once it has rested there, still, for a moment, as the
+    /// collapsed sidebar opens over the content (`rail.rs`). Moving again or leaving cancels it.
+    fn nav_hovered(&mut self, rest: bool, cx: &mut Context<Self>) {
+        self.nav_flyout.rest += 1;
+        let ticket = self.nav_flyout.rest;
+        if !rest || self.nav_flyout.open {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(super::rail::PEEK_OPEN).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.nav_flyout.rest == ticket {
+                    this.nav_flyout.open = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The pointer moved while the names are open (`inside` them or not): out, they close after
+    /// a moment, unless it comes back first.
+    fn nav_flyout_moved(&mut self, inside: bool, cx: &mut Context<Self>) {
+        let flyout = &mut self.nav_flyout;
+        if inside {
+            if flyout.closing {
+                flyout.closing = false;
+                flyout.close += 1;
+            }
+            return;
+        }
+        if flyout.closing || !flyout.open {
+            return;
+        }
+        flyout.closing = true;
+        flyout.close += 1;
+        let ticket = flyout.close;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(super::rail::PEEK_CLOSE)
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let flyout = &mut this.nav_flyout;
+                if flyout.close == ticket {
+                    flyout.closing = false;
+                    flyout.open = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The selected category, or the search's hits while a query is typed. Every row notes itself
@@ -1277,6 +1483,10 @@ impl Render for SettingsPanel {
         let uninstall_dialog: Option<AnyElement> = None;
         let reset_dialog = self.reset_dialog(cx);
         let compact = window.viewport_size().width < nav_compact_below();
+        // The window grew past the icons: the names are in the list again.
+        if !compact {
+            self.nav_flyout.open = false;
+        }
         // The control with the focus went (a row's button that closed with what it did): the page
         // takes the focus, so the keys keep working (#322).
         if window.focused(cx).is_none() {

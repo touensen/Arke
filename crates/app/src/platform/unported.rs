@@ -128,6 +128,14 @@ pub(crate) mod takeover {
         false
     }
 
+    /// What [`key_skips_handler`] read: nothing here.
+    pub(crate) fn key_skips_handler_details() -> String {
+        "no such key here".to_owned()
+    }
+
+    /// Whether the "open the file manager" key is to open Arke: nothing follows it here.
+    pub(crate) fn set_key_wanted(_wanted: bool) {}
+
     /// Passes the system's calls on to the resident Arke: none come here, so it returns at once.
     #[cfg(not(target_os = "linux"))] // Ported: `linux/takeover.rs`.
     pub(crate) fn forward_until_idle() {}
@@ -241,6 +249,9 @@ pub(crate) mod tray {
 
     /// Takes the icon away: there is none.
     pub(crate) fn remove() {}
+
+    /// Shows a notification: none here.
+    pub(crate) fn notify(_title: &str, _text: &str) {}
 }
 
 /// HTTPS GETs: Arke has no HTTP stack of its own, and the system's isn't wired up here, so every

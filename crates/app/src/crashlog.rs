@@ -312,22 +312,47 @@ fn install_crash_filter() {
     crate::platform::sys::on_crash(log_crash);
 }
 
+/// Callers of the crashing function written to the log: enough to see which of Arke's own code
+/// led there, through library and system frames.
+const CRASH_FRAMES: usize = 32;
+
 /// Writes what [`crate::platform::sys::on_crash`] reports, after what led up to it.
-fn log_crash(code: u32, address: usize, module: &str) {
+fn log_crash(crash: &crate::platform::sys::Crash<'_>) {
     // What led up to it, before the crash line.
     flush(CRASH_FLUSH);
-    if let Some(path) = LOG_PATH.get()
-        && let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-    {
-        let _ = writeln!(
-            file,
-            "[crash] exception 0x{code:08X} at 0x{address:X} in module {module} (thread {})",
-            std::thread::current().name().unwrap_or("?")
-        );
+    let Some(path) = LOG_PATH.get() else {
+        return;
+    };
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    else {
+        return;
+    };
+    let _ = writeln!(file, "{}", crash_line(crash));
+    // On its own line, after the crash line is in the file: walking a damaged stack can fault.
+    let stack = crash.stack(CRASH_FRAMES);
+    if !stack.is_empty() {
+        let _ = writeln!(file, "[crash] called from {}", stack.join(" < "));
     }
+}
+
+/// `[crash] exception 0x… at 0x… in module …+0x… (thread …)`, with what an access violation
+/// touched (#1356: a wild address there means data was already corrupted).
+fn crash_line(crash: &crate::platform::sys::Crash<'_>) -> String {
+    use std::fmt::Write as _;
+    let mut line = format!(
+        "[crash] exception 0x{:08X} at 0x{:X} in module {} (thread {})",
+        crash.code,
+        crash.address,
+        crash.module,
+        std::thread::current().name().unwrap_or("?")
+    );
+    if let Some((kind, target)) = crash.access {
+        let _ = write!(line, ", {kind} of 0x{target:X}");
+    }
+    line
 }
 
 #[cfg(test)]

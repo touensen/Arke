@@ -17,6 +17,7 @@ sidebar.this_pc:
   ru: "Этот компьютер"
   fr: "Ce PC"
   ko: "내 PC"
+  th: "พีซีเครื่องนี้"
 sidebar.collapse:
   en: Collapse sidebar
   zh-TW: 收合側邊欄
@@ -28,28 +29,31 @@ sidebar.collapse:
   ru: "Свернуть боковую панель"
   fr: "Réduire la barre latérale"
   ko: "사이드바 접기"
+  th: "ยุบแถบด้านข้าง"
 sidebar.peek_on:
-  en: Open the sidebar when the pointer rests on it
-  zh-TW: 滑鼠停在側邊欄上時展開
-  zh-CN: 鼠标停在侧边栏上时展开
-  de: Seitenleiste öffnen, wenn der Zeiger darauf verweilt
-  es: Abrir la barra lateral al situar el puntero sobre ella
-  pt-BR: Abrir a barra lateral ao pausar o ponteiro sobre ela
-  ja: ポインターを置くとサイドバーを開く
-  ru: "Открывать боковую панель при наведении указателя"
-  fr: "Ouvrir la barre latérale quand le pointeur reste dessus"
-  ko: "포인터를 올리면 사이드바 열기"
+  en: Open the sidebar when the pointer rests at the window's left edge
+  zh-TW: 滑鼠停在視窗左緣時展開側邊欄
+  zh-CN: 鼠标停在窗口左边缘时展开侧边栏
+  de: Seitenleiste öffnen, wenn der Zeiger am linken Fensterrand verweilt
+  es: Abrir la barra lateral al dejar el puntero en el borde izquierdo de la ventana
+  pt-BR: Abrir a barra lateral ao pausar o ponteiro na borda esquerda da janela
+  ja: ポインターをウィンドウの左端に置くとサイドバーを開く
+  ru: "Открывать боковую панель, когда указатель у левого края окна"
+  fr: "Ouvrir la barre latérale quand le pointeur reste au bord gauche de la fenêtre"
+  ko: "포인터를 창 왼쪽 가장자리에 두면 사이드바 열기"
+  th: "เปิดแถบด้านข้างเมื่อวางตัวชี้ไว้ที่ขอบซ้ายของหน้าต่าง"
 sidebar.peek_off:
-  en: Don't open the sidebar when the pointer rests on it
-  zh-TW: 滑鼠停在側邊欄上時不要展開
-  zh-CN: 鼠标停在侧边栏上时不要展开
-  de: Seitenleiste nicht öffnen, wenn der Zeiger darauf verweilt
-  es: No abrir la barra lateral al situar el puntero sobre ella
-  pt-BR: Não abrir a barra lateral ao pausar o ponteiro sobre ela
-  ja: ポインターを置いてもサイドバーを開かない
-  ru: "Не открывать боковую панель при наведении указателя"
-  fr: "Ne pas ouvrir la barre latérale quand le pointeur reste dessus"
-  ko: "포인터를 올려도 사이드바 열지 않기"
+  en: Don't open the sidebar when the pointer rests at the window's left edge
+  zh-TW: 滑鼠停在視窗左緣時不要展開側邊欄
+  zh-CN: 鼠标停在窗口左边缘时不要展开侧边栏
+  de: Seitenleiste nicht öffnen, wenn der Zeiger am linken Fensterrand verweilt
+  es: No abrir la barra lateral al dejar el puntero en el borde izquierdo de la ventana
+  pt-BR: Não abrir a barra lateral ao pausar o ponteiro na borda esquerda da janela
+  ja: ポインターをウィンドウの左端に置いてもサイドバーを開かない
+  ru: "Не открывать боковую панель, когда указатель у левого края окна"
+  fr: "Ne pas ouvrir la barre latérale quand le pointeur reste au bord gauche de la fenêtre"
+  ko: "포인터를 창 왼쪽 가장자리에 두어도 사이드바 열지 않기"
+  th: "ไม่เปิดแถบด้านข้างเมื่อวางตัวชี้ไว้ที่ขอบซ้ายของหน้าต่าง"
 sidebar.expand:
   en: Expand sidebar
   zh-TW: 展開側邊欄
@@ -61,6 +65,7 @@ sidebar.expand:
   ru: "Развернуть боковую панель"
   fr: "Développer la barre latérale"
   ko: "사이드바 펼치기"
+  th: "ขยายแถบด้านข้าง"
 sidebar.tabs:
   en: Tabs
   zh-TW: 分頁
@@ -72,6 +77,7 @@ sidebar.tabs:
   ru: "Вкладки"
   fr: "Onglets"
   ko: "탭"
+  th: "แท็บ"
 sidebar.new_tab:
   en: New tab
   zh-TW: 新分頁
@@ -83,6 +89,7 @@ sidebar.new_tab:
   ru: "Новая вкладка"
   fr: "Nouvel onglet"
   ko: "새 탭"
+  th: "แท็บใหม่"
 sidebar.tile_tooltip:
   en: "%{path} (middle-click opens a new tab)"
   zh-TW: "%{path}（中鍵在新分頁開啟）"
@@ -94,6 +101,7 @@ sidebar.tile_tooltip:
   ru: "%{path} (щелчок средней кнопкой открывает новую вкладку)"
   fr: "%{path} (un clic central ouvre un nouvel onglet)"
   ko: "%{path} (가운데 클릭하면 새 탭에서 열기)"
+  th: "%{path} (คลิกกลางเพื่อเปิดในแท็บใหม่)"
 sidebar.search_network:
   en: "Include in PC search"
   zh-TW: "加入整台電腦搜尋"
@@ -105,6 +113,7 @@ sidebar.search_network:
   ru: "Включить в поиск по компьютеру"
   fr: "Inclure dans la recherche du PC"
   ko: "내 PC 검색에 포함"
+  th: "รวมในการค้นหาพีซี"
 sidebar.unsearch_network:
   en: "Exclude from PC search"
   zh-TW: "從整台電腦搜尋排除"
@@ -116,6 +125,7 @@ sidebar.unsearch_network:
   ru: "Исключить из поиска по компьютеру"
   fr: "Exclure de la recherche du PC"
   ko: "내 PC 검색에서 제외"
+  th: "ไม่รวมในการค้นหาพีซี"
 sidebar.add_location:
   en: Add network location…
   zh-TW: 新增網路位置…
@@ -127,6 +137,7 @@ sidebar.add_location:
   ru: "Добавить сетевое расположение…"
   fr: "Ajouter un emplacement réseau…"
   ko: "네트워크 위치 추가…"
+  th: "เพิ่มตำแหน่งเครือข่าย…"
 # ─── Ctrl+T
 palette.placeholder:
   en: Type a folder or path, or > for commands
@@ -139,6 +150,7 @@ palette.placeholder:
   ru: "Введите папку или путь, либо > для команд"
   fr: "Saisissez un dossier ou un chemin, ou > pour les commandes"
   ko: "폴더 또는 경로를 입력하세요. 명령은 >를 입력하세요"
+  th: "พิมพ์โฟลเดอร์หรือพาธ หรือ > เพื่อใช้คำสั่ง"
 palette.current:
   en: New tab here
   zh-TW: 在目前的資料夾開新分頁
@@ -150,6 +162,7 @@ palette.current:
   ru: "Новая вкладка здесь"
   fr: "Nouvel onglet ici"
   ko: "여기서 새 탭 열기"
+  th: "แท็บใหม่ที่นี่"
 palette.typed:
   en: Go to this path
   zh-TW: 前往這個路徑
@@ -161,6 +174,7 @@ palette.typed:
   ru: "Перейти по этому пути"
   fr: "Aller à ce chemin"
   ko: "이 경로로 이동"
+  th: "ไปที่พาธนี้"
 palette.tab:
   en: Switch to tab
   zh-TW: "切換到分頁"
@@ -172,6 +186,7 @@ palette.tab:
   ru: "Перейти на вкладку"
   fr: "Basculer vers l'onglet"
   ko: "탭으로 전환"
+  th: "สลับไปที่แท็บ"
 palette.recent:
   en: Recent
   zh-TW: 最近
@@ -183,6 +198,7 @@ palette.recent:
   ru: "Недавние"
   fr: "Récents"
   ko: "최근 항목"
+  th: "ล่าสุด"
 palette.place:
   en: Place
   zh-TW: 常用位置
@@ -194,6 +210,7 @@ palette.place:
   ru: "Расположение"
   fr: "Emplacement"
   ko: "위치"
+  th: "ตำแหน่ง"
 palette.no_match:
   en: "No matching places; type a full path to go there"
   zh-TW: "沒有符合的位置；輸入完整路徑可以直接前往"
@@ -205,6 +222,7 @@ palette.no_match:
   ru: "Подходящих расположений нет; введите полный путь, чтобы перейти по нему"
   fr: "Aucun emplacement correspondant ; saisissez un chemin complet pour y aller"
   ko: "일치하는 위치가 없습니다. 전체 경로를 입력하면 이동할 수 있습니다"
+  th: "ไม่พบตำแหน่งที่ตรงกัน พิมพ์พาธแบบเต็มเพื่อไปที่นั่น"
 palette.hint_open:
   en: Open in new tab
   zh-TW: 開新分頁
@@ -216,6 +234,7 @@ palette.hint_open:
   ru: "Открыть в новой вкладке"
   fr: "Ouvrir dans un nouvel onglet"
   ko: "새 탭에서 열기"
+  th: "เปิดในแท็บใหม่"
 palette.hint_split:
   en: "Open side by side"
   zh-TW: "並排開啟"
@@ -227,6 +246,7 @@ palette.hint_split:
   ru: "Открыть рядом"
   fr: "Ouvrir côte à côte"
   ko: "나란히 열기"
+  th: "เปิดเคียงข้างกัน"
 palette.find_files_hint:
   en: "Find files: search box at the top right (Ctrl+F)"
   zh-TW: 找檔案：右上角的搜尋框（Ctrl+F）
@@ -238,6 +258,7 @@ palette.find_files_hint:
   ru: "Поиск файлов: поле поиска вверху справа (Ctrl+F)"
   fr: "Rechercher des fichiers : zone de recherche en haut à droite (Ctrl+F)"
   ko: "파일 찾기: 오른쪽 위의 검색 상자 (Ctrl+F)"
+  th: "ค้นหาไฟล์: ช่องค้นหาที่มุมขวาบน (Ctrl+F)"
 palette.hint_close:
   en: Close
   zh-TW: 關閉
@@ -249,6 +270,7 @@ palette.hint_close:
   ru: "Закрыть"
   fr: "Fermer"
   ko: "닫기"
+  th: "ปิด"
 # ─── Sidebar：釘選、最愛、右鍵選單
 sidebar.favorites:
   en: Favorites
@@ -261,6 +283,7 @@ sidebar.favorites:
   ru: "Избранное"
   fr: "Favoris"
   ko: "즐겨찾기"
+  th: "รายการโปรด"
 sidebar.hide_section:
   en: Hide
   zh-TW: 隱藏
@@ -272,6 +295,21 @@ sidebar.hide_section:
   ru: "Скрыть"
   fr: "Masquer"
   ko: "숨기기"
+  th: "ซ่อน"
+# A drive or a folder of This PC taken off the sidebar on its own (#670); "Show hidden items"
+# brings it back. Home and the path bar still list it.
+sidebar.hide_place:
+  en: Hide from sidebar
+  zh-TW: 從側邊欄隱藏
+  zh-CN: 从侧边栏隐藏
+  de: In der Seitenleiste ausblenden
+  es: Ocultar de la barra lateral
+  pt-BR: Ocultar da barra lateral
+  ja: サイドバーから非表示
+  ru: "Скрыть с боковой панели"
+  fr: "Masquer de la barre latérale"
+  ko: "사이드바에서 숨기기"
+  th: "ซ่อนจากแถบด้านข้าง"
 sidebar.pinned_hint:
   en: "Right-click a folder › Add to favorites"
   zh-TW: 在資料夾上按右鍵 →「加入最愛」
@@ -283,6 +321,7 @@ sidebar.pinned_hint:
   ru: "Щелкните папку правой кнопкой › Добавить в избранное"
   fr: "Clic droit sur un dossier › Ajouter aux favoris"
   ko: "폴더를 마우스 오른쪽 단추로 클릭 › 즐겨찾기에 추가"
+  th: "คลิกขวาที่โฟลเดอร์ › เพิ่มในรายการโปรด"
 sidebar.open_in_new_tab:
   en: Open in new tab
   zh-TW: 在新分頁開啟
@@ -294,6 +333,7 @@ sidebar.open_in_new_tab:
   ru: "Открыть в новой вкладке"
   fr: "Ouvrir dans un nouvel onglet"
   ko: "새 탭에서 열기"
+  th: "เปิดในแท็บใหม่"
 sidebar.move_to_list:
   en: Move to the list below
   zh-TW: 移到下面的清單
@@ -305,6 +345,7 @@ sidebar.move_to_list:
   ru: "Переместить в список ниже"
   fr: "Déplacer vers la liste ci-dessous"
   ko: "아래 목록으로 이동"
+  th: "ย้ายไปที่รายการด้านล่าง"
 sidebar.move_to_tiles:
   en: Move to the tiles
   zh-TW: 移到方塊
@@ -316,6 +357,19 @@ sidebar.move_to_tiles:
   ru: "Переместить в плитки"
   fr: "Déplacer vers les vignettes"
   ko: "타일로 이동"
+  th: "ย้ายไปที่ไทล์"
+sidebar.show_all_as_list:
+  en: Show all as list
+  zh-TW: 全部用清單顯示
+  zh-CN: 全部以列表显示
+  de: Alle als Liste anzeigen
+  es: Mostrar todo como lista
+  pt-BR: Mostrar tudo como lista
+  ja: すべて一覧で表示
+  ru: "Показывать всё списком"
+  fr: "Tout afficher en liste"
+  ko: "모두 목록으로 표시"
+  th: "แสดงทั้งหมดเป็นรายการ"
 sidebar.pinned_to_list:
   en: "Tiles are full; added to the list below"
   zh-TW: "方塊已滿，已加入下方清單"
@@ -327,6 +381,7 @@ sidebar.pinned_to_list:
   ru: "Плитки заполнены; добавлено в список ниже"
   fr: "Les vignettes sont pleines ; ajouté à la liste ci-dessous"
   ko: "타일이 가득 차서 아래 목록에 추가했습니다"
+  th: "ไทล์เต็มแล้ว เพิ่มในรายการด้านล่างแทน"
 sidebar.favorite_removed:
   en: "Removed from favorites"
   zh-TW: "已從最愛移除"
@@ -338,6 +393,7 @@ sidebar.favorite_removed:
   ru: "Удалено из избранного"
   fr: "Retiré des favoris"
   ko: "즐겨찾기에서 제거했습니다"
+  th: "ลบออกจากรายการโปรดแล้ว"
 sidebar.recycle_on_home:
   en: "The Recycle Bin is on the Home page now, next to the drives."
   zh-TW: "資源回收筒現在在首頁，就在磁碟旁邊。"
@@ -349,6 +405,7 @@ sidebar.recycle_on_home:
   ru: "Корзина теперь на главной странице, рядом с дисками."
   fr: "La Corbeille est maintenant sur la page Accueil, à côté des lecteurs."
   ko: "휴지통은 이제 홈 페이지의 드라이브 옆에 있습니다."
+  th: "ถังรีไซเคิลอยู่ในหน้าแรกแล้ว ถัดจากไดรฟ์"
 sidebar.duplicate_tab:
   en: Duplicate tab
   zh-TW: 複製分頁
@@ -360,6 +417,7 @@ sidebar.duplicate_tab:
   ru: "Дублировать вкладку"
   fr: "Dupliquer l'onglet"
   ko: "탭 복제"
+  th: "ทำซ้ำแท็บ"
 sidebar.close_other_tabs:
   en: Close other tabs
   zh-TW: 關閉其他分頁
@@ -371,6 +429,7 @@ sidebar.close_other_tabs:
   ru: "Закрыть другие вкладки"
   fr: "Fermer les autres onglets"
   ko: "다른 탭 닫기"
+  th: "ปิดแท็บอื่น"
 sidebar.close_tabs_right:
   en: Close tabs to the right
   zh-TW: 關閉右側分頁
@@ -382,6 +441,7 @@ sidebar.close_tabs_right:
   ru: "Закрыть вкладки справа"
   fr: "Fermer les onglets à droite"
   ko: "오른쪽 탭 닫기"
+  th: "ปิดแท็บทางขวา"
 sidebar.close_tabs_below:
   en: Close tabs below
   zh-TW: 關閉下方分頁
@@ -393,6 +453,7 @@ sidebar.close_tabs_below:
   ru: "Закрыть вкладки ниже"
   fr: "Fermer les onglets en dessous"
   ko: "아래쪽 탭 닫기"
+  th: "ปิดแท็บด้านล่าง"
 sidebar.close_duplicate_tabs:
   en: Close duplicate tabs
   zh-TW: 關閉重複的分頁
@@ -404,6 +465,7 @@ sidebar.close_duplicate_tabs:
   ru: "Закрыть повторяющиеся вкладки"
   fr: "Fermer les onglets en double"
   ko: "중복된 탭 닫기"
+  th: "ปิดแท็บที่ซ้ำกัน"
 sidebar.reopen_closed_tab:
   en: Reopen closed tab
   zh-TW: 重新開啟關閉的分頁
@@ -415,6 +477,7 @@ sidebar.reopen_closed_tab:
   ru: "Открыть закрытую вкладку"
   fr: "Rouvrir l'onglet fermé"
   ko: "닫은 탭 다시 열기"
+  th: "เปิดแท็บที่ปิดไปอีกครั้ง"
 sidebar.drop_to_list:
   en: "Drop here to add to the list"
   zh-TW: "放到這裡以加入清單"
@@ -426,6 +489,7 @@ sidebar.drop_to_list:
   ru: "Отпустите здесь, чтобы добавить в список"
   fr: "Déposer ici pour ajouter à la liste"
   ko: "여기에 놓으면 목록에 추가됩니다"
+  th: "วางที่นี่เพื่อเพิ่มในรายการ"
 sidebar.eject:
   en: Eject
   zh-TW: 退出
@@ -437,6 +501,7 @@ sidebar.eject:
   ru: "Извлечь"
   fr: "Éjecter"
   ko: "꺼내기"
+  th: "ถอดออก"
 home.title:
   en: Home
   zh-TW: 首頁
@@ -448,6 +513,7 @@ home.title:
   ru: "Главная"
   fr: "Accueil"
   ko: "홈"
+  th: "หน้าแรก"
 home.move_to_sidebar_list:
   en: Move to the list in the sidebar
   zh-TW: 移到側邊欄的清單
@@ -459,6 +525,7 @@ home.move_to_sidebar_list:
   ru: "Переместить в список на боковой панели"
   fr: "Déplacer vers la liste de la barre latérale"
   ko: "사이드바 목록으로 이동"
+  th: "ย้ายไปที่รายการในแถบด้านข้าง"
 home.recent:
   en: Recent files
   zh-TW: 最近使用的檔案
@@ -470,6 +537,7 @@ home.recent:
   ru: "Недавние файлы"
   fr: "Fichiers récents"
   ko: "최근 파일"
+  th: "ไฟล์ล่าสุด"
 home.drives:
   en: Drives
   zh-TW: 磁碟
@@ -481,6 +549,7 @@ home.drives:
   ru: "Диски"
   fr: "Lecteurs"
   ko: "드라이브"
+  th: "ไดรฟ์"
 home.network:
   en: Network locations
   zh-TW: 網路位置
@@ -492,6 +561,7 @@ home.network:
   ru: "Сетевые расположения"
   fr: "Emplacements réseau"
   ko: "네트워크 위치"
+  th: "ตำแหน่งเครือข่าย"
 home.just_now:
   en: Just now
   zh-TW: 剛剛
@@ -503,6 +573,7 @@ home.just_now:
   ru: "Только что"
   fr: "À l'instant"
   ko: "방금"
+  th: "เมื่อสักครู่"
 home.minutes_ago_one:
   en: "%{count} minute ago"
   zh-TW: "%{count} 分鐘前"
@@ -514,6 +585,7 @@ home.minutes_ago_one:
   ru: "%{count} минуту назад"
   fr: "Il y a %{count} minute"
   ko: "%{count}분 전"
+  th: "%{count} นาทีที่แล้ว"
 home.minutes_ago_other:
   en: "%{count} minutes ago"
   zh-TW: "%{count} 分鐘前"
@@ -525,6 +597,7 @@ home.minutes_ago_other:
   ru: "%{count} мин. назад"
   fr: "Il y a %{count} minutes"
   ko: "%{count}분 전"
+  th: "%{count} นาทีที่แล้ว"
 home.hours_ago_one:
   en: "%{count} hour ago"
   zh-TW: "%{count} 小時前"
@@ -536,6 +609,7 @@ home.hours_ago_one:
   ru: "%{count} час назад"
   fr: "Il y a %{count} heure"
   ko: "%{count}시간 전"
+  th: "%{count} ชั่วโมงที่แล้ว"
 home.hours_ago_other:
   en: "%{count} hours ago"
   zh-TW: "%{count} 小時前"
@@ -547,6 +621,7 @@ home.hours_ago_other:
   ru: "%{count} ч назад"
   fr: "Il y a %{count} heures"
   ko: "%{count}시간 전"
+  th: "%{count} ชั่วโมงที่แล้ว"
 home.yesterday:
   en: Yesterday
   zh-TW: 昨天
@@ -558,6 +633,7 @@ home.yesterday:
   ru: "Вчера"
   fr: "Hier"
   ko: "어제"
+  th: "เมื่อวานนี้"
 home.days_ago_one:
   en: "%{count} day ago"
   zh-TW: "%{count} 天前"
@@ -569,6 +645,7 @@ home.days_ago_one:
   ru: "%{count} день назад"
   fr: "Il y a %{count} jour"
   ko: "%{count}일 전"
+  th: "%{count} วันที่แล้ว"
 home.days_ago_other:
   en: "%{count} days ago"
   zh-TW: "%{count} 天前"
@@ -580,6 +657,7 @@ home.days_ago_other:
   ru: "%{count} дн. назад"
   fr: "Il y a %{count} jours"
   ko: "%{count}일 전"
+  th: "%{count} วันที่แล้ว"
 home.loading:
   en: Loading…
   zh-TW: "載入中…"
@@ -591,6 +669,7 @@ home.loading:
   ru: "Загрузка…"
   fr: "Chargement…"
   ko: "로드하는 중…"
+  th: "กำลังโหลด…"
 home.no_recent:
   en: No recent files yet
   zh-TW: 還沒有最近使用的檔案
@@ -602,6 +681,7 @@ home.no_recent:
   ru: "Недавних файлов пока нет"
   fr: "Aucun fichier récent pour l'instant"
   ko: "최근 파일이 아직 없습니다"
+  th: "ยังไม่มีไฟล์ล่าสุด"
 home.reveal:
   en: Show in folder
   zh-TW: 在資料夾中顯示
@@ -613,6 +693,7 @@ home.reveal:
   ru: "Показать в папке"
   fr: "Afficher dans le dossier"
   ko: "폴더에서 표시"
+  th: "แสดงในโฟลเดอร์"
 home.space:
   en: "%{free} free of %{total}"
   zh-TW: 剩餘 %{free}，共 %{total}
@@ -624,6 +705,7 @@ home.space:
   ru: "Свободно %{free} из %{total}"
   fr: "%{free} libres sur %{total}"
   ko: "%{total} 중 %{free} 사용 가능"
+  th: "ว่าง %{free} จาก %{total}"
 sidebar.close_tab:
   en: Close tab
   zh-TW: 關閉分頁
@@ -635,6 +717,7 @@ sidebar.close_tab:
   ru: "Закрыть вкладку"
   fr: "Fermer l'onglet"
   ko: "탭 닫기"
+  th: "ปิดแท็บ"
 sidebar.scroll_tabs_left:
   en: Scroll tabs left
   zh-TW: 向左捲動分頁
@@ -646,6 +729,7 @@ sidebar.scroll_tabs_left:
   ru: "Прокрутить вкладки влево"
   fr: "Faire défiler les onglets vers la gauche"
   ko: "탭을 왼쪽으로 스크롤"
+  th: "เลื่อนแท็บไปทางซ้าย"
 sidebar.scroll_tabs_right:
   en: Scroll tabs right
   zh-TW: 向右捲動分頁
@@ -657,6 +741,7 @@ sidebar.scroll_tabs_right:
   ru: "Прокрутить вкладки вправо"
   fr: "Faire défiler les onglets vers la droite"
   ko: "탭을 오른쪽으로 스크롤"
+  th: "เลื่อนแท็บไปทางขวา"
 sidebar.close_side:
   en: Close active side
   zh-TW: 關閉目前這一側
@@ -668,6 +753,7 @@ sidebar.close_side:
   ru: "Закрыть активную сторону"
   fr: "Fermer le côté actif"
   ko: "활성 쪽 닫기"
+  th: "ปิดด้านที่ใช้งานอยู่"
 sidebar.unsplit:
   en: "Back to one pane"
   zh-TW: 取消分割
@@ -679,6 +765,7 @@ sidebar.unsplit:
   ru: "Вернуться к одной панели"
   fr: "Revenir à un seul volet"
   ko: "창 1개로 되돌리기"
+  th: "กลับไปใช้บานหน้าต่างเดียว"
 # ─── Tab placement
 sidebar.tabs_to_top:
   en: Move tabs to the top
@@ -691,6 +778,7 @@ sidebar.tabs_to_top:
   ru: "Переместить вкладки вверх"
   fr: "Déplacer les onglets en haut"
   ko: "탭을 위쪽으로 이동"
+  th: "ย้ายแท็บไปด้านบน"
 sidebar.tabs_to_side:
   en: Move tabs to the sidebar
   zh-TW: 分頁改放到側邊欄
@@ -702,6 +790,7 @@ sidebar.tabs_to_side:
   ru: "Переместить вкладки на боковую панель"
   fr: "Déplacer les onglets dans la barre latérale"
   ko: "탭을 사이드바로 이동"
+  th: "ย้ายแท็บไปที่แถบด้านข้าง"
 sidebar.network:
   en: Network
   zh-TW: 網路
@@ -713,6 +802,7 @@ sidebar.network:
   ru: "Сеть"
   fr: "Réseau"
   ko: "네트워크"
+  th: "เครือข่าย"
 sidebar.network_hint:
   en: Shared folders you open show up here
   zh-TW: "開啟過的共用資料夾會顯示在這裡"
@@ -724,6 +814,7 @@ sidebar.network_hint:
   ru: "Открытые вами общие папки появятся здесь"
   fr: "Les dossiers partagés que vous ouvrez apparaissent ici"
   ko: "연 공유 폴더가 여기에 표시됩니다"
+  th: "โฟลเดอร์ที่แชร์ซึ่งคุณเปิดจะแสดงที่นี่"
 sidebar.share_label:
   en: "%{share} (%{server})"
   zh-TW: "%{share}（%{server}）"
@@ -735,6 +826,7 @@ sidebar.share_label:
   ru: "%{share} (%{server})"
   fr: "%{share} (%{server})"
   ko: "%{share}(%{server})"
+  th: "%{share} (%{server})"
 sidebar.map_drive:
   en: Map network drive…
   zh-TW: "連線網路磁碟機…"
@@ -746,6 +838,7 @@ sidebar.map_drive:
   ru: "Подключить сетевой диск…"
   fr: "Connecter un lecteur réseau…"
   ko: "네트워크 드라이브 연결…"
+  th: "แมปไดรฟ์เครือข่าย…"
 sidebar.disconnect_drive:
   en: Disconnect network drive
   zh-TW: "中斷網路磁碟機連線"
@@ -757,6 +850,7 @@ sidebar.disconnect_drive:
   ru: "Отключить сетевой диск"
   fr: "Déconnecter le lecteur réseau"
   ko: "네트워크 드라이브 연결 끊기"
+  th: "ยกเลิกการเชื่อมต่อไดรฟ์เครือข่าย"
 sidebar.require_secure:
   en: "Require a secure connection"
   zh-TW: "改回只用加密連線"
@@ -768,6 +862,7 @@ sidebar.require_secure:
   ru: "Требовать безопасное подключение"
   fr: "Exiger une connexion sécurisée"
   ko: "보안 연결 필요"
+  th: "ต้องใช้การเชื่อมต่อที่ปลอดภัย"
 sidebar.forget_share:
   en: Remove from this list
   zh-TW: 從清單移除
@@ -779,6 +874,7 @@ sidebar.forget_share:
   ru: "Удалить из этого списка"
   fr: "Retirer de cette liste"
   ko: "이 목록에서 제거"
+  th: "ลบออกจากรายการนี้"
 palette.workspace:
   en: Workspace
   zh-TW: 工作區
@@ -790,6 +886,7 @@ palette.workspace:
   ru: "Рабочая область"
   fr: "Espace de travail"
   ko: "작업 영역"
+  th: "พื้นที่ทำงาน"
 sidebar.pin_tab:
   en: Pin tab
   zh-TW: 釘選分頁
@@ -801,6 +898,7 @@ sidebar.pin_tab:
   ru: "Закрепить вкладку"
   fr: "Épingler l'onglet"
   ko: "탭 고정"
+  th: "ปักหมุดแท็บ"
 sidebar.unpin_tab:
   en: Unpin tab
   zh-TW: 取消釘選分頁
@@ -812,6 +910,7 @@ sidebar.unpin_tab:
   ru: "Открепить вкладку"
   fr: "Désépingler l'onglet"
   ko: "탭 고정 해제"
+  th: "เลิกปักหมุดแท็บ"
 sidebar.tab_pinned:
   en: Pinned
   zh-TW: 已釘選
@@ -823,6 +922,7 @@ sidebar.tab_pinned:
   ru: "Закреплена"
   fr: "Épinglé"
   ko: "고정됨"
+  th: "ปักหมุดแล้ว"
 sidebar.add_favorite:
   en: Add to favorites
   zh-TW: 加入最愛
@@ -834,6 +934,7 @@ sidebar.add_favorite:
   ru: "Добавить в избранное"
   fr: "Ajouter aux favoris"
   ko: "즐겨찾기에 추가"
+  th: "เพิ่มในรายการโปรด"
 sidebar.follow_folder:
   en: Expand to open folder
   zh-TW: 展開到目前資料夾
@@ -845,17 +946,21 @@ sidebar.follow_folder:
   ru: "Раскрывать до открытой папки"
   fr: "Développer jusqu'au dossier ouvert"
   ko: "열려 있는 폴더까지 펼치기"
-sidebar.add_recycle:
-  en: Add Recycle Bin to favorites
-  zh-TW: 將資源回收筒加入最愛
-  zh-CN: 将回收站添加到收藏夹
-  de: Papierkorb zu Favoriten hinzufügen
-  es: Agregar Papelera de reciclaje a favoritos
-  pt-BR: Adicionar a Lixeira aos favoritos
-  ja: ごみ箱をお気に入りに追加
-  ru: "Добавить корзину в избранное"
-  fr: "Ajouter la Corbeille aux favoris"
-  ko: "휴지통을 즐겨찾기에 추가"
+  th: "ขยายไปยังโฟลเดอร์ที่เปิดอยู่"
+# The section of the Windows folders that aren't favorites: Desktop, Downloads, Documents,
+# Pictures, Music, Videos (#1081).
+sidebar.add_back_defaults:
+  en: Add back default folders
+  zh-TW: 加回預設資料夾
+  zh-CN: 加回默认文件夹
+  de: Standardordner wieder hinzufügen
+  es: Volver a añadir las carpetas predeterminadas
+  pt-BR: Adicionar de volta as pastas padrão
+  ja: 既定のフォルダーを戻す
+  ru: "Вернуть стандартные папки"
+  fr: "Rajouter les dossiers par défaut"
+  ko: "기본 폴더 다시 추가"
+  th: "เพิ่มโฟลเดอร์เริ่มต้นกลับคืน"
 sidebar.remove_favorite:
   en: Remove from favorites
   zh-TW: 從最愛移除
@@ -867,6 +972,7 @@ sidebar.remove_favorite:
   ru: "Удалить из избранного"
   fr: "Retirer des favoris"
   ko: "즐겨찾기에서 제거"
+  th: "ลบออกจากรายการโปรด"
 sidebar.drop_to_pin_tab:
   en: Drop here to pin
   zh-TW: 放到這裡以釘選
@@ -878,6 +984,7 @@ sidebar.drop_to_pin_tab:
   ru: "Отпустите здесь, чтобы закрепить"
   fr: "Déposer ici pour épingler"
   ko: "여기에 놓으면 고정됩니다"
+  th: "วางที่นี่เพื่อปักหมุด"
 sidebar.close_all_tabs:
   en: Close all tabs
   zh-TW: 關閉所有分頁
@@ -889,6 +996,7 @@ sidebar.close_all_tabs:
   ru: "Закрыть все вкладки"
   fr: "Fermer tous les onglets"
   ko: "모든 탭 닫기"
+  th: "ปิดแท็บทั้งหมด"
 workspaces.title:
   en: Workspaces
   zh-TW: 工作區
@@ -900,6 +1008,7 @@ workspaces.title:
   ru: "Рабочие области"
   fr: "Espaces de travail"
   ko: "작업 영역"
+  th: "พื้นที่ทำงาน"
 workspaces.intro:
   en: Save these tabs to come back to them later. Opening a workspace replaces the open tabs; pinned tabs stay.
   zh-TW: 儲存目前的分頁，之後隨時回來。開啟工作區會取代目前的分頁，釘選的分頁會保留。
@@ -911,6 +1020,7 @@ workspaces.intro:
   ru: "Сохраните эти вкладки, чтобы вернуться к ним позже. Открытие рабочей области заменяет открытые вкладки; закрепленные остаются."
   fr: "Enregistrez ces onglets pour y revenir plus tard. Ouvrir un espace de travail remplace les onglets ouverts ; les onglets épinglés restent."
   ko: "현재 탭을 저장하여 나중에 다시 사용할 수 있습니다. 작업 영역을 열면 열려 있는 탭이 바뀌며, 고정된 탭은 유지됩니다."
+  th: "บันทึกแท็บเหล่านี้เพื่อกลับมาเปิดใหม่ภายหลัง การเปิดพื้นที่ทำงานจะแทนที่แท็บที่เปิดอยู่ แท็บที่ปักหมุดจะยังคงอยู่"
 workspaces.name_hint:
   en: Name
   zh-TW: 名稱
@@ -922,6 +1032,7 @@ workspaces.name_hint:
   ru: "Имя"
   fr: "Nom"
   ko: "이름"
+  th: "ชื่อ"
 workspaces.default_name:
   en: Workspace
   zh-TW: 工作區
@@ -933,6 +1044,7 @@ workspaces.default_name:
   ru: "Рабочая область"
   fr: "Espace de travail"
   ko: "작업 영역"
+  th: "พื้นที่ทำงาน"
 workspaces.save:
   en: Save
   zh-TW: 儲存
@@ -944,6 +1056,7 @@ workspaces.save:
   ru: "Сохранить"
   fr: "Enregistrer"
   ko: "저장"
+  th: "บันทึก"
 workspaces.replace:
   en: Replace
   zh-TW: 取代
@@ -955,6 +1068,7 @@ workspaces.replace:
   ru: "Заменить"
   fr: "Remplacer"
   ko: "바꾸기"
+  th: "แทนที่"
 workspaces.saved:
   en: Saved
   zh-TW: 已儲存
@@ -966,6 +1080,7 @@ workspaces.saved:
   ru: "Сохранено"
   fr: "Enregistré"
   ko: "저장됨"
+  th: "บันทึกแล้ว"
 workspaces.none:
   en: No saved workspaces yet
   zh-TW: 還沒有儲存的工作區
@@ -977,6 +1092,7 @@ workspaces.none:
   ru: "Сохраненных рабочих областей пока нет"
   fr: "Aucun espace de travail enregistré pour l'instant"
   ko: "저장된 작업 영역이 아직 없습니다"
+  th: "ยังไม่มีพื้นที่ทำงานที่บันทึกไว้"
 workspaces.rename:
   en: Rename
   zh-TW: 重新命名
@@ -988,6 +1104,7 @@ workspaces.rename:
   ru: "Переименовать"
   fr: "Renommer"
   ko: "이름 바꾸기"
+  th: "เปลี่ยนชื่อ"
 workspaces.delete:
   en: Delete
   zh-TW: 刪除
@@ -999,6 +1116,7 @@ workspaces.delete:
   ru: "Удалить"
   fr: "Supprimer"
   ko: "삭제"
+  th: "ลบ"
 workspaces.deleted:
   en: Deleted workspace “%{name}”
   zh-TW: 已刪除工作區「%{name}」
@@ -1010,6 +1128,7 @@ workspaces.deleted:
   ru: "Рабочая область «%{name}» удалена"
   fr: "Espace de travail « %{name} » supprimé"
   ko: "작업 영역 “%{name}”을(를) 삭제했습니다"
+  th: "ลบพื้นที่ทำงาน “%{name}” แล้ว"
 workspaces.name_empty:
   en: Type a name
   zh-TW: 請輸入名稱
@@ -1021,6 +1140,7 @@ workspaces.name_empty:
   ru: "Введите имя"
   fr: "Saisissez un nom"
   ko: "이름을 입력하세요"
+  th: "พิมพ์ชื่อ"
 workspaces.name_taken:
   en: Another workspace has this name
   zh-TW: 已有同名的工作區
@@ -1032,6 +1152,7 @@ workspaces.name_taken:
   ru: "Рабочая область с таким именем уже есть"
   fr: "Un autre espace de travail porte ce nom"
   ko: "이 이름의 작업 영역이 이미 있습니다"
+  th: "มีพื้นที่ทำงานอื่นใช้ชื่อนี้แล้ว"
 workspaces.tabs_one:
   en: 1 tab
   zh-TW: "%{count} 個分頁"
@@ -1043,6 +1164,7 @@ workspaces.tabs_one:
   ru: "1 вкладка"
   fr: "1 onglet"
   ko: "탭 1개"
+  th: "1 แท็บ"
 workspaces.tabs_other:
   en: "%{count} tabs"
   zh-TW: "%{count} 個分頁"
@@ -1054,6 +1176,7 @@ workspaces.tabs_other:
   ru: "Вкладок: %{count}"
   fr: "%{count} onglets"
   ko: "탭 %{count}개"
+  th: "%{count} แท็บ"
 workspaces.tabs_split_one:
   en: "1 tab, %{panes} panes"
   zh-TW: "%{count} 個分頁，%{panes} 個窗格"
@@ -1065,6 +1188,7 @@ workspaces.tabs_split_one:
   ru: "1 вкладка, панелей: %{panes}"
   fr: "1 onglet, %{panes} volets"
   ko: "탭 1개, 창 %{panes}개"
+  th: "1 แท็บ, %{panes} บานหน้าต่าง"
 workspaces.tabs_split_other:
   en: "%{count} tabs, %{panes} panes"
   zh-TW: "%{count} 個分頁，%{panes} 個窗格"
@@ -1076,6 +1200,7 @@ workspaces.tabs_split_other:
   ru: "Вкладок: %{count}, панелей: %{panes}"
   fr: "%{count} onglets, %{panes} volets"
   ko: "탭 %{count}개, 창 %{panes}개"
+  th: "%{count} แท็บ, %{panes} บานหน้าต่าง"
 workspaces.save_tabs:
   en: "Save tabs as workspace…"
   zh-TW: "將分頁儲存為工作區…"
@@ -1087,6 +1212,7 @@ workspaces.save_tabs:
   ru: "Сохранить вкладки как рабочую область…"
   fr: "Enregistrer les onglets comme espace de travail…"
   ko: "탭을 작업 영역으로 저장…"
+  th: "บันทึกแท็บเป็นพื้นที่ทำงาน…"
 workspaces.more:
   en: "More workspaces…"
   zh-TW: "更多工作區…"
@@ -1098,6 +1224,7 @@ workspaces.more:
   ru: "Другие рабочие области…"
   fr: "Autres espaces de travail…"
   ko: "작업 영역 더 보기…"
+  th: "พื้นที่ทำงานเพิ่มเติม…"
 workspaces.update:
   en: "Update with current tabs"
   zh-TW: "用目前的分頁更新"
@@ -1109,6 +1236,7 @@ workspaces.update:
   ru: "Обновить текущими вкладками"
   fr: "Mettre à jour avec les onglets actuels"
   ko: "현재 탭으로 업데이트"
+  th: "อัปเดตด้วยแท็บปัจจุบัน"
 workspaces.updated:
   en: "Updated workspace “%{name}” with the current tabs"
   zh-TW: "已用目前的分頁更新工作區「%{name}」"
@@ -1120,6 +1248,7 @@ workspaces.updated:
   ru: "Рабочая область «%{name}» обновлена текущими вкладками"
   fr: "Espace de travail « %{name} » mis à jour avec les onglets actuels"
   ko: "작업 영역 “%{name}”을(를) 현재 탭으로 업데이트했습니다"
+  th: "อัปเดตพื้นที่ทำงาน “%{name}” ด้วยแท็บปัจจุบันแล้ว"
 # The name offered for the open tabs: the first tab's folder and how many tabs come with it
 # ("Downloads + 2").
 workspaces.name_more:
@@ -1133,6 +1262,7 @@ workspaces.name_more:
   ru: "%{name} + %{count}"
   fr: "%{name} + %{count}"
   ko: "%{name} + %{count}"
+  th: "%{name} + %{count}"
 # ─── Screen reader names (read out, never shown)
 a11y.sidebar:
   en: Navigation pane
@@ -1145,6 +1275,7 @@ a11y.sidebar:
   ru: "Область навигации"
   fr: "Volet de navigation"
   ko: "탐색 창"
+  th: "บานหน้าต่างนำทาง"
 a11y.address:
   en: Address
   zh-TW: 網址列
@@ -1156,6 +1287,7 @@ a11y.address:
   ru: "Адрес"
   fr: "Adresse"
   ko: "주소"
+  th: "ที่อยู่"
 a11y.toolbar:
   en: Command bar
   zh-TW: 命令列
@@ -1167,6 +1299,7 @@ a11y.toolbar:
   ru: "Панель команд"
   fr: "Barre de commandes"
   ko: "명령 모음"
+  th: "แถบคำสั่ง"
 a11y.context_menu:
   en: Context menu
   zh-TW: 右鍵選單
@@ -1178,6 +1311,7 @@ a11y.context_menu:
   ru: "Контекстное меню"
   fr: "Menu contextuel"
   ko: "바로 가기 메뉴"
+  th: "เมนูบริบท"
 a11y.results:
   en: Results
   zh-TW: 結果
@@ -1189,6 +1323,7 @@ a11y.results:
   ru: "Результаты"
   fr: "Résultats"
   ko: "결과"
+  th: "ผลลัพธ์"
 a11y.subfolders_of:
   en: "Subfolders of %{name}"
   zh-TW: "%{name} 的子資料夾"
@@ -1200,6 +1335,7 @@ a11y.subfolders_of:
   ru: "Подпапки «%{name}»"
   fr: "Sous-dossiers de %{name}"
   ko: "%{name}의 하위 폴더"
+  th: "โฟลเดอร์ย่อยของ %{name}"
 a11y.subfolders:
   en: Subfolders
   zh-TW: 子資料夾
@@ -1211,6 +1347,7 @@ a11y.subfolders:
   ru: "Подпапки"
   fr: "Sous-dossiers"
   ko: "하위 폴더"
+  th: "โฟลเดอร์ย่อย"
 a11y.roots:
   en: Drives and places
   zh-TW: 磁碟機與位置
@@ -1222,6 +1359,7 @@ a11y.roots:
   ru: "Диски и расположения"
   fr: "Lecteurs et emplacements"
   ko: "드라이브 및 위치"
+  th: "ไดรฟ์และตำแหน่ง"
 a11y.more_folders:
   en: Hidden levels
   zh-TW: 隱藏的層級
@@ -1233,6 +1371,7 @@ a11y.more_folders:
   ru: "Скрытые уровни"
   fr: "Niveaux masqués"
   ko: "생략된 단계"
+  th: "ระดับที่ซ่อนอยู่"
 a11y.position:
   en: "%{position} of %{count}"
   zh-TW: "第 %{position} 個，共 %{count} 個"
@@ -1244,6 +1383,7 @@ a11y.position:
   ru: "%{position} из %{count}"
   fr: "%{position} sur %{count}"
   ko: "%{count}개 중 %{position}번째"
+  th: "%{position} จาก %{count}"
 a11y.clear_filter:
   en: Clear
   zh-TW: 清除
@@ -1255,6 +1395,7 @@ a11y.clear_filter:
   ru: "Очистить"
   fr: "Effacer"
   ko: "지우기"
+  th: "ล้าง"
 a11y.select_item:
   en: Select
   zh-TW: 選取
@@ -1266,6 +1407,7 @@ a11y.select_item:
   ru: "Выбрать"
   fr: "Sélectionner"
   ko: "선택"
+  th: "เลือก"
 # ─── Command palette (Ctrl+Shift+P) and Settings > Keyboard shortcuts
 palette.hint_run:
   en: Run
@@ -1278,6 +1420,7 @@ palette.hint_run:
   ru: "Выполнить"
   fr: "Exécuter"
   ko: "실행"
+  th: "เรียกใช้"
 cmd.command_palette:
   en: Show all commands
   zh-TW: 顯示所有命令
@@ -1289,6 +1432,7 @@ cmd.command_palette:
   ru: "Показать все команды"
   fr: "Afficher toutes les commandes"
   ko: "모든 명령 표시"
+  th: "แสดงคำสั่งทั้งหมด"
 cmd.go_to_folder:
   en: Go to folder
   zh-TW: 前往資料夾
@@ -1300,6 +1444,7 @@ cmd.go_to_folder:
   ru: "Перейти к папке"
   fr: "Aller au dossier"
   ko: "폴더로 이동"
+  th: "ไปที่โฟลเดอร์"
 cmd.new_tab:
   en: New tab
   zh-TW: 新增分頁
@@ -1311,6 +1456,7 @@ cmd.new_tab:
   ru: "Новая вкладка"
   fr: "Nouvel onglet"
   ko: "새 탭"
+  th: "แท็บใหม่"
 cmd.duplicate_tab:
   en: Duplicate tab
   zh-TW: 複製分頁
@@ -1322,6 +1468,7 @@ cmd.duplicate_tab:
   ru: "Дублировать вкладку"
   fr: "Dupliquer l'onglet"
   ko: "탭 복제"
+  th: "ทำซ้ำแท็บ"
 cmd.open_terminal:
   en: Open in Terminal
   zh-TW: 在終端機開啟
@@ -1333,6 +1480,7 @@ cmd.open_terminal:
   ru: "Открыть в Терминале"
   fr: "Ouvrir dans Terminal"
   ko: "터미널에서 열기"
+  th: "เปิดในเทอร์มินัล"
 cmd.new_window:
   en: New window
   zh-TW: 新增視窗
@@ -1344,6 +1492,7 @@ cmd.new_window:
   ru: "Новое окно"
   fr: "Nouvelle fenêtre"
   ko: "새 창"
+  th: "หน้าต่างใหม่"
 cmd.close_tab:
   en: Close tab
   zh-TW: 關閉分頁
@@ -1355,6 +1504,7 @@ cmd.close_tab:
   ru: "Закрыть вкладку"
   fr: "Fermer l'onglet"
   ko: "탭 닫기"
+  th: "ปิดแท็บ"
 cmd.reopen_closed_tab:
   en: Reopen closed tab
   zh-TW: 重新開啟已關閉的分頁
@@ -1366,6 +1516,7 @@ cmd.reopen_closed_tab:
   ru: "Открыть закрытую вкладку"
   fr: "Rouvrir l'onglet fermé"
   ko: "닫은 탭 다시 열기"
+  th: "เปิดแท็บที่ปิดไปอีกครั้ง"
 cmd.next_tab:
   en: Next tab
   zh-TW: 下一個分頁
@@ -1377,6 +1528,7 @@ cmd.next_tab:
   ru: "Следующая вкладка"
   fr: "Onglet suivant"
   ko: "다음 탭"
+  th: "แท็บถัดไป"
 cmd.prev_tab:
   en: Previous tab
   zh-TW: 上一個分頁
@@ -1388,6 +1540,7 @@ cmd.prev_tab:
   ru: "Предыдущая вкладка"
   fr: "Onglet précédent"
   ko: "이전 탭"
+  th: "แท็บก่อนหน้า"
 cmd.toggle_sync_browsing:
   en: Synchronized browsing
   zh-TW: 同步瀏覽
@@ -1399,6 +1552,7 @@ cmd.toggle_sync_browsing:
   ru: "Синхронный просмотр"
   fr: "Navigation synchronisée"
   ko: "동기화된 탐색"
+  th: "การเรียกดูแบบซิงค์"
 cmd.compare_folders:
   en: Compare folders
   zh-TW: 比較資料夾
@@ -1410,6 +1564,7 @@ cmd.compare_folders:
   ru: "Сравнить папки"
   fr: "Comparer les dossiers"
   ko: "폴더 비교"
+  th: "เปรียบเทียบโฟลเดอร์"
 cmd.toggle_sidebar:
   en: Collapse or expand the sidebar
   zh-TW: 收合或展開側邊欄
@@ -1421,6 +1576,7 @@ cmd.toggle_sidebar:
   ru: "Свернуть или развернуть боковую панель"
   fr: "Réduire ou développer la barre latérale"
   ko: "사이드바 접기 또는 펼치기"
+  th: "ยุบหรือขยายแถบด้านข้าง"
 cmd.focus_next_region:
   en: Move to the next part of the window
   zh-TW: 移到視窗的下一個區域
@@ -1432,6 +1588,7 @@ cmd.focus_next_region:
   ru: "Перейти к следующей части окна"
   fr: "Passer à la partie suivante de la fenêtre"
   ko: "창의 다음 영역으로 이동"
+  th: "ไปที่ส่วนถัดไปของหน้าต่าง"
 cmd.focus_prev_region:
   en: Move to the previous part of the window
   zh-TW: 移到視窗的上一個區域
@@ -1443,6 +1600,7 @@ cmd.focus_prev_region:
   ru: "Перейти к предыдущей части окна"
   fr: "Passer à la partie précédente de la fenêtre"
   ko: "창의 이전 영역으로 이동"
+  th: "ไปที่ส่วนก่อนหน้าของหน้าต่าง"
 cmd.open_workspaces:
   en: Workspaces
   zh-TW: 工作區
@@ -1454,6 +1612,7 @@ cmd.open_workspaces:
   ru: "Рабочие области"
   fr: "Espaces de travail"
   ko: "작업 영역"
+  th: "พื้นที่ทำงาน"
 cmd.open_settings:
   en: Settings
   zh-TW: 設定
@@ -1465,6 +1624,7 @@ cmd.open_settings:
   ru: "Параметры"
   fr: "Paramètres"
   ko: "설정"
+  th: "การตั้งค่า"
 cmd.open_setup_guide:
   en: Welcome page
   zh-TW: 歡迎頁
@@ -1476,6 +1636,7 @@ cmd.open_setup_guide:
   ru: "Страница приветствия"
   fr: "Page de bienvenue"
   ko: "시작 페이지"
+  th: "หน้าต้อนรับ"
 cmd.edit_layout:
   en: Edit layout
   zh-TW: 編輯版面
@@ -1487,6 +1648,7 @@ cmd.edit_layout:
   ru: "Изменить макет"
   fr: "Modifier la disposition"
   ko: "레이아웃 편집"
+  th: "แก้ไขเลย์เอาต์"
 cmd.go_up:
   en: Up one level
   zh-TW: 上一層
@@ -1498,6 +1660,7 @@ cmd.go_up:
   ru: "На один уровень вверх"
   fr: "Monter d'un niveau"
   ko: "한 단계 위로"
+  th: "ขึ้นหนึ่งระดับ"
 cmd.go_home:
   en: Go to Home
   zh-TW: 前往首頁
@@ -1509,6 +1672,7 @@ cmd.go_home:
   ru: "Перейти на главную"
   fr: "Aller à l'accueil"
   ko: "홈으로 이동"
+  th: "ไปที่หน้าแรก"
 cmd.go_back:
   en: Back
   zh-TW: 上一頁
@@ -1520,6 +1684,7 @@ cmd.go_back:
   ru: "Назад"
   fr: "Précédent"
   ko: "뒤로"
+  th: "ย้อนกลับ"
 cmd.go_forward:
   en: Forward
   zh-TW: 下一頁
@@ -1531,6 +1696,7 @@ cmd.go_forward:
   ru: "Вперед"
   fr: "Suivant"
   ko: "앞으로"
+  th: "ไปข้างหน้า"
 cmd.focus_path_bar:
   en: Edit the path
   zh-TW: 編輯路徑
@@ -1542,6 +1708,7 @@ cmd.focus_path_bar:
   ru: "Изменить путь"
   fr: "Modifier le chemin"
   ko: "경로 편집"
+  th: "แก้ไขพาธ"
 cmd.focus_filter:
   en: Filter this folder
   zh-TW: 篩選此資料夾
@@ -1553,6 +1720,7 @@ cmd.focus_filter:
   ru: "Фильтр по этой папке"
   fr: "Filtrer ce dossier"
   ko: "이 폴더 필터링"
+  th: "กรองโฟลเดอร์นี้"
 cmd.focus_search:
   en: Search subfolders
   zh-TW: 搜尋子資料夾
@@ -1564,6 +1732,7 @@ cmd.focus_search:
   ru: "Поиск в подпапках"
   fr: "Rechercher dans les sous-dossiers"
   ko: "하위 폴더 검색"
+  th: "ค้นหาโฟลเดอร์ย่อย"
 cmd.focus_computer_search:
   en: Search this PC
   zh-TW: 搜尋這台電腦
@@ -1575,6 +1744,7 @@ cmd.focus_computer_search:
   ru: "Поиск на этом компьютере"
   fr: "Rechercher dans ce PC"
   ko: "내 PC 검색"
+  th: "ค้นหาพีซีเครื่องนี้"
 cmd.global_search:
   en: Bring Arke forward and search this PC
   zh-TW: 叫出 Arke 並搜尋這台電腦
@@ -1586,6 +1756,7 @@ cmd.global_search:
   ru: "Вывести Arke на передний план и искать на этом компьютере"
   fr: "Mettre Arke au premier plan et rechercher dans ce PC"
   ko: "Arke를 앞으로 가져와 내 PC 검색"
+  th: "นำ Arke มาด้านหน้าและค้นหาพีซีเครื่องนี้"
 cmd.refresh:
   en: Refresh
   zh-TW: 重新整理
@@ -1597,6 +1768,7 @@ cmd.refresh:
   ru: "Обновить"
   fr: "Actualiser"
   ko: "새로 고침"
+  th: "รีเฟรช"
 cmd.toggle_search_mode:
   en: Switch search mode
   zh-TW: 切換搜尋模式
@@ -1608,6 +1780,7 @@ cmd.toggle_search_mode:
   ru: "Переключить режим поиска"
   fr: "Changer de mode de recherche"
   ko: "검색 모드 전환"
+  th: "สลับโหมดการค้นหา"
 cmd.toggle_hidden:
   en: Show or hide hidden files
   zh-TW: 顯示或隱藏隱藏檔案
@@ -1619,6 +1792,7 @@ cmd.toggle_hidden:
   ru: "Показать или скрыть скрытые файлы"
   fr: "Afficher ou masquer les éléments masqués"
   ko: "숨김 파일 표시 또는 숨기기"
+  th: "แสดงหรือซ่อนไฟล์ที่ซ่อน"
 cmd.toggle_extensions:
   en: Show or hide file name extensions
   zh-TW: 顯示或隱藏副檔名
@@ -1630,6 +1804,31 @@ cmd.toggle_extensions:
   ru: "Показать или скрыть расширения имён файлов"
   fr: "Afficher ou masquer les extensions de noms de fichiers"
   ko: "파일 확장명 표시 또는 숨기기"
+  th: "แสดงหรือซ่อนนามสกุลไฟล์"
+cmd.collapse_all_groups:
+  en: Collapse all groups
+  zh-TW: 摺疊所有分組
+  zh-CN: 折叠所有分组
+  de: Alle Gruppen reduzieren
+  es: Contraer todos los grupos
+  pt-BR: Recolher todos os grupos
+  ja: すべてのグループを折りたたむ
+  ru: "Свернуть все группы"
+  fr: "Réduire tous les groupes"
+  ko: "모든 그룹 접기"
+  th: "ยุบทุกกลุ่ม"
+cmd.expand_all_groups:
+  en: Expand all groups
+  zh-TW: 展開所有分組
+  zh-CN: 展开所有分组
+  de: Alle Gruppen erweitern
+  es: Expandir todos los grupos
+  pt-BR: Expandir todos os grupos
+  ja: すべてのグループを展開
+  ru: "Развернуть все группы"
+  fr: "Développer tous les groupes"
+  ko: "모든 그룹 펼치기"
+  th: "ขยายทุกกลุ่ม"
 cmd.toggle_preview_details:
   en: Show or hide the preview's details
   zh-TW: 顯示或隱藏預覽的詳細資料
@@ -1641,6 +1840,7 @@ cmd.toggle_preview_details:
   ru: "Показать или скрыть сведения в области просмотра"
   fr: "Afficher ou masquer les détails de l'aperçu"
   ko: "미리 보기 세부 정보 표시 또는 숨기기"
+  th: "แสดงหรือซ่อนรายละเอียดของตัวอย่าง"
 cmd.copy_as_path:
   en: Copy as path
   zh-TW: 複製為路徑
@@ -1652,6 +1852,7 @@ cmd.copy_as_path:
   ru: "Копировать как путь"
   fr: "Copier en tant que chemin"
   ko: "경로로 복사"
+  th: "คัดลอกเป็นพาธ"
 cmd.add_to_shelf:
   en: Add to shelf
   zh-TW: 加到暫存架
@@ -1663,6 +1864,7 @@ cmd.add_to_shelf:
   ru: "Добавить на полку"
   fr: "Ajouter à l'étagère"
   ko: "임시 보관함에 추가"
+  th: "เพิ่มในชั้นวาง"
 cmd.copy:
   en: Copy
   zh-TW: 複製
@@ -1674,6 +1876,7 @@ cmd.copy:
   ru: "Копировать"
   fr: "Copier"
   ko: "복사"
+  th: "คัดลอก"
 cmd.cut:
   en: Cut
   zh-TW: 剪下
@@ -1685,6 +1888,7 @@ cmd.cut:
   ru: "Вырезать"
   fr: "Couper"
   ko: "잘라내기"
+  th: "ตัด"
 cmd.paste:
   en: Paste
   zh-TW: 貼上
@@ -1696,6 +1900,7 @@ cmd.paste:
   ru: "Вставить"
   fr: "Coller"
   ko: "붙여넣기"
+  th: "วาง"
 cmd.delete:
   en: Delete
   zh-TW: 刪除
@@ -1707,6 +1912,7 @@ cmd.delete:
   ru: "Удалить"
   fr: "Supprimer"
   ko: "삭제"
+  th: "ลบ"
 cmd.delete_permanently:
   en: Delete permanently
   zh-TW: 永久刪除
@@ -1718,6 +1924,7 @@ cmd.delete_permanently:
   ru: "Удалить окончательно"
   fr: "Supprimer définitivement"
   ko: "영구 삭제"
+  th: "ลบถาวร"
 cmd.rename:
   en: Rename
   zh-TW: 重新命名
@@ -1729,6 +1936,7 @@ cmd.rename:
   ru: "Переименовать"
   fr: "Renommer"
   ko: "이름 바꾸기"
+  th: "เปลี่ยนชื่อ"
 cmd.new_folder:
   en: New folder
   zh-TW: 新增資料夾
@@ -1740,6 +1948,7 @@ cmd.new_folder:
   ru: "Новая папка"
   fr: "Nouveau dossier"
   ko: "새 폴더"
+  th: "โฟลเดอร์ใหม่"
 cmd.undo:
   en: Undo
   zh-TW: 復原
@@ -1751,6 +1960,7 @@ cmd.undo:
   ru: "Отменить"
   fr: "Annuler"
   ko: "실행 취소"
+  th: "เลิกทำ"
 cmd.redo:
   en: Redo
   zh-TW: 重做
@@ -1762,6 +1972,7 @@ cmd.redo:
   ru: "Вернуть"
   fr: "Rétablir"
   ko: "다시 실행"
+  th: "ทำซ้ำ"
 cmd.view_details:
   en: Details view
   zh-TW: 詳細資料檢視
@@ -1773,6 +1984,7 @@ cmd.view_details:
   ru: "Вид «Таблица»"
   fr: "Affichage Détails"
   ko: "자세히 보기"
+  th: "มุมมองรายละเอียด"
 cmd.view_icons_extra_large:
   en: Extra large icons view
   zh-TW: 超大圖示檢視
@@ -1784,6 +1996,7 @@ cmd.view_icons_extra_large:
   ru: "Вид «Огромные значки»"
   fr: "Affichage Très grandes icônes"
   ko: "아주 큰 아이콘 보기"
+  th: "มุมมองไอคอนขนาดใหญ่พิเศษ"
 cmd.view_icons:
   en: Large icons view
   zh-TW: 大圖示檢視
@@ -1795,6 +2008,7 @@ cmd.view_icons:
   ru: "Вид «Крупные значки»"
   fr: "Affichage Grandes icônes"
   ko: "큰 아이콘 보기"
+  th: "มุมมองไอคอนขนาดใหญ่"
 cmd.view_icons_medium:
   en: Medium icons view
   zh-TW: 中圖示檢視
@@ -1806,6 +2020,7 @@ cmd.view_icons_medium:
   ru: "Вид «Обычные значки»"
   fr: "Affichage Icônes moyennes"
   ko: "보통 아이콘 보기"
+  th: "มุมมองไอคอนขนาดกลาง"
 cmd.view_icons_small:
   en: Small icons view
   zh-TW: 小圖示檢視
@@ -1817,6 +2032,19 @@ cmd.view_icons_small:
   ru: "Вид «Мелкие значки»"
   fr: "Affichage Petites icônes"
   ko: "작은 아이콘 보기"
+  th: "มุมมองไอคอนขนาดเล็ก"
+cmd.view_list:
+  en: "List view"
+  zh-TW: "清單檢視"
+  zh-CN: "列表视图"
+  de: "Ansicht „Liste“"
+  es: "Vista Lista"
+  pt-BR: "Exibição de lista"
+  ja: "一覧表示"
+  ru: "Вид «Список»"
+  fr: "Affichage Liste"
+  ko: "목록 보기"
+  th: "มุมมองรายการ"
 cmd.view_columns:
   en: Columns view
   zh-TW: 欄位檢視
@@ -1828,6 +2056,7 @@ cmd.view_columns:
   ru: "Вид «Столбцы»"
   fr: "Affichage Colonnes"
   ko: "열 보기"
+  th: "มุมมองคอลัมน์"
 cmd.view_photos:
   en: "Photos view"
   zh-TW: "相片檢視"
@@ -1839,6 +2068,7 @@ cmd.view_photos:
   ru: "Вид «Фото»"
   fr: "Affichage Photos"
   ko: "사진 보기"
+  th: "มุมมองรูปภาพ"
 cmd.toggle_tree:
   en: Expand folders in the list
   zh-TW: 在清單中展開資料夾
@@ -1850,6 +2080,7 @@ cmd.toggle_tree:
   ru: "Раскрывать папки в списке"
   fr: "Développer les dossiers dans la liste"
   ko: "목록에서 폴더 펼치기"
+  th: "ขยายโฟลเดอร์ในรายการ"
 cmd.quick_look:
   en: Quick Look
   zh-TW: 快速預覽
@@ -1861,6 +2092,7 @@ cmd.quick_look:
   ru: "Быстрый просмотр"
   fr: "Aperçu rapide"
   ko: "빠른 미리 보기"
+  th: "Quick Look"
 cmd.select_all:
   en: Select all
   zh-TW: 全選
@@ -1872,6 +2104,31 @@ cmd.select_all:
   ru: "Выделить все"
   fr: "Tout sélectionner"
   ko: "모두 선택"
+  th: "เลือกทั้งหมด"
+cmd.fit_columns:
+  en: Size all columns to fit
+  zh-TW: 調整所有欄位寬度以符合內容
+  zh-CN: 调整所有列宽以适应内容
+  de: Alle Spalten an Inhalt anpassen
+  es: Ajustar todas las columnas al contenido
+  pt-BR: Ajustar todas as colunas ao conteúdo
+  ja: すべての列の幅を内容に合わせる
+  ru: "Подогнать ширину всех столбцов под содержимое"
+  fr: "Ajuster toutes les colonnes au contenu"
+  ko: "모든 열 너비를 내용에 맞추기"
+  th: "ปรับขนาดทุกคอลัมน์ให้พอดี"
+cmd.invert_selection:
+  en: Invert selection
+  zh-TW: 反向選取
+  zh-CN: 反向选择
+  de: Auswahl umkehren
+  es: Invertir selección
+  pt-BR: Inverter seleção
+  ja: 選択の切り替え
+  ru: "Обратить выделение"
+  fr: "Inverser la sélection"
+  ko: "선택 영역 반전"
+  th: "สลับการเลือก"
 cmd.open_in_split:
   en: Open folder in split pane
   zh-TW: 在分割窗格開啟資料夾
@@ -1883,6 +2140,7 @@ cmd.open_in_split:
   ru: "Открыть папку в разделённой панели"
   fr: "Ouvrir le dossier dans le volet divisé"
   ko: "폴더를 분할 창에서 열기"
+  th: "เปิดโฟลเดอร์ในบานหน้าต่างแยก"
 cmd.open_in_new_tab:
   en: Open in new tab
   zh-TW: 在新分頁開啟
@@ -1894,6 +2152,7 @@ cmd.open_in_new_tab:
   ru: "Открыть в новой вкладке"
   fr: "Ouvrir dans un nouvel onglet"
   ko: "새 탭에서 열기"
+  th: "เปิดในแท็บใหม่"
 cmd.open_location:
   en: Open file location
   zh-TW: 開啟檔案位置
@@ -1905,6 +2164,7 @@ cmd.open_location:
   ru: "Расположение файла"
   fr: "Ouvrir l'emplacement du fichier"
   ko: "파일 위치 열기"
+  th: "เปิดตำแหน่งไฟล์"
 cmd.focus_next_stop:
   en: Move to the next control
   zh-TW: 移到下一個控制項
@@ -1916,6 +2176,7 @@ cmd.focus_next_stop:
   ru: "Перейти к следующему элементу управления"
   fr: "Passer au contrôle suivant"
   ko: "다음 컨트롤로 이동"
+  th: "ไปที่ตัวควบคุมถัดไป"
 cmd.focus_prev_stop:
   en: Move to the previous control
   zh-TW: 移到上一個控制項
@@ -1927,6 +2188,7 @@ cmd.focus_prev_stop:
   ru: "Перейти к предыдущему элементу управления"
   fr: "Passer au contrôle précédent"
   ko: "이전 컨트롤로 이동"
+  th: "ไปที่ตัวควบคุมก่อนหน้า"
 cmd.focus_other_pane:
   en: Switch to the other pane
   zh-TW: 切換到另一側窗格
@@ -1938,6 +2200,7 @@ cmd.focus_other_pane:
   ru: "Переключиться на другую панель"
   fr: "Passer à l'autre volet"
   ko: "다른 창으로 전환"
+  th: "สลับไปที่บานหน้าต่างอีกด้าน"
 cmd.copy_to_peer:
   en: Copy to the other pane
   zh-TW: 複製到另一側窗格
@@ -1949,6 +2212,7 @@ cmd.copy_to_peer:
   ru: "Копировать в другую панель"
   fr: "Copier vers l'autre volet"
   ko: "다른 창으로 복사"
+  th: "คัดลอกไปยังบานหน้าต่างอีกด้าน"
 cmd.move_to_peer:
   en: Move to the other pane
   zh-TW: 移動到另一側窗格
@@ -1960,6 +2224,7 @@ cmd.move_to_peer:
   ru: "Переместить в другую панель"
   fr: "Déplacer vers l'autre volet"
   ko: "다른 창으로 이동"
+  th: "ย้ายไปยังบานหน้าต่างอีกด้าน"
 # ─── Arranging the window's regions (layout.rs): the navigation group, the pane bar, the sidebar
 layout.back:
   en: "Back"
@@ -1972,6 +2237,7 @@ layout.back:
   ru: "Назад"
   fr: "Précédent"
   ko: "뒤로"
+  th: "ย้อนกลับ"
 layout.forward:
   en: "Forward"
   zh-TW: "前進"
@@ -1983,6 +2249,7 @@ layout.forward:
   ru: "Вперед"
   fr: "Suivant"
   ko: "앞으로"
+  th: "ไปข้างหน้า"
 layout.refresh:
   en: "Refresh"
   zh-TW: "重新整理"
@@ -1994,6 +2261,7 @@ layout.refresh:
   ru: "Обновить"
   fr: "Actualiser"
   ko: "새로 고침"
+  th: "รีเฟรช"
 layout.edit:
   en: "Edit layout"
   zh-TW: "編輯版面"
@@ -2005,6 +2273,20 @@ layout.edit:
   ru: "Изменить макет"
   fr: "Modifier la disposition"
   ko: "레이아웃 편집"
+  th: "แก้ไขเลย์เอาต์"
+# The button that collapses and expands the sidebar, as the layout's menus name it (#948).
+layout.sidebar_toggle:
+  en: "Sidebar button"
+  zh-TW: "側邊欄按鈕"
+  zh-CN: "侧边栏按钮"
+  de: "Seitenleisten-Schaltfläche"
+  es: "Botón de la barra lateral"
+  pt-BR: "Botão da barra lateral"
+  ja: "サイドバーのボタン"
+  ru: "Кнопка боковой панели"
+  fr: "Bouton de la barre latérale"
+  ko: "사이드바 버튼"
+  th: "ปุ่มแถบด้านข้าง"
 layout.edit_menu:
   en: "Edit layout…"
   zh-TW: "編輯版面…"
@@ -2016,6 +2298,7 @@ layout.edit_menu:
   ru: "Изменить макет…"
   fr: "Modifier la disposition…"
   ko: "레이아웃 편집…"
+  th: "แก้ไขเลย์เอาต์…"
 layout.done:
   en: "Done"
   zh-TW: "完成"
@@ -2027,6 +2310,7 @@ layout.done:
   ru: "Готово"
   fr: "Terminé"
   ko: "완료"
+  th: "เสร็จสิ้น"
 layout.tip:
   en: "Drag the buttons to move them; Esc cancels."
   zh-TW: "拖曳按鈕就能移動它們；按 Esc 取消。"
@@ -2038,6 +2322,19 @@ layout.tip:
   ru: "Перетаскивайте кнопки, чтобы переместить их; Esc — отмена."
   fr: "Faites glisser les boutons pour les déplacer ; Échap annule."
   ko: "단추를 끌어 이동합니다. Esc 키를 누르면 취소됩니다."
+  th: "ลากปุ่มเพื่อย้ายตำแหน่ง กด Esc เพื่อยกเลิก"
+layout.keys:
+  en: "Shift+Alt with an arrow key moves the item, Delete hides it, Enter shows it again; Esc cancels."
+  zh-TW: "Shift+Alt 加方向鍵移動項目，Delete 隱藏，Enter 重新顯示；按 Esc 取消。"
+  zh-CN: "Shift+Alt 加方向键移动项目，Delete 隐藏，Enter 重新显示；按 Esc 取消。"
+  de: "Umschalt+Alt mit einer Pfeiltaste verschiebt das Element, Entf blendet es aus, Eingabe wieder ein; Esc bricht ab."
+  es: "Mayús+Alt con una tecla de flecha mueve el elemento, Supr lo oculta, Entrar lo vuelve a mostrar; Esc cancela."
+  pt-BR: "Shift+Alt com uma seta move o item, Delete o oculta, Enter o mostra de novo; Esc cancela."
+  ja: "Shift+Alt と方向キーで項目を移動、Delete で非表示、Enter で再表示します。Esc でキャンセルします。"
+  ru: "Shift+Alt со стрелкой перемещает элемент, Delete скрывает его, Enter показывает снова; Esc — отмена."
+  fr: "Shift+Alt avec une flèche déplace l'élément, Suppr le masque, Entrée l'affiche de nouveau ; Échap annule."
+  ko: "Shift+Alt와 화살표 키로 항목을 이동하고, Delete로 숨기고, Enter로 다시 표시합니다. Esc 키를 누르면 취소됩니다."
+  th: "กด Shift+Alt พร้อมปุ่มลูกศรเพื่อย้ายรายการ กด Delete เพื่อซ่อน กด Enter เพื่อแสดงอีกครั้ง กด Esc เพื่อยกเลิก"
 layout.unshown:
   en: "Not shown here now"
   zh-TW: "目前沒有顯示的"
@@ -2049,6 +2346,7 @@ layout.unshown:
   ru: "Сейчас здесь не показано"
   fr: "Non affiché ici actuellement"
   ko: "현재 여기에 표시되지 않음"
+  th: "ไม่แสดงที่นี่ในขณะนี้"
 layout.tag_selection:
   en: "With a selection"
   zh-TW: "選取時"
@@ -2060,6 +2358,7 @@ layout.tag_selection:
   ru: "При выделении"
   fr: "Avec une sélection"
   ko: "선택했을 때"
+  th: "เมื่อมีรายการที่เลือก"
 layout.tag_split:
   en: "In split view"
   zh-TW: "分割時"
@@ -2071,6 +2370,7 @@ layout.tag_split:
   ru: "В режиме двух панелей"
   fr: "En affichage divisé"
   ko: "분할 보기일 때"
+  th: "ในมุมมองแยก"
 layout.tag_paste:
   en: "With something to paste"
   zh-TW: "剪貼簿有東西時"
@@ -2082,6 +2382,7 @@ layout.tag_paste:
   ru: "Когда есть что вставить"
   fr: "Avec quelque chose à coller"
   ko: "붙여넣을 항목이 있을 때"
+  th: "เมื่อมีสิ่งที่จะวาง"
 layout.tag_more:
   en: "In “⋯” now"
   zh-TW: "目前在「⋯」裡"
@@ -2093,6 +2394,7 @@ layout.tag_more:
   ru: "Сейчас в «⋯»"
   fr: "Dans « ⋯ » actuellement"
   ko: "현재 “⋯” 안에 있음"
+  th: "ขณะนี้อยู่ใน “⋯”"
 layout.tray:
   en: "Hidden items"
   zh-TW: "隱藏的項目"
@@ -2104,6 +2406,7 @@ layout.tray:
   ru: "Скрытые элементы"
   fr: "Éléments masqués"
   ko: "숨긴 항목"
+  th: "รายการที่ซ่อน"
 layout.tray_empty:
   en: "Drag an item here to hide it"
   zh-TW: "把項目拖到這裡就會隱藏"
@@ -2115,6 +2418,7 @@ layout.tray_empty:
   ru: "Перетащите сюда элемент, чтобы скрыть его"
   fr: "Faites glisser un élément ici pour le masquer"
   ko: "여기로 항목을 끌어 놓으면 숨겨집니다"
+  th: "ลากรายการมาที่นี่เพื่อซ่อน"
 layout.scene:
   en: "Preview the pane bar"
   zh-TW: "預覽窗格列"
@@ -2126,6 +2430,7 @@ layout.scene:
   ru: "Предпросмотр панели действий"
   fr: "Aperçu de la barre du volet"
   ko: "창 막대 미리 보기"
+  th: "แสดงตัวอย่างแถบบานหน้าต่าง"
 layout.scene_all:
   en: "All buttons"
   zh-TW: "全部按鈕"
@@ -2137,6 +2442,7 @@ layout.scene_all:
   ru: "Все кнопки"
   fr: "Tous les boutons"
   ko: "모든 단추"
+  th: "ทุกปุ่ม"
 layout.scene_plain:
   en: "Nothing selected"
   zh-TW: "沒有選取"
@@ -2148,6 +2454,7 @@ layout.scene_plain:
   ru: "Ничего не выбрано"
   fr: "Rien de sélectionné"
   ko: "선택 안 함"
+  th: "ไม่ได้เลือกอะไร"
 layout.scene_selected:
   en: "Files selected"
   zh-TW: "選取檔案時"
@@ -2159,6 +2466,7 @@ layout.scene_selected:
   ru: "Выбраны файлы"
   fr: "Fichiers sélectionnés"
   ko: "파일을 선택했을 때"
+  th: "เลือกไฟล์อยู่"
 layout.scene_split:
   en: "Selected in split view"
   zh-TW: "雙窗格選取時"
@@ -2170,6 +2478,7 @@ layout.scene_split:
   ru: "Выбрано в режиме двух панелей"
   fr: "Sélection en affichage divisé"
   ko: "분할 보기에서 선택했을 때"
+  th: "เลือกอยู่ในมุมมองแยก"
 layout.hidden_tag:
   en: "Hidden, click to show"
   zh-TW: "已隱藏，點一下顯示"
@@ -2181,6 +2490,7 @@ layout.hidden_tag:
   ru: "Скрыто, щелкните, чтобы показать"
   fr: "Masqué, cliquez pour afficher"
   ko: "숨김, 클릭하여 표시"
+  th: "ซ่อนอยู่ คลิกเพื่อแสดง"
 layout.path_box:
   en: "Path"
   zh-TW: "地址欄"
@@ -2192,6 +2502,7 @@ layout.path_box:
   ru: "Путь"
   fr: "Chemin"
   ko: "경로"
+  th: "พาธ"
 layout.drop_here:
   en: "Drop here"
   zh-TW: "放到這裡"
@@ -2203,6 +2514,7 @@ layout.drop_here:
   ru: "Отпустите здесь"
   fr: "Déposer ici"
   ko: "여기에 놓기"
+  th: "วางที่นี่"
 layout.cant_hide:
   en: "%{name} can't be hidden"
   zh-TW: "%{name}不能隱藏"
@@ -2214,6 +2526,7 @@ layout.cant_hide:
   ru: "«%{name}» нельзя скрыть"
   fr: "%{name} ne peut pas être masqué"
   ko: "%{name}은(는) 숨길 수 없습니다"
+  th: "ไม่สามารถซ่อน %{name} ได้"
 layout.reset_all:
   en: "Reset all"
   zh-TW: "全部重設"
@@ -2225,6 +2538,7 @@ layout.reset_all:
   ru: "Сбросить все"
   fr: "Tout réinitialiser"
   ko: "모두 초기화"
+  th: "รีเซ็ตทั้งหมด"
 layout.reset_all_done:
   en: "Layout reset"
   zh-TW: "版面已重設"
@@ -2236,17 +2550,19 @@ layout.reset_all_done:
   ru: "Макет сброшен"
   fr: "Disposition réinitialisée"
   ko: "레이아웃을 초기화했습니다"
+  th: "รีเซ็ตเลย์เอาต์แล้ว"
 layout.strip_place:
-  en: "Tabs on top"
-  zh-TW: "上方分頁的位置"
-  zh-CN: "顶部标签页的位置"
-  de: "Tabs oben"
-  es: "Pestañas arriba"
-  pt-BR: "Abas no topo"
-  ja: "上部のタブの位置"
-  ru: "Вкладки сверху"
-  fr: "Onglets en haut"
-  ko: "위쪽 탭의 위치"
+  en: "Tabs"
+  zh-TW: "分頁位置"
+  zh-CN: "标签页位置"
+  de: "Registerkarten"
+  es: "Pestañas"
+  pt-BR: "Abas"
+  ja: "タブの位置"
+  ru: "Вкладки"
+  fr: "Onglets"
+  ko: "탭 위치"
+  th: "ตำแหน่งแท็บ"
 layout.bin:
   en: "Drop here to hide"
   zh-TW: "拖到這裡隱藏"
@@ -2258,6 +2574,7 @@ layout.bin:
   ru: "Отпустите здесь, чтобы скрыть"
   fr: "Déposer ici pour masquer"
   ko: "여기에 놓으면 숨겨집니다"
+  th: "วางที่นี่เพื่อซ่อน"
 layout.nav_group:
   en: "Navigation buttons"
   zh-TW: "導覽按鈕"
@@ -2269,6 +2586,7 @@ layout.nav_group:
   ru: "Кнопки навигации"
   fr: "Boutons de navigation"
   ko: "탐색 단추"
+  th: "ปุ่มนำทาง"
 layout.region_sidebar:
   en: "Sidebar sections"
   zh-TW: "側邊欄區塊"
@@ -2280,6 +2598,7 @@ layout.region_sidebar:
   ru: "Разделы боковой панели"
   fr: "Sections de la barre latérale"
   ko: "사이드바 섹션"
+  th: "ส่วนของแถบด้านข้าง"
 layout.region_actions:
   en: "Pane bar buttons"
   zh-TW: "窗格列的按鈕"
@@ -2291,6 +2610,7 @@ layout.region_actions:
   ru: "Кнопки панели действий"
   fr: "Boutons de la barre du volet"
   ko: "창 막대 단추"
+  th: "ปุ่มบนแถบบานหน้าต่าง"
 layout.region_tools:
   en: "View tools"
   zh-TW: "檢視工具"
@@ -2302,6 +2622,7 @@ layout.region_tools:
   ru: "Инструменты вида"
   fr: "Outils d'affichage"
   ko: "보기 도구"
+  th: "เครื่องมือมุมมอง"
 layout.place_sidebar_top:
   en: "Sidebar's top row"
   zh-TW: "側邊欄頂端"
@@ -2313,6 +2634,7 @@ layout.place_sidebar_top:
   ru: "Верхняя строка боковой панели"
   fr: "Ligne du haut de la barre latérale"
   ko: "사이드바 맨 위 줄"
+  th: "แถวบนสุดของแถบด้านข้าง"
 layout.place_pane_bar:
   en: "Pane bar"
   zh-TW: "窗格列"
@@ -2324,6 +2646,7 @@ layout.place_pane_bar:
   ru: "Панель действий"
   fr: "Barre du volet"
   ko: "창 막대"
+  th: "แถบบานหน้าต่าง"
 layout.place_title_bar:
   en: "Title bar"
   zh-TW: "標題列"
@@ -2335,6 +2658,7 @@ layout.place_title_bar:
   ru: "Строка заголовка"
   fr: "Barre de titre"
   ko: "제목 표시줄"
+  th: "แถบชื่อเรื่อง"
 layout.place_own_row:
   en: "Row of their own"
   zh-TW: "獨立一列"
@@ -2346,6 +2670,7 @@ layout.place_own_row:
   ru: "Отдельная строка"
   fr: "Ligne dédiée"
   ko: "별도의 줄"
+  th: "แถวแยกต่างหาก"
 layout.peer:
   en: "Copy to and Move to the other side"
   zh-TW: "複製到、移動到另一側"
@@ -2357,6 +2682,7 @@ layout.peer:
   ru: "Копировать и переместить на другую сторону"
   fr: "Copier vers et Déplacer vers l'autre côté"
   ko: "반대쪽으로 복사 및 이동"
+  th: "คัดลอกไปและย้ายไปยังอีกด้าน"
 layout.view:
   en: "View switcher"
   zh-TW: "檢視切換"
@@ -2368,6 +2694,7 @@ layout.view:
   ru: "Переключатель вида"
   fr: "Sélecteur d'affichage"
   ko: "보기 전환"
+  th: "ตัวสลับมุมมอง"
 layout.preview:
   en: "Preview pane"
   zh-TW: "預覽窗格"
@@ -2379,6 +2706,7 @@ layout.preview:
   ru: "Область просмотра"
   fr: "Volet d'aperçu"
   ko: "미리 보기 창"
+  th: "บานหน้าต่างแสดงตัวอย่าง"
 layout.split:
   en: "Split view"
   zh-TW: "分割"
@@ -2390,6 +2718,7 @@ layout.split:
   ru: "Две панели"
   fr: "Affichage divisé"
   ko: "분할 보기"
+  th: "มุมมองแยก"
 layout.move_up:
   en: "Move up"
   zh-TW: "上移"
@@ -2401,6 +2730,7 @@ layout.move_up:
   ru: "Вверх"
   fr: "Monter"
   ko: "위로 이동"
+  th: "ย้ายขึ้น"
 layout.move_down:
   en: "Move down"
   zh-TW: "下移"
@@ -2412,6 +2742,7 @@ layout.move_down:
   ru: "Вниз"
   fr: "Descendre"
   ko: "아래로 이동"
+  th: "ย้ายลง"
 layout.move_left:
   en: "Move left"
   zh-TW: "往左移"
@@ -2423,6 +2754,7 @@ layout.move_left:
   ru: "Влево"
   fr: "Déplacer vers la gauche"
   ko: "왼쪽으로 이동"
+  th: "ย้ายไปทางซ้าย"
 layout.move_right:
   en: "Move right"
   zh-TW: "往右移"
@@ -2434,6 +2766,7 @@ layout.move_right:
   ru: "Вправо"
   fr: "Déplacer vers la droite"
   ko: "오른쪽으로 이동"
+  th: "ย้ายไปทางขวา"
 layout.hide_item:
   en: "Hide “%{name}”"
   zh-TW: "隱藏「%{name}」"
@@ -2445,6 +2778,7 @@ layout.hide_item:
   ru: "Скрыть «%{name}»"
   fr: "Masquer « %{name} »"
   ko: "“%{name}” 숨기기"
+  th: "ซ่อน “%{name}”"
 layout.show_hidden:
   en: "Show hidden items"
   zh-TW: "顯示隱藏的項目"
@@ -2456,6 +2790,7 @@ layout.show_hidden:
   ru: "Показать скрытые элементы"
   fr: "Afficher les éléments masqués"
   ko: "숨긴 항목 표시"
+  th: "แสดงรายการที่ซ่อน"
 layout.reset_nav:
   en: "Reset navigation buttons"
   zh-TW: "重設導覽按鈕"
@@ -2467,6 +2802,7 @@ layout.reset_nav:
   ru: "Сбросить кнопки навигации"
   fr: "Réinitialiser les boutons de navigation"
   ko: "탐색 단추 초기화"
+  th: "รีเซ็ตปุ่มนำทาง"
 layout.reset_pane_bar:
   en: "Reset pane bar"
   zh-TW: "重設窗格列"
@@ -2478,6 +2814,7 @@ layout.reset_pane_bar:
   ru: "Сбросить панель действий"
   fr: "Réinitialiser la barre du volet"
   ko: "창 막대 초기화"
+  th: "รีเซ็ตแถบบานหน้าต่าง"
 layout.reset_sidebar:
   en: "Reset sidebar sections"
   zh-TW: "重設側邊欄區塊"
@@ -2489,6 +2826,7 @@ layout.reset_sidebar:
   ru: "Сбросить разделы боковой панели"
   fr: "Réinitialiser les sections de la barre latérale"
   ko: "사이드바 섹션 초기화"
+  th: "รีเซ็ตส่วนของแถบด้านข้าง"
 layout.nav_reset:
   en: "Navigation buttons reset"
   zh-TW: "已重設導覽按鈕"
@@ -2500,6 +2838,7 @@ layout.nav_reset:
   ru: "Кнопки навигации сброшены"
   fr: "Boutons de navigation réinitialisés"
   ko: "탐색 단추를 초기화했습니다"
+  th: "รีเซ็ตปุ่มนำทางแล้ว"
 layout.pane_bar_reset:
   en: "Pane bar reset"
   zh-TW: "已重設窗格列"
@@ -2511,6 +2850,7 @@ layout.pane_bar_reset:
   ru: "Панель действий сброшена"
   fr: "Barre du volet réinitialisée"
   ko: "창 막대를 초기화했습니다"
+  th: "รีเซ็ตแถบบานหน้าต่างแล้ว"
 layout.sidebar_reset:
   en: "Sidebar sections reset"
   zh-TW: "已重設側邊欄區塊"
@@ -2522,6 +2862,7 @@ layout.sidebar_reset:
   ru: "Разделы боковой панели сброшены"
   fr: "Sections de la barre latérale réinitialisées"
   ko: "사이드바 섹션을 초기화했습니다"
+  th: "รีเซ็ตส่วนของแถบด้านข้างแล้ว"
 layout.to_pane_bar:
   en: "Move to pane bar"
   zh-TW: "移到窗格列"
@@ -2533,6 +2874,7 @@ layout.to_pane_bar:
   ru: "Переместить на панель действий"
   fr: "Déplacer vers la barre du volet"
   ko: "창 막대로 이동"
+  th: "ย้ายไปที่แถบบานหน้าต่าง"
 layout.to_sidebar:
   en: "Move to sidebar"
   zh-TW: "移回側邊欄頂端"
@@ -2544,6 +2886,7 @@ layout.to_sidebar:
   ru: "Переместить на боковую панель"
   fr: "Déplacer vers la barre latérale"
   ko: "사이드바로 이동"
+  th: "ย้ายไปที่แถบด้านข้าง"
 layout.moved:
   en: "%{name}, %{position}"
   zh-TW: "%{name}，%{position}"
@@ -2555,6 +2898,7 @@ layout.moved:
   ru: "%{name}, %{position}"
   fr: "%{name}, %{position}"
   ko: "%{name}, %{position}"
+  th: "%{name}, %{position}"
 layout.hidden_done:
   en: "%{name} hidden"
   zh-TW: "已隱藏%{name}"
@@ -2566,6 +2910,7 @@ layout.hidden_done:
   ru: "«%{name}» скрыто"
   fr: "%{name} masqué"
   ko: "%{name}을(를) 숨겼습니다"
+  th: "ซ่อน %{name} แล้ว"
 layout.shown_done:
   en: "%{name} shown"
   zh-TW: "已顯示%{name}"
@@ -2577,3 +2922,4 @@ layout.shown_done:
   ru: "«%{name}» показано"
   fr: "%{name} affiché"
   ko: "%{name}을(를) 표시했습니다"
+  th: "แสดง %{name} แล้ว"

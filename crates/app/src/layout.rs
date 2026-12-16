@@ -13,10 +13,12 @@
 //! The pane bar has two segments that are ordered apart (R-3): its actions (the folder's and the
 //! selection's, which take turns) and its view tools. Up, the path bar, View options and "⋯" stay
 //! where they are; the pane bar folds into "⋯" by its own fixed ranks, whatever the order
-//! (`explorer/fold.rs`). Both panes of a split tab share one arrangement. The Shelf moves with the
-//! favorites (R-7). The navigation group's four buttons (Back, Forward, Refresh, the pen) each go
-//! on their own, in any order, to the sidebar's top row or the start of the panes' bars
-//! (`Settings::nav_sidebar_top`, `Settings::nav_pane_bar`, [`move_nav`]).
+//! (`explorer/fold.rs`). Both panes of a split tab share one arrangement. The Recycle Bin, the
+//! Shelf and the Windows folders are sections of their own since 0.13 (#1026, #1028, #1081): an
+//! order stored before puts them after the favorites, where they were. The navigation group's
+//! four buttons (Back, Forward, Refresh, the pen) each go on their own, in any order, to the
+//! sidebar's top row or the start of the panes' bars (`Settings::nav_sidebar_top`,
+//! `Settings::nav_pane_bar`, [`move_nav`]); the sidebar's button beside them only hides (#948).
 //!
 //! The editing itself is here as plain functions on [`Settings`], so the keyboard (Shift+Alt with
 //! the arrows, #836), the right-click menus and the layout editor (`workspace/edit_layout.rs`)
@@ -76,6 +78,10 @@ pub(crate) enum Item {
     Refresh,
     /// The pen that opens the layout editor.
     EditLayout,
+    /// The button that collapses and expands the sidebar, at the right of the sidebar's top row
+    /// (#948): it can be hidden (Ctrl+B still works) but stays where it is, so it is in no
+    /// region's order.
+    SidebarToggle,
     Paste,
     NewFolder,
     /// Copy to and Move to the other side, in split view (one item, as their divider ends them).
@@ -95,9 +101,12 @@ pub(crate) enum Item {
     Preview,
     Split,
     Home,
-    /// The favorites, with the Shelf under them.
+    /// The favorites: their tiles and their list.
     Favorites,
-    /// Hidden apart from the favorites, but it moves with them (R-7).
+    /// The Recycle Bin's row, under the favorites as built (#1026).
+    RecycleBin,
+    /// The Shelf's row and its items, under the Recycle Bin as built; it moves on its own since
+    /// 0.13 (#1028).
     Shelf,
     ThisPc,
     Network,
@@ -131,6 +140,8 @@ impl Region {
             Self::Sidebar => &[
                 Item::Home,
                 Item::Favorites,
+                Item::RecycleBin,
+                Item::Shelf,
                 Item::ThisPc,
                 Item::Network,
                 Item::Tabs,
@@ -154,19 +165,14 @@ impl Area {
         }
     }
 
-    /// The items that can be hidden in it, in their built-in order (the Shelf after the
-    /// favorites).
+    /// The items that can be hidden in it, in their built-in order (the sidebar's button after
+    /// the navigation group's).
     fn hideable(self) -> impl Iterator<Item = Item> {
-        let with_favorites = (self == Self::Sidebar).then_some(Item::Shelf);
+        let toggle = (self == Self::Nav).then_some(Item::SidebarToggle);
         self.regions()
             .iter()
             .flat_map(|r| r.items().iter().copied())
-            .flat_map(move |item| {
-                let after = (item == Item::Favorites)
-                    .then_some(with_favorites)
-                    .flatten();
-                std::iter::once(item).chain(after)
-            })
+            .chain(toggle)
             .filter(|item| item.hideable())
     }
 
@@ -191,11 +197,12 @@ impl Area {
 
 impl Item {
     /// Every item.
-    pub(crate) const ALL: [Self; 24] = [
+    pub(crate) const ALL: [Self; 26] = [
         Self::Back,
         Self::Forward,
         Self::Refresh,
         Self::EditLayout,
+        Self::SidebarToggle,
         Self::Paste,
         Self::NewFolder,
         Self::Peer,
@@ -212,6 +219,7 @@ impl Item {
         Self::Split,
         Self::Home,
         Self::Favorites,
+        Self::RecycleBin,
         Self::Shelf,
         Self::ThisPc,
         Self::Network,
@@ -225,6 +233,7 @@ impl Item {
             Self::Forward => "forward",
             Self::Refresh => "refresh",
             Self::EditLayout => "edit_layout",
+            Self::SidebarToggle => "sidebar_toggle",
             Self::Paste => "paste",
             Self::NewFolder => "new_folder",
             Self::Peer => "peer",
@@ -241,6 +250,7 @@ impl Item {
             Self::Split => "split",
             Self::Home => "home",
             Self::Favorites => "favorites",
+            Self::RecycleBin => "recycle_bin",
             Self::Shelf => "shelf",
             Self::ThisPc => "this_pc",
             Self::Network => "network",
@@ -251,7 +261,9 @@ impl Item {
     /// The region it is in.
     pub(crate) const fn region(self) -> Region {
         match self {
-            Self::Back | Self::Forward | Self::Refresh | Self::EditLayout => Region::Nav,
+            Self::Back | Self::Forward | Self::Refresh | Self::EditLayout | Self::SidebarToggle => {
+                Region::Nav
+            }
             Self::Paste
             | Self::NewFolder
             | Self::Peer
@@ -265,6 +277,7 @@ impl Item {
             }
             Self::Home
             | Self::Favorites
+            | Self::RecycleBin
             | Self::Shelf
             | Self::ThisPc
             | Self::Network
@@ -272,17 +285,19 @@ impl Item {
         }
     }
 
-    /// Whether it can be taken off. Back and Forward stay, as their right click is the only way
-    /// to the history; so do the tabs, which are what is open (moving them on top is the tab
-    /// strip's own button).
+    /// Whether it can be taken off. The tabs stay, as they are what is open (moving them on top
+    /// is the tab strip's own button). Back and Forward can go too (#948): Alt+Left and Alt+Right
+    /// and the mouse's side buttons still go back and forward, and the path bar's ⌄ still lists
+    /// the folders visited last.
     pub(crate) const fn hideable(self) -> bool {
-        !matches!(self, Self::Back | Self::Forward | Self::Tabs)
+        !matches!(self, Self::Tabs)
     }
 
     /// Whether it moves among the others of its region (for the navigation group's buttons,
-    /// among those at its place): all but the Shelf, which moves with the favorites.
+    /// among those at its place): all but the sidebar's button, which stays at the right of the
+    /// sidebar's top row.
     pub(crate) const fn orderable(self) -> bool {
-        !matches!(self, Self::Shelf)
+        !matches!(self, Self::SidebarToggle)
     }
 
     /// Its name in menus and in what screen readers are told.
@@ -292,6 +307,7 @@ impl Item {
             Self::Forward => t!("layout.forward"),
             Self::Refresh => t!("layout.refresh"),
             Self::EditLayout => t!("layout.edit"),
+            Self::SidebarToggle => t!("layout.sidebar_toggle"),
             Self::Paste => t!("ctx.paste"),
             Self::NewFolder => t!("ctx.new_folder"),
             Self::Peer => t!("layout.peer"),
@@ -308,6 +324,7 @@ impl Item {
             Self::Split => t!("layout.split"),
             Self::Home => t!("home.title"),
             Self::Favorites => t!("sidebar.favorites"),
+            Self::RecycleBin => t!("recycle.title"),
             Self::Shelf => t!("shelf.title"),
             Self::ThisPc => t!("sidebar.this_pc"),
             Self::Network => t!("sidebar.network"),
@@ -320,6 +337,7 @@ impl Item {
         Some(match self {
             Self::Home => SidebarSection::Home,
             Self::Favorites => SidebarSection::Favorites,
+            Self::RecycleBin => SidebarSection::RecycleBin,
             Self::Shelf => SidebarSection::Shelf,
             Self::ThisPc => SidebarSection::ThisPc,
             Self::Network => SidebarSection::Network,
@@ -332,6 +350,7 @@ impl Item {
         match section {
             SidebarSection::Home => Self::Home,
             SidebarSection::Favorites => Self::Favorites,
+            SidebarSection::RecycleBin => Self::RecycleBin,
             SidebarSection::Shelf => Self::Shelf,
             SidebarSection::ThisPc => Self::ThisPc,
             SidebarSection::Network => Self::Network,
@@ -356,9 +375,8 @@ impl Item {
             "sel-delete" => Self::Delete,
             "sort-options" => Self::Sort,
             // View options is part of the switcher, and stands in for it when it is hidden.
-            "view-details" | "view-icons" | "view-columns" | "view-photos" | "view-options" => {
-                Self::View
-            }
+            "view-details" | "view-list" | "view-icons" | "view-columns" | "view-photos"
+            | "view-options" => Self::View,
             "toggle-sync" => Self::Sync,
             "toggle-compare" => Self::Compare,
             "toggle-preview" => Self::Preview,
@@ -523,7 +541,7 @@ pub(crate) fn move_nav(
     place: NavPlace,
     before: Option<Item>,
 ) -> bool {
-    if item.region() != Region::Nav || before == Some(item) {
+    if item.region() != Region::Nav || !item.orderable() || before == Some(item) {
         return false;
     }
     let was = (
@@ -681,7 +699,12 @@ pub(crate) fn is_builtin(area: Area, s: &Settings) -> bool {
             s.nav_hidden.is_empty() && s.nav_sidebar_top.is_empty() && s.nav_pane_bar.is_empty()
         }
         Area::PaneBar => s.pane_bar_order.is_empty() && s.pane_bar_hidden.is_empty(),
-        Area::Sidebar => s.sidebar_order.is_empty() && s.hidden_sections.is_empty(),
+        Area::Sidebar => {
+            s.sidebar_order.is_empty()
+                && s.hidden_sections.is_empty()
+                && s.hidden_places.is_empty()
+                && s.recycle_pinned
+        }
     }
 }
 
@@ -695,6 +718,10 @@ pub(crate) struct Saved {
     pane: Vec<String>,
     hidden: Vec<String>,
     sections: Vec<SidebarSection>,
+    /// The sidebar's Recycle Bin is shown (`Settings::recycle_pinned`), a section since 0.13.
+    recycle: bool,
+    /// The sidebar's places taken off one by one (`Settings::hidden_places`).
+    places: Vec<std::path::PathBuf>,
 }
 
 impl Saved {
@@ -713,6 +740,8 @@ impl Saved {
             Area::Sidebar => {
                 s.sidebar_order.clone_from(&self.order);
                 s.hidden_sections.clone_from(&self.sections);
+                s.recycle_pinned = self.recycle;
+                s.hidden_places.clone_from(&self.places);
             }
         }
     }
@@ -729,6 +758,8 @@ pub(crate) fn reset(s: &mut Settings, area: Area) -> Saved {
         pane: Vec::new(),
         hidden: Vec::new(),
         sections: Vec::new(),
+        recycle: true,
+        places: Vec::new(),
     }
     .restore(s);
     saved
@@ -755,6 +786,12 @@ fn save(s: &Settings, area: Area) -> Saved {
         },
         sections: if area == Area::Sidebar {
             s.hidden_sections.clone()
+        } else {
+            Vec::new()
+        },
+        recycle: s.recycle_pinned,
+        places: if area == Area::Sidebar {
+            s.hidden_places.clone()
         } else {
             Vec::new()
         },
@@ -903,11 +940,20 @@ mod tests {
             ],
             ..Settings::default()
         };
-        // Home, Favorites and This PC weren't named: Home goes first (nothing before it), the
-        // others after the one before them in the built-in order.
+        // Home, Favorites, the Recycle Bin, the Shelf, the Windows folders and This PC weren't
+        // named: Home goes first (nothing before it), the others after the one before them in
+        // the built-in order (as an order stored before 0.13 brings the new sections in).
         assert_eq!(
             keys(&order(Region::Sidebar, &s)),
-            ["home", "favorites", "this_pc", "tabs", "network"]
+            [
+                "home",
+                "favorites",
+                "recycle_bin",
+                "shelf",
+                "this_pc",
+                "tabs",
+                "network"
+            ]
         );
         // The pane bar's two segments are one stored list, each ordered by its own keys.
         let s = Settings {
@@ -1010,7 +1056,7 @@ mod tests {
             Some((4, 5))
         );
         assert!(s.pane_bar_order.is_empty(), "{:?}", s.pane_bar_order);
-        // The Shelf doesn't move on its own.
+        // The Shelf moves on its own (#1028).
         assert_eq!(
             move_among(
                 &mut s,
@@ -1018,7 +1064,11 @@ mod tests {
                 &[Item::Favorites, Item::Shelf],
                 KeyMove::Earlier
             ),
-            None
+            Some((0, 2))
+        );
+        assert_eq!(
+            keys(&order(Region::Sidebar, &s))[..3],
+            ["home", "shelf", "favorites"]
         );
         // What screen readers are told.
         assert_eq!(
@@ -1102,8 +1152,34 @@ mod tests {
         );
     }
 
+    /// Back, Forward and the sidebar's button can be hidden (#948), the button with the
+    /// navigation group's, and come back from its "Show hidden items"; the button stays where it
+    /// is.
+    #[test]
+    fn back_and_the_sidebar_button_hide_too() {
+        let mut s = Settings::default();
+        set_hidden(&mut s, Item::Back, true);
+        set_hidden(&mut s, Item::SidebarToggle, true);
+        assert_eq!(s.nav_hidden, ["back", "sidebar_toggle"]);
+        assert_eq!(
+            hidden_items(Area::Nav, &s),
+            [Item::Back, Item::SidebarToggle]
+        );
+        assert_eq!(nav_at(NavPlace::SidebarTop, &s)[0], Item::Forward);
+        assert!(!move_nav(
+            &mut s,
+            Item::SidebarToggle,
+            NavPlace::PaneBar,
+            None
+        ));
+        assert!(!nav_order(NavPlace::SidebarTop, &s).contains(&Item::SidebarToggle));
+        set_hidden(&mut s, Item::Back, false);
+        set_hidden(&mut s, Item::SidebarToggle, false);
+        assert!(is_builtin(Area::Nav, &s));
+    }
+
     /// Hiding keeps the sidebar's sections in `hidden_sections` (0.11 reads it), the rest in
-    /// their own lists; Back, Forward and the tabs stay.
+    /// their own lists; the tabs stay.
     #[test]
     fn hidden_items_come_back_from_their_area() {
         let mut s = Settings::default();
@@ -1112,7 +1188,6 @@ mod tests {
         set_hidden(&mut s, Item::Network, true);
         set_hidden(&mut s, Item::Shelf, true);
         set_hidden(&mut s, Item::Refresh, true);
-        set_hidden(&mut s, Item::Back, true);
         set_hidden(&mut s, Item::Tabs, true);
         assert_eq!(s.pane_bar_hidden, ["cut"]);
         assert_eq!(s.nav_hidden, ["refresh"]);

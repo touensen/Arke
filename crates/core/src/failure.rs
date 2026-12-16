@@ -51,6 +51,7 @@ pub enum FailReason {
     /// A Recycle Bin item still refused after waiting a moment (access denied): the shell, the
     /// indexer or an antivirus scan usually holds a file for a while right after it was recycled,
     /// so this reads "try again in a moment" rather than "no permission" ([`in_recycle_bin`]).
+    /// Also a folder to rename that Arke itself is still copying into.
     StillBusy,
     /// Anything else; the system message explains it.
     Other,
@@ -161,7 +162,15 @@ pub const fn from_hresult(hr: i32) -> FailReason {
 #[must_use]
 pub fn from_io(e: &std::io::Error) -> FailReason {
     if let Some(code) = e.raw_os_error() {
-        return from_win32(code.cast_unsigned());
+        let code = code.cast_unsigned();
+        // A Win32 error as an HRESULT (`0x8007xxxx`), as errors from the `windows` crate carry it:
+        // a folder that can't be listed for lack of permission was "other" (#1218).
+        let code = if code & 0xFFFF_0000 == 0x8007_0000 {
+            code & 0xFFFF
+        } else {
+            code
+        };
+        return from_win32(code);
     }
     match e.kind() {
         std::io::ErrorKind::NotFound => FailReason::Gone,
@@ -230,6 +239,18 @@ mod tests {
         assert_eq!(from_win32(5), FailReason::AccessDenied);
         assert!(is_transient_win32(5) && is_transient_win32(32) && is_transient_win32(33));
         assert!(!is_transient_win32(2) && !is_transient_win32(19) && !is_transient_win32(206));
+    }
+
+    /// #1218: a Win32 error carried as an HRESULT (the `windows` crate's) has the same reason as
+    /// the error itself.
+    #[test]
+    fn a_win32_error_as_an_hresult_keeps_its_reason() {
+        let io = |code: u32| std::io::Error::from_raw_os_error(code.cast_signed());
+        assert_eq!(from_io(&io(0x8007_0005)), FailReason::AccessDenied);
+        assert_eq!(from_io(&io(5)), FailReason::AccessDenied);
+        assert_eq!(from_io(&io(0x8007_0020)), FailReason::InUse);
+        assert_eq!(from_io(&io(0x8007_0002)), FailReason::Gone);
+        assert_eq!(from_io(&io(0x8000_4005)), FailReason::Other);
     }
 
     #[test]

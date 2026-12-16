@@ -3,8 +3,10 @@
     <!-- Shapes, reused for fills, clips and highlights -->
     <path id="folderShape"
       d="M30 51 H82 Q88 51 92 56 L100 67 H172 Q186 67 186 81 V184 Q186 198 172 198 H30 Q16 198 16 184 V65 Q16 51 30 51 Z"/>
-    <!-- Wing kept within the folder's width so the folder can fill most of the canvas -->
-    <path id="wingShape"
+    <!-- Wing kept within the folder's width so the folder can fill most of the canvas; its tips
+         brought 10% lower (about the folder's bottom right corner, so its side stays on the
+         folder's edge), so the drawing can sit higher on the canvas (#1012) -->
+    <path id="wingShape" transform="translate(186 198) scale(1 0.9) translate(-186 -198)"
       d="M74 198
          C106 127.4 143.3 86.1 181.3 69.5
          C193.6 60.2 200.6 46.8 200.1 24
@@ -64,7 +66,10 @@
     </filter>
   </defs>
 
-  <g transform="translate(-12 -10.75) scale(1.25)" filter="url(#ground)">
+  <!-- Placed so the drawing's visual mass sits where File Explorer's folder icon's does: about
+       0.6 px below the center at 24 px. Drawn lower, beside the taskbar's other icons it read as
+       a step lower and smaller (#1012). -->
+  <g transform="translate(9 -17) translate(128 128) scale(0.95) translate(-128 -128) translate(-12 -10.75) scale(1.25)" filter="url(#ground)">
     <!-- Folder -->
     <use href="#folderShape" fill="url(#folder)"/>
     <g clip-path="url(#folderClip)">
@@ -78,7 +83,7 @@
     <use href="#wingShape" fill="url(#wing)"/>
     <g clip-path="url(#wingClip)">
       <use href="#wingShape" fill="url(#wingTurn)"/>
-      <path fill="none" stroke="url(#wingEdge)" stroke-width="4" stroke-linecap="round" filter="url(#soft)"
+      <path fill="none" stroke="url(#wingEdge)" transform="translate(186 198) scale(1 0.9) translate(-186 -198)" stroke-width="4" stroke-linecap="round" filter="url(#soft)"
         d="M74 198 C106 127.4 143.3 86.1 181.3 69.5 C193.6 60.2 200.6 46.8 200.1 24"/>
     </g>
   </g>

@@ -19,7 +19,8 @@
 //! progress and Cancel, then moves them into the target like any other drop. Name conflicts in
 //! the target therefore get the same question as a copy. It never calls the source itself: a
 //! thread of the drop's own does ([`reader`]), so Cancel works even when the source stops
-//! answering (#456).
+//! answering (#456). The exception is a paste of a source that only answers the thread that
+//! read the clipboard (#1324): that thread calls it, and the items are written on another.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -44,6 +45,7 @@ use windows::Win32::System::Ole::{
     CF_HDROP, DROPEFFECT_COPY, DROPEFFECT_NONE, OleGetClipboard, OleInitialize, OleUninitialize,
     ReleaseStgMedium,
 };
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Shell::{
     BHID_DataObject, FD_ACCESSTIME, FD_ATTRIBUTES, FD_CREATETIME, FD_FILESIZE, FD_WRITESTIME,
     FILEDESCRIPTORA, FILEDESCRIPTORW, IDataObjectAsyncCapability, IShellItemArray,
@@ -197,6 +199,9 @@ pub struct VirtualDrop {
     items: Vec<Item>,
     format: u16,
     source: Source,
+    /// The thread that took it: the window's for a drop, the paste's own for a paste, which
+    /// writes the files too.
+    owner: u32,
 }
 
 /// What [`VirtualDrop::extract`] wrote.
@@ -218,6 +223,7 @@ impl VirtualDrop {
             return Err(nothing_offered());
         }
         let format = registered(w!("FileContents"));
+        let owner = current_thread();
         if let Some(operation) = AsyncOperation::start(data) {
             match AgileReference::new(data) {
                 Ok(data) => {
@@ -225,6 +231,7 @@ impl VirtualDrop {
                         items,
                         format,
                         source: Source::Later { data, operation },
+                        owner,
                     });
                 }
                 Err(e) => {
@@ -252,6 +259,7 @@ impl VirtualDrop {
             items,
             format,
             source: Source::Fetched(fetched),
+            owner,
         })
     }
 
@@ -282,6 +290,7 @@ impl VirtualDrop {
             items,
             format,
             source,
+            owner,
         } = self;
         let known: u64 = items.iter().filter_map(|i| i.size).sum();
         let files = items.iter().filter(|i| !i.is_dir).count() as u64;
@@ -292,7 +301,10 @@ impl VirtualDrop {
             .store(if known > 0 { known } else { files }, Ordering::Relaxed);
         let later = matches!(source, Source::Later { .. });
         let mut writer = Writer::new(stage, progress, known > 0);
-        let link = match Link::start(items.clone(), format, source) {
+        // A paste: the thread that read the clipboard writes its files too, and can call the
+        // source itself where no other thread can (#1324). A drop's is the window's thread.
+        let pasted = owner == current_thread();
+        let link = match Link::start(items.clone(), format, source, pasted) {
             Ok(link) => link,
             Err(e) => {
                 if let Some(item) = items.first() {
@@ -301,24 +313,77 @@ impl VirtualDrop {
                 return writer.out;
             }
         };
-        for (n, item) in items.iter().enumerate() {
-            if !writer.write(&link, n, item) {
-                break;
+        match link.reached(&progress.cancel) {
+            Ok(None) => writer.write_all(&link, &items, later),
+            Ok(Some(source)) => {
+                link.close(&progress.cancel);
+                return extract_here(items, format, source, writer, later);
             }
-        }
-        if later {
-            let hr = if writer.out.cancelled {
-                E_ABORT
-            } else if writer.out.failed.is_none() {
-                S_OK
-            } else {
-                E_FAIL
-            };
-            link.ask(Ask::End(hr, hr == S_OK));
+            Err(Stop::Cancelled) => writer.out.cancelled = true,
+            Err(Stop::Failed(e)) => {
+                if let Some(item) = items.first() {
+                    writer.fail(item, e);
+                }
+            }
         }
         link.close(&progress.cancel);
         writer.out
     }
+}
+
+/// [`VirtualDrop::extract`] of a pasted source that only answers this thread, the one that read
+/// the clipboard (#1324): this thread calls the source, and the items are written on a thread of
+/// their own, which Cancel ends while a call here waits on the source.
+fn extract_here(
+    items: Vec<Item>,
+    format: u16,
+    source: Source,
+    mut writer: Writer<'_>,
+    later: bool,
+) -> Extraction {
+    let progress = writer.progress;
+    let (link, serving) = match Link::here() {
+        Ok(pair) => pair,
+        Err(e) => {
+            if let Some(item) = items.first() {
+                writer.fail(item, e.into());
+            }
+            return writer.out;
+        }
+    };
+    std::thread::scope(|scope| {
+        let writing = std::thread::Builder::new()
+            .name("virtual drop writer".into())
+            .spawn_scoped(scope, {
+                let items = &items;
+                move || {
+                    let _com = ComThread::init();
+                    writer.write_all(&link, items, later);
+                    link.close(&progress.cancel);
+                    writer.out
+                }
+            });
+        match writing {
+            Ok(writing) => {
+                serving.run(items.clone(), format, source);
+                match writing.join() {
+                    Ok(out) => out,
+                    // Logged by the panic hook; the job's own catch reports it.
+                    Err(panic) => std::panic::resume_unwind(panic),
+                }
+            }
+            Err(e) => Extraction {
+                failed: items.first().map(|item| failure(item, e.into())),
+                ..Extraction::default()
+            },
+        }
+    })
+}
+
+/// The calling thread's id.
+fn current_thread() -> u32 {
+    // SAFETY: plain call.
+    unsafe { GetCurrentThreadId() }
 }
 
 fn nothing_offered() -> PlatformError {
@@ -627,9 +692,30 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// Writes every item, with their contents from the source's thread, then tells a source that
+    /// finishes later how the drop went.
+    fn write_all(&mut self, link: &Link, items: &[Item], later: bool) {
+        for (n, item) in items.iter().enumerate() {
+            if !self.write(link, n, item) {
+                break;
+            }
+        }
+        if later {
+            let hr = if self.out.cancelled {
+                E_ABORT
+            } else if self.out.failed.is_none() {
+                S_OK
+            } else {
+                E_FAIL
+            };
+            link.ask(Ask::End(hr, hr == S_OK));
+        }
+    }
+
     /// Writes item `n`, with its contents from the source's thread; `false` once cancelled. A
     /// failure is noted and the next item tried.
     fn write(&mut self, link: &Link, n: usize, item: &Item) -> bool {
+        self.progress.wait_if_paused();
         if self.progress.cancel.load(Ordering::Relaxed) {
             self.out.cancelled = true;
             return false;
@@ -659,13 +745,9 @@ impl<'a> Writer<'a> {
     }
 
     fn fail(&mut self, item: &Item, error: PlatformError) {
-        let name = item.parts.join("\\");
-        log::warn!("can't take dropped {name}: {error}");
+        let failed = failure(item, error);
         if self.out.failed.is_none() {
-            self.out.failed = Some(PlatformError::VirtualFailed {
-                name,
-                error: Box::new(error),
-            });
+            self.out.failed = Some(failed);
         }
     }
 
@@ -795,7 +877,9 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// Between two pieces of a file: waits while paused, then stops if cancelled.
     fn check_cancel(&self) -> Result<(), Stop> {
+        self.progress.wait_if_paused();
         if self.progress.cancel.load(Ordering::Relaxed) {
             Err(Stop::Cancelled)
         } else {
@@ -809,6 +893,16 @@ impl<'a> Writer<'a> {
         if self.by_bytes {
             self.progress.work_done.fetch_add(bytes, Ordering::Relaxed);
         }
+    }
+}
+
+/// Logs why `item` couldn't be written, and gives the error that says so.
+fn failure(item: &Item, error: PlatformError) -> PlatformError {
+    let name = item.parts.join("\\");
+    log::warn!("can't take dropped {name}: {error}");
+    PlatformError::VirtualFailed {
+        name,
+        error: Box::new(error),
     }
 }
 

@@ -1,7 +1,6 @@
 [package]
 name = "arke-platform"
 description = "Arke's operating system layer: what the app asks of the system (file operations, the shell's menus, drives, the Recycle Bin, ...), behind neutral types"
-version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -48,6 +47,7 @@ crc32fast.workspace = true
 
 # Each system's layer is its own module (`windows.rs`, `linux.rs`).
 [target.'cfg(windows)'.dependencies]
+windows-collections.workspace = true
 windows-core.workspace = true
 # Packaged apps' manifests, for which items their context menu commands are for (#278)
 quick-xml.workspace = true
@@ -56,6 +56,8 @@ zip.workspace = true
 [target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
+    # The share panel (windows/share.rs)
+    "ApplicationModel_DataTransfer",
     # PDF previews (Windows.Data.Pdf renders a page into an in-memory stream)
     "Data_Pdf",
     # Skip background update downloads on a metered connection (ConnectionCost)
@@ -120,6 +122,8 @@ features = [
     # Which programs hold a file that can't be deleted (Restart Manager)
     "Win32_System_RestartManager",
     "Win32_System_RemoteDesktop",
+    # Problem reports: the antivirus products Windows Security lists (IWSCProductList)
+    "Win32_System_SecurityCenter",
     # Key state flags for the outgoing drag source
     "Win32_System_SystemServices",
     "Win32_System_JobObjects",
@@ -138,6 +142,8 @@ features = [
     "Win32_UI_Accessibility",
     # System image list (IImageList) for drag images
     "Win32_UI_Controls",
+    # Problem reports: the monitors' scale and how Arke's window handles scaling (windows/system_report.rs)
+    "Win32_UI_HiDpi",
     # Re-enable Arke's window if the file dialog process dies while modal (EnableWindow)
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",

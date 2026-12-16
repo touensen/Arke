@@ -1,0 +1,41 @@
+name: Translation / 翻译问题
+description: Wording that reads wrong or is missing in one of Arke's languages. / 某个语言的界面文字不对、不通顺或没翻译。
+labels: [translation, triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Arke's translations are made with AI and checked by hand, so corrections from people who speak the language are very welcome. Several small fixes in one language can go in one issue.
+        Arke 的翻译由 AI 完成再人工检查，非常欢迎懂这个语言的人帮忙修正。同一个语言的几处小问题可以写在同一个 issue。
+  - type: input
+    id: language
+    attributes:
+      label: Language / 语言
+      placeholder: "简体中文, Deutsch, ..."
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Where in Arke? / 在 Arke 的哪里？
+      description: The page, menu or dialog. A screenshot helps. / 哪个页面、菜单或对话框，附截图更好。
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: What it says now / 现在的文字
+    validations:
+      required: true
+  - type: textarea
+    id: better
+    attributes:
+      label: What it should say / 建议改成
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Arke version / Arke 版本
+      description: Shown in Settings › About. / 在 设置 › 关于与更新 里。
+      placeholder: "0.12.3"

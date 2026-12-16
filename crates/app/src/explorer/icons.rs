@@ -257,7 +257,8 @@ pub(crate) fn zoom(view: ViewMode, size: IconSize, steps: i32) -> Option<ZoomTar
     let start = match view {
         ViewMode::Details => None,
         ViewMode::Icons => Some(size),
-        ViewMode::Columns => return None,
+        // The List view's rows don't zoom; its wheel scrolls it sideways.
+        ViewMode::Columns | ViewMode::List => return None,
         // The photo wall zooms within itself, from the smallest size to the largest.
         ViewMode::Photos => {
             let mut at = size;
@@ -382,10 +383,11 @@ impl Explorer {
 
     /// Adds `notches` to what is carried over and steps the size by the whole ones.
     fn zoom_by_notches(&mut self, notches: f32, cx: &mut Context<Self>) -> bool {
-        // Quick Look covers the list and zooms its own preview.
+        // Quick Look covers the list and zooms its own preview. The column view and the List
+        // view don't zoom: the wheel scrolls them.
         if self.quick_look.open
             || (self.search.mode && !self.search_grid_active())
-            || self.view_mode == ViewMode::Columns
+            || matches!(self.view_mode, ViewMode::Columns | ViewMode::List)
         {
             return false;
         }
@@ -458,6 +460,7 @@ impl Explorer {
             .on_action(cx.listener(Self::toggle_tree))
             .on_action(cx.listener(Self::view_columns))
             .on_action(cx.listener(Self::view_photos))
+            .on_action(cx.listener(Self::view_list))
     }
 
     /// Decode size for grid thumbnails at the current icon size and display scale.
@@ -496,6 +499,7 @@ mod tests {
         assert_eq!(zoom(details, S::LARGE, -1), None, "Details is the smallest");
         assert_eq!(zoom(details, S::LARGE, 3), Some(Z::Icons(S::MEDIUM)));
         assert_eq!(zoom(ViewMode::Columns, S::LARGE, 1), None);
+        assert_eq!(zoom(ViewMode::List, S::LARGE, -1), None);
         // The photo wall stays the wall: it stops at the ends instead of going to Details.
         let photos = ViewMode::Photos;
         assert_eq!(zoom(photos, S::LARGE, 1), Some(Z::Photos(S::from_px(104.))));

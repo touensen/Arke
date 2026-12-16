@@ -41,12 +41,24 @@ impl Workspace {
                         let size = window.viewport_size();
                         // Over another program's window on top of Arke (a launcher toolbar, an
                         // always-on-top window) counts as outside: the drop is for it (#128).
-                        let inside = e.position.x >= px(0.)
+                        let in_view = e.position.x >= px(0.)
                             && e.position.y >= px(0.)
                             && e.position.x < size.width
-                            && e.position.y < size.height
-                            && !moved.covered_at_cursor(Explorer::owner_from(window));
+                            && e.position.y < size.height;
+                        let inside =
+                            in_view && !moved.covered_at_cursor(Explorer::owner_from(window));
                         if !inside {
+                            if cx.has_global::<crate::explorer::PendingDragOut>() {
+                                log::info!(
+                                    "drag out: handing over at {:?} ({})",
+                                    e.position,
+                                    if in_view {
+                                        "covered"
+                                    } else {
+                                        "left the window"
+                                    }
+                                );
+                            }
                             hand_drag_to_windows(&moved, window, cx, false);
                         }
                     });
@@ -219,7 +231,19 @@ fn hand_drag_to_windows(
                 None => Ok(crate::shell::DragOutEnd::Finished),
             },
             (None, Some(items)) => {
-                shell.drag_out_remote(items, pending.image.as_ref(), after_lost_press)
+                let (copies, told) = flume::unbounded();
+                let subject = items
+                    .sources
+                    .first()
+                    .and_then(|path| path.file_name())
+                    .map(|name| (name.to_string_lossy().into_owned(), items.sources.len()));
+                let _ = cx.update_window(handle, |root, _, cx| {
+                    if let Ok(workspace) = root.downcast::<Workspace>() {
+                        let pane = workspace.read(cx).active_view().clone();
+                        pane.update(cx, |_, cx| Explorer::follow_drop_copies(subject, told, cx));
+                    }
+                });
+                shell.drag_out_remote(items, pending.image.as_ref(), after_lost_press, &copies)
             }
             (None, None) => {
                 // Where the system's drag runs in the window's own event loop (Linux), it is

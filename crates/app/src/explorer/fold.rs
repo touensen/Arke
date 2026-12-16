@@ -863,7 +863,11 @@ mod tests {
             let (deep_layout, deep_slot, hidden) = drawn(room, pane, &parts, &deep);
             prop_assert_eq!(layout, deep_layout);
             prop_assert_eq!(slot.to_bits(), deep_slot.to_bits());
-            prop_assert!(kept_whole.is_none(), "two levels never collapse: {:?}", kept_whole);
+            let shallow_fits = shallow.iter().sum::<f32>() <= slot - CHROME;
+            prop_assert!(
+                kept_whole.is_none() || (shallow.len() == 2 && !shallow_fits),
+                "a path that fits shows whole: {:?}", kept_whole
+            );
             if !layout.squeezed {
                 let share = path_bar_width(pane, 1.);
                 // A hair under it from adding fractions up.

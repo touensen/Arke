@@ -81,8 +81,15 @@ impl Overlay {
 
     /// Drops records before `seq` (the new index includes them).
     pub fn prune_before(&mut self, seq: u64) {
-        self.added.retain(|_, (_, s)| *s > seq);
-        self.removed.retain(|_, s| *s > seq);
+        self.prune_before_outside(seq, &[]);
+    }
+
+    /// [`Self::prune_before`], keeping every record below `roots`: the new index has those from
+    /// the one before it, without the changes since.
+    pub fn prune_before_outside(&mut self, seq: u64, roots: &[PathBuf]) {
+        let kept = |path: &Path| roots.iter().any(|root| path.starts_with(root));
+        self.added.retain(|p, (_, s)| *s > seq || kept(p));
+        self.removed.retain(|p, s| *s > seq || kept(p));
         self.shrink();
     }
 

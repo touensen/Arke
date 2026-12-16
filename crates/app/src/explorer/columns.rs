@@ -32,7 +32,7 @@ use gpui::{
 use rust_i18n::t;
 
 use super::drop_policy::Role;
-use super::view::cells::listed_visual;
+use super::view::decor::Marks;
 use super::{
     AppEvent, DragPreview, DraggedFiles, DropPlace, Explorer, Look, TakesDrops as _, ViewMode,
     layout,
@@ -353,10 +353,6 @@ impl Explorer {
             .collect()
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one row's look, hover, drop target and drag, read top to bottom"
-    )]
     fn render_parent_rows(
         &mut self,
         range: Range<usize>,
@@ -372,7 +368,6 @@ impl Explorer {
         let entries = Arc::clone(&listing.model.entries);
         let dir = listing.model.path.clone();
         let here = self.current_path().map(Path::to_path_buf);
-        let shares = super::view::cells::lists_shares(Some(&dir));
         // System icons for .exe/.lnk/.ico like the middle column, loaded after it so they don't
         // compete.
         let images: Vec<Option<Arc<gpui::RenderImage>>> = if self.media_ok(&dir, cx) {
@@ -381,36 +376,41 @@ impl Explorer {
             let keys: Vec<Option<MediaKey>> = range
                 .clone()
                 .map(|ix| {
-                    entries
-                        .get(ix)
-                        .and_then(|e| MediaKey::for_entry(&dir, e, false))
-                        .map(|k| k.with_icon_px(icon_px))
+                    let key = MediaKey::for_entry(&dir, entries.get(ix)?, false)?;
+                    Some(key.with_icon_px(icon_px))
                 })
                 .collect();
             self.side_images(&keys, cx)
         } else {
             Vec::new()
         };
-        let known = self.known_folders(Some(&dir), &entries, range.clone(), cx);
-        let show_ext = self.display.show_extensions;
+        let marks = Marks {
+            shares: super::view::cells::lists_shares(Some(&dir)),
+            images,
+            known: self.known_folders(Some(&dir), &entries, range.clone(), cx),
+            // Items cut from the parent stay faded here after going into a folder beside them, as
+            // in the list.
+            cut: self.parent_cut_flags(&entries, &dir, range.clone(), cx),
+            // The icons are too small for an app's badge, and the cloud states aren't read here.
+            ..Marks::default()
+        };
         let width = self.parent_column_drawn();
         let parent_row_h = self.parent_row_h();
         let me = cx.entity();
         let start = range.start;
-        // Items cut from the parent stay faded here after going into a folder beside them, as
-        // in the list.
-        let faded = self.parent_cut_flags(&entries, &dir, range.clone(), cx);
         range
             .filter_map(|ix| entries.get(ix).map(|e| (ix, e)))
             .map(|(ix, entry)| {
                 let path = dir.join(&*entry.name);
                 let current = here.as_deref() == Some(path.as_path());
-                let is_cut = faded.get(ix - start).copied().unwrap_or(false);
                 let is_dir = entry.is_dir_like();
+                let decor = self
+                    .decoration(ix - start, entry, &marks)
+                    .tipped(entry, |shown| {
+                        name_width(window, shown) > width - parent_row_chrome(is_dir)
+                    });
                 let name: Arc<str> = Arc::clone(&entry.name);
                 let parent = dir.clone();
-                let shown = super::view::cells::shown_name(entry, show_ext);
-                let cut = name_width(window, &shown) > width - parent_row_chrome(is_dir);
                 let drop_to = is_dir.then(|| path.clone());
                 div()
                     .id(("parent-col", ix))
@@ -423,8 +423,8 @@ impl Explorer {
                             cx.new(|_| preview)
                         },
                     )
-                    .when(cut, |d| {
-                        d.tooltip(crate::workspace::tooltip(SharedString::from(&*entry.name)))
+                    .when_some(decor.tip(), |d, tip| {
+                        d.tooltip(crate::workspace::tooltip(tip))
                     })
                     .relative()
                     .h(parent_row_h)
@@ -437,28 +437,14 @@ impl Explorer {
                     // The folder shown on the right: neutral selection (focus is there).
                     .when(current, |d| d.bg(theme::selection()))
                     .when(!current, |d| d.hover(|s| s.bg(theme::wash())))
-                    .text_color(if entry.is_hidden() {
-                        theme::text_subtle()
-                    } else {
-                        theme::text()
-                    })
-                    .when(is_cut, |d| d.opacity(0.5))
-                    .child(listed_visual(
-                        shares,
+                    .map(|row| decor.dress(row))
+                    .child(decor.visual(
                         entry,
-                        known.get(ix - start).copied().flatten(),
-                        images.get(ix - start).cloned().flatten(),
                         theme::icon(),
                         theme::icon(),
                         self.measured.ui_scale,
                     ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(shown),
-                    )
+                    .child(div().flex_1().min_w_0().truncate().child(decor.name()))
                     .when(is_dir, |d| d.child(chevron()))
                     // A folder here takes drops like a folder row in the list.
                     .when_some(drop_to, |d, dest| accept_drops(d, dest, Role::Column, true, &me))

@@ -315,7 +315,7 @@ impl Workspace {
     }
 
     /// "All tabs": lists every tab to switch to, with what the row had no room for (`fold`).
-    fn all_tabs_list(fold: tabstrip::TitleFold, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn all_tabs_list(fold: tabstrip::TitleFold, cx: &mut Context<Self>) -> AnyElement {
         crate::components::IconButton::new("all-tabs", Icon::ChevronRight, t!("tabs.all"))
             .turn(std::f32::consts::FRAC_PI_2)
             .into_div()
@@ -329,7 +329,7 @@ impl Workspace {
 
     /// The rows of the "All tabs" list: each tab by its title, then a new tab and the workspaces
     /// when the row had no room for their buttons.
-    fn all_tabs_menu(
+    pub(super) fn all_tabs_menu(
         &self,
         fold: tabstrip::TitleFold,
         cx: &App,

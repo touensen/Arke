@@ -72,8 +72,8 @@ pub(super) fn tile_icon_size(large: bool) -> Pixels {
 
 impl Sidebar {
     /// The width of the places list last frame (an estimate from the sidebar's width before the
-    /// first): the tiles' grid is as wide.
-    fn places_width(&self) -> Pixels {
+    /// first): the tiles' grid is as wide, and the rows of the trees under it.
+    pub(super) fn places_width(&self) -> Pixels {
         let drawn = self.places_scroll.bounds().size.width;
         if drawn > px(0.) {
             drawn
@@ -312,9 +312,9 @@ impl Sidebar {
             )
             .on_mouse_down(
                 MouseButton::Right,
-                self.on_window(move |this, e: &MouseDownEvent, _, cx| {
+                self.on_window(move |this, e: &MouseDownEvent, window, cx| {
                     let menu = this.favorite_menu(&menu_path, cx);
-                    this.open_sidebar_menu(e.position, menu, cx);
+                    this.open_folder_menu(e.position, menu, false, window, cx);
                 }),
             )
             // Not over its own rename box.

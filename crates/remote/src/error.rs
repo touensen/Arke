@@ -39,6 +39,13 @@ pub enum RemoteError {
     /// The server rejected the credentials.
     #[error("{}", t!("remote.login_failed"))]
     LoginFailed,
+    /// No password was given and the SSH agent gave no key to try: none is running, or it holds
+    /// none (#1628).
+    #[error("{}", t!("remote.no_agent_key"))]
+    NoAgentKey,
+    /// No password was given and the server took none of the SSH agent's keys (#1628).
+    #[error("{}", t!("remote.agent_refused"))]
+    AgentRefused,
     /// First connection to this server: its key must be confirmed.
     #[error("{}", t!("remote.host_unknown", fingerprint = .0.fingerprint))]
     HostKeyUnknown(HostKey),
@@ -51,6 +58,11 @@ pub enum RemoteError {
     /// The HTTPS certificate is not trusted by Windows.
     #[error("{}", t!("remote.cert"))]
     Certificate,
+    /// The server sent the request on to another server (`https://host:port`, see
+    /// [`crate::redirect::server_of`]), which the user hasn't allowed for the location: they are
+    /// asked first, and the sign-in never goes along (#381).
+    #[error("{}", t!("remote.elsewhere", host = crate::redirect::shown_server(.0)))]
+    Elsewhere(String),
     /// The key file could not be read or is not a supported private key.
     #[error("{}", t!("remote.bad_key", reason = .0))]
     BadKey(String),
@@ -97,11 +109,15 @@ impl RemoteError {
                 FailKind::Offline
             }
             Self::NeedsLogin
+            | Self::NoAgentKey
+            | Self::AgentRefused
             | Self::LoginFailed
             | Self::HostKeyUnknown(_)
             | Self::HostKeyChanged(_)
-            // The sign-in dialog is where the user can allow plain http for the location.
+            // The sign-in dialog is where the user can allow plain http for the location, and
+            // being sent on to another server.
             | Self::Insecure
+            | Self::Elsewhere(_)
             | Self::BadKey(_) => FailKind::NeedsLogin,
             _ => FailKind::Other,
         }
@@ -117,9 +133,12 @@ impl RemoteError {
     pub fn into_io(self) -> io::Error {
         let kind = match &self {
             Self::NotFound | Self::DeviceGone => io::ErrorKind::NotFound,
-            Self::Denied | Self::NeedsLogin | Self::LoginFailed | Self::Locked => {
-                io::ErrorKind::PermissionDenied
-            }
+            Self::Denied
+            | Self::NeedsLogin
+            | Self::NoAgentKey
+            | Self::AgentRefused
+            | Self::LoginFailed
+            | Self::Locked => io::ErrorKind::PermissionDenied,
             Self::ReadOnly => io::ErrorKind::ReadOnlyFilesystem,
             Self::Exists => io::ErrorKind::AlreadyExists,
             Self::Timeout => io::ErrorKind::TimedOut,

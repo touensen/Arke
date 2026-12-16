@@ -31,6 +31,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths-ignore:
       - "README*.md"
+      - "docs/**/*.md"
       - CONTRIBUTING.md
       - SECURITY.md
       - ".github/assets/**"
@@ -42,6 +43,9 @@ on:
       - ".github/close-stale.mjs"
       - ".github/close-stale.test.mjs"
       - ".github/workflows/close-stale.yml"
+      - ".github/top-requests.mjs"
+      - ".github/top-requests.test.mjs"
+      - ".github/workflows/top-requests.yml"
   workflow_dispatch:
     inputs:
       base:

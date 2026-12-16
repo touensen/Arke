@@ -31,9 +31,11 @@ impl Render for Workspace {
         self.sync_window_title(window, cx);
         self.publish_api_state(window, cx);
         self.drop_stale_menu();
+        let place_menu = self.render_place_menu(cx);
         // Tooltips stay hidden under a menu and while the layout editor is open (its layer
         // takes the pointer, so a tooltip shown as it opened would never go).
-        note_menu_open(window, self.menu.is_some() || self.edit.is_some());
+        let menu_open = self.menu.is_some() || place_menu.is_some();
+        note_menu_open(window, menu_open || self.edit.is_some());
         let sidebar_menu = self.render_sidebar_menu(window, cx);
         // After the menu: one that just closed gives the keyboard back to the sidebar this frame,
         // which has to hold it now, or nothing does (#795).
@@ -67,6 +69,7 @@ impl Render for Workspace {
         self.welcome_follow_navigation(cx);
         // Once the pages followed the navigation: what the tab shows now is settled.
         self.keys_follow_content(window, cx);
+        let questions = self.render_covered_questions(window, cx);
         Self::whats_new_on_startup(window, cx);
         Self::welcome_on_startup(window, cx);
         self.save_session_if_changed(window, cx);
@@ -101,13 +104,17 @@ impl Render for Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme::frame())
+            // Under a translucent material the frame is drawn with a grain instead, which keeps
+            // the material's gradient from showing as bands (`grain.rs`, #1164).
+            .when(!theme::mica(), |d| d.bg(theme::frame()))
             .text_color(theme::text())
             .ui_font()
             .text_size(theme::fs_14())
             // First, so it hears every mouse event before the elements do.
             .child(self.held_buttons.watch())
             .child(self.touch_hold.watch())
+            // Under everything else.
+            .children(super::grain::frame_layer())
             .when(
                 self.dividers.panes || self.dividers.sidebar,
                 gpui::Styled::cursor_col_resize,
@@ -204,6 +211,15 @@ impl Render for Workspace {
                 let view = this.active_view().clone();
                 view.update(cx, |e, cx| e.go_forward(a, window, cx));
             }))
+            // From a page or the sidebar; a pane with the keyboard undoes by itself.
+            .on_action(cx.listener(|this, a: &crate::explorer::UndoFileOp, window, cx| {
+                let view = this.active_view().clone();
+                view.update(cx, |e, cx| e.undo_file_op(a, window, cx));
+            }))
+            .on_action(cx.listener(|this, a: &crate::explorer::RedoFileOp, window, cx| {
+                let view = this.active_view().clone();
+                view.update(cx, |e, cx| e.redo_file_op(a, window, cx));
+            }))
             .capture_action(cx.listener(|this, _: &crate::explorer::GoBack, window, cx| {
                 if Self::across_tabs(cx) {
                     cx.stop_propagation();
@@ -283,6 +299,8 @@ impl Render for Workspace {
             .children(self.render_tab_drop_watch(cx))
             .children(editor)
             .children(sidebar_menu)
+            .children(place_menu)
+            .children(questions)
             .children(self.render_welcome_tip(cx))
             .children(update_page::update_notice(cx))
             .children(self.render_updated_notice(cx))
@@ -376,16 +394,16 @@ impl Workspace {
             .child(self.sidebar.clone());
         // Settings and Recycle Bin pages replace the panes; the sidebar stays.
         let content = match self.render_settings_page(window, cx) {
-            Some(page) => page,
+            Some(page) => self.over_covered_pane(page, cx),
             None => match self.render_recycle_page(window, cx) {
-                Some(page) => page,
+                Some(page) => self.over_covered_pane(page, cx),
                 None => match self.render_home_page(window, cx) {
                     Some(page) => page,
                     None => {
                         if let Some(page) = self.render_whats_new_page(window, cx) {
-                            page
+                            self.over_covered_pane(page, cx)
                         } else if let Some(page) = self.render_welcome_page(window, cx) {
-                            page
+                            self.over_covered_pane(page, cx)
                         } else {
                             self.hand_start_clock(start_clock, cx);
                             self.render_panes(window, cx)
@@ -515,10 +533,14 @@ impl Workspace {
     /// Workspaces button and the tab layout button; or (`in_title`) just the tabs, for the title
     /// row that has the rest (`title_bar.rs`), where they shrink further before the "All tabs"
     /// list takes over from the scroll buttons.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the strip's parts left to right, as on screen"
+    )]
     pub(super) fn render_tab_strip(
         &self,
         in_title: bool,
-        _window: &Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // The active tab's highlight travels to the new one when it changes (#605).
@@ -526,13 +548,16 @@ impl Workspace {
         self.sidebar.read(cx).tabs_glide.target(active.as_ref());
         let tabs: Vec<AnyElement> = (0..self.tabs.len())
             .map(|ix| {
-                // Pinned tabs are narrow and don't shrink, like a browser's.
+                // Pinned tabs are as wide as their title needs and don't shrink, like a
+                // browser's (#1513).
                 let pinned = self.tabs[ix].pinned;
+                let pinned_w = if pinned && !in_title {
+                    Some(self.pinned_tab_width(ix, window, cx))
+                } else {
+                    None
+                };
                 div()
-                    .when(pinned && !in_title, |d| {
-                        d.w(crate::theme::scaled_px(tabstrip::PINNED_TAB_W))
-                            .flex_none()
-                    })
+                    .when_some(pinned_w, |d, w| d.w(w).flex_none())
                     // Down to a width that keeps the titles apart (#533); past that the strip
                     // scrolls.
                     .when(!pinned && !in_title, |d| {
@@ -632,9 +657,31 @@ impl Workspace {
             )
             .when(edges.overflow && !in_title, |d| {
                 d.child(Self::strip_scroll_button(true, edges.forward, cx))
+                    // Every tab, to pick one without scrolling to it: as in the title bar.
+                    .child(Self::all_tabs_list(tabstrip::TitleFold::KEPT, cx))
             })
             // After the tabs, so it reads their layout of this frame.
             .when(in_title, |d| d.child(self.strip_watch(edges)))
+            // Maximized, the screen's top edge is the pointer's stop: the tabs reach it, where the
+            // title row's drag area would take the click and start moving the window (#1095).
+            .when(in_title && window.is_maximized(), |d| {
+                d.child(
+                    div()
+                        .id("tab-strip-edge")
+                        .debug_selector(|| "tab-strip-edge".to_owned())
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(tabstrip::top_edge_reach())
+                        .cursor_pointer()
+                        // Under the pointer the drag area behind it isn't asked: not a caption.
+                        .occlude()
+                        .on_click(cx.listener(|this, e: &ClickEvent, window, cx| {
+                            this.click_tab_column(e.position().x, window, cx);
+                        })),
+                )
+            })
             .when(!in_title, |d| d.children(self.strip_row_end(edges, cx)))
             .into_any_element()
     }

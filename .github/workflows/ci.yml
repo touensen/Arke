@@ -38,7 +38,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # A PR that only touches docs, or the comment guard (tested by the workflows job below),
+      # A PR that only touches docs, or the issue scripts (tested by the workflows job below),
       # skips the Rust jobs (they show as skipped, which counts as passed).
       - id: diff
         env:
@@ -46,7 +46,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          docs='^(README[^/]*\.md|CONTRIBUTING\.md|SECURITY\.md|\.github/assets/.*|\.github/ISSUE_TEMPLATE/.*|\.github/(comment-guard|close-stale)(\.test)?\.mjs|\.github/workflows/(comment-guard|close-stale)\.yml)$'
+          docs='^(README[^/]*\.md|docs/.*\.md|CONTRIBUTING\.md|SECURITY\.md|\.github/assets/.*|\.github/ISSUE_TEMPLATE/.*|\.github/(comment-guard|close-stale|top-requests)(\.test)?\.mjs|\.github/workflows/(comment-guard|close-stale|top-requests)\.yml)$'
           if [ "$EVENT" != pull_request ] || git diff --name-only "$BASE...$HEAD" | grep -qvE "$docs"; then
             echo code=true >> "$GITHUB_OUTPUT"
           else
@@ -279,8 +279,8 @@ jobs:
           tool: zizmor
       - name: zizmor
         run: zizmor .github/workflows/
-      - name: comment guard and stale issue tests
-        run: node --test .github/comment-guard.test.mjs .github/close-stale.test.mjs
+      - name: issue script tests
+        run: node --test .github/comment-guard.test.mjs .github/close-stale.test.mjs .github/top-requests.test.mjs
 
   # Dependabot's grouped update titles run past the 72-character limit.
   commits:

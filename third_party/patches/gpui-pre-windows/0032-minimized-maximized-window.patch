@@ -1,0 +1,60 @@
+A minimized window that was maximized (third_party/README.md): its `window_bounds` is `Maximized`,
+so an app that saves it as it changes opens the window maximized again.
+
+diff --git a/src/window.rs b/src/window.rs
+index 9097d98435668218d728d37f1210a93522cfa11b..6971699e550fc503a4f568f12d88c80e99ecd2de 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -273,7 +273,7 @@ impl WindowsWindowState {
+                 &self.border_offset,
+                 self.scale_factor.get(),
+             ),
+-            placement.showCmd == SW_SHOWMAXIMIZED.0 as u32,
++            comes_back_maximized(&placement),
+         )
+     }
+ 
+@@ -2365,11 +2365,42 @@ fn set_non_rude_hwnd(hwnd: HWND, non_rude: bool) {
+     }
+ }
+ 
++/// Arke: whether a window placed so is maximized, or is minimized and was maximized before.
++/// Upstream took a minimized one for a window at its restored bounds, so an app that saves
++/// `window_bounds` as it changes lost the maximized state on minimizing.
++fn comes_back_maximized(placement: &WINDOWPLACEMENT) -> bool {
++    placement.showCmd == SW_SHOWMAXIMIZED.0 as u32
++        || (placement.showCmd == SW_SHOWMINIMIZED.0 as u32
++            && placement.flags.contains(WPF_RESTORETOMAXIMIZED))
++}
++
+ #[cfg(test)]
+ mod tests {
+-    use super::ClickState;
++    use super::{ClickState, comes_back_maximized};
+     use gpui::{DevicePixels, MouseButton, point};
+     use std::time::Duration;
++    use windows::Win32::UI::WindowsAndMessaging::{
++        SHOW_WINDOW_CMD, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT,
++        WINDOWPLACEMENT_FLAGS, WPF_RESTORETOMAXIMIZED,
++    };
++
++    #[test]
++    fn test_minimized_window_keeps_its_maximized_state() {
++        let placed = |show: SHOW_WINDOW_CMD, flags| {
++            comes_back_maximized(&WINDOWPLACEMENT {
++                showCmd: show.0 as u32,
++                flags,
++                ..Default::default()
++            })
++        };
++        let none = WINDOWPLACEMENT_FLAGS(0);
++        assert!(placed(SW_SHOWMAXIMIZED, none));
++        assert!(placed(SW_SHOWMINIMIZED, WPF_RESTORETOMAXIMIZED));
++        assert!(!placed(SW_SHOWMINIMIZED, none));
++        assert!(!placed(SW_SHOWNORMAL, none));
++        // Only says something about a minimized window.
++        assert!(!placed(SW_SHOWNORMAL, WPF_RESTORETOMAXIMIZED));
++    }
+ 
+     #[test]
+     fn test_double_click_interval() {

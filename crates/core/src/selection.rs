@@ -226,6 +226,18 @@ impl Selection {
         self.bump_revision();
     }
 
+    /// "Invert selection" (#879): selects the items of `entries` that aren't selected and
+    /// deselects the ones that are. The cursor and anchor stay.
+    pub fn invert(&mut self, entries: &[Entry]) {
+        let rest: HashSet<Arc<str>> = entries
+            .iter()
+            .filter(|e| !self.names.contains(&e.name))
+            .map(|e| Arc::clone(&e.name))
+            .collect();
+        self.names = rest;
+        self.bump_revision();
+    }
+
     /// After a full content replacement, drops names that no longer exist.
     pub fn retain_existing(&mut self, entries: &[Entry]) {
         if self.names.is_empty() {
@@ -424,6 +436,27 @@ mod tests {
         sel.remove_names(&[Arc::from("gone")]);
         sel.retain_existing(&list);
         assert_eq!(sel.revision(), before);
+    }
+
+    /// Invert selection: what was selected isn't, the rest is, and a name the list no longer
+    /// has drops out.
+    #[test]
+    fn invert_swaps_selected_and_unselected() {
+        let list = entries(&["a", "b", "c", "d"]);
+        let mut sel = Selection::default();
+        sel.select_only(&list, 1);
+        sel.toggle(&list, 3);
+        sel.names.insert("gone".into());
+        let before = sel.revision();
+        sel.invert(&list);
+        assert_eq!(selected(&sel, &list), ["a", "c"]);
+        assert!(!sel.contains("gone"));
+        assert_ne!(sel.revision(), before);
+        sel.invert(&list);
+        assert_eq!(selected(&sel, &list), ["b", "d"]);
+        sel.clear();
+        sel.invert(&list);
+        assert_eq!(sel.len(), 4);
     }
 
     #[test]

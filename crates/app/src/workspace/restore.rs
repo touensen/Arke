@@ -187,6 +187,9 @@ impl Workspace {
         let startup = std::mem::replace(&mut self.startup, Startup::Done);
         let start = crate::update::start_location(store.settings.start_location);
         crate::update::start_handled();
+        if let Some(place) = self.place_from_settings(startup, start, &store.settings, cx) {
+            crate::window_place::move_to_place(window, place, cx);
+        }
         if startup == Startup::AroundAsked {
             // Opened on a folder before the settings were read: the last session comes back
             // around it, as when they are read in time (`open_explorer_window`).
@@ -210,9 +213,6 @@ impl Workspace {
                 // This window takes the one used last, with the folder in front.
                 let front = others.remove(0);
                 self.restore_session_before(&front.session, window, cx);
-                if let Some(place) = front.place {
-                    crate::window_place::move_to_place(window, place, cx);
-                }
             }
             if !others.is_empty() {
                 let services = self.services.clone();
@@ -257,10 +257,6 @@ impl Workspace {
                 self.active_view()
                     .update(cx, |v, cx| v.navigate(first, NavKind::New, cx));
                 self.restore_session(&front.session, window, cx);
-                // Opened at the default place, before the settings said where it was.
-                if let Some(place) = front.place {
-                    crate::window_place::move_to_place(window, place, cx);
-                }
                 if !others.is_empty() {
                     let services = self.services.clone();
                     let handle = window.window_handle();
@@ -275,6 +271,52 @@ impl Workspace {
         if let Some(pinned) = pinned {
             self.restore_session_before(&pinned, window, cx);
         }
+    }
+
+    /// Where the only window goes once the settings are read: to the place of the window used last
+    /// when it takes that one's tabs, or where the last window was when it opened before they said
+    /// so. `None` leaves it: it opened there (`open_explorer_window`), or another one is open.
+    fn place_from_settings(
+        &self,
+        startup: Startup,
+        start: crate::settings::StartLocation,
+        settings: &crate::settings::Settings,
+        cx: &App,
+    ) -> Option<crate::settings::WindowPlace> {
+        if other_explorer_windows(cx) {
+            return None;
+        }
+        // Opened on a folder, it takes the window used last in single window mode only.
+        let takes_tabs = start == crate::settings::StartLocation::LastSession
+            && (startup == Startup::Default || settings.single_window);
+        let front = settings
+            .last_windows()
+            .into_iter()
+            .next()
+            .filter(|_| takes_tabs);
+        front.and_then(|w| w.place).or_else(|| {
+            settings
+                .window
+                .clone()
+                .filter(|_| self.opened_before_settings)
+        })
+    }
+
+    /// [`Self::place_from_settings`] for a window opened on a folder (`asked`) or not.
+    #[cfg(test)]
+    pub(crate) fn place_on_reading(
+        &self,
+        asked: bool,
+        start: crate::settings::StartLocation,
+        settings: &crate::settings::Settings,
+        cx: &App,
+    ) -> Option<crate::settings::WindowPlace> {
+        let startup = if asked {
+            Startup::AroundAsked
+        } else {
+            Startup::Default
+        };
+        self.place_from_settings(startup, start, settings, cx)
     }
 
     /// The first window, opened on a folder before the settings were read: once they are, the last

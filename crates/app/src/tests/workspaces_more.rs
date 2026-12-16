@@ -256,6 +256,61 @@ fn expanded_folders_that_cannot_come_back_are_dropped(cx: &mut TestAppContext) {
     );
 }
 
+/// Opening a workspace replaces the open tabs: one Ctrl+Shift+T brings all of them back, however
+/// many they were, in their places, with the one that was shown in front again. The tab closed
+/// before that comes back with the next.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_tabs_a_workspace_replaced_come_back_together(cx: &mut TestAppContext) {
+    let names: Vec<String> = (0..22).map(|n| format!(r"C:\t{n}")).collect();
+    let mut paths: Vec<&str> = names.iter().map(String::as_str).collect();
+    paths.extend([r"C:\closed", r"C:\saved"]);
+    let (ws, cx) = window(cx, folders(&paths), paths[0]);
+    let open = |cx: &mut VisualTestContext, path: &str| {
+        ws.update_in(cx, |ws, window, cx| {
+            let at = ws.tab_views().count();
+            ws.open_tab(p(path), at, true, window, cx);
+        });
+        cx.run_until_parked();
+    };
+    for path in &names[1..] {
+        open(cx, path);
+    }
+    open(cx, r"C:\closed");
+    cx.simulate_keystrokes("ctrl-w");
+    cx.simulate_keystrokes("ctrl-3");
+    cx.run_until_parked();
+    let before = shown(&ws, cx);
+    assert_eq!(before.len(), names.len());
+
+    cx.update(|_, cx| {
+        WorkspaceStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |w| {
+                    let _ = w.save("Saved", vec![saved_tab(r"C:\saved", false)], 0);
+                },
+                cx,
+            );
+        });
+    });
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_saved_workspace("Saved", window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(shown(&ws, cx), [p(r"C:\saved")]);
+
+    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.run_until_parked();
+    let mut all = before;
+    all.push(p(r"C:\saved"));
+    assert_eq!(shown(&ws, cx), all);
+    assert_eq!(ws.update(cx, |ws, _| ws.active), 2, "the tab shown before");
+
+    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.run_until_parked();
+    assert!(shown(&ws, cx).contains(&p(r"C:\closed")));
+}
+
 /// A tab's menu has "Save tabs as workspace…": the panel opens offering a name made from the tabs
 /// (the first one that isn't pinned, and how many more), and the saved workspace is then listed in
 /// the menu, opened with one pick (#829).

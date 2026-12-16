@@ -349,6 +349,7 @@ mod tests {
             launched_unix_ms: ms,
             page: None,
             new_window: false,
+            from_handler: false,
         })
     }
 

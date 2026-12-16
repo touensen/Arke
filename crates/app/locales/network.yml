@@ -15,6 +15,7 @@ net.login_title:
   ru: "Вход в общую папку"
   fr: "Se connecter au dossier partagé"
   ko: "공유 폴더에 로그인"
+  th: "ลงชื่อเข้าใช้โฟลเดอร์ที่แชร์"
 net.login_intro:
   en: "Enter the user name and password for %{name}"
   zh-TW: "輸入 %{name} 的使用者名稱與密碼"
@@ -26,6 +27,7 @@ net.login_intro:
   ru: "Введите имя пользователя и пароль для %{name}"
   fr: "Saisissez le nom d'utilisateur et le mot de passe pour %{name}"
   ko: "%{name}의 사용자 이름과 암호를 입력하세요"
+  th: "ป้อนชื่อผู้ใช้และรหัสผ่านสำหรับ %{name}"
 net.login_ok:
   en: Sign in
   zh-TW: 登入
@@ -37,6 +39,7 @@ net.login_ok:
   ru: "Войти"
   fr: "Se connecter"
   ko: "로그인"
+  th: "ลงชื่อเข้าใช้"
 net.map_title:
   en: "Map network drive"
   zh-TW: "連線網路磁碟機"
@@ -48,6 +51,7 @@ net.map_title:
   ru: "Подключение сетевого диска"
   fr: "Connecter un lecteur réseau"
   ko: "네트워크 드라이브 연결"
+  th: "แมปไดรฟ์เครือข่าย"
 net.map_intro:
   en: "Give a shared folder its own drive letter"
   zh-TW: "為共用資料夾指派磁碟機代號"
@@ -59,6 +63,7 @@ net.map_intro:
   ru: "Назначьте общей папке отдельную букву диска"
   fr: "Donnez à un dossier partagé sa propre lettre de lecteur"
   ko: "공유 폴더에 전용 드라이브 문자를 지정합니다"
+  th: "กำหนดตัวอักษรไดรฟ์ให้โฟลเดอร์ที่แชร์"
 net.map_ok:
   en: Connect
   zh-TW: 連線
@@ -70,6 +75,7 @@ net.map_ok:
   ru: "Подключить"
   fr: "Connecter"
   ko: "연결"
+  th: "เชื่อมต่อ"
 net.folder:
   en: Folder
   zh-TW: 資料夾
@@ -81,6 +87,7 @@ net.folder:
   ru: "Папка"
   fr: "Dossier"
   ko: "폴더"
+  th: "โฟลเดอร์"
 net.protocol:
   en: Connection type
   zh-TW: 連線類型
@@ -92,6 +99,7 @@ net.protocol:
   ru: "Тип подключения"
   fr: "Type de connexion"
   ko: "연결 형식"
+  th: "ชนิดการเชื่อมต่อ"
 net.letter:
   en: Drive letter
   zh-TW: 磁碟機代號
@@ -103,6 +111,7 @@ net.letter:
   ru: "Буква диска"
   fr: "Lettre de lecteur"
   ko: "드라이브 문자"
+  th: "ตัวอักษรไดรฟ์"
 net.user:
   en: User name
   zh-TW: 使用者名稱
@@ -114,6 +123,7 @@ net.user:
   ru: "Имя пользователя"
   fr: "Nom d'utilisateur"
   ko: "사용자 이름"
+  th: "ชื่อผู้ใช้"
 net.user_optional:
   en: User name (leave empty to use your Windows account)
   zh-TW: "使用者名稱（使用目前的 Windows 帳戶則留空）"
@@ -125,6 +135,7 @@ net.user_optional:
   ru: "Имя пользователя (оставьте пустым, чтобы использовать учетную запись Windows)"
   fr: "Nom d'utilisateur (laissez vide pour utiliser votre compte Windows)"
   ko: "사용자 이름(비워 두면 Windows 계정 사용)"
+  th: "ชื่อผู้ใช้ (เว้นว่างเพื่อใช้บัญชี Windows ของคุณ)"
 net.user_hint:
   en: 'name, or DOMAIN\name'
   zh-TW: '名稱，或 網域\名稱'
@@ -136,6 +147,7 @@ net.user_hint:
   ru: "имя или ДОМЕН\\имя"
   fr: "nom, ou DOMAINE\\nom"
   ko: "이름 또는 DOMAIN\\이름"
+  th: 'ชื่อ หรือ DOMAIN\ชื่อ'
 net.password:
   en: Password
   zh-TW: 密碼
@@ -147,6 +159,7 @@ net.password:
   ru: "Пароль"
   fr: "Mot de passe"
   ko: "암호"
+  th: "รหัสผ่าน"
 net.remember:
   en: "Remember my credentials (kept by Windows)"
   zh-TW: "記住我的認證（由 Windows 保存）"
@@ -158,6 +171,7 @@ net.remember:
   ru: "Запомнить мои учетные данные (хранятся в Windows)"
   fr: "Mémoriser mes informations d'identification (conservées par Windows)"
   ko: "내 자격 증명 기억(Windows에서 보관)"
+  th: "จดจำข้อมูลประจำตัวของฉัน (เก็บโดย Windows)"
 net.need_folder:
   en: 'Enter a shared folder, like \\server\share'
   zh-TW: "請輸入共用資料夾，例如 \\\\server\\share"
@@ -169,6 +183,7 @@ net.need_folder:
   ru: "Введите общую папку, например \\\\server\\share"
   fr: "Saisissez un dossier partagé, comme \\\\serveur\\partage"
   ko: "\\\\server\\share와 같은 공유 폴더를 입력하세요"
+  th: 'ป้อนโฟลเดอร์ที่แชร์ เช่น \\server\share'
 net.need_user:
   en: Enter a user name
   zh-TW: "請輸入使用者名稱"
@@ -180,6 +195,7 @@ net.need_user:
   ru: "Введите имя пользователя"
   fr: "Saisissez un nom d'utilisateur"
   ko: "사용자 이름을 입력하세요"
+  th: "ป้อนชื่อผู้ใช้"
 net.failed:
   en: Couldn't connect
   zh-TW: 連線失敗
@@ -191,6 +207,7 @@ net.failed:
   ru: "Не удалось подключиться"
   fr: "Connexion impossible"
   ko: "연결할 수 없습니다"
+  th: "เชื่อมต่อไม่สำเร็จ"
 net.connecting:
   en: Connecting…
   zh-TW: 連線中…
@@ -202,6 +219,7 @@ net.connecting:
   ru: "Подключение…"
   fr: "Connexion…"
   ko: "연결하는 중…"
+  th: "กำลังเชื่อมต่อ…"
 net.use_system:
   en: Use the Windows dialog…
   zh-TW: "改用 Windows 對話方塊…"
@@ -213,6 +231,7 @@ net.use_system:
   ru: "Использовать диалог Windows…"
   fr: "Utiliser la boîte de dialogue Windows…"
   ko: "Windows 대화 상자 사용…"
+  th: "ใช้กล่องโต้ตอบของ Windows…"
 net.bad_login:
   en: The user name or password is wrong
   zh-TW: "使用者名稱或密碼不正確"
@@ -224,6 +243,7 @@ net.bad_login:
   ru: "Неверное имя пользователя или пароль"
   fr: "Le nom d'utilisateur ou le mot de passe est incorrect"
   ko: "사용자 이름 또는 암호가 올바르지 않습니다"
+  th: "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง"
 net.conflict:
   en: This server is already connected with another account. Disconnect that first.
   zh-TW: "已經用另一個帳戶連線到這台伺服器，請先中斷該連線再試一次"
@@ -235,6 +255,7 @@ net.conflict:
   ru: "Этот сервер уже подключен под другой учетной записью. Сначала отключите ее."
   fr: "Ce serveur est déjà connecté avec un autre compte. Déconnectez-le d'abord."
   ko: "이 서버는 이미 다른 계정으로 연결되어 있습니다. 먼저 그 연결을 끊으세요."
+  th: "เซิร์ฟเวอร์นี้เชื่อมต่ออยู่กับบัญชีอื่นแล้ว ให้ยกเลิกการเชื่อมต่อนั้นก่อน"
 net.not_found:
   en: That shared folder can't be found
   zh-TW: 找不到這個共用資料夾
@@ -246,6 +267,7 @@ net.not_found:
   ru: "Эта общая папка не найдена"
   fr: "Ce dossier partagé est introuvable"
   ko: "해당 공유 폴더를 찾을 수 없습니다"
+  th: "ไม่พบโฟลเดอร์ที่แชร์นั้น"
 net.letter_used:
   en: That drive letter is already in use
   zh-TW: "這個磁碟機代號已在使用中"
@@ -257,6 +279,7 @@ net.letter_used:
   ru: "Эта буква диска уже используется"
   fr: "Cette lettre de lecteur est déjà utilisée"
   ko: "해당 드라이브 문자는 이미 사용 중입니다"
+  th: "ตัวอักษรไดรฟ์นั้นถูกใช้งานอยู่แล้ว"
 net.disconnect_failed:
   en: "Couldn't disconnect %{name}: %{error}"
   zh-TW: "無法中斷 %{name} 的連線：%{error}"
@@ -268,6 +291,7 @@ net.disconnect_failed:
   ru: "Не удалось отключить %{name}: %{error}"
   fr: "Impossible de déconnecter %{name} : %{error}"
   ko: "%{name}의 연결을 끊을 수 없습니다: %{error}"
+  th: "ยกเลิกการเชื่อมต่อ %{name} ไม่สำเร็จ: %{error}"
 net.add_title:
   en: Add network location
   zh-TW: 新增網路位置
@@ -279,6 +303,7 @@ net.add_title:
   ru: "Добавить сетевое расположение"
   fr: "Ajouter un emplacement réseau"
   ko: "네트워크 위치 추가"
+  th: "เพิ่มตำแหน่งเครือข่าย"
 net.proto_smb:
   en: Shared folder
   zh-TW: 共用資料夾
@@ -290,6 +315,7 @@ net.proto_smb:
   ru: "Общая папка"
   fr: "Dossier partagé"
   ko: "공유 폴더"
+  th: "โฟลเดอร์ที่แชร์"
 net.proto_sftp:
   en: SFTP
   zh-TW: SFTP
@@ -301,6 +327,7 @@ net.proto_sftp:
   ru: "SFTP"
   fr: "SFTP"
   ko: "SFTP"
+  th: "SFTP"
 net.proto_dav:
   en: WebDAV
   zh-TW: WebDAV
@@ -312,6 +339,7 @@ net.proto_dav:
   ru: "WebDAV"
   fr: "WebDAV"
   ko: "WebDAV"
+  th: "WebDAV"
 net.sftp_intro:
   en: Browse a server over SSH
   zh-TW: 透過 SSH 瀏覽伺服器
@@ -323,6 +351,7 @@ net.sftp_intro:
   ru: "Просмотр сервера по SSH"
   fr: "Parcourir un serveur via SSH"
   ko: "SSH로 서버를 탐색합니다"
+  th: "เรียกดูเซิร์ฟเวอร์ผ่าน SSH"
 net.dav_intro:
   en: "Browse a WebDAV server over https (Nextcloud, NAS, ...)"
   zh-TW: "透過 https 瀏覽 WebDAV 伺服器（Nextcloud、NAS 等）"
@@ -334,6 +363,7 @@ net.dav_intro:
   ru: "Просмотр сервера WebDAV по https (Nextcloud, NAS, ...)"
   fr: "Parcourir un serveur WebDAV via https (Nextcloud, NAS, ...)"
   ko: "https로 WebDAV 서버를 탐색합니다(Nextcloud, NAS 등)"
+  th: "เรียกดูเซิร์ฟเวอร์ WebDAV ผ่าน https (Nextcloud, NAS, ...)"
 net.remote_login_title:
   en: Sign in to the server
   zh-TW: 登入伺服器
@@ -345,6 +375,7 @@ net.remote_login_title:
   ru: "Вход на сервер"
   fr: "Se connecter au serveur"
   ko: "서버에 로그인"
+  th: "ลงชื่อเข้าใช้เซิร์ฟเวอร์"
 net.host:
   en: Server
   zh-TW: 伺服器
@@ -356,6 +387,7 @@ net.host:
   ru: "Сервер"
   fr: "Serveur"
   ko: "서버"
+  th: "เซิร์ฟเวอร์"
 net.host_hint:
   en: "nas.local, or a full URL"
   zh-TW: "nas.local，或完整網址"
@@ -367,6 +399,7 @@ net.host_hint:
   ru: "nas.local или полный URL"
   fr: "nas.local, ou une URL complète"
   ko: "nas.local 또는 전체 URL"
+  th: "nas.local หรือ URL แบบเต็ม"
 net.port:
   en: Port
   zh-TW: 連接埠
@@ -378,6 +411,7 @@ net.port:
   ru: "Порт"
   fr: "Port"
   ko: "포트"
+  th: "พอร์ต"
 net.remote_path:
   en: Folder on the server (optional)
   zh-TW: 伺服器上的資料夾（選填）
@@ -389,6 +423,7 @@ net.remote_path:
   ru: "Папка на сервере (необязательно)"
   fr: "Dossier sur le serveur (facultatif)"
   ko: "서버의 폴더(선택 사항)"
+  th: "โฟลเดอร์บนเซิร์ฟเวอร์ (ไม่บังคับ)"
 net.user_dav:
   en: User name (optional)
   zh-TW: 使用者名稱（選填）
@@ -400,6 +435,7 @@ net.user_dav:
   ru: "Имя пользователя (необязательно)"
   fr: "Nom d'utilisateur (facultatif)"
   ko: "사용자 이름(선택 사항)"
+  th: "ชื่อผู้ใช้ (ไม่บังคับ)"
 net.sign_in_with:
   en: Sign in with
   zh-TW: 登入方式
@@ -411,6 +447,7 @@ net.sign_in_with:
   ru: "Способ входа"
   fr: "Se connecter avec"
   ko: "로그인 방법"
+  th: "ลงชื่อเข้าใช้ด้วย"
 net.key_file:
   en: Key file
   zh-TW: 金鑰檔
@@ -422,6 +459,7 @@ net.key_file:
   ru: "Файл ключа"
   fr: "Fichier de clé"
   ko: "키 파일"
+  th: "ไฟล์คีย์"
 net.passphrase:
   en: Key passphrase (if it has one)
   zh-TW: 金鑰密碼（如果有）
@@ -433,6 +471,7 @@ net.passphrase:
   ru: "Парольная фраза ключа (если есть)"
   fr: "Phrase secrète de la clé (le cas échéant)"
   ko: "키 암호(있는 경우)"
+  th: "วลีรหัสผ่านของคีย์ (ถ้ามี)"
 net.password_or_agent:
   en: Password (leave empty to use your SSH agent)
   zh-TW: 密碼（留空則使用 SSH 代理程式）
@@ -444,6 +483,7 @@ net.password_or_agent:
   ru: "Пароль (оставьте пустым, чтобы использовать агент SSH)"
   fr: "Mot de passe (laissez vide pour utiliser votre agent SSH)"
   ko: "암호(비워 두면 SSH 에이전트 사용)"
+  th: "รหัสผ่าน (เว้นว่างเพื่อใช้ SSH agent ของคุณ)"
 net.need_host:
   en: Enter a server name or address
   zh-TW: 請輸入伺服器名稱或位址
@@ -455,6 +495,7 @@ net.need_host:
   ru: "Введите имя или адрес сервера"
   fr: "Saisissez un nom ou une adresse de serveur"
   ko: "서버 이름 또는 주소를 입력하세요"
+  th: "ป้อนชื่อหรือที่อยู่ของเซิร์ฟเวอร์"
 net.bad_address:
   en: Check the server name and port
   zh-TW: 請檢查伺服器名稱和連接埠
@@ -466,6 +507,7 @@ net.bad_address:
   ru: "Проверьте имя сервера и порт"
   fr: "Vérifiez le nom du serveur et le port"
   ko: "서버 이름과 포트를 확인하세요"
+  th: "ตรวจสอบชื่อเซิร์ฟเวอร์และพอร์ต"
 net.need_key:
   en: Enter the path of your private key file
   zh-TW: 請輸入私密金鑰檔的路徑
@@ -477,6 +519,43 @@ net.need_key:
   ru: "Введите путь к файлу закрытого ключа"
   fr: "Saisissez le chemin de votre fichier de clé privée"
   ko: "개인 키 파일의 경로를 입력하세요"
+  th: "ป้อนพาธของไฟล์คีย์ส่วนตัวของคุณ"
+net.not_remembered:
+  en: "Connected, but Windows did not save the credentials (error %{code})"
+  zh-TW: "已連線，但 Windows 沒有儲存認證（錯誤 %{code}）"
+  zh-CN: "已连接，但 Windows 没有保存凭据（错误 %{code}）"
+  de: "Verbunden, aber Windows hat die Anmeldedaten nicht gespeichert (Fehler %{code})"
+  es: "Conectado, pero Windows no guardó las credenciales (error %{code})"
+  pt-BR: "Conectado, mas o Windows não salvou as credenciais (erro %{code})"
+  ja: "接続しましたが、Windows が資格情報を保存しませんでした (エラー %{code})"
+  ru: "Подключено, но Windows не сохранила учётные данные (ошибка %{code})"
+  fr: "Connecté, mais Windows n'a pas enregistré les identifiants (erreur %{code})"
+  ko: "연결되었지만 Windows가 자격 증명을 저장하지 못했습니다 (오류 %{code})"
+  th: "เชื่อมต่อแล้ว แต่ Windows ไม่ได้บันทึกข้อมูลรับรอง (ข้อผิดพลาด %{code})"
+net.key_pick_title:
+  en: Choose your private key file
+  zh-TW: 選擇私密金鑰檔
+  zh-CN: 选择私钥文件
+  de: Private Schlüsseldatei auswählen
+  es: Elegir el archivo de clave privada
+  pt-BR: Escolher o arquivo de chave privada
+  ja: 秘密キー ファイルを選択
+  ru: "Выберите файл закрытого ключа"
+  fr: "Choisir le fichier de clé privée"
+  ko: "개인 키 파일 선택"
+  th: "เลือกไฟล์คีย์ส่วนตัวของคุณ"
+net.key_pick_filter:
+  en: All files
+  zh-TW: 所有檔案
+  zh-CN: 所有文件
+  de: Alle Dateien
+  es: Todos los archivos
+  pt-BR: Todos os arquivos
+  ja: すべてのファイル
+  ru: "Все файлы"
+  fr: "Tous les fichiers"
+  ko: "모든 파일"
+  th: "ไฟล์ทั้งหมด"
 net.key_new_title:
   en: First connection to this server
   zh-TW: 第一次連線到這台伺服器
@@ -488,6 +567,7 @@ net.key_new_title:
   ru: "Первое подключение к этому серверу"
   fr: "Première connexion à ce serveur"
   ko: "이 서버에 처음 연결"
+  th: "การเชื่อมต่อครั้งแรกกับเซิร์ฟเวอร์นี้"
 net.key_new_body:
   en: "Make sure the fingerprint below matches the server's (ask its admin if unsure)."
   zh-TW: 請確認下方的指紋與伺服器的一致（不確定就問管理員）。
@@ -499,6 +579,7 @@ net.key_new_body:
   ru: "Убедитесь, что отпечаток ниже совпадает с отпечатком сервера (если не уверены, спросите его администратора)."
   fr: "Vérifiez que l'empreinte ci-dessous correspond à celle du serveur (demandez à son administrateur en cas de doute)."
   ko: "아래 지문이 서버의 지문과 일치하는지 확인하세요(확실하지 않으면 서버 관리자에게 문의하세요)."
+  th: "ตรวจสอบให้แน่ใจว่าลายนิ้วมือด้านล่างตรงกับของเซิร์ฟเวอร์ (สอบถามผู้ดูแลระบบหากไม่แน่ใจ)"
 net.key_trust:
   en: Trust and connect
   zh-TW: 信任並連線
@@ -510,6 +591,7 @@ net.key_trust:
   ru: "Доверять и подключиться"
   fr: "Approuver et se connecter"
   ko: "신뢰하고 연결"
+  th: "เชื่อถือและเชื่อมต่อ"
 net.key_changed_title:
   en: "Warning: the server's key has changed"
   zh-TW: 警告：伺服器的金鑰變了
@@ -521,6 +603,7 @@ net.key_changed_title:
   ru: "Внимание: ключ сервера изменился"
   fr: "Attention : la clé du serveur a changé"
   ko: "경고: 서버의 키가 변경되었습니다"
+  th: "คำเตือน: คีย์ของเซิร์ฟเวอร์มีการเปลี่ยนแปลง"
 net.key_changed_body:
   en: "%{host} no longer has the key Arke saw before. Someone may be intercepting the connection. Only continue if you know the server was reinstalled or its key replaced."
   zh-TW: "%{host} 的金鑰和 Arke 先前看到的不同，可能有人在攔截連線。只有確定伺服器重灌或換過金鑰時才繼續。"
@@ -532,6 +615,7 @@ net.key_changed_body:
   ru: "У %{host} больше нет ключа, который Arke видел раньше. Возможно, кто-то перехватывает подключение. Продолжайте, только если знаете, что сервер переустановили или его ключ заменили."
   fr: "%{host} n'a plus la clé qu'Arke avait vue auparavant. Quelqu'un intercepte peut-être la connexion. Ne continuez que si vous savez que le serveur a été réinstallé ou que sa clé a été remplacée."
   ko: "%{host}에서 Arke가 이전에 확인한 키가 더 이상 사용되지 않습니다. 누군가 연결을 가로채고 있을 수 있습니다. 서버를 다시 설치했거나 키를 교체한 것을 알고 있는 경우에만 계속하세요."
+  th: "%{host} ไม่มีคีย์ที่ Arke เคยเห็นอีกต่อไป อาจมีผู้แอบดักการเชื่อมต่อ ดำเนินการต่อเมื่อคุณทราบว่ามีการติดตั้งเซิร์ฟเวอร์ใหม่หรือเปลี่ยนคีย์เท่านั้น"
 net.key_replace:
   en: Replace key and connect
   zh-TW: 取代金鑰並連線
@@ -543,6 +627,7 @@ net.key_replace:
   ru: "Заменить ключ и подключиться"
   fr: "Remplacer la clé et se connecter"
   ko: "키를 교체하고 연결"
+  th: "แทนที่คีย์และเชื่อมต่อ"
 net.insecure_title:
   en: This connection is not encrypted
   zh-TW: 這個連線沒有加密
@@ -554,6 +639,7 @@ net.insecure_title:
   ru: "Это подключение не зашифровано"
   fr: "Cette connexion n'est pas chiffrée"
   ko: "이 연결은 암호화되지 않았습니다"
+  th: "การเชื่อมต่อนี้ไม่ได้เข้ารหัส"
 net.insecure_body:
   en: "The password would be sent as plain text. Anyone on the network could read it. Allow this only for a server on a network you trust."
   zh-TW: 密碼會以明文傳送，同一個網路上的人都有可能看到。只在你信任的網路上的伺服器才允許。
@@ -565,6 +651,55 @@ net.insecure_body:
   ru: "Пароль будет отправлен открытым текстом. Любой в сети сможет его прочитать. Разрешайте это только для сервера в доверенной сети."
   fr: "Le mot de passe serait envoyé en clair. Toute personne sur le réseau pourrait le lire. N'autorisez cela que pour un serveur situé sur un réseau de confiance."
   ko: "암호가 일반 텍스트로 전송됩니다. 네트워크의 누구나 읽을 수 있습니다. 신뢰할 수 있는 네트워크의 서버에만 허용하세요."
+  th: "รหัสผ่านจะถูกส่งเป็นข้อความธรรมดา ทุกคนในเครือข่ายอ่านได้ อนุญาตเฉพาะกับเซิร์ฟเวอร์ในเครือข่ายที่คุณเชื่อถือเท่านั้น"
+redirect.title:
+  en: "Get it from another server?"
+  zh-TW: "要從另一台伺服器取得嗎？"
+  zh-CN: "要从另一台服务器获取吗？"
+  de: "Von einem anderen Server abrufen?"
+  es: "¿Obtenerlo de otro servidor?"
+  pt-BR: "Obter de outro servidor?"
+  ja: "別のサーバーから取得しますか?"
+  ru: "Получить с другого сервера?"
+  fr: "L'obtenir depuis un autre serveur ?"
+  ko: "다른 서버에서 가져올까요?"
+  th: "รับจากเซิร์ฟเวอร์อื่นหรือไม่"
+redirect.body:
+  en: "The server sends “%{name}” on to %{host}. Arke goes there without your user name and password, and won't ask again for this location."
+  zh-TW: "伺服器把「%{name}」轉到 %{host}。前往時不會帶上你的帳號密碼，這個位置之後不會再問。"
+  zh-CN: "服务器把「%{name}」转到 %{host}。前往时不会带上你的账号密码，此位置之后不会再问。"
+  de: "Der Server leitet „%{name}“ an %{host} weiter. Arke ruft es dort ohne Ihren Benutzernamen und Ihr Kennwort ab und fragt für diesen Ort nicht erneut."
+  es: "El servidor envía «%{name}» a %{host}. Arke irá allí sin su nombre de usuario ni contraseña y no volverá a preguntar para esta ubicación."
+  pt-BR: "O servidor encaminha “%{name}” para %{host}. O Arke vai até lá sem seu nome de usuário e senha e não perguntará de novo para este local."
+  ja: "サーバーが「%{name}」を %{host} に転送しています。Arke はユーザー名とパスワードを送らずにそこから取得し、この場所では今後確認しません。"
+  ru: "Сервер перенаправляет «%{name}» на %{host}. Arke перейдет туда без вашего имени пользователя и пароля и больше не будет спрашивать для этого расположения."
+  fr: "Le serveur renvoie « %{name} » vers %{host}. Arke s'y rend sans votre nom d'utilisateur ni votre mot de passe et ne redemandera pas pour cet emplacement."
+  ko: "서버가 “%{name}”을(를) %{host}(으)로 보냅니다. Arke는 사용자 이름과 암호 없이 그곳으로 이동하며, 이 위치에서는 다시 묻지 않습니다."
+  th: "เซิร์ฟเวอร์ส่งต่อ “%{name}” ไปยัง %{host} Arke จะไปที่นั่นโดยไม่ส่งชื่อผู้ใช้และรหัสผ่านของคุณ และจะไม่ถามอีกสำหรับตำแหน่งนี้"
+redirect.sign_in_body:
+  en: "This location sends Arke on to %{host}. Arke goes there without your user name and password, and won't ask again for this location."
+  zh-TW: "這個位置把 Arke 轉到 %{host}。前往時不會帶上你的帳號密碼，這個位置之後不會再問。"
+  zh-CN: "此位置把 Arke 转到 %{host}。前往时不会带上你的账号密码，此位置之后不会再问。"
+  de: "Dieser Ort leitet Arke an %{host} weiter. Arke wechselt ohne Ihren Benutzernamen und Ihr Kennwort dorthin und fragt für diesen Ort nicht erneut."
+  es: "Esta ubicación envía Arke a %{host}. Arke irá allí sin su nombre de usuario ni contraseña y no volverá a preguntar para esta ubicación."
+  pt-BR: "Este local encaminha o Arke para %{host}. O Arke vai até lá sem seu nome de usuário e senha e não perguntará de novo para este local."
+  ja: "この場所は Arke を %{host} に転送しています。Arke はユーザー名とパスワードを送らずにそこへ移動し、この場所では今後確認しません。"
+  ru: "Это расположение перенаправляет Arke на %{host}. Arke перейдет туда без вашего имени пользователя и пароля и больше не будет спрашивать для этого расположения."
+  fr: "Cet emplacement renvoie Arke vers %{host}. Arke s'y rend sans votre nom d'utilisateur ni votre mot de passe et ne redemandera pas pour cet emplacement."
+  ko: "이 위치는 Arke를 %{host}(으)로 보냅니다. Arke는 사용자 이름과 암호 없이 그곳으로 이동하며, 이 위치에서는 다시 묻지 않습니다."
+  th: "ตำแหน่งนี้ส่ง Arke ต่อไปยัง %{host} Arke จะไปที่นั่นโดยไม่ส่งชื่อผู้ใช้และรหัสผ่านของคุณ และจะไม่ถามอีกสำหรับตำแหน่งนี้"
+redirect.go:
+  en: "Go there"
+  zh-TW: "前往"
+  zh-CN: "前往"
+  de: "Dorthin wechseln"
+  es: "Ir allí"
+  pt-BR: "Ir até lá"
+  ja: "移動する"
+  ru: "Перейти"
+  fr: "Y aller"
+  ko: "이동"
+  th: "ไปที่นั่น"
 net.insecure_allow:
   en: Allow for this location
   zh-TW: 允許這個位置
@@ -576,3 +711,4 @@ net.insecure_allow:
   ru: "Разрешить для этого расположения"
   fr: "Autoriser pour cet emplacement"
   ko: "이 위치에 허용"
+  th: "อนุญาตสำหรับตำแหน่งนี้"

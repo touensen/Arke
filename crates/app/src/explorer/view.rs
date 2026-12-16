@@ -29,6 +29,8 @@ use crate::theme::{self, UiFont as _};
 pub(super) mod buttons;
 pub(super) mod cells;
 mod context_bar;
+pub(super) mod decor;
+mod flow;
 pub(super) mod list;
 mod photo_scrubber;
 mod photos;
@@ -110,9 +112,15 @@ pub(crate) struct Measured {
     pub(super) ui_scale: f32,
     /// The grid's column count, from its width.
     pub(crate) grid_cols: usize,
-    /// Space left of the grid's first column: half of what the columns leave over, so the grid
-    /// sits centered in the list (#854). Drawing, the marquee and tests all read this one value.
+    /// Space left of the grid's first column ([`list::grid_columns`], the same on the right,
+    /// #854). Drawing, the marquee and tests all read this one value.
     pub(crate) grid_left: Pixels,
+    /// Extra space between two of the grid's columns: what they leave over, spread between them.
+    pub(crate) grid_gap: Pixels,
+    /// How many items the list shown was given on its last render (rows, or the icon grid's rows
+    /// or slots, plus the tail). Its laid-out height over it is the pitch it really draws at
+    /// (`laid_out_item_height`, #1270, #1449).
+    pub(crate) laid_items: usize,
 }
 
 impl Measured {
@@ -131,6 +139,8 @@ impl Measured {
             ui_scale: 1.,
             grid_cols: 1,
             grid_left: theme::s_8(),
+            grid_gap: Pixels::ZERO,
+            laid_items: 0,
         }
     }
 }
@@ -251,6 +261,7 @@ impl Explorer {
         self.poll_pending_create(cx);
         self.poll_pending_rename(window, cx);
         self.poll_too_big_ask(window, cx);
+        self.poll_redirect_ask(window, cx);
         self.poll_admin_ask(window, cx);
         self.poll_properties_ask(window, cx);
         self.poll_conflict_ask(window, cx);
@@ -262,6 +273,7 @@ impl Explorer {
         self.sync_dimensions(cx);
         self.sync_folder_sizes(cx);
         self.sync_status_total();
+        self.sync_asked_sizes();
         self.sync_cloud_states(window, cx);
     }
 }
@@ -380,6 +392,9 @@ impl Explorer {
             .on_action(cx.listener(Self::toggle_hidden))
             .on_action(cx.listener(Self::toggle_extensions))
             .on_action(cx.listener(Self::toggle_preview_details))
+            .on_action(cx.listener(Self::collapse_all_groups_action))
+            .on_action(cx.listener(Self::expand_all_groups_action))
+            .on_action(cx.listener(Self::fit_columns))
             .on_action(cx.listener(Self::copy_files))
             .on_action(cx.listener(Self::cut_files))
             .on_action(cx.listener(Self::paste_files))
@@ -449,6 +464,12 @@ impl Explorer {
         layout::bare_list(&self.fit_input(self.measured.paper_width, self.measured.screen.0.width))
     }
 
+    /// This pane's list at the width that shows all its columns: a split tab's shared preview
+    /// narrows to its minimum to leave the panes this much before they shrink (#1006).
+    pub(crate) fn comfy_list_width(&self) -> Pixels {
+        layout::comfy_list(&self.fit_input(self.measured.paper_width, self.measured.screen.0.width))
+    }
+
     /// What [`layout::fit`] needs to know about this pane.
     pub(super) fn fit_input(&self, bar: Pixels, window: Pixels) -> layout::FitInput {
         let mut input = layout::FitInput {
@@ -468,13 +489,14 @@ impl Explorer {
                 // Search results always show modified and size.
                 let on = match col {
                     crate::prefs::Col::Modified | crate::prefs::Col::Size => {
-                        col.shown() || self.search.mode
+                        self.col_shown(col) || self.search.mode
                     }
-                    crate::prefs::Col::Created => col.shown() && !self.search.mode,
-                    _ => col.shown(),
+                    crate::prefs::Col::Created => self.col_shown(col) && !self.search.mode,
+                    _ => self.col_shown(col),
                 };
-                on.then(|| crate::prefs::width(col))
+                on.then(|| self.col_width(col))
             }),
+            name_w: self.col_user_width(crate::prefs::Col::Name),
         };
         // The parent column's width is shared by all panes: never more than this one leaves it.
         input.parent_w = input.parent_w.min(layout::parent_room(&input));

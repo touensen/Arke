@@ -47,8 +47,8 @@ pub fn active() -> bool {
     ACTIVE.get()
 }
 
-/// Accessible name of a file list row: the name, then type, size and date when known, the way
-/// Explorer reads its Details view.
+/// Accessible name of a list row: the name, then each detail that isn't empty, the way Explorer
+/// reads its Details view.
 pub fn item_label<S: AsRef<str>>(name: &str, details: &[S]) -> String {
     let mut label = name.to_owned();
     for part in details

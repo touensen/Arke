@@ -331,6 +331,29 @@ pub(super) fn history(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEleme
     search_history_card(p.s, cx)
 }
 
+/// "Remember folders": the path bar's list, the palette and the jump list (#977). A line of the
+/// history card, so each kind of history has its switch where the first one is.
+pub(super) fn remember_folders(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row_with(
+        t!("settings.remember_folders"),
+        Some(t!("settings.remember_folders_desc")),
+        switch("remember-folders", p.s.remember_folders, |st| {
+            st.remember_folders = !st.remember_folders;
+        }),
+    )
+}
+
+/// "Remember commands": the ones the palette lists first (#977).
+pub(super) fn remember_commands(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row_with(
+        t!("settings.remember_commands"),
+        Some(t!("settings.remember_commands_desc")),
+        switch("remember-commands", p.s.remember_commands, |st| {
+            st.remember_commands = !st.remember_commands;
+        }),
+    )
+}
+
 /// Rows of one group drawn as one, with the group's hairlines between them.
 fn lines(rows: Vec<AnyElement>) -> AnyElement {
     div()

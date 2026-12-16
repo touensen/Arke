@@ -45,8 +45,8 @@ jobs:
         run: cargo nextest run --locked --workspace --profile ci
 
   # The release has arke-<version>.exe (x64) and arke-<version>-arm64.exe, their installers
-  # arke-<version>[-arm64]-setup.exe, each with a .sha256 and a .minisig, and
-  # THIRD_PARTY_LICENSES.md; a stable release also has the four under names without the version
+  # arke-<version>[-arm64]-setup.exe, each with a .sha256 and a .minisig, each exe's symbols
+  # arke-<version>[-arm64].pdb (for reading crash logs), and THIRD_PARTY_LICENSES.md; a stable release also has the four under names without the version
   # (arke.exe, arke-arm64.exe, arke-setup.exe, arke-arm64-setup.exe), which the README's
   # /releases/latest/download/ links use, each with its own .sha256 and .minisig. Each
   # architecture builds in its own job, at the same time (fat LTO makes each one long); ARM64 is

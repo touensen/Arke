@@ -657,3 +657,187 @@ fn a_folder_changed_outside_arke_is_relisted_where_it_shows(cx: &mut TestAppCont
         !names(v).contains(&"moved".to_owned())
     });
 }
+
+/// A remote file its server sends on to another server (#381, #1404) asks before going there:
+/// "Go there" allows that server for the location from now on (in the settings, and for the
+/// connection), and opens the file again; nothing is opened before.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_file_sent_to_another_server_asks_before_going_there(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 3)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\o");
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    let file = PathBuf::from("https://u@nas.example.com/files/a.txt");
+    let cdn = "https://cdn.example.net:443".to_owned();
+    view.update(cx, |v, cx| {
+        v.redirect_ask = Some((file.clone(), cdn.clone()));
+        cx.notify();
+    });
+    wait_until(cx, &view, "asks", |v| v.confirm_title().is_some());
+    view.update(cx, |v, _| {
+        assert_eq!(v.confirm_title(), Some(t!("redirect.title").into_owned()));
+        assert_eq!(
+            v.confirm_body(),
+            Some(t!("redirect.body", name = "a.txt", host = "cdn.example.net").into_owned())
+        );
+        assert_eq!(v.confirm_ok_label(), Some(t!("redirect.go").into_owned()));
+    });
+    assert!(
+        shell.opened.lock().is_empty(),
+        "nothing opened before the answer"
+    );
+
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "opened again", |_| {
+        shell.opened.lock().contains(&file)
+    });
+    let saved = cx.update(|_, cx| {
+        SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .dav_redirects
+            .clone()
+    });
+    assert_eq!(
+        saved["https://u@nas.example.com"],
+        std::slice::from_ref(&cdn)
+    );
+    let url = arke_core::remote::RemoteUrl::from_path(&file).unwrap();
+    let remotes = view.update(cx, |v, _| Arc::clone(&v.services.remotes));
+    assert_eq!(remotes.redirects_allowed(&url), [cdn]);
+}
+
+/// A folder on a server. The fake file system lists it like any other: only the path says it is
+/// remote, which is all the pane looks at.
+const SERVER: &str = "sftp://u@h/p";
+
+fn server_fs(names: &[&str]) -> Arc<FakeFs> {
+    let fs = FakeFs::new();
+    fs.insert_dir(SERVER, names.iter().map(|n| file(n, 1)).collect());
+    fs
+}
+
+/// Thumbnails are never made on a server (they would download every picture), so the photo view
+/// has nothing to wait for there: its pictures show the type's icon and the name, not a blank
+/// tile for ever.
+#[gpui::test]
+fn pictures_on_a_server_are_not_left_blank_in_the_photo_view(cx: &mut TestAppContext) {
+    let (view, cx) = setup(
+        cx,
+        server_fs(&["a.jpg"]),
+        Arc::new(FakeShell::default()),
+        SERVER,
+    );
+    wait_until(cx, &view, "load", loaded(SERVER));
+    let unread = view.update(cx, |v, cx| v.network_unread(Path::new(SERVER), cx));
+    assert!(unread, "a picture on a server is not waited for");
+}
+
+/// The menu has no Properties on a server (its window would walk folders and read pictures
+/// there), so Alt+Enter opens none either.
+#[gpui::test]
+fn alt_enter_opens_no_properties_window_on_a_server(cx: &mut TestAppContext) {
+    let (view, cx) = setup(
+        cx,
+        server_fs(&["a.txt"]),
+        Arc::new(FakeShell::default()),
+        SERVER,
+    );
+    wait_until(cx, &view, "load", loaded(SERVER));
+    // Clicking the row also gives the list the keyboard, as in the local Alt+Enter test.
+    let row = cx.debug_bounds("name:a.txt").expect("the row is drawn");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("alt-enter");
+    cx.run_until_parked();
+    let windows = cx
+        .windows()
+        .into_iter()
+        .filter_map(|w| w.downcast::<crate::properties::Properties>())
+        .count();
+    assert_eq!(windows, 0, "no Properties window for an item on a server");
+}
+
+/// The menu's "Open in new window" is not offered for a folder on a server, so Ctrl+N doesn't
+/// open a window on one either: the new window starts where any new window does.
+#[gpui::test]
+fn ctrl_n_on_a_server_folder_opens_a_window_without_it(cx: &mut TestAppContext) {
+    let (ws, cx) = setup_workspace(cx, server_fs(&["a.txt"]), SERVER);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(SERVER));
+    // Nothing left over from other tests on this thread.
+    crate::instance::take_new_windows();
+    cx.dispatch_action(crate::workspace::NewWindow);
+    cx.run_until_parked();
+    assert_eq!(crate::instance::take_new_windows(), [None]);
+}
+
+/// A server lists no created time and no picture sizes (reading them would download every
+/// picture), so a folder on one is not offered a sort or a grouping by them: the flyout, the
+/// background menu and the keyboard choices all take their columns from `sort_columns`.
+#[gpui::test]
+fn created_and_dimensions_are_not_offered_for_sorting_on_a_server(cx: &mut TestAppContext) {
+    let (view, cx) = setup(
+        cx,
+        server_fs(&["a.jpg"]),
+        Arc::new(FakeShell::default()),
+        SERVER,
+    );
+    wait_until(cx, &view, "load", loaded(SERVER));
+    let columns = view.update(cx, |v, _| v.sort_columns());
+    for kept in [
+        SortColumn::Name,
+        SortColumn::Modified,
+        SortColumn::Size,
+        SortColumn::Type,
+        SortColumn::Extension,
+    ] {
+        assert!(columns.contains(&kept), "{kept:?} stays: {columns:?}");
+    }
+    for gone in [SortColumn::Created, SortColumn::Dimensions] {
+        assert!(!columns.contains(&gone), "{gone:?} is not offered");
+    }
+}
+
+/// Two panes on one server folder: a server sends no change notifications, so the pane that
+/// made a change relists itself and has to tell the other.
+#[gpui::test]
+fn a_change_in_one_pane_reaches_the_other_pane_on_the_same_server_folder(cx: &mut TestAppContext) {
+    let fs = server_fs(&["a.txt", "b.txt"]);
+    let shell = Arc::new(FakeShell::default());
+    {
+        // The delete lands on the "server" without any change notification.
+        let fs = Arc::clone(&fs);
+        *shell.on_op.lock() = Some(Box::new(move |op| {
+            if let FileOp::Delete { paths, .. } = op {
+                for path in paths {
+                    let name = path.file_name().unwrap().to_str().unwrap();
+                    fs.remove(path.parent().unwrap(), name);
+                }
+            }
+        }));
+    }
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, SERVER);
+    let left = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &left, "load", loaded(SERVER));
+    left.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+    cx.run_until_parked();
+    let right = ws.update(cx, |ws, _| ws.pane_views()[1].clone());
+    wait_until(cx, &right, "the other pane lists it too", loaded(SERVER));
+
+    let delete = FileOp::Delete {
+        paths: vec![Path::new(SERVER).join("a.txt")],
+        recycle: false,
+    };
+    // As the error's Retry runs one: in the folder shown, with no question.
+    left.update(cx, |v, cx| v.retry_op(delete, cx));
+    wait_until(cx, &left, "gone where it was deleted", |v| {
+        names(v) == ["b.txt"]
+    });
+    // Waits for the relist the fix sends; without it the pane keeps both for ever.
+    wait_until(cx, &right, "gone in the other pane", |v| {
+        names(v) == ["b.txt"]
+    });
+}

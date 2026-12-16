@@ -17,6 +17,7 @@ window.minimize:
   ru: "Свернуть"
   fr: "Réduire"
   ko: "최소화"
+  th: "ย่อเล็กสุด"
 window.maximize:
   en: Maximize
   zh-TW: 最大化
@@ -28,6 +29,7 @@ window.maximize:
   ru: "Развернуть"
   fr: "Agrandir"
   ko: "최대화"
+  th: "ขยายใหญ่สุด"
 window.restore:
   en: Restore
   zh-TW: 還原
@@ -39,6 +41,7 @@ window.restore:
   ru: "Восстановить"
   fr: "Restaurer"
   ko: "이전 크기로"
+  th: "คืนค่า"
 window.close:
   en: Close window
   zh-TW: 關閉視窗
@@ -50,6 +53,7 @@ window.close:
   ru: "Закрыть окно"
   fr: "Fermer la fenêtre"
   ko: "창 닫기"
+  th: "ปิดหน้าต่าง"
 # ─── Context bar
 ctx.paste:
   en: Paste
@@ -62,6 +66,7 @@ ctx.paste:
   ru: "Вставить"
   fr: "Coller"
   ko: "붙여넣기"
+  th: "วาง"
 ctx.new_folder:
   en: New folder
   zh-TW: "新增資料夾"
@@ -73,6 +78,7 @@ ctx.new_folder:
   ru: "Новая папка"
   fr: "Nouveau dossier"
   ko: "새 폴더"
+  th: "โฟลเดอร์ใหม่"
 ctx.new_folder_tip:
   en: New folder (Ctrl+Shift+N)
   zh-TW: 新增資料夾（Ctrl+Shift+N）
@@ -84,6 +90,7 @@ ctx.new_folder_tip:
   ru: "Новая папка (Ctrl+Shift+N)"
   fr: "Nouveau dossier (Ctrl+Shift+N)"
   ko: "새 폴더 (Ctrl+Shift+N)"
+  th: "โฟลเดอร์ใหม่ (Ctrl+Shift+N)"
 ctx.view_details:
   en: Details (Ctrl+Shift+6)
   zh-TW: 詳細資料（Ctrl+Shift+6）
@@ -95,6 +102,7 @@ ctx.view_details:
   ru: "Таблица (Ctrl+Shift+6)"
   fr: "Détails (Ctrl+Shift+6)"
   ko: "자세히 (Ctrl+Shift+6)"
+  th: "รายละเอียด (Ctrl+Shift+6)"
 ctx.view_icons:
   en: Large icons (Ctrl+Shift+2)
   zh-TW: 大圖示（Ctrl+Shift+2）
@@ -106,6 +114,7 @@ ctx.view_icons:
   ru: "Крупные значки (Ctrl+Shift+2)"
   fr: "Grandes icônes (Ctrl+Shift+2)"
   ko: "큰 아이콘 (Ctrl+Shift+2)"
+  th: "ไอคอนขนาดใหญ่ (Ctrl+Shift+2)"
 ctx.view_icons_xl:
   en: Extra large icons (Ctrl+Shift+1)
   zh-TW: 超大圖示（Ctrl+Shift+1）
@@ -117,6 +126,7 @@ ctx.view_icons_xl:
   ru: "Огромные значки (Ctrl+Shift+1)"
   fr: "Très grandes icônes (Ctrl+Shift+1)"
   ko: "아주 큰 아이콘 (Ctrl+Shift+1)"
+  th: "ไอคอนขนาดใหญ่พิเศษ (Ctrl+Shift+1)"
 ctx.view_icons_medium:
   en: Medium icons (Ctrl+Shift+3)
   zh-TW: 中圖示（Ctrl+Shift+3）
@@ -128,6 +138,7 @@ ctx.view_icons_medium:
   ru: "Обычные значки (Ctrl+Shift+3)"
   fr: "Icônes moyennes (Ctrl+Shift+3)"
   ko: "보통 아이콘 (Ctrl+Shift+3)"
+  th: "ไอคอนขนาดกลาง (Ctrl+Shift+3)"
 ctx.view_icons_small:
   en: Small icons (Ctrl+Shift+4)
   zh-TW: 小圖示（Ctrl+Shift+4）
@@ -139,6 +150,7 @@ ctx.view_icons_small:
   ru: "Мелкие значки (Ctrl+Shift+4)"
   fr: "Petites icônes (Ctrl+Shift+4)"
   ko: "작은 아이콘 (Ctrl+Shift+4)"
+  th: "ไอคอนขนาดเล็ก (Ctrl+Shift+4)"
 ctx.view_icons_custom:
   en: "Icons, %{px} px"
   zh-TW: "圖示，%{px} px"
@@ -150,6 +162,7 @@ ctx.view_icons_custom:
   ru: "Значки, %{px} px"
   fr: "Icônes, %{px} px"
   ko: "아이콘, %{px}px"
+  th: "ไอคอน %{px} px"
 ctx.split_on:
   en: "Split into two panes"
   zh-TW: "分割成兩個窗格"
@@ -161,6 +174,7 @@ ctx.split_on:
   ru: "Разделить на две панели"
   fr: "Diviser en deux volets"
   ko: "창 2개로 나누기"
+  th: "แยกเป็นสองบานหน้าต่าง"
 ctx.split_off:
   en: "Back to one pane"
   zh-TW: "取消分割"
@@ -172,6 +186,7 @@ ctx.split_off:
   ru: "Вернуться к одной панели"
   fr: "Revenir à un seul volet"
   ko: "창 1개로 되돌리기"
+  th: "กลับเป็นบานหน้าต่างเดียว"
 menu.set_background:
   en: Set as Arke background
   zh-TW: "設為 Arke 背景"
@@ -183,6 +198,7 @@ menu.set_background:
   ru: "Сделать фоном Arke"
   fr: "Définir comme arrière-plan d'Arke"
   ko: "Arke 배경으로 설정"
+  th: "ตั้งเป็นพื้นหลังของ Arke"
 menu.import_settings:
   en: Import as Arke settings
   zh-TW: 匯入 Arke 設定
@@ -194,6 +210,7 @@ menu.import_settings:
   ru: "Импортировать как параметры Arke"
   fr: "Importer comme paramètres d'Arke"
   ko: "Arke 설정으로 가져오기"
+  th: "นำเข้าเป็นการตั้งค่าของ Arke"
 openwith.title:
   en: Open with
   zh-TW: 「以…開啟」的程式
@@ -205,6 +222,7 @@ openwith.title:
   ru: "Открыть с помощью"
   fr: "Ouvrir avec"
   ko: "연결 프로그램"
+  th: "เปิดด้วย"
 openwith.placeholder:
   en: Path to a program (.exe) to add
   zh-TW: "要加入的程式路徑（.exe）"
@@ -216,6 +234,7 @@ openwith.placeholder:
   ru: "Путь к добавляемой программе (.exe)"
   fr: "Chemin d'un programme (.exe) à ajouter"
   ko: "추가할 프로그램(.exe)의 경로"
+  th: "พาธของโปรแกรม (.exe) ที่จะเพิ่ม"
 openwith.add:
   en: Add another program
   zh-TW: 加入其他程式
@@ -227,6 +246,7 @@ openwith.add:
   ru: "Добавить другую программу"
   fr: "Ajouter un autre programme"
   ko: "다른 프로그램 추가"
+  th: "เพิ่มโปรแกรมอื่น"
 openwith.pick_title:
   en: Choose a program
   zh-TW: 選擇程式
@@ -238,6 +258,7 @@ openwith.pick_title:
   ru: "Выберите программу"
   fr: "Choisir un programme"
   ko: "프로그램 선택"
+  th: "เลือกโปรแกรม"
 openwith.filter:
   en: Programs
   zh-TW: 程式
@@ -249,6 +270,7 @@ openwith.filter:
   ru: "Программы"
   fr: "Programmes"
   ko: "프로그램"
+  th: "โปรแกรม"
 openwith.remove:
   en: Remove
   zh-TW: 移除
@@ -260,6 +282,7 @@ openwith.remove:
   ru: "Удалить"
   fr: "Supprimer"
   ko: "제거"
+  th: "เอาออก"
 menu.open_terminal:
   en: "Open in Terminal"
   zh-TW: "在終端機開啟"
@@ -271,6 +294,31 @@ menu.open_terminal:
   ru: "Открыть в Терминале"
   fr: "Ouvrir dans Terminal"
   ko: "터미널에서 열기"
+  th: "เปิดใน Terminal"
+menu.fit_column:
+  en: Size column to fit
+  zh-TW: 調整此欄寬度以符合內容
+  zh-CN: 调整此列宽度以适应内容
+  de: Spaltenbreite an Inhalt anpassen
+  es: Ajustar la columna al contenido
+  pt-BR: Ajustar a coluna ao conteúdo
+  ja: 列の幅を内容に合わせる
+  ru: "Подогнать ширину столбца под содержимое"
+  fr: "Ajuster la colonne au contenu"
+  ko: "열 너비를 내용에 맞추기"
+  th: "ปรับขนาดคอลัมน์นี้ให้พอดี"
+menu.fit_columns:
+  en: Size all columns to fit
+  zh-TW: 調整所有欄位寬度以符合內容
+  zh-CN: 调整所有列宽以适应内容
+  de: Alle Spalten an Inhalt anpassen
+  es: Ajustar todas las columnas al contenido
+  pt-BR: Ajustar todas as colunas ao conteúdo
+  ja: すべての列の幅を内容に合わせる
+  ru: "Подогнать ширину всех столбцов под содержимое"
+  fr: "Ajuster toutes les colonnes au contenu"
+  ko: "모든 열 너비를 내용에 맞추기"
+  th: "ปรับขนาดทุกคอลัมน์ให้พอดี"
 menu.reset_column_order:
   en: Reset column order
   zh-TW: 重設欄位順序
@@ -282,6 +330,80 @@ menu.reset_column_order:
   ru: "Сбросить порядок столбцов"
   fr: "Réinitialiser l'ordre des colonnes"
   ko: "열 순서 초기화"
+  th: "รีเซ็ตลำดับคอลัมน์"
+# ─── Grouping: "Group by" under "Sort by" and in the sort flyout, a group header's menu (#402, #489)
+menu.group_by:
+  en: Group by
+  zh-TW: 分組依據
+  zh-CN: 分组依据
+  de: Gruppieren nach
+  es: Agrupar por
+  pt-BR: Agrupar por
+  ja: グループ化の基準
+  ru: "Группировать по"
+  fr: "Grouper par"
+  ko: "그룹화 기준"
+  th: "จัดกลุ่มตาม"
+menu.group_none:
+  en: None
+  zh-TW: 不分組
+  zh-CN: 不分组
+  de: Keine
+  es: Ninguno
+  pt-BR: Nenhum
+  ja: なし
+  ru: "Нет"
+  fr: "Aucun"
+  ko: "없음"
+  th: "ไม่มี"
+menu.group_same_as_sort:
+  en: Same as sort
+  zh-TW: 跟排序相同
+  zh-CN: 与排序相同
+  de: Wie Sortierung
+  es: Igual que el orden
+  pt-BR: Igual à ordenação
+  ja: 並べ替えと同じ
+  ru: "Как сортировка"
+  fr: "Comme le tri"
+  ko: "정렬과 같게"
+  th: "เหมือนการเรียงลำดับ"
+menu.folders_own_group:
+  en: Folders as their own group
+  zh-TW: 資料夾自成一組
+  zh-CN: 文件夹自成一组
+  de: Ordner als eigene Gruppe
+  es: Carpetas en un grupo propio
+  pt-BR: Pastas em um grupo próprio
+  ja: フォルダーを別グループにする
+  ru: "Папки отдельной группой"
+  fr: "Dossiers dans un groupe à part"
+  ko: "폴더를 별도 그룹으로"
+  th: "แยกโฟลเดอร์เป็นกลุ่มของตัวเอง"
+menu.collapse_all_groups:
+  en: Collapse all groups
+  zh-TW: 摺疊所有分組
+  zh-CN: 折叠所有分组
+  de: Alle Gruppen reduzieren
+  es: Contraer todos los grupos
+  pt-BR: Recolher todos os grupos
+  ja: すべてのグループを折りたたむ
+  ru: "Свернуть все группы"
+  fr: "Réduire tous les groupes"
+  ko: "모든 그룹 접기"
+  th: "ยุบทุกกลุ่ม"
+menu.expand_all_groups:
+  en: Expand all groups
+  zh-TW: 展開所有分組
+  zh-CN: 展开所有分组
+  de: Alle Gruppen erweitern
+  es: Expandir todos los grupos
+  pt-BR: Expandir todos os grupos
+  ja: すべてのグループを展開
+  ru: "Развернуть все группы"
+  fr: "Développer tous les groupes"
+  ko: "모든 그룹 펼치기"
+  th: "ขยายทุกกลุ่ม"
 # ─── Context menu
 menu.new:
   en: New
@@ -294,6 +416,7 @@ menu.new:
   ru: "Создать"
   fr: "Nouveau"
   ko: "새로 만들기"
+  th: "ใหม่"
 menu.new_folder:
   en: New folder
   zh-TW: 新增資料夾
@@ -305,6 +428,7 @@ menu.new_folder:
   ru: "Новая папка"
   fr: "Nouveau dossier"
   ko: "새 폴더"
+  th: "โฟลเดอร์ใหม่"
 menu.new_sub_folder:
   en: Folder
   zh-TW: 資料夾
@@ -316,6 +440,7 @@ menu.new_sub_folder:
   ru: "Папку"
   fr: "Dossier"
   ko: "폴더"
+  th: "โฟลเดอร์"
 menu.new_shortcut:
   en: Shortcut
   zh-TW: 捷徑
@@ -327,6 +452,7 @@ menu.new_shortcut:
   ru: "Ярлык"
   fr: "Raccourci"
   ko: "바로 가기"
+  th: "ทางลัด"
 menu.new_file_in:
   en: "New file…"
   zh-TW: "新增檔案…"
@@ -338,6 +464,7 @@ menu.new_file_in:
   ru: "Новый файл…"
   fr: "Nouveau fichier…"
   ko: "새 파일…"
+  th: "ไฟล์ใหม่…"
 menu.new_folder_in:
   en: "New folder…"
   zh-TW: "新增資料夾…"
@@ -349,6 +476,7 @@ menu.new_folder_in:
   ru: "Новая папка…"
   fr: "Nouveau dossier…"
   ko: "새 폴더…"
+  th: "โฟลเดอร์ใหม่…"
 menu.search_in_folder:
   en: "Search in this folder"
   zh-TW: "在此資料夾中搜尋"
@@ -360,6 +488,7 @@ menu.search_in_folder:
   ru: "Искать в этой папке"
   fr: "Rechercher dans ce dossier"
   ko: "이 폴더에서 검색"
+  th: "ค้นหาในโฟลเดอร์นี้"
 menu.copy_relative_path:
   en: "Copy relative path"
   zh-TW: "複製相對路徑"
@@ -371,6 +500,7 @@ menu.copy_relative_path:
   ru: "Копировать относительный путь"
   fr: "Copier le chemin relatif"
   ko: "상대 경로 복사"
+  th: "คัดลอกพาธสัมพัทธ์"
 menu.paste:
   en: Paste
   zh-TW: 貼上
@@ -382,6 +512,7 @@ menu.paste:
   ru: "Вставить"
   fr: "Coller"
   ko: "붙여넣기"
+  th: "วาง"
 menu.view_details:
   en: Details
   zh-TW: 詳細資料
@@ -393,6 +524,7 @@ menu.view_details:
   ru: "Таблица"
   fr: "Détails"
   ko: "자세히"
+  th: "รายละเอียด"
 menu.view_icons:
   en: Large icons
   zh-TW: 大圖示
@@ -404,6 +536,7 @@ menu.view_icons:
   ru: "Крупные значки"
   fr: "Grandes icônes"
   ko: "큰 아이콘"
+  th: "ไอคอนขนาดใหญ่"
 menu.view_icons_xl:
   en: Extra large icons
   zh-TW: 超大圖示
@@ -415,6 +548,7 @@ menu.view_icons_xl:
   ru: "Огромные значки"
   fr: "Très grandes icônes"
   ko: "아주 큰 아이콘"
+  th: "ไอคอนขนาดใหญ่พิเศษ"
 menu.view_icons_medium:
   en: Medium icons
   zh-TW: 中圖示
@@ -426,6 +560,7 @@ menu.view_icons_medium:
   ru: "Обычные значки"
   fr: "Icônes moyennes"
   ko: "보통 아이콘"
+  th: "ไอคอนขนาดกลาง"
 menu.view_icons_small:
   en: Small icons
   zh-TW: 小圖示
@@ -437,6 +572,7 @@ menu.view_icons_small:
   ru: "Мелкие значки"
   fr: "Petites icônes"
   ko: "작은 아이콘"
+  th: "ไอคอนขนาดเล็ก"
 menu.view:
   en: View
   zh-TW: 檢視
@@ -448,6 +584,7 @@ menu.view:
   ru: "Вид"
   fr: "Affichage"
   ko: "보기"
+  th: "มุมมอง"
 menu.refresh:
   en: Refresh
   zh-TW: 重新整理
@@ -459,6 +596,7 @@ menu.refresh:
   ru: "Обновить"
   fr: "Actualiser"
   ko: "새로 고침"
+  th: "รีเฟรช"
 menu.copy_path:
   en: Copy path
   zh-TW: 複製路徑
@@ -470,6 +608,7 @@ menu.copy_path:
   ru: "Копировать путь"
   fr: "Copier le chemin"
   ko: "경로 복사"
+  th: "คัดลอกเป็นพาธ"
 menu.open_in_explorer:
   en: Open in Windows File Explorer
   zh-TW: 在 Windows 檔案總管中開啟
@@ -481,6 +620,7 @@ menu.open_in_explorer:
   ru: "Открыть в Проводнике Windows"
   fr: "Ouvrir dans l'Explorateur de fichiers Windows"
   ko: "Windows 파일 탐색기에서 열기"
+  th: "เปิดใน File Explorer ของ Windows"
 menu.reveal_in_explorer:
   en: Show in Windows File Explorer
   zh-TW: 在 Windows 檔案總管中顯示
@@ -492,6 +632,7 @@ menu.reveal_in_explorer:
   ru: "Показать в Проводнике Windows"
   fr: "Afficher dans l'Explorateur de fichiers Windows"
   ko: "Windows 파일 탐색기에서 표시"
+  th: "แสดงใน File Explorer ของ Windows"
 menu.open_in_file_manager:
   en: Open in File Manager
   zh-TW: 在檔案管理員中開啟
@@ -503,6 +644,7 @@ menu.open_in_file_manager:
   ru: "Открыть в файловом менеджере"
   fr: "Ouvrir dans le gestionnaire de fichiers"
   ko: "파일 관리자에서 열기"
+  th: "เปิดในตัวจัดการไฟล์"
 menu.reveal_in_file_manager:
   en: Show in File Manager
   zh-TW: 在檔案管理員中顯示
@@ -514,6 +656,7 @@ menu.reveal_in_file_manager:
   ru: "Показать в файловом менеджере"
   fr: "Afficher dans le gestionnaire de fichiers"
   ko: "파일 관리자에서 표시"
+  th: "แสดงในตัวจัดการไฟล์"
 menu.scripts:
   en: Scripts
   zh-TW: 命令稿
@@ -525,6 +668,7 @@ menu.scripts:
   ru: "Сценарии"
   fr: Scripts
   ko: "스크립트"
+  th: "สคริปต์"
 menu.open:
   en: Open
   zh-TW: 開啟
@@ -536,6 +680,7 @@ menu.open:
   ru: "Открыть"
   fr: "Ouvrir"
   ko: "열기"
+  th: "เปิด"
 menu.open_in_new_tab:
   en: Open in new tab
   zh-TW: 在新分頁開啟
@@ -547,6 +692,7 @@ menu.open_in_new_tab:
   ru: "Открыть в новой вкладке"
   fr: "Ouvrir dans un nouvel onglet"
   ko: "새 탭에서 열기"
+  th: "เปิดในแท็บใหม่"
 menu.ctrl_click:
   en: Ctrl+click
   zh-TW: Ctrl+按一下
@@ -558,6 +704,7 @@ menu.ctrl_click:
   ru: "Ctrl+щелчок"
   fr: "Ctrl+clic"
   ko: "Ctrl+클릭"
+  th: "Ctrl+คลิก"
 menu.extract_to:
   en: "Extract to “%{name}\\”"
   zh-TW: 解壓縮到「%{name}\」
@@ -569,6 +716,7 @@ menu.extract_to:
   ru: "Извлечь в «%{name}\\»"
   fr: "Extraire vers « %{name}\\ »"
   ko: "“%{name}\\”에 압축 풀기"
+  th: "แตกไฟล์ไปที่ “%{name}\\”"
 menu.extract_each:
   en: Extract each to its own folder
   zh-TW: 分別解壓縮到各自的資料夾
@@ -580,6 +728,7 @@ menu.extract_each:
   ru: "Извлечь каждый в отдельную папку"
   fr: "Extraire chacun dans son propre dossier"
   ko: "각각 별도의 폴더에 압축 풀기"
+  th: "แตกไฟล์แต่ละไฟล์ไปยังโฟลเดอร์ของตัวเอง"
 menu.extract_here:
   en: Extract here
   zh-TW: 解壓縮到此處
@@ -591,6 +740,7 @@ menu.extract_here:
   ru: "Извлечь сюда"
   fr: "Extraire ici"
   ko: "여기에 압축 풀기"
+  th: "แตกไฟล์ที่นี่"
 menu.cut:
   en: Cut
   zh-TW: 剪下
@@ -602,6 +752,7 @@ menu.cut:
   ru: "Вырезать"
   fr: "Couper"
   ko: "잘라내기"
+  th: "ตัด"
 menu.copy:
   en: Copy
   zh-TW: 複製
@@ -613,6 +764,7 @@ menu.copy:
   ru: "Копировать"
   fr: "Copier"
   ko: "복사"
+  th: "คัดลอก"
 menu.rename:
   en: Rename
   zh-TW: 重新命名
@@ -624,6 +776,7 @@ menu.rename:
   ru: "Переименовать"
   fr: "Renommer"
   ko: "이름 바꾸기"
+  th: "เปลี่ยนชื่อ"
 menu.delete:
   en: Delete
   zh-TW: 刪除
@@ -635,6 +788,7 @@ menu.delete:
   ru: "Удалить"
   fr: "Supprimer"
   ko: "삭제"
+  th: "ลบ"
 menu.select_all:
   en: Select all
   zh-TW: 全選
@@ -646,6 +800,7 @@ menu.select_all:
   ru: "Выделить все"
   fr: "Tout sélectionner"
   ko: "모두 선택"
+  th: "เลือกทั้งหมด"
 menu.move_to_new_folder:
   en: Move to new folder
   zh-TW: 移到新資料夾
@@ -657,6 +812,7 @@ menu.move_to_new_folder:
   ru: "Переместить в новую папку"
   fr: "Déplacer vers un nouveau dossier"
   ko: "새 폴더로 이동"
+  th: "ย้ายไปยังโฟลเดอร์ใหม่"
 menu.copy_to_other_pane:
   en: Copy to other pane
   zh-TW: 複製到另一個窗格
@@ -668,6 +824,7 @@ menu.copy_to_other_pane:
   ru: "Копировать в другую панель"
   fr: "Copier vers l'autre volet"
   ko: "다른 창으로 복사"
+  th: "คัดลอกไปยังอีกบานหน้าต่าง"
 menu.move_to_other_pane:
   en: Move to other pane
   zh-TW: 移到另一個窗格
@@ -679,6 +836,7 @@ menu.move_to_other_pane:
   ru: "Переместить в другую панель"
   fr: "Déplacer vers l'autre volet"
   ko: "다른 창으로 이동"
+  th: "ย้ายไปยังอีกบานหน้าต่าง"
 menu.new_text_file:
   en: New text document
   zh-TW: 新增文字文件
@@ -690,6 +848,7 @@ menu.new_text_file:
   ru: "Текстовый документ"
   fr: "Nouveau document texte"
   ko: "새 텍스트 문서"
+  th: "เอกสารข้อความใหม่"
 menu.more_options:
   en: More options
   zh-TW: 更多選項
@@ -701,6 +860,7 @@ menu.more_options:
   ru: "Показать дополнительные параметры"
   fr: "Plus d'options"
   ko: "추가 옵션"
+  th: "ตัวเลือกเพิ่มเติม"
 menu.choose_app:
   en: Open with…
   zh-TW: 開啟檔案的方式…
@@ -712,6 +872,7 @@ menu.choose_app:
   ru: "Открыть с помощью…"
   fr: "Ouvrir avec…"
   ko: "연결 프로그램…"
+  th: "เปิดด้วย…"
 # A file's "Open with" submenu (#821): the apps for its type, then "Choose another app", as in
 # File Explorer.
 menu.open_with_menu:
@@ -725,6 +886,7 @@ menu.open_with_menu:
   ru: "Открыть с помощью"
   fr: "Ouvrir avec"
   ko: "연결 프로그램"
+  th: "เปิดด้วย"
 menu.choose_another_app:
   en: Choose another app
   zh-TW: 選擇其他應用程式
@@ -736,6 +898,7 @@ menu.choose_another_app:
   ru: "Выбрать другое приложение"
   fr: "Choisir une autre application"
   ko: "다른 앱 선택"
+  th: "เลือกแอปอื่น"
 menu.open_file_location:
   en: Open file location
   zh-TW: 開啟檔案位置
@@ -747,6 +910,7 @@ menu.open_file_location:
   ru: "Расположение файла"
   fr: "Ouvrir l'emplacement du fichier"
   ko: "파일 위치 열기"
+  th: "เปิดตำแหน่งไฟล์"
 menu.remove_recent:
   en: Remove from recent files
   zh-TW: 從最近使用的檔案中移除
@@ -758,6 +922,7 @@ menu.remove_recent:
   ru: "Удалить из списка недавних файлов"
   fr: "Supprimer des fichiers récents"
   ko: "최근 파일에서 제거"
+  th: "เอาออกจากไฟล์ล่าสุด"
 menu.open_file_location_new_tab:
   en: Open file location in new tab
   zh-TW: 在新分頁開啟檔案位置
@@ -769,6 +934,7 @@ menu.open_file_location_new_tab:
   ru: "Расположение файла в новой вкладке"
   fr: "Ouvrir l'emplacement du fichier dans un nouvel onglet"
   ko: "새 탭에서 파일 위치 열기"
+  th: "เปิดตำแหน่งไฟล์ในแท็บใหม่"
 menu.go_to_link_target:
   en: Go to link target
   zh-TW: 前往連結目標
@@ -780,6 +946,7 @@ menu.go_to_link_target:
   ru: "Перейти к цели ссылки"
   fr: "Aller à la cible du lien"
   ko: "링크 대상으로 이동"
+  th: "ไปยังเป้าหมายของลิงก์"
 menu.keep_on_device:
   en: Always keep on this device
   zh-TW: 一律保留在此裝置
@@ -791,6 +958,7 @@ menu.keep_on_device:
   ru: "Всегда хранить на этом устройстве"
   fr: "Toujours conserver sur cet appareil"
   ko: "항상 이 장치에 유지"
+  th: "เก็บไว้ในอุปกรณ์นี้เสมอ"
 menu.free_up_space:
   en: Free up space
   zh-TW: 釋放空間
@@ -802,6 +970,7 @@ menu.free_up_space:
   ru: "Освободить место"
   fr: "Libérer de l'espace"
   ko: "공간 확보"
+  th: "เพิ่มพื้นที่ว่าง"
 menu.pin_hint:
   en: Click a command's pin to keep it in the menu
   zh-TW: 按命令旁的圖釘可固定到主選單
@@ -813,6 +982,7 @@ menu.pin_hint:
   ru: "Щелкните булавку команды, чтобы оставить ее в меню"
   fr: "Cliquez sur l'épingle d'une commande pour la garder dans le menu"
   ko: "명령의 핀을 클릭하면 메뉴에 유지됩니다"
+  th: "คลิกหมุดของคำสั่งเพื่อเก็บไว้ในเมนู"
 menu.pin_tip:
   en: Pin a command to keep it at the top, ready without waiting
   zh-TW: 按圖釘，這個指令會排到最上面，而且不用等讀取
@@ -824,6 +994,7 @@ menu.pin_tip:
   ru: "Закрепите команду, чтобы она была вверху и сразу под рукой"
   fr: "Épinglez une commande pour la garder en haut, prête sans attendre"
   ko: "명령을 고정하면 맨 위에 두고 기다리지 않고 바로 사용할 수 있습니다"
+  th: "ปักหมุดคำสั่งไว้ด้านบนเพื่อใช้ได้ทันทีโดยไม่ต้องรอ"
 menu.pin_tip_ok:
   en: Got it
   zh-TW: 知道了
@@ -835,6 +1006,7 @@ menu.pin_tip_ok:
   ru: "Понятно"
   fr: "Compris"
   ko: "확인"
+  th: "เข้าใจแล้ว"
 menu.reading_others:
   en: Reading other programs' items…
   zh-TW: 正在讀取其他程式的項目…
@@ -846,6 +1018,7 @@ menu.reading_others:
   ru: "Чтение элементов других программ…"
   fr: "Lecture des éléments des autres programmes…"
   ko: "다른 프로그램의 항목을 읽는 중…"
+  th: "กำลังอ่านรายการของโปรแกรมอื่น…"
 menu.pin_command:
   en: Pin to the main menu
   zh-TW: 釘到主選單
@@ -857,6 +1030,7 @@ menu.pin_command:
   ru: "Закрепить в главном меню"
   fr: "Épingler au menu principal"
   ko: "주 메뉴에 고정"
+  th: "ปักหมุดในเมนูหลัก"
 menu.unpin_command:
   en: Unpin from the main menu
   zh-TW: 從主選單取消釘選
@@ -868,6 +1042,7 @@ menu.unpin_command:
   ru: "Открепить от главного меню"
   fr: "Désépingler du menu principal"
   ko: "주 메뉴에서 고정 해제"
+  th: "เลิกปักหมุดจากเมนูหลัก"
 menu.host_start_failed:
   en: "Couldn't load the Windows menu: %{error}"
   zh-TW: "無法載入 Windows 選單：%{error}"
@@ -879,6 +1054,7 @@ menu.host_start_failed:
   ru: "Не удалось загрузить меню Windows: %{error}"
   fr: "Impossible de charger le menu Windows : %{error}"
   ko: "Windows 메뉴를 불러올 수 없습니다: %{error}"
+  th: "โหลดเมนู Windows ไม่สำเร็จ: %{error}"
 jumplist.recent:
   en: Recent
   zh-TW: 最近
@@ -890,6 +1066,7 @@ jumplist.recent:
   ru: "Недавние"
   fr: "Récents"
   ko: "최근 항목"
+  th: "ล่าสุด"
 tray.open:
   en: New window
   zh-TW: 開新視窗
@@ -901,6 +1078,7 @@ tray.open:
   ru: "Новое окно"
   fr: "Nouvelle fenêtre"
   ko: "새 창"
+  th: "หน้าต่างใหม่"
 tray.takeover:
   en: Open folders in Arke
   zh-TW: 用 Arke 開啟資料夾
@@ -912,6 +1090,7 @@ tray.takeover:
   ru: "Открывать папки в Arke"
   fr: "Ouvrir les dossiers dans Arke"
   ko: "Arke에서 폴더 열기"
+  th: "เปิดโฟลเดอร์ใน Arke"
 tray.quit:
   en: Quit Arke
   zh-TW: 結束 Arke
@@ -923,6 +1102,7 @@ tray.quit:
   ru: "Выйти из Arke"
   fr: "Quitter Arke"
   ko: "Arke 종료"
+  th: "ออกจาก Arke"
 tray.update:
   en: "Update to Arke %{version}"
   zh-TW: "更新到 Arke %{version}"
@@ -934,6 +1114,7 @@ tray.update:
   ru: "Обновить до Arke %{version}"
   fr: "Mettre à jour vers Arke %{version}"
   ko: "Arke %{version}(으)로 업데이트"
+  th: "อัปเดตเป็น Arke %{version}"
 menu.host_blocked:
   en: "The Windows menu was blocked (usually by antivirus)"
   zh-TW: "Windows 選單遭到封鎖（通常是防毒軟體）"
@@ -945,6 +1126,7 @@ menu.host_blocked:
   ru: "Меню Windows было заблокировано (обычно антивирусом)"
   fr: "Le menu Windows a été bloqué (généralement par un antivirus)"
   ko: "Windows 메뉴가 차단되었습니다(대개 바이러스 백신 때문입니다)"
+  th: "เมนู Windows ถูกบล็อก (มักเกิดจากโปรแกรมป้องกันไวรัส)"
 menu.host_gone:
   en: "The Windows menu closed; try again"
   zh-TW: "Windows 選單已關閉，請再試一次"
@@ -956,6 +1138,7 @@ menu.host_gone:
   ru: "Меню Windows закрылось; повторите попытку"
   fr: "Le menu Windows s'est fermé ; réessayez"
   ko: "Windows 메뉴가 닫혔습니다. 다시 시도하세요"
+  th: "เมนู Windows ปิดไปแล้ว ลองอีกครั้ง"
 menu.host_timeout:
   en: "The Windows menu took too long"
   zh-TW: "Windows 選單回應逾時"
@@ -967,6 +1150,7 @@ menu.host_timeout:
   ru: "Меню Windows загружалось слишком долго"
   fr: "Le menu Windows a mis trop de temps"
   ko: "Windows 메뉴에서 시간이 너무 오래 걸렸습니다"
+  th: "เมนู Windows ใช้เวลานานเกินไป"
 menu.load_failed:
   en: "Couldn't read: %{error}"
   zh-TW: 讀取失敗：%{error}
@@ -978,6 +1162,7 @@ menu.load_failed:
   ru: "Не удалось прочитать: %{error}"
   fr: "Lecture impossible : %{error}"
   ko: "읽을 수 없습니다: %{error}"
+  th: "อ่านไม่สำเร็จ: %{error}"
 menu.thread_start_failed:
   en: "Couldn't load the Windows menu"
   zh-TW: "無法載入 Windows 選單"
@@ -989,6 +1174,7 @@ menu.thread_start_failed:
   ru: "Не удалось загрузить меню Windows"
   fr: "Impossible de charger le menu Windows"
   ko: "Windows 메뉴를 불러올 수 없습니다"
+  th: "โหลดเมนู Windows ไม่สำเร็จ"
 menu.thread_gone:
   en: "The Windows menu closed"
   zh-TW: "Windows 選單已關閉"
@@ -1000,6 +1186,7 @@ menu.thread_gone:
   ru: "Меню Windows закрылось"
   fr: "Le menu Windows s'est fermé"
   ko: "Windows 메뉴가 닫혔습니다"
+  th: "เมนู Windows ปิดไปแล้ว"
 menu.thread_no_reply:
   en: "The Windows menu isn't responding"
   zh-TW: "Windows 選單沒有回應"
@@ -1011,6 +1198,7 @@ menu.thread_no_reply:
   ru: "Меню Windows не отвечает"
   fr: "Le menu Windows ne répond pas"
   ko: "Windows 메뉴가 응답하지 않습니다"
+  th: "เมนู Windows ไม่ตอบสนอง"
 menu.expired:
   en: This menu has expired; open it again
   zh-TW: 這個選單已經失效，請重新開啟
@@ -1022,6 +1210,7 @@ menu.expired:
   ru: "Это меню устарело; откройте его снова"
   fr: "Ce menu a expiré ; rouvrez-le"
   ko: "이 메뉴는 만료되었습니다. 다시 여세요"
+  th: "เมนูนี้หมดอายุแล้ว เปิดใหม่อีกครั้ง"
 menu.loading:
   en: Loading…
   zh-TW: 載入中…
@@ -1033,6 +1222,7 @@ menu.loading:
   ru: "Загрузка…"
   fr: "Chargement…"
   ko: "로드하는 중…"
+  th: "กำลังโหลด…"
 menu.no_more_options:
   en: No other options
   zh-TW: 沒有其他選項
@@ -1044,6 +1234,7 @@ menu.no_more_options:
   ru: "Других параметров нет"
   fr: "Aucune autre option"
   ko: "다른 옵션이 없습니다"
+  th: "ไม่มีตัวเลือกอื่น"
 menu.submenu_empty:
   en: (Empty)
   zh-TW: （空的）
@@ -1055,6 +1246,7 @@ menu.submenu_empty:
   ru: "(Пусто)"
   fr: "(Vide)"
   ko: "(비어 있음)"
+  th: "(ว่างเปล่า)"
 menu.copy_address:
   en: Copy address
   zh-TW: 複製位址
@@ -1066,6 +1258,7 @@ menu.copy_address:
   ru: "Копировать адрес"
   fr: "Copier l'adresse"
   ko: "주소 복사"
+  th: "คัดลอกที่อยู่"
 menu.copy_as_path:
   en: Copy as path
   zh-TW: 複製為路徑
@@ -1077,6 +1270,7 @@ menu.copy_as_path:
   ru: "Копировать как путь"
   fr: "Copier en tant que chemin"
   ko: "경로로 복사"
+  th: "คัดลอกเป็นพาธ"
 menu.edit_address:
   en: Edit address
   zh-TW: 編輯位址
@@ -1088,6 +1282,7 @@ menu.edit_address:
   ru: "Изменить адрес"
   fr: "Modifier l'adresse"
   ko: "주소 편집"
+  th: "แก้ไขที่อยู่"
 menu.clear_history:
   en: "Clear history"
   zh-TW: "清除瀏覽記錄"
@@ -1099,6 +1294,7 @@ menu.clear_history:
   ru: "Очистить журнал"
   fr: "Effacer l'historique"
   ko: "기록 지우기"
+  th: "ล้างประวัติ"
 menu.undo:
   en: Undo
   zh-TW: 復原
@@ -1110,6 +1306,7 @@ menu.undo:
   ru: "Отменить"
   fr: "Annuler"
   ko: "실행 취소"
+  th: "เลิกทำ"
 menu.undo_op:
   en: "Undo %{op}"
   zh-TW: "復原「%{op}」"
@@ -1121,6 +1318,7 @@ menu.undo_op:
   ru: "Отменить: %{op}"
   fr: "Annuler %{op}"
   ko: "%{op} 실행 취소"
+  th: "เลิกทำ%{op}"
 menu.open_new_window:
   en: Open in new window
   zh-TW: 在新視窗開啟
@@ -1132,6 +1330,7 @@ menu.open_new_window:
   ru: "Открыть в новом окне"
   fr: "Ouvrir dans une nouvelle fenêtre"
   ko: "새 창에서 열기"
+  th: "เปิดในหน้าต่างใหม่"
 menu.open_in_split:
   en: Open in split pane
   zh-TW: 在分割窗格開啟
@@ -1143,6 +1342,7 @@ menu.open_in_split:
   ru: "Открыть в разделённой панели"
   fr: "Ouvrir dans le volet divisé"
   ko: "분할 창에서 열기"
+  th: "เปิดในบานหน้าต่างที่แยก"
 menu.format_drive:
   en: Format…
   zh-TW: 格式化…
@@ -1154,6 +1354,7 @@ menu.format_drive:
   ru: "Форматировать…"
   fr: "Formater…"
   ko: "포맷…"
+  th: "ฟอร์แมต…"
 menu.disk_cleanup:
   en: Disk Cleanup
   zh-TW: 磁碟清理
@@ -1165,6 +1366,7 @@ menu.disk_cleanup:
   ru: "Очистка диска"
   fr: "Nettoyage de disque"
   ko: "디스크 정리"
+  th: "ล้างข้อมูลบนดิสก์"
 menu.properties:
   en: Properties
   zh-TW: 內容
@@ -1176,6 +1378,7 @@ menu.properties:
   ru: "Свойства"
   fr: "Propriétés"
   ko: "속성"
+  th: "คุณสมบัติ"
 menu.open_with:
   en: "Open with %{name}"
   zh-TW: "以 %{name} 開啟"
@@ -1187,6 +1390,7 @@ menu.open_with:
   ru: "Открыть в %{name}"
   fr: "Ouvrir avec %{name}"
   ko: "%{name}(으)로 열기"
+  th: "เปิดด้วย %{name}"
 menu.compress:
   en: "Compress to “%{name}”"
   zh-TW: "壓縮成「%{name}」"
@@ -1198,6 +1402,7 @@ menu.compress:
   ru: "Сжать в «%{name}»"
   fr: "Compresser en « %{name} »"
   ko: "“%{name}”(으)로 압축"
+  th: "บีบอัดเป็น “%{name}”"
 # ─── Drag and drop
 dnd.items_one:
   en: "1 item"
@@ -1210,6 +1415,7 @@ dnd.items_one:
   ru: "1 элемент"
   fr: "1 élément"
   ko: "항목 1개"
+  th: "1 รายการ"
 dnd.items_other:
   en: "%{count} items"
   zh-TW: "%{count} 個項目"
@@ -1221,6 +1427,7 @@ dnd.items_other:
   ru: "Элементов: %{count}"
   fr: "%{count} éléments"
   ko: "항목 %{count}개"
+  th: "%{count} รายการ"
 dnd.menu_move:
   en: Move to %{dest}
   zh-TW: 移動到「%{dest}」
@@ -1232,6 +1439,7 @@ dnd.menu_move:
   ru: "Переместить в %{dest}"
   fr: "Déplacer vers %{dest}"
   ko: "%{dest}(으)로 이동"
+  th: "ย้ายไปที่ %{dest}"
 dnd.menu_copy:
   en: Copy to %{dest}
   zh-TW: 複製到「%{dest}」
@@ -1243,6 +1451,7 @@ dnd.menu_copy:
   ru: "Копировать в %{dest}"
   fr: "Copier vers %{dest}"
   ko: "%{dest}(으)로 복사"
+  th: "คัดลอกไปที่ %{dest}"
 dnd.menu_shortcut:
   en: Create shortcuts here
   zh-TW: 在這裡建立捷徑
@@ -1254,6 +1463,7 @@ dnd.menu_shortcut:
   ru: "Создать ярлыки здесь"
   fr: "Créer des raccourcis ici"
   ko: "여기에 바로 가기 만들기"
+  th: "สร้างทางลัดที่นี่"
 dnd.menu_cancel:
   en: Cancel
   zh-TW: 取消
@@ -1265,6 +1475,7 @@ dnd.menu_cancel:
   ru: "Отмена"
   fr: "Annuler"
   ko: "취소"
+  th: "ยกเลิก"
 dnd.shortcut_name:
   en: "%{name} - Shortcut"
   zh-TW: "%{name} - 捷徑"
@@ -1276,6 +1487,7 @@ dnd.shortcut_name:
   ru: "%{name} — ярлык"
   fr: "%{name} - Raccourci"
   ko: "%{name} - 바로 가기"
+  th: "%{name} - ทางลัด"
 dnd.link_name:
   en: "Link to %{name}"
   zh-TW: "%{name} 的連結"
@@ -1287,6 +1499,7 @@ dnd.link_name:
   ru: "Ссылка на %{name}"
   fr: "Lien vers %{name}"
   ko: "%{name}에 대한 링크"
+  th: "ลิงก์ไปยัง %{name}"
 dnd.shortcut_failed:
   en: "Couldn't create the shortcut: %{error}"
   zh-TW: 無法建立捷徑：%{error}
@@ -1298,6 +1511,7 @@ dnd.shortcut_failed:
   ru: "Не удалось создать ярлык: %{error}"
   fr: "Impossible de créer le raccourci : %{error}"
   ko: "바로 가기를 만들 수 없습니다: %{error}"
+  th: "สร้างทางลัดไม่สำเร็จ: %{error}"
 dnd.keys:
   en: "Ctrl copy · Shift move · Alt choose"
   zh-TW: "Ctrl 複製 · Shift 移動 · Alt 選擇"
@@ -1309,6 +1523,7 @@ dnd.keys:
   ru: "Ctrl — копировать · Shift — переместить · Alt — выбрать"
   fr: "Ctrl copier · Shift déplacer · Alt choisir"
   ko: "Ctrl: 복사 · Shift: 이동 · Alt: 선택"
+  th: "Ctrl คัดลอก · Shift ย้าย · Alt เลือก"
 dnd.keys_delete:
   en: "Shift delete permanently · Alt choose"
   zh-TW: "Shift 永久刪除 · Alt 選擇"
@@ -1320,6 +1535,7 @@ dnd.keys_delete:
   ru: "Shift — удалить окончательно · Alt — выбрать"
   fr: "Shift supprimer définitivement · Alt choisir"
   ko: "Shift: 영구 삭제 · Alt: 선택"
+  th: "Shift ลบถาวร · Alt เลือก"
 dnd.will_ask:
   en: "Release to choose an action"
   zh-TW: "放開後選擇要做什麼"
@@ -1331,6 +1547,7 @@ dnd.will_ask:
   ru: "Отпустите, чтобы выбрать действие"
   fr: "Relâchez pour choisir une action"
   ko: "놓으면 작업을 선택할 수 있습니다"
+  th: "ปล่อยเพื่อเลือกการดำเนินการ"
 dnd.no_target:
   en: Drag onto a folder
   zh-TW: 拖到資料夾上
@@ -1342,6 +1559,7 @@ dnd.no_target:
   ru: "Перетащите на папку"
   fr: "Faites glisser sur un dossier"
   ko: "폴더 위로 끌어 놓으세요"
+  th: "ลากไปวางบนโฟลเดอร์"
 dnd.open_with:
   en: Open with %{dest}
   zh-TW: 以「%{dest}」開啟
@@ -1353,6 +1571,7 @@ dnd.open_with:
   ru: "Открыть в %{dest}"
   fr: "Ouvrir avec %{dest}"
   ko: "%{dest}(으)로 열기"
+  th: "เปิดด้วย %{dest}"
 # ─── Preview
 ctx.preview:
   en: "Preview pane (Space for quick look)"
@@ -1365,6 +1584,7 @@ ctx.preview:
   ru: "Область просмотра (пробел — быстрый просмотр)"
   fr: "Volet d'aperçu (Espace pour l'aperçu rapide)"
   ko: "미리 보기 창 (Space: 빠른 미리 보기)"
+  th: "บานหน้าต่างแสดงตัวอย่าง (Space เพื่อดูด่วน)"
 # ─── Photo wall (#289)
 ctx.view_photos:
   en: "Photos (Ctrl+Shift+9)"
@@ -1377,6 +1597,20 @@ ctx.view_photos:
   ru: "Фото (Ctrl+Shift+9)"
   fr: "Photos (Ctrl+Shift+9)"
   ko: "사진 (Ctrl+Shift+9)"
+  th: "รูปภาพ (Ctrl+Shift+9)"
+# ─── List view (#364)
+ctx.view_list:
+  en: "List (Ctrl+Shift+5)"
+  zh-TW: "清單（Ctrl+Shift+5）"
+  zh-CN: "列表（Ctrl+Shift+5）"
+  de: "Liste (Strg+Umschalt+5)"
+  es: "Lista (Ctrl+Shift+5)"
+  pt-BR: "Lista (Ctrl+Shift+5)"
+  ja: "一覧 (Ctrl+Shift+5)"
+  ru: "Список (Ctrl+Shift+5)"
+  fr: "Liste (Ctrl+Shift+5)"
+  ko: "목록 (Ctrl+Shift+5)"
+  th: "รายการ (Ctrl+Shift+5)"
 # ─── Columns view
 ctx.view_columns:
   en: "Columns"
@@ -1389,6 +1623,7 @@ ctx.view_columns:
   ru: "Столбцы"
   fr: "Colonnes"
   ko: "열"
+  th: "คอลัมน์"
 menu.redo_op:
   en: "Redo %{op}"
   zh-TW: "重做「%{op}」"
@@ -1400,6 +1635,7 @@ menu.redo_op:
   ru: "Вернуть: %{op}"
   fr: "Rétablir %{op}"
   ko: "%{op} 다시 실행"
+  th: "ทำซ้ำ%{op}"
 # ─── Shelf
 menu.add_to_shelf:
   en: Add to shelf
@@ -1412,6 +1648,7 @@ menu.add_to_shelf:
   ru: "Добавить на полку"
   fr: "Ajouter à l'étagère"
   ko: "임시 보관함에 추가"
+  th: "เพิ่มลงในชั้นวาง"
 # ─── Access keys of Arke's own context menus: the letter only, in every language. The key is the
 # first such letter in the matching menu.* label (the key names are in the access_tests of
 # explorer/menu/access.rs); Chinese and Japanese write it after the text, as "(C)". "-" is no key.
@@ -1427,6 +1664,7 @@ access.open:
   ru: "О"
   fr: "O"
   ko: "O"
+  th: "O"
 access.open_tab:
   en: "B"
   zh-TW: "B"
@@ -1438,6 +1676,7 @@ access.open_tab:
   ru: "В"
   fr: "G"
   ko: "B"
+  th: "B"
 access.new:
   en: "W"
   zh-TW: "W"
@@ -1449,6 +1688,7 @@ access.new:
   ru: "А"
   fr: "N"
   ko: "W"
+  th: "W"
 access.new_folder:
   en: "N"
   zh-TW: "N"
@@ -1460,6 +1700,7 @@ access.new_folder:
   ru: "Н"
   fr: "N"
   ko: "N"
+  th: "N"
 access.new_sub_folder:
   en: "F"
   zh-TW: "F"
@@ -1471,6 +1712,7 @@ access.new_sub_folder:
   ru: "П"
   fr: "D"
   ko: "F"
+  th: "F"
 access.new_shortcut:
   en: "S"
   zh-TW: "S"
@@ -1482,6 +1724,7 @@ access.new_shortcut:
   ru: "Я"
   fr: "R"
   ko: "S"
+  th: "S"
 access.new_text:
   en: "T"
   zh-TW: "T"
@@ -1493,6 +1736,7 @@ access.new_text:
   ru: "Т"
   fr: "N"
   ko: "T"
+  th: "T"
 access.new_file_in:
   en: "N"
   zh-TW: "N"
@@ -1504,6 +1748,7 @@ access.new_file_in:
   ru: "Ф"
   fr: "F"
   ko: "N"
+  th: "N"
 access.new_folder_in:
   en: "F"
   zh-TW: "F"
@@ -1515,6 +1760,7 @@ access.new_folder_in:
   ru: "П"
   fr: "D"
   ko: "F"
+  th: "F"
 access.search_folder:
   en: "S"
   zh-TW: "S"
@@ -1526,6 +1772,7 @@ access.search_folder:
   ru: "И"
   fr: "H"
   ko: "S"
+  th: "S"
 access.fav_add:
   en: "Q"
   zh-TW: "Q"
@@ -1537,6 +1784,7 @@ access.fav_add:
   ru: "Н"
   fr: "F"
   ko: "Q"
+  th: "Q"
 access.fav_remove:
   en: "Q"
   zh-TW: "Q"
@@ -1548,6 +1796,34 @@ access.fav_remove:
   ru: "Н"
   fr: "F"
   ko: "Q"
+  th: "Q"
+# The same rows in a file's menu (#348), whose own rows take other letters: "Set as background"
+# is A in German and F in Portuguese and French. In French every letter of "Retirer des favoris"
+# is taken by a file's rows, so it has none.
+access.fav_file_add:
+  en: "Q"
+  zh-TW: "Q"
+  zh-CN: "Q"
+  de: "U"
+  es: "F"
+  pt-BR: "V"
+  ja: "Q"
+  ru: "Н"
+  fr: "U"
+  ko: "Q"
+  th: "Q"
+access.fav_file_remove:
+  en: "Q"
+  zh-TW: "Q"
+  zh-CN: "Q"
+  de: "U"
+  es: "Q"
+  pt-BR: "V"
+  ja: "Q"
+  ru: "Н"
+  fr: "-"
+  ko: "Q"
+  th: "Q"
 access.terminal:
   en: "T"
   zh-TW: "T"
@@ -1559,6 +1835,7 @@ access.terminal:
   ru: "Т"
   fr: "T"
   ko: "T"
+  th: "T"
 access.extract_to:
   en: "T"
   zh-TW: "T"
@@ -1570,6 +1847,7 @@ access.extract_to:
   ru: "В"
   fr: "T"
   ko: "T"
+  th: "T"
 access.extract_each:
   en: "T"
   zh-TW: "T"
@@ -1581,6 +1859,7 @@ access.extract_each:
   ru: "К"
   fr: "T"
   ko: "T"
+  th: "T"
 access.extract_here:
   en: "E"
   zh-TW: "E"
@@ -1592,6 +1871,7 @@ access.extract_here:
   ru: "И"
   fr: "E"
   ko: "E"
+  th: "E"
 access.set_bg:
   en: "S"
   zh-TW: "S"
@@ -1603,6 +1883,7 @@ access.set_bg:
   ru: "Ф"
   fr: "F"
   ko: "S"
+  th: "S"
 access.import:
   en: "S"
   zh-TW: "S"
@@ -1614,6 +1895,7 @@ access.import:
   ru: "И"
   fr: "T"
   ko: "S"
+  th: "S"
 access.compress:
   en: "P"
   zh-TW: "P"
@@ -1625,6 +1907,7 @@ access.compress:
   ru: "Ж"
   fr: "M"
   ko: "P"
+  th: "P"
 access.move_new:
   en: "F"
   zh-TW: "F"
@@ -1636,6 +1919,7 @@ access.move_new:
   ru: "П"
   fr: "D"
   ko: "F"
+  th: "F"
 access.new_window:
   en: "E"
   zh-TW: "E"
@@ -1647,6 +1931,31 @@ access.new_window:
   ru: "Е"
   fr: "E"
   ko: "E"
+  th: "E"
+access.open_split:
+  en: "S"
+  zh-TW: "S"
+  zh-CN: "S"
+  de: "L"
+  es: "P"
+  pt-BR: "D"
+  ja: "S"
+  ru: "Р"
+  fr: "D"
+  ko: "S"
+  th: "S"
+access.hide_place:
+  en: "H"
+  zh-TW: "H"
+  zh-CN: "H"
+  de: "N"
+  es: "U"
+  pt-BR: "U"
+  ja: "H"
+  ru: "Б"
+  fr: "A"
+  ko: "H"
+  th: "H"
 access.link:
   en: "G"
   zh-TW: "G"
@@ -1658,6 +1967,7 @@ access.link:
   ru: "К"
   fr: "B"
   ko: "G"
+  th: "G"
 access.file_location:
   en: "E"
   zh-TW: "E"
@@ -1669,6 +1979,7 @@ access.file_location:
   ru: "Ф"
   fr: "H"
   ko: "E"
+  th: "E"
 access.choose_app:
   en: "H"
   zh-TW: "H"
@@ -1680,6 +1991,7 @@ access.choose_app:
   ru: "М"
   fr: "V"
   ko: "H"
+  th: "H"
 # "Choose another app" in a file's "Open with" submenu (#821), C as in File Explorer.
 access.choose_other:
   en: "C"
@@ -1692,6 +2004,7 @@ access.choose_other:
   ru: "В"
   fr: "C"
   ko: "C"
+  th: "C"
 access.shelf:
   en: "L"
   zh-TW: "L"
@@ -1703,6 +2016,7 @@ access.shelf:
   ru: "Л"
   fr: "L"
   ko: "L"
+  th: "L"
 access.copy_path:
   en: "A"
   zh-TW: "A"
@@ -1714,6 +2028,7 @@ access.copy_path:
   ru: "У"
   fr: "P"
   ko: "A"
+  th: "A"
 access.copy_rel:
   en: "V"
   zh-TW: "V"
@@ -1725,6 +2040,7 @@ access.copy_rel:
   ru: "Й"
   fr: "A"
   ko: "V"
+  th: "V"
 access.reveal:
   en: "X"
   zh-TW: "X"
@@ -1736,6 +2052,7 @@ access.reveal:
   ru: "З"
   fr: "X"
   ko: "X"
+  th: "X"
 # access.reveal on Linux, where the row names the desktop's file manager: a letter of those words
 # that no other row of the file menus has. English, German and French have none left and keep
 # File Explorer's X after the text, as "Add to favorites" keeps its Q.
@@ -1750,6 +2067,7 @@ access.reveal_linux:
   ru: "З"
   fr: "X"
   ko: "X"
+  th: "X"
 access.props:
   en: "R"
   zh-TW: "R"
@@ -1761,6 +2079,7 @@ access.props:
   ru: "С"
   fr: "R"
   ko: "R"
+  th: "R"
 access.more:
   en: "I"
   zh-TW: "I"
@@ -1772,6 +2091,7 @@ access.more:
   ru: "Д"
   fr: "I"
   ko: "I"
+  th: "I"
 access.keep:
   en: "K"
   zh-TW: "K"
@@ -1783,6 +2103,7 @@ access.keep:
   ru: "Г"
   fr: "J"
   ko: "K"
+  th: "K"
 access.free:
   en: "U"
   zh-TW: "U"
@@ -1794,6 +2115,7 @@ access.free:
   ru: "Б"
   fr: "S"
   ko: "U"
+  th: "U"
 access.cut:
   en: "T"
   zh-TW: "T"
@@ -1805,6 +2127,7 @@ access.cut:
   ru: "Р"
   fr: "U"
   ko: "T"
+  th: "T"
 access.copy:
   en: "C"
   zh-TW: "C"
@@ -1816,6 +2139,21 @@ access.copy:
   ru: "К"
   fr: "C"
   ko: "C"
+  th: "C"
+# "Copy" in a sidebar folder's menu (D#774): a row there, apart from the list's Copy button, so
+# its letter is clear of the rows it shows with ("Move to the tiles" is K in German).
+access.copy_item:
+  en: "C"
+  zh-TW: "C"
+  zh-CN: "C"
+  de: "O"
+  es: "O"
+  pt-BR: "I"
+  ja: "C"
+  ru: "К"
+  fr: "C"
+  ko: "C"
+  th: "C"
 access.select_all:
   en: "A"
   zh-TW: "A"
@@ -1827,6 +2165,7 @@ access.select_all:
   ru: "В"
   fr: "T"
   ko: "A"
+  th: "A"
 access.rename:
   en: "M"
   zh-TW: "M"
@@ -1838,6 +2177,7 @@ access.rename:
   ru: "М"
   fr: "M"
   ko: "M"
+  th: "M"
 access.delete:
   en: "D"
   zh-TW: "D"
@@ -1849,6 +2189,7 @@ access.delete:
   ru: "Д"
   fr: "S"
   ko: "D"
+  th: "D"
 access.paste:
   en: "P"
   zh-TW: "P"
@@ -1860,6 +2201,7 @@ access.paste:
   ru: "В"
   fr: "L"
   ko: "P"
+  th: "P"
 access.undo:
   en: "U"
   zh-TW: "U"
@@ -1871,6 +2213,7 @@ access.undo:
   ru: "М"
   fr: "U"
   ko: "U"
+  th: "U"
 access.undo_op:
   en: "U"
   zh-TW: "U"
@@ -1882,6 +2225,7 @@ access.undo_op:
   ru: "М"
   fr: "U"
   ko: "U"
+  th: "U"
 access.redo_op:
   en: "D"
   zh-TW: "D"
@@ -1893,6 +2237,7 @@ access.redo_op:
   ru: "Е"
   fr: "B"
   ko: "D"
+  th: "D"
 access.refresh:
   en: "E"
   zh-TW: "E"
@@ -1904,6 +2249,7 @@ access.refresh:
   ru: "Б"
   fr: "S"
   ko: "E"
+  th: "E"
 access.open_explorer:
   en: "X"
   zh-TW: "X"
@@ -1915,6 +2261,7 @@ access.open_explorer:
   ru: "П"
   fr: "X"
   ko: "X"
+  th: "X"
 # access.open_explorer on Linux, as access.reveal_linux.
 access.open_explorer_linux:
   en: "F"
@@ -1927,6 +2274,7 @@ access.open_explorer_linux:
   ru: "Ы"
   fr: "H"
   ko: "X"
+  th: "X"
 access.view:
   en: "V"
   zh-TW: "V"
@@ -1938,6 +2286,7 @@ access.view:
   ru: "И"
   fr: "A"
   ko: "V"
+  th: "V"
 access.view_details:
   en: "D"
   zh-TW: "D"
@@ -1949,6 +2298,7 @@ access.view_details:
   ru: "Т"
   fr: "D"
   ko: "D"
+  th: "D"
 access.view_icons:
   en: "I"
   zh-TW: "I"
@@ -1960,6 +2310,19 @@ access.view_icons:
   ru: "З"
   fr: "I"
   ko: "I"
+  th: "I"
+access.view_list:
+  en: "L"
+  zh-TW: "L"
+  zh-CN: "L"
+  de: "L"
+  es: "L"
+  pt-BR: "L"
+  ja: "L"
+  ru: "П"
+  fr: "L"
+  ko: "L"
+  th: "L"
 access.view_columns:
   en: "C"
   zh-TW: "C"
@@ -1971,6 +2334,7 @@ access.view_columns:
   ru: "С"
   fr: "C"
   ko: "C"
+  th: "C"
 access.view_photos:
   en: "P"
   zh-TW: "P"
@@ -1982,6 +2346,7 @@ access.view_photos:
   ru: "Ф"
   fr: "P"
   ko: "P"
+  th: "P"
 access.sort_by:
   en: "O"
   zh-TW: "O"
@@ -1993,6 +2358,7 @@ access.sort_by:
   ru: "О"
   fr: "E"
   ko: "O"
+  th: "O"
 access.asc:
   en: "A"
   zh-TW: "A"
@@ -2004,6 +2370,7 @@ access.asc:
   ru: "В"
   fr: "A"
   ko: "A"
+  th: "A"
 access.desc:
   en: "D"
   zh-TW: "D"
@@ -2015,6 +2382,7 @@ access.desc:
   ru: "У"
   fr: "D"
   ko: "D"
+  th: "D"
 access.copy_address:
   en: "A"
   zh-TW: "A"
@@ -2026,6 +2394,7 @@ access.copy_address:
   ru: "А"
   fr: "A"
   ko: "A"
+  th: "A"
 access.copy_as_path:
   en: "C"
   zh-TW: "C"
@@ -2037,6 +2406,7 @@ access.copy_as_path:
   ru: "К"
   fr: "C"
   ko: "C"
+  th: "C"
 access.edit_address:
   en: "E"
   zh-TW: "E"
@@ -2048,6 +2418,7 @@ access.edit_address:
   ru: "И"
   fr: "M"
   ko: "E"
+  th: "E"
 access.clear_history:
   en: "H"
   zh-TW: "H"
@@ -2059,6 +2430,31 @@ access.clear_history:
   ru: "О"
   fr: "H"
   ko: "H"
+  th: "H"
+access.fit_col:
+  en: "S"
+  zh-TW: "S"
+  zh-CN: "S"
+  de: "B"
+  es: "C"
+  pt-BR: "C"
+  ja: "S"
+  ru: "Ш"
+  fr: "C"
+  ko: "S"
+  th: "S"
+access.fit_cols:
+  en: "A"
+  zh-TW: "F"
+  zh-CN: "F"
+  de: "A"
+  es: "A"
+  pt-BR: "A"
+  ja: "F"
+  ru: "П"
+  fr: "A"
+  ko: "F"
+  th: "F"
 access.reset_cols:
   en: "R"
   zh-TW: "R"
@@ -2070,6 +2466,7 @@ access.reset_cols:
   ru: "С"
   fr: "R"
   ko: "R"
+  th: "R"
 access.drop_move:
   en: "M"
   zh-TW: "M"
@@ -2081,6 +2478,7 @@ access.drop_move:
   ru: "П"
   fr: "D"
   ko: "M"
+  th: "M"
 access.drop_copy:
   en: "C"
   zh-TW: "C"
@@ -2092,6 +2490,7 @@ access.drop_copy:
   ru: "К"
   fr: "C"
   ko: "C"
+  th: "C"
 access.drop_shortcut:
   en: "S"
   zh-TW: "S"
@@ -2103,6 +2502,7 @@ access.drop_shortcut:
   ru: "С"
   fr: "R"
   ko: "S"
+  th: "S"
 access.drop_recycle:
   en: "R"
   zh-TW: "R"
@@ -2114,6 +2514,7 @@ access.drop_recycle:
   ru: "М"
   fr: "B"
   ko: "R"
+  th: "R"
 access.drop_delete:
   en: "D"
   zh-TW: "D"
@@ -2125,6 +2526,7 @@ access.drop_delete:
   ru: "У"
   fr: "S"
   ko: "D"
+  th: "D"
 access.drop_cancel:
   en: "A"
   zh-TW: "A"
@@ -2136,6 +2538,7 @@ access.drop_cancel:
   ru: "О"
   fr: "A"
   ko: "A"
+  th: "A"
 access.sync:
   en: "N"
   zh-TW: "N"
@@ -2147,6 +2550,7 @@ access.sync:
   ru: "Х"
   fr: "Y"
   ko: "N"
+  th: "N"
 access.compare:
   en: "M"
   zh-TW: "M"
@@ -2158,6 +2562,7 @@ access.compare:
   ru: "Р"
   fr: "C"
   ko: "M"
+  th: "M"
 access.move_list:
   en: "L"
   zh-TW: "L"
@@ -2169,6 +2574,7 @@ access.move_list:
   ru: "М"
   fr: "L"
   ko: "L"
+  th: "L"
 access.move_tiles:
   en: "V"
   zh-TW: "V"
@@ -2180,6 +2586,7 @@ access.move_tiles:
   ru: "Л"
   fr: "V"
   ko: "V"
+  th: "V"
 access.disconnect:
   en: "D"
   zh-TW: "D"
@@ -2191,6 +2598,7 @@ access.disconnect:
   ru: "О"
   fr: "D"
   ko: "D"
+  th: "D"
 access.eject:
   en: "E"
   zh-TW: "E"
@@ -2202,6 +2610,7 @@ access.eject:
   ru: "И"
   fr: "E"
   ko: "E"
+  th: "E"
 access.format:
   en: "O"
   zh-TW: "O"
@@ -2213,6 +2622,7 @@ access.format:
   ru: "Ф"
   fr: "O"
   ko: "O"
+  th: "O"
 access.cleanup:
   en: "C"
   zh-TW: "C"
@@ -2224,6 +2634,7 @@ access.cleanup:
   ru: "Ч"
   fr: "N"
   ko: "C"
+  th: "C"
 access.search_net:
   en: "P"
   zh-TW: "P"
@@ -2235,6 +2646,7 @@ access.search_net:
   ru: "К"
   fr: "C"
   ko: "P"
+  th: "P"
 access.forget:
   en: "H"
   zh-TW: "H"
@@ -2246,6 +2658,7 @@ access.forget:
   ru: "Д"
   fr: "S"
   ko: "H"
+  th: "H"
 access.secure:
   en: "S"
   zh-TW: "S"
@@ -2257,6 +2670,7 @@ access.secure:
   ru: "Б"
   fr: "U"
   ko: "S"
+  th: "S"
 access.pin_tab:
   en: "P"
   zh-TW: "P"
@@ -2268,6 +2682,7 @@ access.pin_tab:
   ru: "З"
   fr: "P"
   ko: "P"
+  th: "P"
 access.dup_tab:
   en: "D"
   zh-TW: "D"
@@ -2279,6 +2694,7 @@ access.dup_tab:
   ru: "Д"
   fr: "D"
   ko: "D"
+  th: "D"
 access.close_tab:
   en: "C"
   zh-TW: "C"
@@ -2290,6 +2706,7 @@ access.close_tab:
   ru: "В"
   fr: "T"
   ko: "C"
+  th: "C"
 access.close_others:
   en: "O"
   zh-TW: "O"
@@ -2301,6 +2718,7 @@ access.close_others:
   ru: "Г"
   fr: "A"
   ko: "O"
+  th: "O"
 access.close_all:
   en: "T"
   zh-TW: "T"
@@ -2312,6 +2730,7 @@ access.close_all:
   ru: "С"
   fr: "S"
   ko: "T"
+  th: "T"
 access.close_right:
   en: "L"
   zh-TW: "L"
@@ -2323,6 +2742,7 @@ access.close_right:
   ru: "П"
   fr: "I"
   ko: "L"
+  th: "L"
 access.close_dups:
   en: "U"
   zh-TW: "U"
@@ -2334,6 +2754,7 @@ access.close_dups:
   ru: "Я"
   fr: "U"
   ko: "U"
+  th: "U"
 access.rename_tab:
   en: "M"
   zh-TW: "M"
@@ -2345,6 +2766,7 @@ access.rename_tab:
   ru: "М"
   fr: "M"
   ko: "M"
+  th: "M"
 access.reopen_tab:
   en: "R"
   zh-TW: "R"
@@ -2356,6 +2778,7 @@ access.reopen_tab:
   ru: "О"
   fr: "R"
   ko: "R"
+  th: "R"
 access.unsplit:
   en: "B"
   zh-TW: "B"
@@ -2367,6 +2790,7 @@ access.unsplit:
   ru: "Е"
   fr: "V"
   ko: "B"
+  th: "B"
 access.close_side:
   en: "S"
   zh-TW: "S"
@@ -2378,6 +2802,7 @@ access.close_side:
   ru: "А"
   fr: "C"
   ko: "S"
+  th: "S"
 access.save_ws:
   en: "W"
   zh-TW: "W"
@@ -2389,6 +2814,7 @@ access.save_ws:
   ru: "Р"
   fr: "E"
   ko: "W"
+  th: "W"
 access.win_min:
   en: "M"
   zh-TW: "M"
@@ -2400,6 +2826,7 @@ access.win_min:
   ru: "С"
   fr: "D"
   ko: "M"
+  th: "M"
 access.win_max:
   en: "A"
   zh-TW: "A"
@@ -2411,6 +2838,7 @@ access.win_max:
   ru: "Р"
   fr: "A"
   ko: "A"
+  th: "A"
 access.win_restore:
   en: "E"
   zh-TW: "E"
@@ -2422,6 +2850,7 @@ access.win_restore:
   ru: "В"
   fr: "S"
   ko: "E"
+  th: "E"
 access.win_close:
   en: "C"
   zh-TW: "C"
@@ -2433,6 +2862,7 @@ access.win_close:
   ru: "К"
   fr: "F"
   ko: "C"
+  th: "C"
 access.settings:
   en: "S"
   zh-TW: "S"
@@ -2444,6 +2874,7 @@ access.settings:
   ru: "П"
   fr: "P"
   ko: "S"
+  th: "S"
 # The Recycle Bin's menu (#844): Delete permanently takes the key a folder's Delete has.
 access.restore:
   en: "E"
@@ -2456,6 +2887,7 @@ access.restore:
   ru: "В"
   fr: "R"
   ko: "E"
+  th: "E"
 access.open_from:
   en: "O"
   zh-TW: "O"
@@ -2467,6 +2899,7 @@ access.open_from:
   ru: "О"
   fr: "O"
   ko: "O"
+  th: "O"
 access.purge:
   en: "D"
   zh-TW: "D"
@@ -2478,6 +2911,7 @@ access.purge:
   ru: "У"
   fr: "D"
   ko: "D"
+  th: "D"
 # Cut in the bin's item menu (#739): its own key, since the file list's Cut key is taken there
 # in German by Open original location.
 access.recycle_cut:
@@ -2491,6 +2925,7 @@ access.recycle_cut:
   ru: "Р"
   fr: "U"
   ko: "T"
+  th: "T"
 # The Recycle Bin row's menu in the sidebar (#679).
 access.restore_all:
   en: "R"
@@ -2503,6 +2938,7 @@ access.restore_all:
   ru: "Т"
   fr: "T"
   ko: "R"
+  th: "R"
 access.empty_bin:
   en: "E"
   zh-TW: "E"
@@ -2514,3 +2950,4 @@ access.empty_bin:
   ru: "К"
   fr: "V"
   ko: "E"
+  th: "E"

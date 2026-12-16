@@ -15,24 +15,30 @@
 //!   subfolder, so opening one of those finds its subfolders already computed (same amount of
 //!   walking).
 //! - A change seen in a folder (a tab's watcher) marks the cached sizes of that folder and every
-//!   folder above it out of date, so going up recomputes them (showing the old values meanwhile). Changes deeper down that no tab watches show
-//!   after [`REUSE_FOR`] or F5.
+//!   folder above it out of date, so going up recomputes them (showing the old values meanwhile),
+//!   and so does a list that shows one of those folders as a row, in this tab or another: its row
+//!   is walked again once on screen ([`Explorer::refresh_outdated_sizes`], #1349). Changes deeper
+//!   down that no tab watches show after [`REUSE_FOR`] or F5.
 //! - New subfolders, or ones whose mtime changed (direct children added or removed), are recomputed
 //!   without F5. This only runs when the listing version changes, not on every render.
 //! - Volumes the search index follows live through the change journal (background service) are
 //!   answered from the index in one pass instead of a walk (`IndexService::child_dir_sizes`);
 //!   folders the index skips are still walked, so totals are the same. Others are walked.
 //! - Can be turned off with the "Calculate folder sizes" setting.
-//! - One folder's total outside the list (the preview pane's folder, the status row's, which
-//!   ask for it themselves) goes through [`TotalWalk`], whatever the setting says: the same
-//!   cache and walk slots, one walk for the one folder, stopped when it is no longer wanted.
+//! - Folders among search results show what the cache knows; none is walked for them
+//!   ([`Explorer::hit_size`]).
+//! - One folder's total outside the list (the preview pane's folder, the status row's) goes
+//!   through [`TotalWalk`]: the same cache and walk slots, one walk for the one folder, stopped
+//!   when it is no longer wanted. The status row's is asked for by a click; with the setting off
+//!   so is the preview pane's, and so are selected folders' sizes the selection's total leaves
+//!   out (#991, `asked_sizes.rs`).
 //! - Sorting by size uses these values for folders (`Explorer::ensure_sorted`); any change bumps
 //!   `rev` so the list re-sorts.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use arke_core::EntryKind;
@@ -64,7 +70,20 @@ struct Known {
 
 impl Known {
     fn reusable(&self, modified: Option<SystemTime>) -> bool {
-        !self.outdated && self.modified == modified && self.at.elapsed() < REUSE_FOR
+        self.modified == modified && self.recent()
+    }
+
+    /// [`Self::reusable`] for a time from the search index, which keeps whole seconds.
+    fn reusable_to_the_second(&self, modified: Option<SystemTime>) -> bool {
+        let secs = |time: Option<SystemTime>| {
+            time.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+        };
+        secs(self.modified) == secs(modified) && self.recent()
+    }
+
+    fn recent(&self) -> bool {
+        !self.outdated && self.at.elapsed() < REUSE_FOR
     }
 }
 
@@ -72,6 +91,9 @@ impl Known {
 #[derive(Default)]
 pub(crate) struct SharedSizes {
     known: Mutex<HashMap<PathBuf, Known>>,
+    /// Counts the times a size went out of date, so a list can tell with one load that sizes it
+    /// shows may have (#1349).
+    outdated_rev: AtomicU64,
     /// Walks running right now.
     walking: Mutex<usize>,
     walk_done: Condvar,
@@ -121,13 +143,20 @@ impl SharedSizes {
     /// Something in `dir` changed: its size and those of the folders above it are out of date.
     /// They stay as the last known values (shown, and sorted by) until walked again, so a folder
     /// keeps its place in a list sorted by size instead of dropping to zero meanwhile (#161).
-    fn outdate_with_ancestors(&self, dir: &Path) {
+    /// Whether a size that was up to date is not now.
+    fn outdate_with_ancestors(&self, dir: &Path) -> bool {
         let mut known = self.known.lock();
+        let mut changed = false;
         for path in dir.ancestors() {
             if let Some(k) = known.get_mut(path) {
+                changed |= !k.outdated;
                 k.outdated = true;
             }
         }
+        if changed {
+            self.outdated_rev.fetch_add(1, Ordering::Relaxed);
+        }
+        changed
     }
 
     /// Waits for a walk slot; `None` if cancelled meanwhile.
@@ -145,8 +174,8 @@ impl SharedSizes {
         Some(WalkSlot(self))
     }
 
-    /// The total size of the folder `path`, for a place that shows one folder's size whatever the
-    /// "Calculate folder sizes" setting says (the preview pane, the status row). A recent size in
+    /// The total size of the folder `path`, for a place that shows one folder's size (the preview
+    /// pane, the status row). A recent size in
     /// the cache is used as it is; otherwise the folder is walked (waiting for one of the
     /// [`WALKS_AT_ONCE`] slots, like the list's) and the totals found on the way are kept for the
     /// list. `None` if cancelled or the folder can't be read. Background thread.
@@ -164,6 +193,13 @@ impl SharedSizes {
         self.put(path.to_path_buf(), size.bytes, modified);
         Some(size.bytes)
     }
+
+    /// The total of the folder `path` if the cache has a recent one; nothing is walked.
+    /// Background thread (the folder's time is read).
+    fn cached_total(&self, fs: &dyn Fs, path: &Path) -> Option<u64> {
+        let modified = fs.stat(path).ok().and_then(|e| e.modified);
+        self.reusable(path, modified)
+    }
 }
 
 #[derive(Default)]
@@ -175,6 +211,25 @@ fn shared(cx: &mut App) -> Arc<SharedSizes> {
     Arc::clone(&cx.default_global::<SizeCache>().0)
 }
 
+/// F5 on folders whose sizes were asked for: the next ask walks them again.
+pub(crate) fn outdate(folders: impl Iterator<Item = PathBuf>, cx: &mut App) {
+    let shared = shared(cx);
+    let mut changed = false;
+    for folder in folders {
+        changed |= shared.outdate_with_ancestors(&folder);
+    }
+    if changed {
+        cx.set_global(SizesOutdated);
+    }
+}
+
+/// Written when a known size went out of date, so the lists that show it, in any tab or window,
+/// look again (`redraw::Stores::SIZES`). A global of its own: the cache's is "written" by every
+/// read of it ([`shared`]).
+pub(crate) struct SizesOutdated;
+
+impl Global for SizesOutdated {}
+
 /// What a place that shows one folder's total size knows of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Total {
@@ -184,6 +239,9 @@ pub(crate) enum Total {
     Known(u64),
     /// The folder couldn't be read, or the place isn't one that is walked (a server).
     Unknown,
+    /// Not worked out, and not known from before: with "Calculate folder sizes" off, a click
+    /// asks for it (#991).
+    Ask,
 }
 
 impl Total {
@@ -231,6 +289,68 @@ impl TotalWalk {
         walk
     }
 
+    /// What the cache already knows of `path`'s total (a recent walk of the list's, or an earlier
+    /// ask), on a background thread: `done` gets [`Total::Known`], or [`Total::Ask`] when it knows
+    /// nothing ([`Total::Unknown`] for a folder on a server). Nothing is walked.
+    pub(super) fn cached(
+        path: PathBuf,
+        fs: Arc<dyn Fs>,
+        cx: &mut App,
+        done: impl FnOnce(Total) + Send + 'static,
+    ) -> Self {
+        let walk = Self {
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        if arke_core::remote::is_remote(&path) {
+            done(Total::Unknown);
+            return walk;
+        }
+        let shared = shared(cx);
+        spawn_thread("folder-total", move || {
+            done(
+                shared
+                    .cached_total(&*fs, &path)
+                    .map_or(Total::Ask, Total::Known),
+            );
+        });
+        walk
+    }
+
+    /// Works out the totals of `paths` one after the other on a low-priority thread (the
+    /// selected folders the status row was asked about, #991); `each` is called from it with each
+    /// result (`None`: unreadable, or on a server). Stops at the next folder once dropped.
+    pub(super) fn start_each(
+        paths: Vec<PathBuf>,
+        fs: Arc<dyn Fs>,
+        cx: &mut App,
+        each: impl Fn(PathBuf, Option<u64>) + Send + 'static,
+    ) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let walk = Self {
+            cancel: Arc::clone(&cancel),
+        };
+        let shared = shared(cx);
+        spawn_thread("folder-totals", move || {
+            #[cfg(not(test))]
+            crate::platform::sys::lower_io_priority();
+            for path in paths {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                let bytes = if arke_core::remote::is_remote(&path) {
+                    None
+                } else {
+                    shared.total_of(&*fs, &path, &cancel)
+                };
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                each(path, bytes);
+            }
+        });
+        walk
+    }
+
     /// Stops the walk; its result, if it still arrives, is `None`.
     pub(super) fn stop(&self) {
         self.cancel.store(true, Ordering::Relaxed);
@@ -264,9 +384,14 @@ pub(crate) struct FolderSizes {
     seen: HashMap<Arc<str>, Option<SystemTime>>,
     /// Listing version at the last recompute check
     checked_version: u64,
+    /// [`SharedSizes::outdated_rev`] when the sizes were last looked at for ones gone out of date
+    outdated_seen: u64,
     /// Tree revision and listing version when the expanded folders were last looked at
     /// ([`Explorer::track_expanded_folders`])
     tree_checked: Option<(u64, u64)>,
+    /// What the app knows of every folder, while the setting is on: the search results show the
+    /// sizes in it ([`Explorer::hit_size`]).
+    shared: Option<Arc<SharedSizes>>,
 }
 
 /// Subfolders for one tab's worker thread to compute, in order. The thread runs while there is
@@ -406,7 +531,8 @@ pub(crate) enum FolderSize {
     Computing,
 }
 
-fn enabled(cx: &App) -> bool {
+/// The "Calculate folder sizes" setting.
+pub(super) fn enabled(cx: &App) -> bool {
     cx.try_global::<crate::settings::GlobalSettings>()
         .is_some_and(|g| g.0.read(cx).settings.folder_sizes)
 }
@@ -418,7 +544,11 @@ impl Explorer {
     /// Before each render: once the current folder is listed, look up what is known and hand
     /// what isn't to the worker (the ones on screen, selected, or all when sorting by size).
     pub(super) fn sync_folder_sizes(&mut self, cx: &mut Context<Self>) {
-        let on = enabled(cx) && !self.search.mode;
+        let calculate = enabled(cx);
+        if calculate != self.folder_sizes.shared.is_some() {
+            self.folder_sizes.shared = calculate.then(|| shared(cx));
+        }
+        let on = calculate && !self.search.mode;
         let shown = self.model.as_ref().map(|m| m.path.as_path());
         // Folder changed (or turned off): drop the previous folder's sizes, or same-named
         // subfolders would show wrong values.
@@ -436,6 +566,7 @@ impl Explorer {
             && !self.folder_sizes.stale
         {
             self.refresh_changed_sizes();
+            self.refresh_outdated_sizes(cx);
             self.track_expanded_folders(cx);
             self.request_needed_sizes(cx);
             return;
@@ -457,6 +588,8 @@ impl Explorer {
         // F5 walks everything again; otherwise recent sizes are used as they are.
         let reuse = !std::mem::take(&mut self.folder_sizes.stale);
         let shared = shared(cx);
+        // Read before the sizes are, so one marked meanwhile is seen at the next look.
+        self.folder_sizes.outdated_seen = shared.outdated_rev.load(Ordering::Relaxed);
         let mut sizes = HashMap::new();
         let mut waiting = HashMap::new();
         for (name, modified) in &dirs {
@@ -613,6 +746,39 @@ impl Explorer {
         self.folder_sizes.seen.extend(changed.iter().cloned());
         // Like the rest: computed once on screen (or needed by the sort or the selection).
         self.folder_sizes.waiting.extend(changed);
+    }
+
+    /// Sizes shown that went out of date since the last look (#1349): something changed deep
+    /// inside a subfolder, which no change in this listing shows, and another tab's watcher, or an
+    /// operation, marked its cached size. They are walked again like any other size that waits:
+    /// once on screen, or needed by the sort or the selection, and show the old value meanwhile.
+    /// A load per frame when nothing changed.
+    fn refresh_outdated_sizes(&mut self, cx: &mut App) {
+        let Some(dir) = self.folder_sizes.dir.clone() else {
+            return;
+        };
+        let shared = shared(cx);
+        let rev = shared.outdated_rev.load(Ordering::Relaxed);
+        if rev == self.folder_sizes.outdated_seen {
+            return;
+        }
+        self.folder_sizes.outdated_seen = rev;
+        let mut stale = Vec::new();
+        {
+            let known = shared.known.lock();
+            for (name, modified) in &self.folder_sizes.seen {
+                // Already being worked out, or waiting to be.
+                if self.folder_sizes.pending.contains(name)
+                    || self.folder_sizes.waiting.contains_key(name)
+                {
+                    continue;
+                }
+                if known.get(&dir.join(&**name)).is_some_and(|k| k.outdated) {
+                    stale.push((Arc::clone(name), *modified));
+                }
+            }
+        }
+        self.folder_sizes.waiting.extend(stale);
     }
 
     /// The folders inside expanded folders (the Details view's tree, #1193) get sizes too, like
@@ -799,8 +965,10 @@ impl Explorer {
     /// The watcher saw a change in the folder shown: cached sizes of it and the folders above it
     /// are out of date.
     pub(super) fn folder_contents_changed(&self, cx: &mut App) {
-        if let Some(path) = self.model.as_ref().map(|m| m.path.as_path()) {
-            shared(cx).outdate_with_ancestors(path);
+        if let Some(path) = self.model.as_ref().map(|m| m.path.as_path())
+            && shared(cx).outdate_with_ancestors(path)
+        {
+            cx.set_global(SizesOutdated);
         }
     }
 
@@ -844,7 +1012,8 @@ impl Explorer {
     /// What the Size column shows for subfolder `name`.
     pub(crate) fn folder_size(&self, name: &str) -> FolderSize {
         if self.folder_sizes.dir.is_none() {
-            return FolderSize::Unknown;
+            // Not worked out by the list here: one the status row was asked for, if any.
+            return self.asked_size(name);
         }
         let pending = self.folder_sizes.pending.contains(name)
             || self.folder_sizes.waiting.contains_key(name);
@@ -856,6 +1025,25 @@ impl Explorer {
             None if pending => FolderSize::Computing,
             None => FolderSize::Unknown,
         }
+    }
+
+    /// What the Size column shows for a search hit that is a folder: the size the app knows from
+    /// a list that worked it out, in this tab or another. Nothing is walked for a hit, as a
+    /// search can find folders all over the disks, anew with every character typed.
+    pub(super) fn hit_size(&self, hit: &arke_core::SearchHit) -> FolderSize {
+        let Some(shared) = &self.folder_sizes.shared else {
+            return FolderSize::Unknown;
+        };
+        let is_folder = hit.entry.kind == EntryKind::Dir;
+        let Some(results) = self.search.results.as_ref().filter(|_| is_folder) else {
+            return FolderSize::Unknown;
+        };
+        let known = shared.get(&results.root.join(&*hit.rel));
+        known.map_or(FolderSize::Unknown, |known| FolderSize::Known {
+            bytes: known.bytes,
+            // Nothing works it out again here, so one a list would is shown as out of date.
+            fresh: known.reusable_to_the_second(hit.entry.modified),
+        })
     }
 }
 

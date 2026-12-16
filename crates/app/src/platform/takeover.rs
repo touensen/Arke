@@ -16,13 +16,36 @@ pub(crate) use super::port::takeover::Watcher;
 #[cfg(windows)]
 pub(crate) use super::windows::takeover::Watcher;
 
+/// What the system's file manager icon does here, read when Settings opens (one registry read,
+/// never polled): whether it skips the registration, as the key does ([`key_skips_handler`]).
+pub(crate) fn icon_skips_handler(cx: &gpui::App) -> bool {
+    #[cfg(test)]
+    if let Some(forced) = cx.try_global::<DirectLaunchForTest>() {
+        return forced.0;
+    }
+    let _ = cx;
+    key_skips_handler()
+}
+
+/// Tests: what [`icon_skips_handler`] answers, whatever this PC does.
+#[cfg(test)]
+pub(crate) struct DirectLaunchForTest(pub(crate) bool);
+
+#[cfg(test)]
+impl gpui::Global for DirectLaunchForTest {}
+
 // The system's "open the file manager" key, where it skips the registration (Windows: Win+E
-// with File Explorer's direct launch): a hook that takes it, and whether it is needed.
+// with File Explorer's direct launch): a hook that takes it, whether it is needed and what that
+// was read from (for the log), and whether the key is to open Arke at all (so the platform logs
+// a miss even with no hook running).
 #[cfg(not(windows))]
-pub(crate) use super::port::takeover::{KeyHook, key_skips_handler};
+pub(crate) use super::port::takeover::{
+    KeyHook, key_skips_handler, key_skips_handler_details, set_key_wanted,
+};
 #[cfg(windows)]
 pub(crate) use super::windows::e_hook::{
     Hook as KeyHook, direct_launch_active as key_skips_handler,
+    direct_launch_details as key_skips_handler_details, set_wanted as set_key_wanted,
 };
 
 // The system calling the resident Arke to open folders (Windows: the folder verbs' COM class):

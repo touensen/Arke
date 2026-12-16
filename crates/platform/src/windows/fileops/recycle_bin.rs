@@ -54,7 +54,9 @@ pub fn purge_recycled(
             shown: item.from.join(&item.name),
         })
         .collect();
+    let started = std::time::Instant::now();
     let result = purge::purge_bin(&entries, progress);
+    super::perform::summarize(items.len(), started, progress, &result);
     let mut bins: Vec<&Path> = entries.iter().filter_map(|e| e.data.parent()).collect();
     bins.sort_unstable();
     bins.dedup();

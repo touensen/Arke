@@ -240,7 +240,7 @@ impl Explorer {
                 .filter(|item| {
                     let present = match item {
                         Item::Sort => !self.search.mode,
-                        Item::Sync => self.pane.pair_toggles && !self.locked,
+                        Item::Sync => self.pane.pair_toggles && self.pane.syncable,
                         Item::Compare => self.pane.pair_toggles,
                         _ => true,
                     };

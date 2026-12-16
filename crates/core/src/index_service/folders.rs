@@ -30,7 +30,8 @@ impl IndexService {
             .iter()
             .position(|r| crate::path::is_within(dir, r))?;
         let live = shared.journaled.lock().get(root).copied().unwrap_or(false)
-            && shared.caught_up.lock().get(root).copied().unwrap_or(false);
+            && shared.caught_up.lock().get(root).copied().unwrap_or(false)
+            && shared.root_failure(root).is_none();
         if !live {
             return None;
         }
@@ -251,7 +252,8 @@ impl IndexService {
             .iter()
             .position(|r| crate::path::is_within(dir, r))?;
         let live = shared.journaled.lock().get(root).copied().unwrap_or(false)
-            && shared.caught_up.lock().get(root).copied().unwrap_or(false);
+            && shared.caught_up.lock().get(root).copied().unwrap_or(false)
+            && shared.root_failure(root).is_none();
         if !live {
             return None;
         }
@@ -298,7 +300,7 @@ impl IndexService {
     /// these instead of walking it. `None` when the index can't stand in for a walk, before
     /// anything is handed over: not known to be current (only the saved index so far, the watcher
     /// broke or lost events, a rewalk to catch up still running), cut off at the item limit, no
-    /// index yet, or `dir` not covered. Also `None` when cancelled or when `found` breaks. Visits
+    /// index yet, or `dir` not covered or on a root the build couldn't list. Also `None` when cancelled or when `found` breaks. Visits
     /// just `dir`'s subtree (the index's children table), so a small folder costs little.
     pub fn items_under(
         &self,
@@ -308,7 +310,7 @@ impl IndexService {
         found: &mut crate::index::ItemSink<'_>,
     ) -> Option<crate::index::IndexedTree> {
         let shared = &self.shared;
-        if shared.opts.passive || !shared.is_current() {
+        if shared.opts.passive || !shared.is_current() || shared.is_left_out(dir) {
             return None;
         }
         let index = shared.index.read().clone()?;

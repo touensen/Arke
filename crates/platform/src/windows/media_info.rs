@@ -1,5 +1,5 @@
 //! A video's or audio file's details (#574) from the Windows property system, as File Explorer's
-//! Details pane shows them: frame size, length and bitrate.
+//! Details pane shows them: frame size, length, bitrate and frame rate.
 //!
 //! The property system loads the property handler registered for the file type, which may be a
 //! third party's, and media parsers can hang or crash on a damaged file: Arke calls this only in
@@ -12,7 +12,7 @@ use arke_core::wide;
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Storage::EnhancedStorage::{
     PKEY_Audio_EncodingBitrate, PKEY_Media_Duration, PKEY_Video_EncodingBitrate,
-    PKEY_Video_FrameHeight, PKEY_Video_FrameWidth, PKEY_Video_TotalBitrate,
+    PKEY_Video_FrameHeight, PKEY_Video_FrameRate, PKEY_Video_FrameWidth, PKEY_Video_TotalBitrate,
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::UI::Shell::PropertiesSystem::{
@@ -52,11 +52,14 @@ pub fn media_details(path: &Path) -> Option<MediaDetails> {
     .map(&small)
     .find(|&rate| rate > 0)
     .unwrap_or(0);
+    // From the store opened above, like the others: the handler read the file once, so this is
+    // no more I/O.
     let details = MediaDetails::from_raw(
         small(PKEY_Video_FrameWidth),
         small(PKEY_Video_FrameHeight),
         duration,
         bitrate,
+        small(PKEY_Video_FrameRate),
     );
     (!details.is_empty()).then_some(details)
 }

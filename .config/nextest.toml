@@ -23,6 +23,12 @@ filter = 'package(arke-core) & test(overflowing_watch_asks_for_a_rescan_and_keep
 test-group = 'heavy'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
+# Opens every Settings page and searches each of its words: ~12 s alone, near 30 s under the full
+# suite, where it isn't stuck but waiting for a CPU.
+[[profile.default.overrides]]
+filter = 'test(=tests::settings_search::every_page_is_searched)'
+slow-timeout = { period = "30s", terminate-after = 3 }
+
 
 # The UI tests (`tests::`) run real threads beside GPUI's test clock; on a slow, busy CI runner one
 # now and then misses a step. Retry them more before calling the run red.

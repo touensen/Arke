@@ -162,6 +162,9 @@ pub(super) struct FitInput {
     pub(super) location_w: Pixels,
     /// Each Details column's width, by [`Col`] (`None` when switched off; Name is ignored).
     pub(super) col_w: [Option<Pixels>; Col::ALL.len()],
+    /// Width the user gave the Name column (`None`: it takes what is left, at least
+    /// [`theme::col_name()`]).
+    pub(super) name_w: Option<Pixels>,
 }
 
 /// Preview pane width for a window `window` wide. Automatic (`user` is `None`): 22 % of the
@@ -179,7 +182,44 @@ pub(super) fn preview_width(window: Pixels, user: Option<Pixels>) -> Pixels {
 /// ([`bare_list`]), up to [`preview_drag_max()`]. Never below [`preview_min()`], so a drag in a
 /// cramped pane still has a valid range.
 pub(super) fn preview_room(input: &FitInput) -> Pixels {
-    (input.bar - list_min(input)).clamp(preview_min(), preview_drag_max())
+    (input.bar - list_want(input)).clamp(preview_min(), preview_drag_max())
+}
+
+/// The list width that shows every column in full (#1006): row chrome, the Name column (the
+/// user's width, else its minimum) and each other column with its gap. The preview pane gives
+/// up width down to [`preview_min()`] to leave the list this much; only then does the list
+/// shrink, towards [`list_min`]. Grid and column view have no such columns: [`list_min`].
+fn list_want(input: &FitInput) -> Pixels {
+    let min = list_min(input);
+    if input.columns_view || !(input.details || input.search) {
+        return min;
+    }
+    let gap = col_gap();
+    let width = |col: Col| input.col_w[col as usize];
+    let rest = if input.search {
+        let modified = width(Col::Modified).unwrap_or_else(theme::col_modified);
+        let size = width(Col::Size).unwrap_or_else(theme::col_size);
+        gap * 3. + input.location_w + modified + size
+    } else {
+        Col::ALL
+            .iter()
+            .filter(|col| **col != Col::Name)
+            .filter_map(|col| width(*col))
+            .fold(px(0.), |sum, w| sum + gap + w)
+    };
+    let name = input.name_w.unwrap_or_else(theme::col_name);
+    (list_chrome() + row_pad_l() + row_pad_r() + name + rest).max(min)
+}
+
+/// Width the preview pane is shown at in `bar` for a stored width `stored`, and whether the pane
+/// fits at all: it gives up width first, down to [`preview_min()`], so the list keeps `want`
+/// (all its columns); only then does the list shrink, down to `min`, and when even that doesn't
+/// fit beside the narrowest preview the pane hides. The stored width isn't touched: a wider
+/// pane returns to it. Pure arithmetic on widths.
+fn preview_shown(bar: Pixels, stored: Pixels, want: Pixels, min: Pixels) -> Option<Pixels> {
+    let cap = (bar - want).max(preview_min());
+    let shown = stored.min(cap);
+    (bar - shown >= min).then_some(shown)
 }
 
 /// The narrowest list the preview pane leaves: row chrome, a name [`name_min()`] wide and the Size
@@ -221,21 +261,14 @@ pub(super) fn fit(input: &FitInput) -> Fit {
         }
         _ => preview_width(input.window, input.preview_user),
     };
-    if input.wants_preview {
-        if input.bar - preview_w >= list {
-            return Fit {
-                preview: true,
-                preview_w,
-            };
-        }
-        // Too narrow for the list next to it: narrow the preview pane before hiding it.
-        let squeezed = input.bar - list;
-        if squeezed >= preview_min() {
-            return Fit {
-                preview: true,
-                preview_w: squeezed,
-            };
-        }
+    if input.wants_preview
+        && let Some(shown) = preview_shown(input.bar, preview_w, list_want(input), list)
+    {
+        // Narrower pane: the preview gives up width first, then the list (#1006).
+        return Fit {
+            preview: true,
+            preview_w: shown,
+        };
     }
     Fit {
         preview: false,
@@ -266,31 +299,41 @@ impl SharedPreview {
 
 /// The shared preview of a split tab `content` wide (the window minus the sidebar) in a window
 /// `window` wide. `ratio` is the left pane's share of what the preview leaves and `mins` each
-/// pane's narrowest list ([`list_min`]). Like one pane's preview in [`fit`]: it keeps its width
-/// while both panes have their narrowest list (wider columns scroll), then narrows down to
-/// [`preview_min()`], then hides (`None`).
+/// pane's narrowest list ([`list_min`]) and `wants` what shows each pane's columns in full
+/// ([`list_want`]). Like one pane's preview in [`fit`]: it gives up width first, down to
+/// [`preview_min()`], to leave both panes their full columns; then the panes narrow towards
+/// `mins`, and only when even that doesn't fit beside the minimum preview does it hide (`None`).
 pub(crate) fn shared_preview(
     window: Pixels,
     content: Pixels,
     ratio: f32,
     mins: [Pixels; 2],
+    wants: [Pixels; 2],
     user: Option<Pixels>,
 ) -> Option<SharedPreview> {
     let ratio = ratio.clamp(0.05, 0.95);
-    let needed = (mins[0] / ratio).max(mins[1] / (1. - ratio));
-    let room = content - shared_gap() - needed;
-    if room < preview_min() {
+    let left = |w: [Pixels; 2]| (w[0] / ratio).max(w[1] / (1. - ratio));
+    let hard = content - shared_gap() - left(mins);
+    if hard < preview_min() {
         return None;
     }
+    let room = (content - shared_gap() - left(wants))
+        .max(preview_min())
+        .min(hard);
     Some(SharedPreview {
         width: preview_width(window, user).min(room),
         room: room.min(preview_drag_max()),
     })
 }
 
-/// A pane's narrowest list: what [`fit`] leaves it before the preview pane gives way.
+/// A pane's narrowest list: what [`fit`] leaves it before the preview pane hides.
 pub(super) fn bare_list(input: &FitInput) -> Pixels {
     list_min(input)
+}
+
+/// A pane's list at the width that shows all its columns (see [`list_want`]).
+pub(super) fn comfy_list(input: &FitInput) -> Pixels {
+    list_want(input)
 }
 
 /// What a shown preview needs while a column view column is sized: its minimum.
@@ -325,7 +368,8 @@ pub(super) fn current_room(input: &FitInput) -> Pixels {
 /// outwards, keeping the drive (first) and the current folder (last) and preferring to keep the
 /// levels nearest the current folder: the returned range is never empty and never includes the
 /// last segment. If even hiding everything between first and last doesn't fit, the drive goes too
-/// ("… › current folder") and the current folder truncates.
+/// ("… › current folder") and the current folder truncates. With nothing between them the drive
+/// is all there is to hide.
 pub(super) fn collapse_crumbs(
     widths: &[Pixels],
     avail: Pixels,
@@ -333,8 +377,11 @@ pub(super) fn collapse_crumbs(
 ) -> Option<Range<usize>> {
     let total: Pixels = widths.iter().fold(px(0.), |sum, w| sum + *w);
     let n = widths.len();
-    if total <= avail || n < 3 {
+    if total <= avail || n < 2 {
         return None;
+    }
+    if n == 2 {
+        return Some(0..1);
     }
     let shown = |hidden: &Range<usize>| {
         let hidden_w = widths[hidden.clone()]
@@ -365,6 +412,34 @@ pub(super) fn collapse_crumbs(
         hidden.start = 0;
     }
     Some(hidden)
+}
+
+/// Least room the current folder's name should have when it is cut short.
+fn crumb_name_min() -> Pixels {
+    crate::theme::scaled_px(100.)
+}
+
+/// [`collapse_crumbs`] in a bar whose blank end can give up `spare`, and whether it does: only
+/// when the current folder would otherwise be cut down to a few letters (a pane of a split
+/// window, D#620). In a wider bar a long name is cut short instead and the blank end stays.
+pub(super) fn fit_crumbs(
+    widths: &[Pixels],
+    avail: Pixels,
+    more: Pixels,
+    spare: Pixels,
+) -> (Option<Range<usize>>, bool) {
+    let hide = collapse_crumbs(widths, avail, more);
+    let hidden = hide.clone().unwrap_or_default();
+    let before = if hide.is_some() { more } else { px(0.) };
+    let shown = widths
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !hidden.contains(i))
+        .fold(before, |sum, (_, w)| sum + *w);
+    if shown <= avail || avail - before >= crumb_name_min() {
+        return (hide, false);
+    }
+    (collapse_crumbs(widths, avail + spare, more), true)
 }
 
 /// Narrowest search box that still shows its text field. Below it, an empty search box that isn't
@@ -458,7 +533,18 @@ mod tests {
                 (Col::Type, theme::col_type()),
                 (Col::Size, theme::col_size()),
             ]),
+            name_w: None,
         }
+    }
+
+    /// The list that shows every column of [`input`] in full: Name at its minimum and the
+    /// Modified, Type and Size columns.
+    fn comfy() -> Pixels {
+        list_chrome()
+            + row_pad_l()
+            + row_pad_r()
+            + theme::col_name()
+            + others().iter().fold(px(0.), |s, w| s + col_gap() + *w)
     }
 
     fn widths(cols: &[(Col, Pixels)]) -> [Option<Pixels>; Col::ALL.len()] {
@@ -521,33 +607,62 @@ mod tests {
         );
     }
 
-    /// A wide dragged pane keeps its width while the bare list fits beside it (the columns
-    /// scroll), then is squeezed to what that list leaves, and hides when not even that fits.
+    /// A wide dragged pane keeps its width while every column fits beside it, then is squeezed
+    /// to what the columns leave (down to its minimum); only after that does the list shrink,
+    /// and the pane hides when not even the bare list fits beside the minimum.
     #[test]
     fn dragged_preview_squeezes_like_the_automatic_one() {
         let mut i = input(1200.);
         i.wants_preview = true;
         i.preview_user = Some(crate::theme::scaled_px(700.));
+        i.bar = comfy() + crate::theme::scaled_px(700.);
         let f = fit(&i);
         assert!(
             f.preview && f.preview_w == crate::theme::scaled_px(700.),
             "{f:?}"
         );
-        i.bar = bare() + crate::theme::scaled_px(500.);
+        i.bar = comfy() + crate::theme::scaled_px(500.);
         let f = fit(&i);
         assert!(
             f.preview && f.preview_w == crate::theme::scaled_px(500.),
             "{f:?}"
         );
+        // The list shrinks only once the preview is at its minimum.
+        i.bar = comfy() + preview_min() - px(1.);
+        let f = fit(&i);
+        assert!(f.preview && f.preview_w == preview_min(), "{f:?}");
+        i.bar = bare() + preview_min();
+        assert!(fit(&i).preview);
         i.bar = bare() + preview_min() - px(1.);
         assert!(!fit(&i).preview);
+        // The stored width stays: widening the pane brings it back.
+        i.bar = comfy() + crate::theme::scaled_px(700.);
+        assert_eq!(fit(&i).preview_w, crate::theme::scaled_px(700.));
     }
 
-    /// The drag range leaves the bare list its room, and stays valid in a cramped pane.
+    /// A Name column the user made wider, or an extra column, is part of what the list keeps.
     #[test]
-    fn preview_room_leaves_the_list_its_minimum() {
+    fn the_list_keeps_a_wide_name_before_the_preview() {
         let mut i = input(0.);
-        i.bar = bare() + crate::theme::scaled_px(600.);
+        i.wants_preview = true;
+        i.preview_user = Some(crate::theme::scaled_px(300.));
+        i.name_w = Some(theme::col_name() + crate::theme::scaled_px(200.));
+        i.bar = comfy() + crate::theme::scaled_px(200.) + crate::theme::scaled_px(300.);
+        assert_eq!(fit(&i).preview_w, crate::theme::scaled_px(300.));
+        i.bar = comfy() + crate::theme::scaled_px(200.) + crate::theme::scaled_px(250.);
+        assert_eq!(fit(&i).preview_w, crate::theme::scaled_px(250.));
+        // Search results and the grid have their own wants; the grid wants only its minimum.
+        i.details = false;
+        i.bar = bare() + crate::theme::scaled_px(300.);
+        assert_eq!(fit(&i).preview_w, crate::theme::scaled_px(300.));
+    }
+
+    /// The drag range leaves the list its full columns while the preview stays above its
+    /// minimum, and stays valid in a cramped pane.
+    #[test]
+    fn preview_room_leaves_the_list_its_columns() {
+        let mut i = input(0.);
+        i.bar = comfy() + crate::theme::scaled_px(600.);
         assert_eq!(preview_room(&i), crate::theme::scaled_px(600.));
         i.bar = crate::theme::scaled_px(300.);
         assert_eq!(preview_room(&i), preview_min());
@@ -555,42 +670,44 @@ mod tests {
         assert_eq!(preview_room(&i), preview_drag_max());
     }
 
-    /// A split tab's preview keeps its width while both panes fit their bare list, then
-    /// narrows to its minimum and hides; the panes share what it leaves by the divider.
+    /// A split tab's preview keeps its width while both panes keep their full columns, then
+    /// narrows (to its minimum) before the panes shrink, and hides only when the panes' bare
+    /// lists don't fit beside it; the panes share what it leaves by the divider.
     #[test]
     fn shared_preview_narrows_then_hides() {
         let mins = [bare(), bare()];
+        let wants = [comfy(), comfy()];
         let window = crate::theme::scaled_px(1600.);
         let want = preview_width(window, None);
-        let wide =
-            shared_preview(window, crate::theme::scaled_px(1400.), 0.5, mins, None).expect("fits");
+        let roomy = comfy() * 2. + shared_gap() + crate::theme::scaled_px(500.);
+        let wide = shared_preview(window, roomy, 0.5, mins, wants, None).expect("fits");
         assert_eq!(wide.width, want);
         assert_eq!(wide.reserve(), want + shared_gap());
+        // Both panes' columns are cramped: the preview is at its minimum, the panes still full.
+        let cramped = comfy() * 2. + shared_gap() + preview_min() - px(1.);
+        let f = shared_preview(window, cramped, 0.5, mins, wants, None).expect("fits");
+        assert_eq!(f.width, preview_min());
         // Exactly two bare lists, the gap and the minimum preview.
         let tight = bare() * 2. + shared_gap() + preview_min();
-        let f = shared_preview(window, tight, 0.5, mins, None).expect("fits at its minimum");
+        let f = shared_preview(window, tight, 0.5, mins, wants, None).expect("fits at its minimum");
         assert_eq!(f.width, preview_min());
-        assert!(shared_preview(window, tight - px(1.), 0.5, mins, None).is_none());
+        assert!(shared_preview(window, tight - px(1.), 0.5, mins, wants, None).is_none());
         // An uneven divider: the narrower side decides.
-        let left =
-            shared_preview(window, crate::theme::scaled_px(1400.), 0.4, mins, None).expect("fits");
-        assert_eq!(
-            left.room,
-            crate::theme::scaled_px(1400.) - shared_gap() - bare() / 0.4
-        );
+        let uneven = comfy() * 3. + shared_gap();
+        let left = shared_preview(window, uneven, 0.4, mins, wants, None).expect("fits");
+        assert_eq!(left.room, uneven - shared_gap() - comfy() / 0.4);
         // A dragged width is kept within what the panes leave.
+        let content = comfy() * 2. + shared_gap() + crate::theme::scaled_px(700.);
         let dragged = shared_preview(
             window,
-            crate::theme::scaled_px(1400.),
+            content,
             0.5,
             mins,
+            wants,
             Some(crate::theme::scaled_px(900.)),
         )
         .expect("fits");
-        assert_eq!(
-            dragged.width,
-            crate::theme::scaled_px(1400.) - shared_gap() - bare() * 2.
-        );
+        assert_eq!(dragged.width, content - shared_gap() - comfy() * 2.);
         assert_eq!(dragged.width, dragged.room);
     }
 
@@ -688,8 +805,9 @@ mod tests {
         );
     }
 
-    /// Narrow panes keep every column (they scroll); only the preview pane gives way, narrowing
-    /// to its minimum before it hides, and it comes back at full width when there's room.
+    /// Narrow panes keep every column in view as long as they can: the preview pane gives way
+    /// first, narrowing to its minimum; then the list shrinks (its columns scroll) until its bare
+    /// minimum, where the preview hides. It comes back at full width when there's room (#1006).
     #[test]
     fn narrow_panes_keep_their_columns_and_squeeze_the_preview() {
         let with_preview = |bar: Pixels| {
@@ -703,7 +821,7 @@ mod tests {
         assert!(
             wide.preview && wide.preview_w == preview_width(crate::theme::scaled_px(1648.), None)
         );
-        let at = bare() + preview_w_min();
+        let at = comfy() + preview_w_min();
         let f = with_preview(at);
         assert!(f.preview && f.preview_w == preview_w_min(), "{f:?}");
         let f = with_preview(at - crate::theme::scaled_px(10.));
@@ -711,6 +829,11 @@ mod tests {
             f.preview && f.preview_w == preview_w_min() - crate::theme::scaled_px(10.),
             "{f:?}"
         );
+        let f = with_preview(comfy() + preview_min());
+        assert!(f.preview && f.preview_w == preview_min(), "{f:?}");
+        // Past that the list shrinks while the preview stays at its minimum.
+        let f = with_preview(comfy() + preview_min() - crate::theme::scaled_px(30.));
+        assert!(f.preview && f.preview_w == preview_min(), "{f:?}");
         let f = with_preview(bare() + preview_min());
         assert!(f.preview && f.preview_w == preview_min(), "{f:?}");
         let f = with_preview(bare() + preview_min() - px(1.));
@@ -797,15 +920,51 @@ mod tests {
             ),
             None
         );
-        // Two levels never collapse (there's no middle).
+        // A drive alone has nothing to hide.
         assert_eq!(
             collapse_crumbs(
-                &crumbs(&[40., 900.]),
+                &crumbs(&[900.]),
                 crate::theme::scaled_px(100.),
                 crate::theme::scaled_px(30.)
             ),
             None
         );
+    }
+
+    /// A folder right under a drive: the drive goes when the two don't fit (D#620).
+    #[test]
+    fn two_crumbs_give_up_the_drive() {
+        let fit = |avail| {
+            collapse_crumbs(
+                &crumbs(&[90., 80.]),
+                crate::theme::scaled_px(avail),
+                crate::theme::scaled_px(30.),
+            )
+        };
+        assert_eq!(fit(170.), None);
+        assert_eq!(fit(169.), Some(0..1));
+        assert_eq!(fit(20.), Some(0..1));
+    }
+
+    /// The blank end gives way before the current folder's name is unreadable, and only then.
+    #[test]
+    fn the_blank_end_gives_way_to_a_short_name() {
+        let fit = |widths: &[f32], avail| {
+            fit_crumbs(
+                &crumbs(widths),
+                crate::theme::scaled_px(avail),
+                crate::theme::scaled_px(46.),
+                crate::theme::scaled_px(32.),
+            )
+        };
+        // C: › Game
+        assert_eq!(fit(&[29., 72.], 101.), (None, false));
+        assert_eq!(fit(&[29., 72.], 76.), (None, true), "both fit in its room");
+        assert_eq!(fit(&[29., 72.], 60.), (Some(0..1), true));
+        // "… › Game" of a deep path fits without it.
+        assert_eq!(fit(&[29., 90., 90., 72.], 120.), (Some(0..3), false));
+        // A long name in a wide bar is cut short and the blank end stays.
+        assert_eq!(fit(&[29., 900.], 400.), (Some(0..1), false));
     }
 
     /// Too narrow: levels collapse from the middle, keeping the drive and the current folder.

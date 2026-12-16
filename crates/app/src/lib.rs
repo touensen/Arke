@@ -53,8 +53,8 @@ mod plural;
 
 // The design system and widgets live in arke-ui; they keep their paths here (`crate::theme`).
 use arke_ui::{
-    a11y, chrome, components, keynav, motion, popup, reorder, scrollbar, slider, splitter,
-    text_input, theme,
+    a11y, chrome, components, file_art, keynav, motion, popup, reorder, scrollbar, slider,
+    splitter, text_input, theme,
 };
 
 mod api;
@@ -80,6 +80,7 @@ mod crashlog;
 mod disk_turns;
 mod explorer;
 mod external;
+mod file_icons;
 mod finish_first;
 mod folder_views;
 mod follow_settings;
@@ -93,13 +94,16 @@ mod layout;
 #[cfg(windows)]
 mod legacy_tools;
 mod localized;
+mod locked_drives;
 mod media;
 mod media_budget;
 mod menu_order;
 mod menu_pin_looks;
 mod net_dialog;
+mod net_space;
 mod onboarding;
 mod op_center;
+mod op_news;
 mod op_queue;
 mod open_request;
 mod page_filter;
@@ -131,6 +135,7 @@ mod texts;
 mod thumb_host;
 mod touch_hold;
 mod tray;
+mod ui_stall;
 #[cfg(windows)]
 mod uninstall;
 mod update;
@@ -175,7 +180,7 @@ use crate::follow_settings::{
 };
 use crate::instance::{OpenRequest, Page, Request};
 use crate::open_request::{
-    bring_forward_to_search, open_target, search_computer, shell_window, unix_ms_now,
+    bring_forward_to_search, note_launch, open_target, search_computer, shell_window, unix_ms_now,
 };
 use crate::platform::SystemShell;
 use crate::resident_service::{HandOff, hand_off, quit_with_last_window, start_resident_service};
@@ -426,6 +431,7 @@ fn app_main(mut args: Args) {
                 launched_unix_ms,
                 page: args.page,
                 new_window: args.new_window,
+                from_handler: false,
             })
         };
         match hand_off(&request) {
@@ -465,6 +471,7 @@ fn app_main(mut args: Args) {
         .map(|mode| Bench::new(mode, args.bench_out));
     let start_path = args.path;
     let start_page = args.page;
+    let start_new_window = args.new_window;
     let start_search = args.search;
     let resident = listener.is_some();
     // The folder verbs may call the resident Arke over COM (#340).
@@ -479,6 +486,8 @@ fn app_main(mut args: Args) {
             "standalone mode"
         }
     );
+    // Logs where the UI thread is held up for more than half a second (`ui_stall.rs`).
+    ui_stall::start();
 
     // gpui on Windows quits when the last window closes; Arke decides itself: it may stay in the
     // background, and finishes file operations first (`finish_first.rs`).
@@ -491,6 +500,14 @@ fn app_main(mut args: Args) {
         }
         start_type_names(cx);
         platform::sys::sync_ui_settings(cx);
+        // Dialogs follow Windows' "move the pointer to the default button" setting.
+        components::set_snap_to_default(
+            cx,
+            components::SnapToDefault {
+                enabled: platform::sys::snap_to_default_button,
+                move_to: platform::sys::move_cursor_to,
+            },
+        );
         frame_probe::init();
         // Settings load in the background; benchmarks neither read nor write, so test folders don't
         // land in Recent.
@@ -603,7 +620,11 @@ fn app_main(mut args: Args) {
         if bench.is_none() {
             let (pending_tx, pending_rx) = flume::bounded(1);
             explorer::spawn_thread("update-cleanup", move || {
-                let _ = pending_tx.send(update::clean_up_old());
+                let pending = update::clean_up_old();
+                if pending.is_some() {
+                    update_quiet::probe_install_folder();
+                }
+                let _ = pending_tx.send(pending);
             });
             update_quiet::mark_resident(resident, background);
             cx.on_app_quit(|cx| {
@@ -633,6 +654,9 @@ fn app_main(mut args: Args) {
         let benchmarking = bench.is_some();
         finish_first::init(services.clone(), cx);
         quit_with_last_window(resident, cx);
+        if !background && bench.is_none() {
+            note_launch(start_path.as_deref(), start_page, start_new_window);
+        }
         let first_window_opened = if background {
             true
         } else if let Some(page) = start_page {

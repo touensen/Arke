@@ -119,6 +119,19 @@ pub(super) fn sidebar_follow(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> An
     )
 }
 
+/// The files recently used, on Home (#710 #1021); Windows' own "show recently used files" still
+/// turns the list off for every program.
+pub(super) fn home_recent_files(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::History,
+        t!("settings.home_recent_files"),
+        None,
+        switch("home-recent-files", p.s.home_recent_files, |st| {
+            st.home_recent_files = !st.home_recent_files;
+        }),
+    )
+}
+
 /// The Recycle Bin at the end of the favorites; its page's pin button and the sidebar's menus
 /// change it too (#308).
 pub(super) fn recycle_pinned(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {

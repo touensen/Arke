@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arke_remote::dav::{Body, Progress, Request, Transport};
+use arke_remote::redirect::Hop;
 use arke_remote::{RemoteError, RemoteResult};
 use ureq::SendBody;
 
@@ -144,9 +145,10 @@ impl Read for Upload<'_> {
 }
 
 impl Transport for UreqTransport {
-    /// Follows redirects within the same server itself ([`same_server_redirect`]); one to another
-    /// server is the caller's to decide on (its status comes back), and an upload's isn't
-    /// followed, its body being sent already. As WinHTTP's transport does on Windows.
+    /// Follows redirects within the same server itself ([`same_server_redirect`]), and to
+    /// another server the user allowed for the location without the sign-in; one to a server
+    /// not allowed is [`RemoteError::Elsewhere`], for the user to be asked (#381). An upload's
+    /// isn't followed, its body being sent already. As WinHTTP's transport does on Windows.
     fn send(
         &self,
         request: Request<'_>,
@@ -156,22 +158,43 @@ impl Transport for UreqTransport {
         let Request {
             method,
             mut url,
-            headers,
+            mut headers,
             mut body,
+            elsewhere,
         } = request;
         let mut redirects = 0;
         loop {
             let (status, location) =
                 self.once(method, &url, &headers, &mut body, out, &mut *progress)?;
             let again = !matches!(body, Body::Stream { .. }) && redirects < MAX_REDIRECTS;
-            let next = location
+            let same = location
+                .as_deref()
                 .filter(|_| again && (300..400).contains(&status))
-                .and_then(|location| same_server_redirect(&url, &location));
-            let Some(next) = next else {
-                return Ok(status);
-            };
-            url = next;
-            redirects += 1;
+                .and_then(|location| same_server_redirect(&url, location));
+            if let Some(next) = same {
+                url = next;
+                redirects += 1;
+                continue;
+            }
+            match arke_remote::redirect::next_hop(
+                status,
+                location.as_deref(),
+                &url,
+                again,
+                &elsewhere,
+            ) {
+                Hop::Follow {
+                    url: next,
+                    sign_in: false,
+                } => {
+                    headers.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
+                    url = next;
+                    redirects += 1;
+                }
+                Hop::Ask(server) => return Err(RemoteError::Elsewhere(server)),
+                // Within the same server it was taken above, as this platform reads URLs.
+                Hop::Follow { .. } | Hop::Stop => return Ok(status),
+            }
         }
     }
 }
@@ -356,8 +379,8 @@ mod tests {
     }
 
     /// Against a real server: a redirect on the same server is followed with the login; one to
-    /// another server, and an upload's, come back as their status; a loop stops after
-    /// [`MAX_REDIRECTS`].
+    /// another server is the user's to allow (#381), and an upload's comes back as its status;
+    /// a loop stops after [`MAX_REDIRECTS`].
     #[test]
     fn a_webdav_request_follows_redirects_on_its_own_server() {
         let (base, seen) = serve(|_, path| match path {
@@ -368,18 +391,21 @@ mod tests {
             _ => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".into(),
         });
         let http = UreqTransport::new().unwrap();
-        let send = |method: &'static str, path: &str, body: Body<'_>, out: &mut Vec<u8>| {
+        let ask = |method: &'static str, path: &str, body: Body<'_>, out: &mut Vec<u8>| {
             http.send(
                 Request {
                     method,
                     url: format!("{base}{path}"),
                     headers: vec![("Authorization", "Basic dTpw".into())],
                     body,
+                    elsewhere: Vec::new(),
                 },
                 out,
                 &mut |_| true,
             )
-            .unwrap()
+        };
+        let send = |method: &'static str, path: &str, body: Body<'_>, out: &mut Vec<u8>| {
+            ask(method, path, body, out).unwrap()
         };
 
         let mut out = Vec::new();
@@ -392,7 +418,10 @@ mod tests {
         );
 
         seen.lock().clear();
-        assert_eq!(send("GET", "/away", Body::Empty, &mut Vec::new()), 302);
+        assert!(matches!(
+            ask("GET", "/away", Body::Empty, &mut Vec::new()),
+            Err(RemoteError::Elsewhere(server)) if server == "http://127.0.0.1:9"
+        ));
         assert_eq!(*seen.lock(), ["GET /away Basic dTpw"]);
 
         seen.lock().clear();

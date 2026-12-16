@@ -1,7 +1,6 @@
 [package]
 name = "arke-ui"
 description = "Arke's design system and GPUI widgets: theme, icons, motion, text input, popups"
-version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

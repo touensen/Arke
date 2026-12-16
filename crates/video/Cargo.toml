@@ -1,7 +1,6 @@
 [package]
 name = "arke-video"
 description = "Arke's video host: the protocol between Arke and the process that plays its videos, the host's loop, and on Linux the shared memory the frames come through"
-version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

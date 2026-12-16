@@ -16,7 +16,8 @@
 //!   nothing has been open or running for [`IDLE_MINUTES`] (also how an update waiting from before a restart goes in,
 //!   after a background start at sign-in). Never while a window is open or file operations run,
 //!   and never where the installer would ask for administrator approval (an all-users install):
-//!   those wait for "Restart now".
+//!   those wait for "Restart now". With no window open it goes in on a background thread; a window
+//!   asked for meanwhile opens at once and stops it ([`window_wanted`]).
 //! - "Restart now" and the after-update start work as before: the tabs that were open come back
 //!   and What's new opens once.
 //!
@@ -48,6 +49,8 @@ const MINUTE: Duration = Duration::from_mins(1);
 /// again right away (closed by mistake, or a folder opened from elsewhere) doesn't find Arke
 /// restarting.
 pub(crate) const AFTER_LAST_WINDOW: Duration = Duration::from_mins(1);
+/// How long a quit waits for an update that is going in by itself to stop.
+const STOP_WAIT: Duration = Duration::from_secs(10);
 
 // ───────────────────────── The outside world ─────────────────────────
 
@@ -78,6 +81,9 @@ pub(crate) enum Applied {
     Quit,
     /// The installer runs and closes Arke itself; its exit code arrives here.
     Installer(update::SetupExit),
+    /// Nothing changed: a window was asked for before an update going in by itself was in
+    /// ([`Launch::Background`] only).
+    Interrupted,
 }
 
 /// Network, files and processes. [`RealHost`] in the app, a fake in tests.
@@ -97,9 +103,15 @@ pub(crate) trait Host: Send + Sync {
     /// Whether the installer can run without Windows asking for approval (Arke is installed for
     /// this user, in a folder it can write to).
     fn installs_silently(&self) -> bool;
+    /// Whether the installer failed on `version` before this Arke started, which may be why it
+    /// started (`installer/arke.iss` put the old version back).
+    fn failed_before(&self, version: &str) -> bool;
     /// Whether Windows is shutting down or signing out.
     fn shutting_down(&self) -> bool;
-    /// Puts the downloaded `file` in place and starts what `launch` says.
+    /// Puts the downloaded `file` in place and starts what `launch` says. Checks, copies and starts
+    /// a big new program, which takes seconds where security software looks at each step: with
+    /// [`Launch::Background`] a background thread calls it, and it stops and undoes what it did
+    /// once a window is asked for ([`window_wanted`]).
     fn apply(&self, file: &Path, launch: Launch) -> Result<Applied, UpdateError>;
     /// Deletes a download that is no longer wanted.
     fn discard(&self, file: &Path);
@@ -153,6 +165,9 @@ pub(crate) struct Quiet {
     /// Putting it in by itself failed this run (the new copy didn't start: blocked by security
     /// software, say): it isn't tried again by itself, and goes in at the next restart.
     background_failed: bool,
+    /// A background thread is putting the update in by itself; it says here, once done, whether the
+    /// update is in.
+    applying: Option<flume::Receiver<bool>>,
 }
 
 impl Global for Quiet {}
@@ -165,6 +180,19 @@ fn state(cx: &mut App) -> &mut Quiet {
 static RESIDENT: AtomicBool = AtomicBool::new(false);
 /// Started in the background (at sign-in): an update waiting from before goes in soon.
 static HEAD_START: AtomicBool = AtomicBool::new(false);
+/// A window was asked for since an update last started going in by itself.
+static WINDOW_WANTED: AtomicBool = AtomicBool::new(false);
+
+/// A window is asked for or opens (`resident::leave`): an update going in by itself right now stops
+/// and waits again. Any thread.
+pub(crate) fn window_wanted() {
+    WINDOW_WANTED.store(true, Ordering::SeqCst);
+}
+
+/// Whether an update going in by itself has to stop ([`window_wanted`]).
+fn interrupted(launch: Launch) -> bool {
+    launch == Launch::Background && WINDOW_WANTED.load(Ordering::SeqCst)
+}
 
 /// Called once at startup: whether this process stays resident, and whether it started with no
 /// window (`--background`).
@@ -560,6 +588,22 @@ fn to_apply(cx: &App) -> Option<PathBuf> {
 /// Arke is quitting (on every quit, also when Windows shuts down): put a downloaded update in
 /// place so the next start is the new version.
 pub(crate) fn on_quit(cx: &mut App) {
+    // One going in by itself this very moment: it is told to stop, and Arke waits for that. Ending
+    // with the process instead could leave the program half swapped.
+    if let Some(applying) = state(cx).applying.take() {
+        window_wanted();
+        match applying.recv_timeout(STOP_WAIT) {
+            Ok(false) | Err(flume::RecvTimeoutError::Disconnected) => {}
+            Ok(true) => {
+                log::info!("update: it went in just as Arke quits");
+                return;
+            }
+            Err(flume::RecvTimeoutError::Timeout) => {
+                log::warn!("update: still going in as Arke quits");
+                return;
+            }
+        }
+    }
     let host = host(cx);
     let session_end = match QUIT_REASON.swap(0, Ordering::Relaxed) {
         1 => false,
@@ -591,13 +635,13 @@ pub(crate) fn on_quit(cx: &mut App) {
 /// "Restart now" for a background download: puts it in place and starts it with the tabs that
 /// were open. While file operations run it waits for them.
 pub(crate) fn restart_now(cx: &mut App) {
-    restart_when_done(|cx| apply(Launch::Window, cx), cx);
+    restart_when_done(apply_with_window, cx);
 }
 
-/// Runs `restart` now, or once the running file operations are done. Only the first one asked for
-/// meanwhile runs.
+/// Runs `restart` now, or once the running file operations are done, and the update that was
+/// going in by itself has stopped. Only the first one asked for meanwhile runs.
 pub(crate) fn restart_when_done(restart: impl Fn(&mut App) + 'static, cx: &mut App) {
-    if !ops_running(cx) {
+    if !ops_running(cx) && !applying(cx) {
         restart(cx);
         return;
     }
@@ -613,7 +657,7 @@ pub(crate) fn restart_when_done(restart: impl Fn(&mut App) + 'static, cx: &mut A
                 if !state(cx).restart_waiting {
                     return true;
                 }
-                if ops_running(cx) {
+                if ops_running(cx) || applying(cx) {
                     return false;
                 }
                 state(cx).restart_waiting = false;
@@ -628,7 +672,8 @@ pub(crate) fn restart_when_done(restart: impl Fn(&mut App) + 'static, cx: &mut A
     .detach();
 }
 
-fn apply(launch: Launch, cx: &mut App) {
+/// Puts the update in now and starts it with the tabs that were open.
+fn apply_with_window(cx: &mut App) {
     let Some((_, file)) = cx.try_global::<Quiet>().and_then(|q| q.ready.clone()) else {
         return;
     };
@@ -637,23 +682,14 @@ fn apply(launch: Launch, cx: &mut App) {
         return;
     }
     let host = host(cx);
-    match host.apply(&file, launch) {
+    match host.apply(&file, Launch::Window) {
         Ok(Applied::Quit) => quit(QuitReason::Update, cx),
         Ok(Applied::Installer(exit)) => update::watch_installer(exit, cx),
+        // Only an update going in by itself stops for a window.
+        Ok(Applied::Interrupted) => {}
         Err(err) => {
             if installer {
                 update::release_setup();
-            }
-            // Put in by itself in the background: kept, not tried again this run; it goes in at
-            // the next restart, or with "Restart now".
-            if launch == Launch::Background {
-                log::warn!(
-                    "update: couldn't put {} in place in the background ({err}); it goes in at \
-                     the next restart",
-                    file.display()
-                );
-                state(cx).background_failed = true;
-                return;
             }
             log::warn!("update: couldn't put {} in place: {err}", file.display());
             state(cx).ready = None;
@@ -663,10 +699,85 @@ fn apply(launch: Launch, cx: &mut App) {
     }
 }
 
-/// Whether putting the update in by itself already failed this run.
-fn background_failed(cx: &App) -> bool {
+/// Puts the update in by itself, with nothing open ([`quiet_background`]), and starts it without a
+/// window. Checking, copying and starting it happen on a background thread, so a window asked for
+/// meanwhile opens at once; the update then stops and waits again.
+fn apply_in_background(cx: &mut App) {
+    let Some((_, file)) = cx.try_global::<Quiet>().and_then(|q| q.ready.clone()) else {
+        return;
+    };
+    let installer = update::is_setup(&file);
+    if installer && !update::claim_setup() {
+        return;
+    }
+    let host = host(cx);
+    WINDOW_WANTED.store(false, Ordering::SeqCst);
+    let (done, applying) = flume::bounded(1);
+    state(cx).applying = Some(applying);
+    let work = cx.background_executor().spawn({
+        let file = file.clone();
+        async move {
+            let applied = if interrupted(Launch::Background) {
+                Ok(Applied::Interrupted)
+            } else {
+                host.apply(&file, Launch::Background)
+            };
+            let is_in = matches!(applied, Ok(Applied::Quit | Applied::Installer(_)));
+            let _ = done.send(is_in);
+            applied
+        }
+    });
+    cx.spawn(async move |cx| {
+        let applied = work.await;
+        cx.update(|cx| applied_in_background(applied, &file, cx));
+    })
+    .detach();
+}
+
+/// What the background thread of [`apply_in_background`] came back with for `file`.
+fn applied_in_background(applied: Result<Applied, UpdateError>, file: &Path, cx: &mut App) {
+    state(cx).applying = None;
+    match applied {
+        Ok(Applied::Quit) => quit(QuitReason::Update, cx),
+        Ok(Applied::Installer(exit)) => update::watch_installer(exit, cx),
+        Ok(Applied::Interrupted) => {
+            if update::is_setup(file) {
+                update::release_setup();
+            }
+            log::info!("update: a window was asked for, the update waits again");
+            watch_idle(cx);
+        }
+        // Kept, not tried again this run; it goes in at the next restart, or with "Restart now".
+        Err(err) => {
+            if update::is_setup(file) {
+                update::release_setup();
+            }
+            log::warn!(
+                "update: couldn't put {} in place in the background ({err}); it goes in at the \
+                 next restart",
+                file.display()
+            );
+            state(cx).background_failed = true;
+        }
+    }
+}
+
+/// Whether a background thread is putting the update in by itself.
+fn applying(cx: &App) -> bool {
     cx.try_global::<Quiet>()
-        .is_some_and(|q| q.background_failed)
+        .is_some_and(|q| q.applying.is_some())
+}
+
+/// Whether putting the update in by itself already failed, this run or before it
+/// ([`Host::failed_before`]).
+fn background_failed(cx: &App) -> bool {
+    let Some(q) = cx.try_global::<Quiet>() else {
+        return false;
+    };
+    q.background_failed
+        || q.ready
+            .as_ref()
+            .is_some_and(|(release, _)| host(cx).failed_before(&release.version))
 }
 
 /// Whether Arke is in the background with nothing open or running: no window, no file operation.
@@ -678,9 +789,14 @@ fn quiet_background(cx: &App) -> bool {
 /// window open and no file operation running, and Arke starts again in the background: the next
 /// window is the new version. Called when a download finishes and [`AFTER_LAST_WINDOW`] after the
 /// last window closes.
-/// Returns whether it went in; otherwise "Restart to update" stays as the fallback.
+/// Returns whether it is going in now; otherwise "Restart to update" stays as the fallback.
 pub(crate) fn apply_when_idle(cx: &mut App) -> bool {
-    if !ready_quietly(cx) || !enabled(cx) || !quiet_background(cx) || background_failed(cx) {
+    if !ready_quietly(cx)
+        || !enabled(cx)
+        || !quiet_background(cx)
+        || background_failed(cx)
+        || applying(cx)
+    {
         return false;
     }
     let installer = cx
@@ -692,7 +808,7 @@ pub(crate) fn apply_when_idle(cx: &mut App) -> bool {
         return false;
     }
     log::info!("update: no window open, updating in the background");
-    apply(Launch::Background, cx);
+    apply_in_background(cx);
     true
 }
 
@@ -744,7 +860,7 @@ fn watch_idle(cx: &mut App) {
 /// One minute of [`watch_idle`]; `false` once it is done.
 fn idle_tick(cx: &mut App) -> bool {
     let waiting = ready_quietly(cx) && enabled(cx) && !background_failed(cx);
-    let busy = !RESIDENT.load(Ordering::Relaxed) || !cx.windows().is_empty() || ops_running(cx);
+    let busy = !quiet_background(cx) || applying(cx);
     let silently = host(cx).installs_silently();
     let installer = cx
         .try_global::<Quiet>()
@@ -771,7 +887,7 @@ fn idle_tick(cx: &mut App) -> bool {
         return false;
     }
     log::info!("update: no window open for {IDLE_MINUTES} minutes, updating in the background");
-    apply(Launch::Background, cx);
+    apply_in_background(cx);
     false
 }
 
@@ -811,6 +927,7 @@ impl Host for RealHost {
                         true
                     })
                 });
+            probe_install_folder();
             let _ = tx.send(Report::Done(result));
         });
     }
@@ -836,6 +953,10 @@ impl Host for RealHost {
         })
     }
 
+    fn failed_before(&self, version: &str) -> bool {
+        update::setup_failed_on(version)
+    }
+
     fn shutting_down(&self) -> bool {
         crate::platform::sys::shutting_down()
     }
@@ -843,6 +964,9 @@ impl Host for RealHost {
     fn apply(&self, file: &Path, launch: Launch) -> Result<Applied, UpdateError> {
         if update::is_setup(file) {
             let checked = update::check_download(file)?;
+            if interrupted(launch) {
+                return Ok(Applied::Interrupted);
+            }
             let mut setup = std::process::Command::new(file);
             setup.args(update::setup_flags(self.installs_silently()));
             match launch {
@@ -854,26 +978,27 @@ impl Host for RealHost {
                     setup.arg(update::SETUP_LAUNCH);
                 }
             }
-            let child = setup.spawn()?;
+            let mut child = setup.spawn()?;
+            // Starting it can take seconds, and it would close the window asked for meanwhile. It
+            // has only just started and changed nothing yet.
+            if interrupted(launch) && child.kill().is_ok() {
+                let _ = child.wait();
+                return Ok(Applied::Interrupted);
+            }
             return Ok(if launch == Launch::Nothing {
                 Applied::Quit
             } else {
                 Applied::Installer(update::wait_for_setup(child, Some(checked)))
             });
         }
+        if launch == Launch::Background {
+            return swap_in_background(file);
+        }
         let exe = update::install(file)?;
         if launch == Launch::Nothing {
             return Ok(Applied::Quit);
         }
-        let mut new = std::process::Command::new(&exe);
-        if launch == Launch::Background {
-            new.arg("--background");
-        }
-        match new
-            .arg(update::AFTER_UPDATE_ARG)
-            .arg(std::process::id().to_string())
-            .spawn()
-        {
+        match new_copy(&exe).spawn() {
             Ok(_) => Ok(Applied::Quit),
             Err(err) => {
                 let _ = update::roll_back(&exe);
@@ -888,6 +1013,54 @@ impl Host for RealHost {
             update::remove_download(&file);
         });
     }
+}
+
+/// Finds out on a background thread what [`Host::installs_silently`] says, which writes a file
+/// beside Arke the first time: the UI thread then only reads the answer.
+pub(crate) fn probe_install_folder() {
+    RealHost.installs_silently();
+}
+
+/// The program `exe` just put in place, told to wait until this one has ended.
+fn new_copy(exe: &Path) -> std::process::Command {
+    let mut new = std::process::Command::new(exe);
+    new.arg(update::AFTER_UPDATE_ARG)
+        .arg(std::process::id().to_string());
+    new
+}
+
+/// [`Host::apply`] for a single program file that goes in by itself. A window asked for meanwhile
+/// stops it: the running version's file goes back, and the download stays for the next time. So it
+/// is only deleted at the end, held unchangeable until then.
+fn swap_in_background(file: &Path) -> Result<Applied, UpdateError> {
+    let checked = update::check_download(file)?;
+    if interrupted(Launch::Background) {
+        return Ok(Applied::Interrupted);
+    }
+    let exe = update::put_in(file)?;
+    // Copying it can have taken a while.
+    if !interrupted(Launch::Background) {
+        match new_copy(&exe).arg("--background").spawn() {
+            Ok(mut child) => {
+                // The new copy waits for this one to end, so it has done nothing yet.
+                if !interrupted(Launch::Background) || child.kill().is_err() {
+                    drop(checked);
+                    update::remove_download(file);
+                    return Ok(Applied::Quit);
+                }
+                let _ = child.wait();
+            }
+            Err(err) => {
+                let _ = update::roll_back(&exe);
+                return Err(UpdateError::NotStarted(err));
+            }
+        }
+    }
+    if let Err(err) = update::roll_back(&exe) {
+        // Harmless: the next start is the new version already.
+        log::warn!("update: the running version's file didn't go back: {err}");
+    }
+    Ok(Applied::Interrupted)
 }
 
 /// This thread at background priority: CPU, disk and memory, so a download never slows Arke or

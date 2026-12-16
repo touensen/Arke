@@ -384,8 +384,7 @@ impl LineWrapper {
                     (SharedString::from(format!("{affix}{kept}")), affix)
                 }
                 TruncateFrom::End => {
-                    let kept = line[..truncate_ix]
-                        .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
+                    let kept = trim_before_affix(&line[..truncate_ix]);
                     let removed = &line[kept.len()..];
                     let affix = directional_affix(kept, removed, truncation_affix, truncate_from);
                     (SharedString::from(format!("{kept}{affix}")), affix)
@@ -454,8 +453,7 @@ impl LineWrapper {
                 if line >= max_lines - 1 && !text[ix + 1..].trim().is_empty() {
                     // Newline on the last allowed line with real content
                     // below. Truncate here.
-                    let truncated = text[..truncate_ix]
-                        .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
+                    let truncated = trim_before_affix(&text[..truncate_ix]);
                     // What follows the newline is another paragraph, so the affix ends
                     // this one.
                     let affix =
@@ -522,8 +520,7 @@ impl LineWrapper {
                 }
 
                 if width > wrap_width {
-                    let truncated = text[..truncate_ix]
-                        .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
+                    let truncated = trim_before_affix(&text[..truncate_ix]);
                     let removed = &text[truncated.len()..];
                     let affix =
                         directional_affix(truncated, removed, truncation_affix, TruncateFrom::End);
@@ -580,6 +577,18 @@ fn width_for_char(
         let width = text_system.layout_width(font_id, font_size, c);
         char_widths.other.insert(c, width);
         width
+    }
+}
+
+/// `kept` without the spaces and punctuation it ends with, so the affix doesn't follow them
+/// (`foo-…`), unless nothing else is left: a name cut after its leading dash is `-…`, not a
+/// lone `…`. Arke (#1345).
+fn trim_before_affix(kept: &str) -> &str {
+    let trimmed = kept.trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
+    if trimmed.is_empty() {
+        kept.trim_end()
+    } else {
+        trimmed
     }
 }
 

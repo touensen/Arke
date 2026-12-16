@@ -214,8 +214,26 @@ fn process_elevated(process: HANDLE) -> Option<bool> {
     Some(elevation.TokenIsElevated != 0)
 }
 
+/// The SID (string form, `S-1-5-21-…`) of the account this process runs as; `None` when it can't
+/// be read. "Get access permanently" grants this account, and passes it to the elevated run, which
+/// may run as another account (an administrator's typed into the UAC prompt).
+pub fn user_sid() -> Option<String> {
+    // SAFETY: GetCurrentProcess returns a pseudo handle that needs no closing.
+    let bytes = process_user(unsafe { GetCurrentProcess() })?;
+    // Room for the largest SID (68 bytes); u64s keep it aligned.
+    let mut sid = [0u64; 16];
+    if bytes.len() > size_of_val(&sid) {
+        return None;
+    }
+    // SAFETY: `sid` has room for the bytes (checked above), and the two don't overlap.
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), sid.as_mut_ptr().cast::<u8>(), bytes.len());
+    }
+    sid_text(windows::Win32::Security::PSID(sid.as_mut_ptr().cast()))
+}
+
 /// The string form (`S-1-5-21-…`) of the SID at `sid`, a valid SID.
-fn sid_text(sid: windows::Win32::Security::PSID) -> Option<String> {
+pub(crate) fn sid_text(sid: windows::Win32::Security::PSID) -> Option<String> {
     use windows::Win32::Foundation::{HLOCAL, LocalFree};
     use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
     let mut text = windows::core::PWSTR::null();

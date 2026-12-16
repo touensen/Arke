@@ -2,6 +2,41 @@
 
 use super::*;
 
+/// A drive letter first seen when it was no local disk (nothing plugged in there, or still
+/// mounting) gets thumbnails once a disk comes there: drives coming or going have each letter
+/// asked again (#1380). Until then it keeps what it was.
+#[gpui::test]
+#[cfg(windows)]
+fn a_disk_plugged_in_later_gets_thumbnails(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\x", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\x");
+    wait_until(cx, &view, "load", loaded(r"C:\x"));
+    let usb = Path::new(r"E:\photos");
+    let ask = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let store = crate::media::MediaStore::existing(cx).expect("the store");
+            store.update(cx, |store, _| {
+                (store.media_allowed(usb), store.known_remote(usb))
+            })
+        })
+    };
+    let wait_for = |cx: &mut VisualTestContext, want: (bool, bool), what: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while ask(cx) != want {
+            assert!(Instant::now() < deadline, "{what}: {:?}", ask(cx));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait_for(cx, (false, true), "asked before anything was plugged in");
+    shell.local_disks.lock().push(PathBuf::from(r"E:\"));
+    cx.update(|_, cx| crate::media::MediaStore::drives_changed(cx));
+    assert_eq!(ask(cx), (false, true), "as it was until the answer comes");
+    wait_for(cx, (true, false), "asked again once a disk came");
+}
+
 /// Types the theme has no icon for (a CAD drawing) get Windows' icon for the type, asked once
 /// per extension and also on a network share, where file icons and thumbnails aren't loaded.
 /// Types no program registered keep the theme icon; known ones never ask.
@@ -474,6 +509,85 @@ fn types_with_a_thumbnail_handler_ask_windows(cx: &mut TestAppContext) {
     assert_eq!(broken.kind, MediaKind::SystemIcon);
 }
 
+/// An online-only cloud file (#1317) that would have a picture once downloaded asks the shell for
+/// its cloud thumbnail instead of being read (reading downloads it); one the shell has none for
+/// shows its type's icon and isn't asked again. Without thumbnails (Details) it isn't asked.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn online_only_files_ask_for_their_cloud_thumbnail(cx: &mut TestAppContext) {
+    const ONLINE: u32 = 0x400 | 0x40_0000;
+    let online = |name: &str| Entry::new(name, EntryKind::File, 5_000_000, None, ONLINE);
+    let dir = Path::new(r"C:\OneDrive\pics");
+    let key = |entry: &Entry, px| MediaKey::sized(dir, entry, px);
+    assert_eq!(
+        key(&online("trip.jpg"), Some(192)).map(|k| k.kind),
+        Some(MediaKind::Cloud)
+    );
+    assert_eq!(
+        key(&online("clip.mp4"), Some(192)).map(|k| k.kind),
+        Some(MediaKind::Cloud)
+    );
+    assert_ne!(
+        key(&online("trip.jpg"), None).map(|k| k.kind),
+        Some(MediaKind::Cloud),
+        "no thumbnails in Details"
+    );
+    assert_ne!(
+        key(&online("notes.txt"), Some(192)).map(|k| k.kind),
+        Some(MediaKind::Cloud),
+        "no picture once downloaded either"
+    );
+
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\OneDrive\pics",
+        vec![
+            online("later.jpg"),
+            online("trip.jpg"),
+            online("uncached.jpg"),
+        ],
+    );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\OneDrive\pics");
+    wait_until(cx, &view, "load", loaded(r"C:\OneDrive\pics"));
+    cx.simulate_keystrokes("ctrl-shift-2");
+    let trip = PathBuf::from(r"C:\OneDrive\pics\trip.jpg");
+    let uncached = PathBuf::from(r"C:\OneDrive\pics\uncached.jpg");
+    let later = PathBuf::from(r"C:\OneDrive\pics\later.jpg");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    // One on its way is asked for again until it is there (#1626).
+    while loaded_media(&view, cx)
+        != [
+            (later.clone(), MediaKind::Cloud),
+            (trip.clone(), MediaKind::Cloud),
+        ]
+        || !shell.cloud_thumbs.lock().contains(&uncached)
+    {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        assert!(
+            Instant::now() < deadline,
+            "cloud thumbnails not asked: {:?} {:?}",
+            loaded_media(&view, cx),
+            shell.cloud_thumbs.lock()
+        );
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        shell.video_thumbs.lock().is_empty(),
+        "never through the providers that read the file"
+    );
+    let asked = shell.cloud_thumbs.lock().clone();
+    assert_eq!(asked.iter().filter(|p| **p == later).count(), 3);
+    assert_eq!(asked.iter().filter(|p| **p == uncached).count(), 1);
+    // The one with none: its type's icon from now on.
+    assert_ne!(
+        key(&online("uncached.jpg"), Some(192)).map(|k| k.kind),
+        Some(MediaKind::Cloud)
+    );
+}
+
 /// Grid view: videos get a frame from the shell (asked off the UI thread), shown like a photo. A
 /// video without one keeps its type icon and isn't asked again when it scrolls back into view.
 #[gpui::test]
@@ -713,7 +827,8 @@ fn design_files_show_the_thumbnail_they_carry(cx: &mut TestAppContext) {
             .map(|key| key.path)
     };
     let deadline = Instant::now() + Duration::from_secs(20);
-    while loaded_media(&view, cx) != expected || plain_key() != Some(PathBuf::from("*.ai")) {
+    // Nothing is asked for the one without: Arke has an icon for the type.
+    while loaded_media(&view, cx) != expected || plain_key().is_some() {
         assert!(
             Instant::now() < deadline,
             "{:?} {:?}",
@@ -729,8 +844,8 @@ fn design_files_show_the_thumbnail_they_carry(cx: &mut TestAppContext) {
         "Windows' thumbnails aren't asked for"
     );
     assert!(
-        shell.type_icons.lock().iter().any(|ext| ext == "ai"),
-        "the type's icon is asked for in its place"
+        shell.type_icons.lock().is_empty(),
+        "nor its icon: Arke has one for the type"
     );
 }
 
@@ -855,14 +970,15 @@ fn customized_folders_show_their_own_icon(cx: &mut TestAppContext) {
         "neither a plain folder's desktop.ini nor Windows' own folder icon: {asked:?}"
     );
 
-    // Extra large icons: the icon at the tile's size, which fills it like a thumbnail.
+    // Extra large icons: the icon at the size a plain folder's icon is drawn at (128), not at the
+    // thumbnail's (192), so it takes the same box as the folders beside it (#1249).
     cx.simulate_keystrokes("ctrl-shift-1");
     let deadline = Instant::now() + Duration::from_secs(20);
     while !shell
         .resource_icons
         .lock()
         .iter()
-        .any(|(file, _, px)| *file == cover_ico && *px >= 192)
+        .any(|(file, _, px)| *file == cover_ico && *px >= 128)
     {
         assert!(
             Instant::now() < deadline,
@@ -873,6 +989,17 @@ fn customized_folders_show_their_own_icon(cx: &mut TestAppContext) {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
+    // At the window's scale: what a 128 px plain folder icon is extracted at.
+    let icon_px = cx.update(|window, _| crate::media::icon_source_px(128., window.scale_factor()));
+    assert!(
+        shell
+            .resource_icons
+            .lock()
+            .iter()
+            .all(|(_, _, px)| *px <= icon_px),
+        "never asked at the thumbnail size: {:?}",
+        shell.resource_icons.lock()
+    );
     // Read off the UI thread, as everything that reads the disk.
     let ini = std::thread::spawn(move || {
         arke_core::Fs::read(&*fs, Path::new(r"C:\art274\Covers\desktop.ini"), 1024).unwrap()
@@ -880,6 +1007,72 @@ fn customized_folders_show_their_own_icon(cx: &mut TestAppContext) {
     .join()
     .unwrap();
     assert_eq!(ini, utf16(cover), "desktop.ini is left as it was");
+}
+
+/// An Internet shortcut shows the icon its `[InternetShortcut]` section names (#1286): `IconFile`
+/// and `IconIndex`, a relative file taken from the shortcut's folder, in UTF-8 or UTF-16 files.
+/// One that names none, or none that can be read, is not asked about anything it doesn't name.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn internet_shortcuts_show_the_icon_they_name(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\url1286",
+        vec![
+            file("Steam.url", 100),
+            file("Relative.url", 100),
+            file("Plain.url", 100),
+        ],
+    );
+    let mut utf16 = vec![0xFF, 0xFE];
+    utf16.extend(
+        "[InternetShortcut]\r\nURL=steam://rungameid/730\r\nIconFile=D:\\steam\\games\\abc.ico\r\nIconIndex=1\r\n"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes),
+    );
+    fs.set_content(r"C:\url1286\Steam.url", utf16);
+    fs.set_content(
+        r"C:\url1286\Relative.url",
+        b"[InternetShortcut]\r\nURL=https://a.example/\r\nICONFILE=icons\\rel.ico\r\n".to_vec(),
+    );
+    fs.set_content(
+        r"C:\url1286\Plain.url",
+        b"[InternetShortcut]\r\nURL=https://a.example/\r\n".to_vec(),
+    );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\url1286");
+    wait_until(cx, &view, "load", loaded(r"C:\url1286"));
+
+    let wanted = [
+        (PathBuf::from(r"D:\steam\games\abc.ico"), 1),
+        (PathBuf::from(r"C:\url1286\icons\rel.ico"), 0),
+    ];
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !wanted.iter().all(|(file, index)| {
+        shell
+            .resource_icons
+            .lock()
+            .iter()
+            .any(|(f, i, _)| f == file && i == index)
+    }) {
+        assert!(
+            Instant::now() < deadline,
+            "{:?}",
+            shell.resource_icons.lock()
+        );
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        shell
+            .resource_icons
+            .lock()
+            .iter()
+            .all(|(f, ..)| wanted.iter().any(|(file, _)| f == file)),
+        "a shortcut without an icon asks for none: {:?}",
+        shell.resource_icons.lock()
+    );
 }
 
 /// Network locations get no thumbnails and no system icons (local disks only).
@@ -1056,6 +1249,46 @@ fn folders_show_the_pictures_they_hold(cx: &mut TestAppContext) {
     assert!(!cached(r"C:\album324\Tune\b.png"));
 }
 
+/// #1001: a folder of videos shows their frames on its icon, made by Windows like the grid's; a
+/// video Windows has no frame for is passed over for the next one.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn folders_of_videos_show_their_frames(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\videos1001", vec![picture_folder("Clips", 1)]);
+    fs.insert_dir(
+        r"C:\videos1001\Clips",
+        vec![
+            file("alpha.mkv", 100),
+            file("broken.mp4", 100),
+            file("clip.mov", 100),
+            file("notes.txt", 10),
+        ],
+    );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\videos1001");
+    wait_until(cx, &view, "load", loaded(r"C:\videos1001"));
+    cx.simulate_keystrokes("ctrl-shift-2");
+    let expected = vec![(
+        PathBuf::from(r"C:\videos1001\Clips"),
+        MediaKind::FolderPictures,
+    )];
+    draw_until(cx, "the folder's frames", |cx| {
+        view.update(cx, |v, cx| v.media.read(cx).loaded()) == expected
+    });
+    let asked = shell.video_thumbs.lock().clone();
+    assert_eq!(
+        asked,
+        [
+            PathBuf::from(r"C:\videos1001\Clips\alpha.mkv"),
+            PathBuf::from(r"C:\videos1001\Clips\broken.mp4"),
+            PathBuf::from(r"C:\videos1001\Clips\clip.mov"),
+        ],
+        "by name, until two frames are made"
+    );
+    assert!(cx.debug_bounds("folder-pictures").is_some());
+}
+
 /// Nothing is read for a folder's icon with "Show thumbnails" off, nor below medium icons.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
@@ -1210,6 +1443,42 @@ fn a_changed_folder_gets_its_picture(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| v.media.read(cx).loaded()) == expected
     });
     assert_eq!(picture_reads("C:\\change324").len(), 2, "read again once");
+}
+
+/// #280: Arke's own type icons wear the icon of their default app in a corner, asked once per
+/// type (never for a type Windows' icon stands for, which shows the app already), in the icons
+/// view; on a list's small icons it would hide what the file is.
+#[gpui::test]
+fn type_icons_wear_their_apps_badge(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\notes280",
+        vec![
+            file("a.txt", 10),
+            file("b.txt", 10),
+            file("c.zip", 10),
+            file("plan.dwg", 10),
+        ],
+    );
+    let shell = Arc::new(FakeShell::default());
+    shell.app_icon_types.lock().push("txt".to_owned());
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\notes280");
+    wait_until(cx, &view, "load", loaded(r"C:\notes280"));
+    draw_frames(cx, 3);
+    assert!(shell.app_icons.lock().is_empty(), "no badges in the list");
+    cx.simulate_keystrokes("ctrl-shift-2");
+    let badge = (PathBuf::from("*.txt"), MediaKind::AppBadge);
+    draw_until(cx, "the text files' badge", |cx| {
+        loaded_media(&view, cx).contains(&badge)
+    });
+    draw_frames(cx, 2);
+    assert!(
+        cx.debug_bounds("app-badge").is_some(),
+        "drawn on the text files' icons"
+    );
+    let mut asked = shell.app_icons.lock().clone();
+    asked.sort();
+    assert_eq!(asked, ["txt", "zip"], "once per type; not for the drawing");
 }
 
 /// On a disk that seeks, a photo's EXIF preview stands in for its bigger thumbnail and is drawn at

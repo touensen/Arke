@@ -73,14 +73,14 @@ fn click_named(cx: &mut VisualTestContext, selector: String) {
     cx.run_until_parked();
 }
 
-/// The command whose new keys are awaited, as a screen reader reads its key button ("Go up, press
-/// the keys"), and whether the keys pressed are taken (Swap is offered).
+/// The command whose new keys are awaited, as a screen reader reads its row ("Go up, press the
+/// keys"), and whether the keys pressed are taken (Swap is offered).
 fn recording(cx: &mut VisualTestContext) -> Option<(&'static str, bool)> {
     screen::connect(cx);
     let screen = screen::Screen::read(cx);
     let waiting = format!(", {}", t!("shortcuts.press"));
     let name = screen
-        .with_role("Button")
+        .with_role("ListItem")
         .find_map(|n| n.label().strip_suffix(waiting.as_str()))?;
     let id = COMMANDS
         .iter()
@@ -139,12 +139,31 @@ fn every_command_is_named_in_every_language() {
     for command in COMMANDS {
         let key = format!("cmd.{}", command.id);
         for locale in [
-            "en", "zh-TW", "zh-CN", "ja", "de", "es", "pt-BR", "ru", "fr", "ko",
+            "en", "zh-TW", "zh-CN", "ja", "de", "es", "pt-BR", "ru", "fr", "ko", "th",
         ] {
             let name = t!(&key, locale = locale).into_owned();
             assert_ne!(name, key, "{key} has no {locale} name");
         }
     }
+}
+
+/// #1627: a web page's address in the "Go to folder" box opens in the browser too.
+#[gpui::test]
+fn a_web_address_in_the_palette_opens_in_the_browser(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    let tabs = ws.read_with(cx, |ws, _| ws.tab_views().count());
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    cx.simulate_input("https://example.com/a?b=1");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let opened = cx.update(|_, cx| crate::workspace::update_page::opened_urls_for_test(cx));
+    assert_eq!(opened, ["https://example.com/a?b=1"]);
+    ws.read_with(cx, |ws, _| {
+        assert!(ws.palette.open.is_none());
+        assert_eq!(ws.tab_views().count(), tabs, "no tab for it");
+    });
 }
 
 #[gpui::test]
@@ -427,17 +446,16 @@ fn go_up_keys(cx: &mut VisualTestContext) -> usize {
     })
 }
 
-/// #604: Backspace while recording clears the command's key; Reset and Reset all bring it back.
+/// #604: the "×" of a row clears the command's key; Reset and Reset all bring it back. (Backspace
+/// used to do it while recording; it is a key to record now, #881 #891.)
 #[gpui::test]
-fn backspace_clears_a_key_and_reset_brings_it_back(cx: &mut TestAppContext) {
+fn the_cross_clears_a_key_and_reset_brings_it_back(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     // The default key, once for each page it works on.
     let default = go_up_keys(cx);
     assert!(default > 0);
     open_shortcuts(cx, "up one");
-    click(cx, "shortcut-key-go_up");
-    cx.simulate_keystrokes("backspace");
-    cx.run_until_parked();
+    click(cx, "shortcut-clear-go_up");
     assert_eq!(recording(cx), None);
     assert_eq!(
         shortcuts(cx),
@@ -467,9 +485,7 @@ fn backspace_clears_a_key_and_reset_brings_it_back(cx: &mut TestAppContext) {
     assert_eq!(go_up_keys(cx), default);
 
     // Clear again, then Reset all.
-    click(cx, "shortcut-key-go_up");
-    cx.simulate_keystrokes("backspace");
-    cx.run_until_parked();
+    click(cx, "shortcut-clear-go_up");
     assert_eq!(go_up_keys(cx), 0);
     click(cx, "shortcuts-reset-all");
     assert!(shortcuts(cx).is_empty());
@@ -517,23 +533,197 @@ fn clearing_the_quick_look_key_stops_space_opening_it(cx: &mut TestAppContext) {
     assert!(open(cx), "the default key is back");
 }
 
-/// #604: only a lone Backspace clears; with a modifier it is an ordinary key to record or ignore.
+/// #881 #891: Backspace is recorded like any other key (Shift+Backspace is not one); given to
+/// another command it is no longer Go up's key in the list.
 #[gpui::test]
-fn backspace_with_a_modifier_does_not_clear(cx: &mut TestAppContext) {
+fn backspace_is_recorded_as_a_key(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
-    open_shortcuts(cx, "up one");
-    click(cx, "shortcut-key-go_up");
+    open_shortcuts(cx, "Back");
+    click(cx, "shortcut-key-go_back");
     // Shift+Backspace cannot be a shortcut, so it is ignored and recording goes on.
     cx.simulate_keystrokes("shift-backspace");
-    assert_eq!(recording(cx), Some(("go_up", false)));
+    assert_eq!(recording(cx), Some(("go_back", false)));
     assert!(shortcuts(cx).is_empty());
-    // Ctrl+Backspace can be one: it records like any other key.
-    cx.simulate_keystrokes("ctrl-backspace");
+    cx.simulate_keystrokes("backspace");
     cx.run_until_parked();
     assert_eq!(recording(cx), None);
     assert_eq!(
         shortcuts(cx),
-        Overrides::from([("go_up".to_owned(), vec!["ctrl-backspace".to_owned()])])
+        Overrides::from([("go_back".to_owned(), vec!["backspace".to_owned()])])
+    );
+    cx.update(|_, cx| {
+        let map = cx.key_bindings();
+        let keys: BTreeSet<String> = map
+            .borrow()
+            .bindings_for_action(&crate::explorer::GoUp)
+            .map(|b| b.keystrokes()[0].unparse(gpui::OperatingSystem::Windows))
+            .collect();
+        assert_eq!(keys, BTreeSet::from(["alt-up".to_owned()]));
+    });
+}
+
+/// The rows of the shortcuts list as a screen reader meets them: the node and name of each item
+/// of the list, in order; `None` when the page has no such list.
+fn shortcut_items(cx: &mut VisualTestContext) -> Option<Vec<(accesskit::NodeId, String)>> {
+    screen::connect(cx);
+    let screen = screen::Screen::read(cx);
+    let list = screen
+        .with_role("List")
+        .find(|n| n.label() == t!("settings.shortcuts"))?;
+    Some(
+        list.children()
+            .into_iter()
+            .filter(|n| n.role() == "ListItem")
+            .map(|n| (n.id(), n.label().to_owned()))
+            .collect(),
+    )
+}
+
+/// What a screen reader reads as the one with the keyboard now.
+fn read_focus(cx: &mut VisualTestContext) -> Option<String> {
+    screen::connect(cx);
+    screen::Screen::read(cx)
+        .focused()
+        .map(|n| n.label().to_owned())
+}
+
+/// #881: the commands are a list for a screen reader, each item named by the command and its keys
+/// (or that it has none), and it follows the keys as they change.
+#[gpui::test]
+fn the_shortcuts_are_a_list_of_commands_and_their_keys(cx: &mut TestAppContext) {
+    let (_ws, cx) = start(cx);
+    open_shortcuts(cx, "up one");
+    let items = shortcut_items(cx).expect("the page is a list");
+    let go_up = COMMANDS.iter().find(|c| c.id == "go_up").unwrap();
+    let name = |keys: &str| format!("{}, {keys}", go_up.label());
+    let (_, label) = items
+        .iter()
+        .find(|(_, label)| label.starts_with(&format!("{}, ", go_up.label())))
+        .unwrap_or_else(|| panic!("Go up is an item of the list: {items:?}"));
+    assert_ne!(label, &name(&t!("shortcuts.none")), "its keys are told");
+    assert_ne!(label, &name(&t!("shortcuts.press")));
+
+    click(cx, "shortcut-clear-go_up");
+    let items = shortcut_items(cx).expect("the list is still there");
+    assert!(
+        items
+            .iter()
+            .any(|(_, label)| *label == name(&t!("shortcuts.none"))),
+        "no keys now: {items:?}"
+    );
+}
+
+/// #881: Up and Down move the keyboard between the rows, a screen reader reading each; Enter on a
+/// row starts recording its keys, and the keys go on working as before (Backspace is recorded).
+#[gpui::test]
+fn arrows_move_between_the_rows_and_enter_records(cx: &mut TestAppContext) {
+    let (_ws, cx) = start(cx);
+    open_shortcuts(cx, "tab");
+    let items = shortcut_items(cx).expect("the page is a list");
+    assert!(items.len() >= 3, "{items:?}");
+    cx.simulate_a11y_action(items[0].0, gpui::AccessibleAction::Focus);
+    cx.run_until_parked();
+    assert_eq!(read_focus(cx), Some(items[0].1.clone()));
+
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    assert_eq!(read_focus(cx), Some(items[1].1.clone()), "down");
+    cx.simulate_keystrokes("down up up up");
+    cx.run_until_parked();
+    assert_eq!(
+        read_focus(cx),
+        Some(items[0].1.clone()),
+        "up, and it stays on the first row at the top"
+    );
+
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    let second = items[1].1.split(", ").next().unwrap();
+    let id = COMMANDS.iter().find(|c| c.label() == second).unwrap().id;
+    assert_eq!(
+        recording(cx),
+        Some((id, false)),
+        "Enter records the row's keys"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(recording(cx), None);
+    assert!(shortcuts(cx).is_empty());
+}
+
+/// #881: the commands are one Tab stop: Tab goes from the search box to one row, then to that
+/// row's own buttons and out of the list, never through the other rows. Home, End, Page Down and
+/// Space work in it, and Delete takes the row's keys away.
+#[gpui::test]
+fn the_shortcuts_list_is_one_tab_stop_and_has_its_keys(cx: &mut TestAppContext) {
+    let (_ws, cx) = start(cx);
+    open_shortcuts(cx, "tab");
+    let items = shortcut_items(cx).expect("the page is a list");
+    assert!(items.len() >= 3, "{items:?}");
+    let is_item = |cx: &mut VisualTestContext| {
+        read_focus(cx).is_some_and(|label| items.iter().any(|(_, l)| *l == label))
+    };
+
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert_eq!(
+        read_focus(cx),
+        Some(items[0].1.clone()),
+        "Tab enters the list on its first row"
+    );
+    for _ in 0..3 {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        assert!(
+            !is_item(cx),
+            "Tab passes the other rows: {:?}",
+            read_focus(cx)
+        );
+    }
+
+    let last = items.len() - 1;
+    cx.simulate_a11y_action(items[0].0, gpui::AccessibleAction::Focus);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("end");
+    cx.run_until_parked();
+    assert_eq!(read_focus(cx), Some(items[last].1.clone()), "End");
+    cx.simulate_keystrokes("home");
+    cx.run_until_parked();
+    assert_eq!(read_focus(cx), Some(items[0].1.clone()), "Home");
+    cx.simulate_keystrokes("pagedown");
+    cx.run_until_parked();
+    assert_eq!(
+        read_focus(cx),
+        Some(items[last.min(8)].1.clone()),
+        "Page Down"
+    );
+    cx.simulate_keystrokes("pageup");
+    cx.run_until_parked();
+    assert_eq!(read_focus(cx), Some(items[0].1.clone()), "Page Up");
+
+    // Space records, as Enter does.
+    cx.simulate_keystrokes("space");
+    cx.run_until_parked();
+    assert!(recording(cx).is_some(), "Space records the row's keys");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // Delete takes the keys of the row the keyboard is on.
+    let none = t!("shortcuts.none").into_owned();
+    let (at, (_, label)) = items
+        .iter()
+        .enumerate()
+        .find(|(_, (_, l))| !l.ends_with(&none))
+        .expect("a command has keys");
+    cx.simulate_a11y_action(items[at].0, gpui::AccessibleAction::Focus);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("delete");
+    cx.run_until_parked();
+    let name = label.split(", ").next().unwrap();
+    assert_eq!(
+        read_focus(cx),
+        Some(format!("{name}, {none}")),
+        "its keys are gone and the keyboard is still on it"
     );
 }
 

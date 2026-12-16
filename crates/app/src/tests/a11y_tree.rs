@@ -790,6 +790,8 @@ const KEYED: &[&str] = &[
     "CheckBox",
     "ComboBox",
     "Link",
+    // The keyboard shortcuts list's current row is a stop (#881).
+    "ListItem",
     "RadioButton",
     "Slider",
     "Switch",
@@ -821,9 +823,17 @@ fn settings_controls(tree: &Value) -> std::collections::BTreeSet<String> {
             out.insert(format!("{} {}", role(node), label(node)));
         }
         if let Some(children) = node["children"].as_array() {
+            // A list is one stop (#881): Tab reaches its first item and that item's buttons, the
+            // arrow keys the others.
+            let take = if role(node) == "List" {
+                1
+            } else {
+                children.len()
+            };
             stack.extend(
                 children
                     .iter()
+                    .take(take)
                     .filter_map(|c| c.as_str())
                     .map(|k| &tree["nodes"][k]),
             );
@@ -1766,7 +1776,8 @@ fn the_sort_flyout_works_from_the_keyboard(cx: &mut TestAppContext) {
         "the flyout stays, the focus too"
     );
     cx.simulate_keystrokes("end");
-    assert_eq!(choice(cx).1, t!("settings.descending"), "End: the last");
+    // The grouping column's last row (#995).
+    assert_eq!(choice(cx).1, t!("menu.folders_own_group"), "End: the last");
     cx.simulate_keystrokes("escape");
     assert!(
         !view.update(cx, |v, _| v.sort_options.is_open()),
@@ -1798,8 +1809,8 @@ fn tab_goes_round_the_view_options_flyout(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
 }
 
-/// The View options flyout from the keyboard: Space opens it on the current layout; Down and
-/// Enter pick Icons; the slider's Right makes the icons bigger; Space flips a switch; Esc goes
+/// The View options flyout from the keyboard: Space opens it on the current layout; Down past List
+/// and Enter pick Icons; the slider's Right makes the icons bigger; Space flips a switch; Esc goes
 /// back to the button. Opened with the mouse, it leaves the focus in the list (#322).
 #[gpui::test]
 fn the_view_options_flyout_works_from_the_keyboard(cx: &mut TestAppContext) {
@@ -1820,6 +1831,16 @@ fn the_view_options_flyout_works_from_the_keyboard(cx: &mut TestAppContext) {
             "True".to_owned()
         ),
         "the focus is on the current layout"
+    );
+    cx.simulate_keystrokes("down");
+    assert_eq!(
+        choice(cx),
+        (
+            "RadioButton".to_owned(),
+            t!("view.list").into_owned(),
+            "False".to_owned()
+        ),
+        "List comes next"
     );
     cx.simulate_keystrokes("down");
     press(cx, "enter");
@@ -1853,9 +1874,16 @@ fn the_view_options_flyout_works_from_the_keyboard(cx: &mut TestAppContext) {
         focused(&tree(cx)),
         ("Switch".to_owned(), t!("settings.group_rows").into_owned())
     );
-    let grouped = settings_now(cx).group_rows;
+    // Grouping is the folder's own (#478): the setting stays the default.
+    let setting = settings_now(cx).group_rows;
+    let grouped = view.update(cx, |v, _| v.group_choice().on);
     press(cx, "space");
-    assert_eq!(settings_now(cx).group_rows, !grouped, "Space flips it");
+    assert_eq!(
+        view.update(cx, |v, _| v.group_choice().on),
+        !grouped,
+        "Space flips it"
+    );
+    assert_eq!(settings_now(cx).group_rows, setting);
     cx.simulate_keystrokes("escape");
     assert!(
         !view.update(cx, |v, _| v.view_options.is_open()),
@@ -1900,8 +1928,8 @@ fn home_on_the_first_card(cx: &mut VisualTestContext) {
 }
 
 /// The labels of the open tab, sidebar or Home menu.
-fn ws_menu(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
-    ws.update(cx, |ws, _| ws.menu_labels())
+fn ws_menu(cx: &mut VisualTestContext) -> Option<Vec<String>> {
+    super::side_menus::labels(cx)
 }
 
 /// A card's menu on Home (Shift+F10) takes the keyboard: a screen reader is in a menu, the
@@ -1914,7 +1942,7 @@ fn the_home_menu_takes_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
     home_on_the_first_card(cx);
 
     cx.simulate_keystrokes("shift-f10");
-    let labels = ws_menu(&ws, cx).expect("the card's menu is open");
+    let labels = ws_menu(cx).expect("the card's menu is open");
     assert!(labels.len() > 2, "{labels:?}");
     let t = tree(cx);
     let menu = gpui_focused(&t);
@@ -1946,10 +1974,9 @@ fn the_home_menu_takes_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
     // No submenus: Left and Right stay in the menu.
     cx.simulate_keystrokes("right left");
     assert_eq!(item(cx), row(0));
-    assert_eq!(ws.update(cx, |ws, _| ws.menu_highlighted()), Some(0));
 
     cx.simulate_keystrokes("escape");
-    assert_eq!(ws_menu(&ws, cx), None, "Esc closes it");
+    assert_eq!(ws_menu(cx), None, "Esc closes it");
     assert_eq!(
         focused(&tree(cx)),
         ("Button".to_owned(), "w".to_owned()),
@@ -1964,7 +1991,7 @@ fn the_home_menu_takes_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
     tree(cx);
     cx.simulate_keystrokes("down enter");
     cx.run_until_parked();
-    assert_eq!(ws_menu(&ws, cx), None, "Enter closes it");
+    assert_eq!(ws_menu(cx), None, "Enter closes it");
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), tabs + 1);
 }
 
@@ -1973,11 +2000,13 @@ fn the_home_menu_takes_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_modifier_on_its_own_leaves_the_home_menu_open(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     home_on_the_first_card(cx);
     cx.simulate_keystrokes("shift-f10");
     tree(cx);
     cx.simulate_keystrokes("down");
+    let row = focused(&tree(cx));
+    assert_eq!(row.0, "MenuItem", "{row:?}");
     for (key, mods) in [
         ("control", gpui::Modifiers::control()),
         ("shift", gpui::Modifiers::shift()),
@@ -1987,11 +2016,11 @@ fn a_modifier_on_its_own_leaves_the_home_menu_open(cx: &mut TestAppContext) {
         cx.simulate_modifiers_change(gpui::Modifiers::none());
         cx.simulate_keystrokes(key);
         cx.run_until_parked();
-        assert!(ws_menu(&ws, cx).is_some(), "{key} closed the menu");
+        assert!(ws_menu(cx).is_some(), "{key} closed the menu");
     }
-    assert_eq!(ws.update(cx, |ws, _| ws.menu_highlighted()), Some(0));
+    assert_eq!(focused(&tree(cx)), row, "on the same row");
     cx.simulate_keystrokes("escape");
-    assert_eq!(ws_menu(&ws, cx), None, "Esc still closes it");
+    assert_eq!(ws_menu(cx), None, "Esc still closes it");
 }
 
 /// Rename in a favorite's menu on Home, and F2 on its card, open the rename box with the sidebar
@@ -2000,12 +2029,12 @@ fn a_modifier_on_its_own_leaves_the_home_menu_open(cx: &mut TestAppContext) {
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_favorite_on_home_is_renamed_with_the_sidebar_collapsed(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     home_on_the_first_card(cx);
     cx.simulate_keystrokes("ctrl-b");
     let rename = t!("menu.rename").into_owned();
     cx.simulate_keystrokes("shift-f10");
-    let labels = ws_menu(&ws, cx).expect("the card's menu is open");
+    let labels = ws_menu(cx).expect("the card's menu is open");
     let row = labels
         .iter()
         .position(|l| *l == rename)
@@ -2162,10 +2191,10 @@ fn collapsing_the_sidebar_gives_the_keyboard_to_the_folder(cx: &mut TestAppConte
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn shift_and_the_menu_key_open_the_home_menu(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     home_on_the_first_card(cx);
     cx.simulate_keystrokes("shift-menu");
-    assert!(ws_menu(&ws, cx).is_some());
+    assert!(ws_menu(cx).is_some());
     assert_eq!(role(gpui_focused(&tree(cx))), "Menu");
 }
 
@@ -2173,15 +2202,15 @@ fn shift_and_the_menu_key_open_the_home_menu(cx: &mut TestAppContext) {
 /// keys back to where they were (#795).
 #[gpui::test]
 fn a_clicked_tab_menu_gives_the_keys_back(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     cx.simulate_keystrokes("down");
     let file = focused(&tree(cx));
     assert_eq!(file.0, "ListBoxOption", "{file:?}");
     super::side_menus::open_tab_menu(cx, 0);
-    assert!(ws_menu(&ws, cx).is_some(), "the tab's menu is open");
+    assert!(ws_menu(cx).is_some(), "the tab's menu is open");
     assert_eq!(role(gpui_focused(&tree(cx))), "Menu");
     cx.simulate_keystrokes("escape");
-    assert_eq!(ws_menu(&ws, cx), None);
+    assert_eq!(ws_menu(cx), None);
     assert_eq!(focused(&tree(cx)), file, "back on the file");
 }
 
@@ -2377,9 +2406,9 @@ fn told_access_keys(t: &Value, labels: &[String]) -> Vec<String> {
 /// The rows of the tab strip's menu tell their access keys, one letter to a row (#795).
 #[gpui::test]
 fn the_tab_menu_rows_tell_their_access_keys(cx: &mut TestAppContext) {
-    let (ws, cx) = window(cx);
+    let (_ws, cx) = window(cx);
     super::side_menus::open_tab_menu(cx, 0);
-    let labels = ws_menu(&ws, cx).expect("the tab's menu is open");
+    let labels = ws_menu(cx).expect("the tab's menu is open");
     assert!(labels.len() > 3, "{labels:?}");
     let keys = told_access_keys(&tree(cx), &labels);
     let mut unique = keys.clone();
@@ -2402,7 +2431,7 @@ fn a_letter_runs_its_row_of_the_home_menu(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     home_on_the_first_card(cx);
     cx.simulate_keystrokes("shift-f10");
-    let labels = ws_menu(&ws, cx).expect("the card's menu is open");
+    let labels = ws_menu(cx).expect("the card's menu is open");
     let t = tree(cx);
     let keys = told_access_keys(&t, &labels);
     let mut unique = keys.clone();
@@ -2422,14 +2451,14 @@ fn a_letter_runs_its_row_of_the_home_menu(cx: &mut TestAppContext) {
         .expect("a spare letter");
     cx.simulate_keystrokes(&spare.to_string());
     assert!(
-        ws_menu(&ws, cx).is_some(),
+        ws_menu(cx).is_some(),
         "nothing has {spare}: {labels:?} {keys:?}"
     );
 
     let tabs = ws.update(cx, |ws, _| ws.tab_views().count());
     cx.simulate_keystrokes(&t!("access.open_tab").to_lowercase());
     cx.run_until_parked();
-    assert_eq!(ws_menu(&ws, cx), None, "the key ran its row");
+    assert_eq!(ws_menu(cx), None, "the key ran its row");
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), tabs + 1);
 }
 

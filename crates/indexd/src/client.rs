@@ -208,15 +208,19 @@ fn connect(custom: Option<&str>) -> Result<OwnedHandle, ConnectError> {
     let name = wide(custom.unwrap_or(proto::PIPE_NAME));
     let started = Instant::now();
     let mut asked_to_start = false;
+    // What it waited for, logged when it gives up (Arke then watches instead, #1389).
+    let mut waiting: &str;
     let pipe = loop {
         match try_open(&name) {
             Ok(pipe) => break pipe,
             Err(err) if err.code() == ERROR_PIPE_BUSY.to_hresult() => {
+                waiting = "a free pipe instance";
                 // Ignored: the loop tries to open the pipe again either way, until the timeout.
                 // SAFETY: name is NUL-terminated and valid for the call.
                 let _ = unsafe { WaitNamedPipeW(PCWSTR(name.as_ptr()), 1000) };
             }
             Err(err) if err.code() == ERROR_FILE_NOT_FOUND.to_hresult() => {
+                waiting = "the service to start";
                 // Service not running: ask the system to start it (once), then wait for the pipe.
                 if let Some(service) = &service
                     && !asked_to_start
@@ -238,6 +242,10 @@ fn connect(custom: Option<&str>) -> Result<OwnedHandle, ConnectError> {
             }
         }
         if started.elapsed() > CONNECT_TIMEOUT {
+            log::warn!(
+                "Arke index service: gave up after {} s waiting for {waiting}",
+                CONNECT_TIMEOUT.as_secs()
+            );
             return Err(ConnectError::Failed);
         }
     };
@@ -293,8 +301,11 @@ fn receive(pipe: &OwnedHandle) -> io::Result<Reply> {
 /// Connects and checks the protocol version.
 fn session(custom: Option<&str>) -> Option<OwnedHandle> {
     let pipe = connect(custom).ok()?;
-    send(&pipe, &Request::Hello { version: VERSION }).ok()?;
-    match receive(&pipe).ok()? {
+    let reply = send(&pipe, &Request::Hello { version: VERSION }).and_then(|()| receive(&pipe));
+    let reply = reply
+        .inspect_err(|err| log::warn!("Arke index service didn't answer: {err}"))
+        .ok()?;
+    match reply {
         Reply::Hello { version } if version == VERSION => Some(pipe),
         other => {
             log::warn!("Arke index service version mismatch: {other:?}");

@@ -242,9 +242,17 @@ pub(crate) fn shutting_down() -> bool {
     arke_platform::linux::system::shutting_down()
 }
 
-/// Calls `handler` when a fatal signal is about to end the process.
-pub(crate) fn on_crash(handler: fn(u32, usize, &str)) {
-    arke_platform::linux::system::on_crash(handler);
+/// Calls `handler` when a fatal signal is about to end the process, with the signal, the address
+/// and the module (Linux reports no stack or touched address).
+pub(crate) fn on_crash(handler: fn(&Crash<'_>)) {
+    static HANDLER: std::sync::OnceLock<fn(&Crash<'_>)> = std::sync::OnceLock::new();
+    fn report(code: u32, address: usize, module: &str) {
+        if let Some(handler) = HANDLER.get() {
+            handler(&Crash::new(code, address, module.to_owned()));
+        }
+    }
+    let _ = HANDLER.set(handler);
+    arke_platform::linux::system::on_crash(report);
 }
 
 /// The desktop's double-click time.

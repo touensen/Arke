@@ -9,8 +9,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use arke_core::Entry;
+use arke_core::file_look::Look;
 use arke_core::filetype::{FileKind, file_kind};
-use arke_core::format::format_size;
+use arke_core::format::format_size_column;
 use arke_core::path::NameError;
 use gpui::{
     AnyElement, App, Entity, MouseButton, ObjectFit, Pixels, RenderImage, SharedString, Window,
@@ -32,9 +33,15 @@ fn rename_balloon_w() -> gpui::Pixels {
 /// Display name: with extensions hidden, files show only the stem (folders and dot-names
 /// unchanged).
 /// Name as displayed: the file name only (nested tree rows are named by their relative path),
-/// without the extension unless `show_ext`.
+/// without the extension unless `show_ext`. Shortcuts never show theirs, as in File Explorer
+/// (#889).
 pub(crate) fn shown_name(entry: &Entry, show_ext: bool) -> SharedString {
-    let name = arke_core::tree::leaf(&entry.name);
+    let name = match arke_core::tree::leaf(&entry.name) {
+        // A drive a search of the whole PC found, named by its path.
+        "" => &*entry.name,
+        leaf => leaf,
+    };
+    let show_ext = show_ext && !arke_core::filetype::never_shows_extension(entry);
     if show_ext || entry.is_dir_like() {
         return SharedString::from(name.to_owned());
     }
@@ -42,6 +49,15 @@ pub(crate) fn shown_name(entry: &Entry, show_ext: bool) -> SharedString {
         Some(dot) if dot > 0 => SharedString::from(name[..dot].to_owned()),
         _ => SharedString::from(name.to_owned()),
     }
+}
+
+/// [`shown_name`] for a file known by its path alone, as Home's recent files are.
+pub(crate) fn shown_file_name(path: &Path, show_ext: bool) -> SharedString {
+    let name = path
+        .file_name()
+        .map_or_default(|n| n.to_string_lossy().into_owned());
+    let file = Entry::new(name, arke_core::EntryKind::File, 0, None, 0);
+    shown_name(&file, show_ext)
 }
 
 /// A list row's highlight: its selection background, cursor ring, hover wash and drop target.
@@ -126,65 +142,102 @@ pub(super) fn names_in(entries: &[Entry], range: Range<usize>) -> Vec<Arc<str>> 
 /// Listener for a press on an item's name.
 pub(super) type NamePress = Box<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut App)>;
 
+/// The most rows the rename box under an icon grows to; a longer name scrolls inside it (#982).
+/// Ten rows of a tile's 12 px text show a name of about 120 characters whole at medium icons.
+pub(crate) const RENAME_MAX_LINES: usize = 10;
+
+/// Where a rename box sits, which decides its shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RenamePlace {
+    /// A Details or column row: one line, pulled left by its inset, so the text stays exactly
+    /// where the name was drawn instead of jumping right when renaming starts.
+    Row,
+    /// Over a photo on the photo wall: one line across the tile.
+    Caption,
+    /// Under an icon: as wide as the tile, the name wrapped onto as many centered rows as it
+    /// takes, the box growing down over the items below as File Explorer's does (#982).
+    Tile,
+}
+
 /// Name text, or the inline rename box with its problem message (if any) underneath.
 ///
-/// `in_row`: Details rows pull the box left by its inset, so the text stays exactly where the
-/// name was drawn instead of jumping right when renaming starts (grid tiles center the name, so
-/// they don't need it). In a tile the box spans the tile's width: tiles center their children,
-/// so without a width it would shrink to its border and hide the name (#38).
+/// `place`: see [`RenamePlace`]. Off a row the box spans the tile's width: tiles center their
+/// children, so without a width it would shrink to its border and hide the name (#38). Under an
+/// icon it keeps `box_h` of the tile's layout, and what it grows past that covers the items below
+/// ([`OverItems`]); the text wraps there only while the input is set to (`TextInput::set_wrap`,
+/// see `Explorer::rename_wrap`).
 ///
 /// `on_press`: a press on the name itself (not the space after it), for click-to-rename (#89).
 pub(super) fn name_cell(
     entry: &Entry,
     rename: Option<(Entity<TextInput>, Option<NameError>)>,
     shown: SharedString,
-    in_row: bool,
+    place: RenamePlace,
     on_press: Option<NamePress>,
     box_h: Pixels,
 ) -> AnyElement {
     match rename {
-        Some((input, problem)) => div()
-            .debug_selector(|| "rename-box".to_owned())
-            // Tab and Shift+Tab here go to the next and previous item (`explorer/ops.rs`).
-            .key_context("RenameBox")
-            // Presses stay in the box: the row under it would take focus back to the list, which
-            // commits the rename, and a double-click would open the file (#69).
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
-            .relative()
-            .map(|d| {
-                if in_row {
-                    d.flex_1().ml(-rename_inset())
+        Some((input, problem)) => {
+            let rename_box = div()
+                .debug_selector(|| "rename-box".to_owned())
+                // Tab and Shift+Tab here go to the next and previous item (`explorer/ops.rs`).
+                .key_context("RenameBox")
+                // Presses stay in the box: the row under it would take focus back to the list,
+                // which commits the rename, and a double-click would open the file (#69).
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                .map(|d| match place {
+                    RenamePlace::Row => d.relative().flex_1().ml(-rename_inset()).h(box_h),
+                    RenamePlace::Caption => d.relative().w_full().flex_none().h(box_h),
+                    // Over the items below: the pointer reaches none of them through it, and the
+                    // text is the tile label's size, so the name breaks where the label did.
+                    RenamePlace::Tile => d
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .min_h(box_h)
+                        .text_size(theme::fs_12())
+                        .block_mouse_except_scroll(),
+                })
+                .min_w_0()
+                // Shorter than its usual 24 (a compact row): a tighter line keeps the text whole.
+                .when(box_h < theme::s_24(), |d| {
+                    d.line_height(gpui::relative(theme::LH_TIGHT))
+                })
+                .px(rename_inset() - px(1.))
+                .flex()
+                .items_center()
+                .rounded(theme::r_4())
+                .bg(theme::surface())
+                .border_1()
+                .border_color(if problem.is_some() {
+                    theme::danger()
                 } else {
-                    d.w_full().flex_none()
-                }
-            })
-            .min_w_0()
-            .h(box_h)
-            // Shorter than its usual 24 (a compact row): a tighter line keeps the text whole.
-            .when(box_h < theme::s_24(), |d| d.line_height(gpui::relative(theme::LH_TIGHT)))
-            .px(rename_inset() - px(1.))
-            .flex()
-            .items_center()
-            .rounded(theme::r_4())
-            .bg(theme::surface())
-            .border_1()
-            .border_color(if problem.is_some() {
-                theme::danger()
-            } else {
-                theme::signal_line()
-            })
-            // Screen readers name the box "Rename".
-            .when(crate::a11y::active(), |d| {
-                d.child(crate::a11y::label_scope(t!("menu.rename").into_owned().into()))
-            })
-            .child(input)
-            .when(crate::a11y::active(), |d| {
-                d.child(crate::a11y::end_label_scope())
-            })
-            .children(problem.map(rename_balloon))
-            .into_any_element(),
+                    theme::signal_line()
+                })
+                // Screen readers name the box "Rename".
+                .when(crate::a11y::active(), |d| {
+                    d.child(crate::a11y::label_scope(t!("menu.rename").into_owned().into()))
+                })
+                .child(input)
+                .when(crate::a11y::active(), |d| {
+                    d.child(crate::a11y::end_label_scope())
+                })
+                .children(problem.map(rename_balloon));
+            match place {
+                RenamePlace::Row | RenamePlace::Caption => rename_box.into_any_element(),
+                // The tile's layout keeps the one line's height; the box over it grows down.
+                RenamePlace::Tile => div()
+                    .relative()
+                    .w_full()
+                    .flex_none()
+                    .h(box_h)
+                    .child(OverItems::new(rename_box))
+                    .into_any_element(),
+            }
+        }
         None => div()
             .flex_1()
             .min_w_0()
@@ -238,8 +291,81 @@ fn rename_balloon(problem: NameError) -> impl IntoElement {
     )
 }
 
-/// Item visual: thumbnail or system icon if available (thumbnails fill `image_size`), else the
-/// layered kind icon (`icon_size`).
+/// Its child laid out in place but drawn after everything else, as `gpui::deferred` draws, so the
+/// rename box under an icon covers the tiles below it, which are drawn later; unlike `deferred`,
+/// clipped to the list as the tile is, so where it grows past the list's edge it doesn't cover
+/// the bars around the list.
+pub(super) struct OverItems {
+    child: Option<AnyElement>,
+}
+
+impl OverItems {
+    fn new(child: impl IntoElement) -> Self {
+        Self {
+            child: Some(child.into_any_element()),
+        }
+    }
+}
+
+impl gpui::Element for OverItems {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, Self::RequestLayoutState) {
+        let layout = match self.child.as_mut() {
+            Some(child) => child.request_layout(window, cx),
+            None => window.request_layout(gpui::Style::default(), [], cx),
+        };
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        _bounds: gpui::Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> Self::PrepaintState {
+        if let Some(child) = self.child.take() {
+            let offset = window.element_offset();
+            let clip = window.content_mask();
+            window.defer_draw(child, offset, 0, Some(clip));
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        _bounds: gpui::Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+    }
+}
+
+/// The picture of an item that is in no folder listed (the Recycle Bin's; a view of a folder or of
+/// search results draws by [`super::decor::Decoration`]): its thumbnail or own icon if available
+/// (thumbnails fill `image_size`), else the layered kind icon (`icon_size`), with the shortcut
+/// arrow of a symlink or junction.
 pub(crate) fn entry_visual(
     entry: &Entry,
     image: Option<Arc<RenderImage>>,
@@ -247,44 +373,14 @@ pub(crate) fn entry_visual(
     icon_size: Pixels,
     scale: f32,
 ) -> AnyElement {
-    let visual = plain_visual(entry, image, image_size, icon_size, scale);
+    let visual = match image {
+        Some(image) => own_visual(image, image_size, icon_size, scale),
+        None => entry_icon(entry, icon_size),
+    };
     if entry.is_link() {
-        // Symlinks and junctions get Explorer's shortcut arrow.
         return super::super::details::with_link_badge(visual, icon_size);
     }
     visual
-}
-
-/// [`entry_visual`], except that a server's shares (`share`: the folder listed is `\\nas`) get the
-/// network share icon instead of a folder, and a known folder (`known`, see [`KnownHere`] and
-/// [`crate::media::MediaStore::known_folder`]) its own icon (#915), unless it has an icon of its
-/// own (`image`: one the user picked in its `desktop.ini`).
-pub(crate) fn listed_visual(
-    share: bool,
-    entry: &Entry,
-    known: Option<KnownFolder>,
-    image: Option<Arc<RenderImage>>,
-    image_size: Pixels,
-    icon_size: Pixels,
-    scale: f32,
-) -> AnyElement {
-    if share {
-        return crate::assets::tinted(Icon::NetDrive, icon_size, theme::text_muted());
-    }
-    if image.is_none()
-        && let Some(kind) = known
-        && let Some(icon) = known_folder_icon(kind, icon_size)
-    {
-        let name = Arc::clone(&entry.name);
-        let visual = icon
-            .debug_selector(move || format!("known-icon:{name}:{kind:?}"))
-            .into_any_element();
-        if entry.is_link() {
-            return super::super::details::with_link_badge(visual, icon_size);
-        }
-        return visual;
-    }
-    entry_visual(entry, image, image_size, icon_size, scale)
 }
 
 /// The current user's known folders (Desktop, Downloads, ...) in or under a folder being listed,
@@ -310,7 +406,8 @@ impl KnownHere {
             }
             let here: &str = dir_key.get_or_insert_with(|| arke_core::path::key(dir));
             let key = arke_core::path::key(&place.path);
-            if key != here && arke_core::path::key_within(&key, here) {
+            // No folder: the hits of a search of the whole PC, named by their whole path.
+            if here.is_empty() || (key != here && arke_core::path::key_within(&key, here)) {
                 found.push((key, kind));
             }
         }
@@ -344,7 +441,7 @@ impl KnownHere {
 
 /// The place icon whose color and glyph a known folder wears in the list, or `None` for one that
 /// keeps the plain folder (the user's own folder).
-const fn known_glyph(kind: KnownFolder) -> Option<Icon> {
+pub(super) const fn known_glyph(kind: KnownFolder) -> Option<Icon> {
     match kind {
         KnownFolder::Profile => None,
         KnownFolder::Desktop => Some(Icon::KfDesktop),
@@ -391,7 +488,7 @@ pub(crate) fn known_folder_icon(kind: KnownFolder, size: Pixels) -> Option<gpui:
 /// The play mark on a video's frame in the icons view (#481): a small round badge in the
 /// picture's bottom-right corner, on the overlay surface like the app's other badges. `frame` is
 /// drawn contained in a `side` square, so the mark sits on the picture, not on the space beside
-/// it. `None` for an image drawn as an icon (a video's type icon, see `plain_visual`: `icon` is
+/// it. `None` for an image drawn as an icon (a video's type icon, see [`own_visual`]: `icon` is
 /// the icon size on a display scaled by `scale`), and on tiles smaller than large icons.
 pub(super) fn video_badge(
     frame: &RenderImage,
@@ -402,7 +499,7 @@ pub(super) fn video_badge(
     let frame_size = frame.size(0);
     let (w, h) = (frame_size.width.0 as f32, frame_size.height.0 as f32);
     // Small and medium icons have no room for it beside the picture's own content.
-    if is_system_icon_image(frame_size.width.0, icon, scale)
+    if is_system_icon_image(frame_size.width.0, frame_size.height.0, icon, scale)
         || h <= 0.
         || side < theme::scaled_px(72.)
     {
@@ -440,45 +537,99 @@ pub(super) fn video_badge(
     )
 }
 
-/// Whether `dir` is a server whose items are its shares (see [`listed_visual`]).
+/// The default app's badge on Arke's own type icons (#280): its side as a share of the icon's,
+/// the corner the icons' letters keep clear of.
+const APP_BADGE_SHARE: f32 = 0.42;
+/// Icons drawn smaller than this (at 100% interface scale) get no badge: in a list it would hide
+/// the picture, which says there what the file is.
+const APP_BADGE_MIN_ICON: f32 = 32.;
+/// The badge's largest side up to large icons (at 100% interface scale): their icons grew from 64
+/// to 80 (#1301) and the badge stayed as it was. Extra large icons keep their share.
+const APP_BADGE_LARGE_MAX: f32 = 32.;
+
+/// How big the default app's badge is on a type icon drawn `icon` wide (#280); `None` for an
+/// icon too small to carry one. Sizes: [`APP_BADGE_SHARE`], [`APP_BADGE_MIN_ICON`],
+/// [`APP_BADGE_LARGE_MAX`].
+pub(crate) fn app_badge_side(icon: Pixels) -> Option<Pixels> {
+    (icon >= theme::scaled_px(APP_BADGE_MIN_ICON)).then(|| {
+        let side = icon * APP_BADGE_SHARE;
+        if icon <= theme::scaled_px(f32::from(theme::TILE_LARGE.icon)) {
+            side.min(theme::scaled_px(APP_BADGE_LARGE_MAX))
+        } else {
+            side
+        }
+    })
+}
+
+/// `visual`, an item's icon `icon` wide, with the icon of the app that opens it (`badge`, see
+/// [`crate::media::MediaKey::app_badge`]) in its bottom-right corner, as File Explorer's type
+/// icons carry the app's (#280). `visual` as it is without a badge.
+pub(crate) fn with_app_badge(
+    visual: AnyElement,
+    badge: Option<Arc<RenderImage>>,
+    icon: Pixels,
+) -> AnyElement {
+    let (Some(badge), Some(side)) = (badge, app_badge_side(icon)) else {
+        return visual;
+    };
+    div()
+        .relative()
+        .size(icon)
+        .flex_none()
+        .child(visual)
+        .child(
+            div()
+                .debug_selector(|| "app-badge".to_owned())
+                .absolute()
+                .right_0()
+                .bottom_0()
+                .size(side)
+                .child(img(badge).size(side).object_fit(ObjectFit::Contain)),
+        )
+        .into_any_element()
+}
+
+/// Whether `dir` is a server whose items are its shares, drawn with the network share's icon.
 pub(crate) fn lists_shares(dir: Option<&Path>) -> bool {
     dir.and_then(arke_core::net::share_server).is_some()
 }
 
-/// Whether a picture `width` pixels wide is a system icon, which is asked for at the physical size
-/// the kind icon is drawn at ([`crate::media::icon_source_px`]), rather than a thumbnail, which
-/// is decoded at a bigger one.
-pub(super) fn is_system_icon_image(width: i32, icon_size: Pixels, scale: f32) -> bool {
-    u32::try_from(width)
-        .is_ok_and(|w| w <= crate::media::icon_source_px(f32::from(icon_size), scale))
+/// Whether a picture `width` by `height` pixels is a system icon, which is asked for at the
+/// physical size the kind icon is drawn at ([`crate::media::icon_source_px`]), rather than a
+/// thumbnail, which is decoded at a bigger one. Icons are squares, so it is the longest side that
+/// has to fit: a portrait photo's width alone does (63 by 128 for a 419 by 858 picture, #1265).
+pub(super) fn is_system_icon_image(width: i32, height: i32, icon_size: Pixels, scale: f32) -> bool {
+    let limit = crate::media::icon_source_px(f32::from(icon_size), scale);
+    match (u32::try_from(width), u32::try_from(height)) {
+        (Ok(w), Ok(h)) => w.max(h) <= limit,
+        _ => false,
+    }
 }
 
-fn plain_visual(
-    entry: &Entry,
-    image: Option<Arc<RenderImage>>,
+/// An item's own picture: its thumbnail, `image_size` wide, or its icon, `icon_size` wide.
+pub(super) fn own_visual(
+    image: Arc<RenderImage>,
     image_size: Pixels,
     icon_size: Pixels,
     scale: f32,
 ) -> AnyElement {
-    if let Some(image) = image {
-        // System icons are squares asked for at the size they are drawn at (the icon size on a
-        // display scaled by `scale`) and keep icon size; thumbnails are decoded bigger and fill
-        // the image area, and so does a photo's preview standing in for one, however small.
-        let size = if is_system_icon_image(image.size(0).width.0, icon_size, scale)
-            && !crate::media::is_preview(&image)
-        {
-            icon_size
-        } else {
-            image_size
-        };
-        return img(image)
-            .size(size)
-            .flex_none()
-            .rounded(theme::r_4())
-            .object_fit(ObjectFit::Contain)
-            .into_any_element();
-    }
-    kind_icon(file_kind(entry), icon_size)
+    // System icons are squares asked for at the size they are drawn at (the icon size on a display
+    // scaled by `scale`) and keep icon size; thumbnails are decoded bigger and fill the image
+    // area, and so does a photo's preview standing in for one, however small.
+    let frame = image.size(0);
+    let size = if is_system_icon_image(frame.width.0, frame.height.0, icon_size, scale)
+        && !crate::media::is_preview(&image)
+    {
+        icon_size
+    } else {
+        image_size
+    };
+    img(image)
+        .size(size)
+        .flex_none()
+        .rounded(theme::r_4())
+        .object_fit(ObjectFit::Contain)
+        .into_any_element()
 }
 
 /// A folder holding pictures in the icons view (#324): the large folder icon with its pictures,
@@ -516,8 +667,8 @@ pub(crate) fn folder_with_pictures(pictures: Arc<RenderImage>, size: Pixels) -> 
         .into_any_element()
 }
 
-/// Layered kind icon: folders are two amber layers, files are white paper, outline and a colored
-/// glyph.
+/// A kind's icon: folders are two amber layers, files a picture of their kind
+/// (`crate::file_icons`). Where the file is known, [`entry_icon`] or [`typed_icon`] tell more.
 pub(crate) fn kind_icon(kind: FileKind, size: Pixels) -> AnyElement {
     let layer = |icon: Icon, color: gpui::Rgba| {
         svg()
@@ -528,11 +679,10 @@ pub(crate) fn kind_icon(kind: FileKind, size: Pixels) -> AnyElement {
             .path(icon.path())
             .text_color(color)
     };
-    let base = div().relative().size(size).flex_none();
-    let small = size <= small_icon();
     if kind == FileKind::Folder {
+        let base = div().relative().size(size).flex_none();
         let (back, front) = theme::folder_colors();
-        if small {
+        if size <= small_icon() {
             return base
                 .child(layer(Icon::FolderBack, back))
                 .child(layer(Icon::FolderFront, front))
@@ -548,39 +698,35 @@ pub(crate) fn kind_icon(kind: FileKind, size: Pixels) -> AnyElement {
             .child(layer(Icon::FolderLgLip, lip))
             .into_any_element();
     }
-    let glyph = theme::file_glyph(kind);
-    // Small icons: tint the paper with the kind color and enlarge the glyph around its center,
-    // staying within the paper.
-    let (fill, line) = match glyph {
-        Some((_, color)) if small => theme::small_page_colors(color),
-        _ => theme::page_colors(),
-    };
-    base.child(layer(Icon::PageFill, fill))
-        .child(layer(Icon::PageLine, line))
-        .children(glyph.map(|(icon, color)| {
-            if !small {
-                return layer(icon, color);
-            }
-            // The glyph is centered at roughly (8, 9.8) on the 16-unit canvas; scale by GLYPH_ZOOM
-            // around that center.
-            let big = size * GLYPH_ZOOM;
-            svg()
-                .absolute()
-                .left(size * (-(GLYPH_ZOOM - 1.) * 0.5))
-                .top(size * (-(GLYPH_ZOOM - 1.) * (9.8 / 16.)))
-                .size(big)
-                .path(icon.path())
-                .text_color(color)
-        }))
-        .into_any_element()
+    crate::file_icons::icon(Look::of(kind, ""), size)
 }
 
-/// Icons at or below this size count as small (list, Ctrl+T, menus)
+/// The icon of a file of `kind` with the lowercase extension `ext`, which tells formats sharing a
+/// kind apart ([`Look`]); a folder's for a folder.
+pub(crate) fn typed_icon(kind: FileKind, ext: &str, size: Pixels) -> AnyElement {
+    if kind == FileKind::Folder {
+        return kind_icon(kind, size);
+    }
+    crate::file_icons::icon(Look::of(kind, ext), size)
+}
+
+/// [`typed_icon`] for an item of a listing.
+pub(crate) fn entry_icon(entry: &Entry, size: Pixels) -> AnyElement {
+    typed_icon(file_kind(entry), entry.extension(), size)
+}
+
+/// [`typed_icon`] for a file known by its path alone.
+pub(crate) fn path_icon(path: &Path, size: Pixels) -> AnyElement {
+    let ext = path
+        .extension()
+        .map_or_default(|e| e.to_string_lossy().to_lowercase());
+    typed_icon(arke_core::filetype::kind_for_extension(&ext), &ext, size)
+}
+
+/// Folder icons at or below this size count as small (list, Ctrl+T, menus)
 fn small_icon() -> gpui::Pixels {
     crate::theme::scaled_px(20.)
 }
-/// Glyph scale for small icons
-const GLYPH_ZOOM: f32 = 1.25;
 
 /// Size column: files show their own size; folders use the background result (a dim "…" or the last
 /// value while computing).
@@ -609,13 +755,16 @@ pub(in crate::explorer) fn hit_location(base: Option<&Path>, hit: &arke_core::Se
     }
 }
 
+/// The Size column's cell, `width` wide (the folder's own column, or the app-wide one).
 pub(in crate::explorer) fn size_cell(
     entry: &Entry,
     folder: super::super::sizes::FolderSize,
+    width: gpui::Pixels,
 ) -> impl IntoElement {
     let (text, subtle) = size_text(entry, folder);
     div()
-        .w(crate::prefs::size_width())
+        .debug_selector(|| format!("size:{}:{text}", entry.name))
+        .w(width)
         .flex_none()
         .flex()
         .justify_end()
@@ -635,12 +784,12 @@ pub(in crate::explorer) fn size_text(
     use super::super::sizes::FolderSize;
     if entry.is_dir_like() {
         match folder {
-            FolderSize::Known { bytes, fresh } => (format_size(bytes), !fresh),
+            FolderSize::Known { bytes, fresh } => (format_size_column(bytes), !fresh),
             FolderSize::Computing => ("…".to_owned(), true),
             FolderSize::Unknown => (String::new(), false),
         }
     } else {
-        (format_size(entry.size), false)
+        (format_size_column(entry.size), false)
     }
 }
 
@@ -656,36 +805,35 @@ pub(crate) fn date_cell(text: SharedString, width: Pixels) -> gpui::Div {
         .child(text)
 }
 
-/// Cloud file state after the name, like Explorer: a cloud for online-only; inside sync roots a
-/// check for local files, a filled one for "Always keep on this device", arrows while syncing and
-/// a warning for files that aren't synced. Hover names the state. Reads attributes and
-/// placeholder info only, never contents.
-pub(super) fn cloud_badge(
-    ix: usize,
-    entry: &Entry,
-    in_cloud: bool,
-    sync: Option<arke_core::entry::CloudSync>,
-) -> Option<impl IntoElement> {
-    use arke_core::entry::CloudStatus as S;
-    let (icon, color, tip) = match entry.cloud_status(in_cloud, sync)? {
-        S::OnlineOnly => (Icon::Cloud, theme::text_subtle(), t!("cloud.online_only")),
-        S::Local => (Icon::CloudLocal, theme::synced(), t!("cloud.local")),
-        S::Pinned => (Icon::CloudPinned, theme::synced(), t!("cloud.pinned")),
-        S::Syncing => (Icon::CloudSyncing, theme::syncing(), t!("cloud.syncing")),
-        S::NotSynced => (Icon::CloudError, theme::danger(), t!("cloud.not_synced")),
-    };
-    Some(
-        div()
-            .id(("cloud-badge", ix))
-            .flex_none()
-            .tooltip(crate::workspace::tooltip(tip.into_owned()))
-            .child(
-                svg()
-                    .path(icon.path())
-                    .size(theme::icon())
-                    .text_color(color),
-            ),
-    )
+#[cfg(test)]
+mod whole_pc_hit_tests {
+    use std::path::{Path, PathBuf};
+
+    use arke_core::{Entry, EntryKind};
+
+    use super::{KnownHere, shown_name};
+    use crate::shell::{KnownFolder, Place, PlaceKind};
+
+    /// The hits of a search of the whole PC have no folder in common, and are named by their
+    /// whole path: the user's Downloads is still told among them, and a drive has a name.
+    #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
+    fn hits_named_by_their_whole_path_are_told_too() {
+        let hit = |path: &str| Entry::new(path, EntryKind::Dir, 0, None, 0);
+        let places = [Place {
+            label: "Downloads".into(),
+            path: PathBuf::from(r"D:\My files\Downloads"),
+            kind: PlaceKind::Folder(KnownFolder::Downloads),
+        }];
+        let here = KnownHere::new(Path::new(""), &places);
+        assert_eq!(
+            here.of(&hit(r"D:\My files\Downloads")),
+            Some(KnownFolder::Downloads)
+        );
+        assert_eq!(here.of(&hit(r"D:\Other\Downloads")), None);
+        assert_eq!(shown_name(&hit(r"D:\My files"), true).as_ref(), "My files");
+        assert_eq!(shown_name(&hit(r"D:\"), true).as_ref(), r"D:\");
+    }
 }
 
 #[cfg(test)]
@@ -696,13 +844,24 @@ mod icon_image_tests {
     #[test]
     fn system_icons_are_told_from_thumbnails_by_the_size_they_were_asked_at() {
         // A 64 px tile icon at 150% is a 96 px picture; the thumbnail beside it is 192.
-        assert!(is_system_icon_image(96, px(64.), 1.5));
-        assert!(!is_system_icon_image(192, px(64.), 1.5));
+        assert!(is_system_icon_image(96, 96, px(64.), 1.5));
+        assert!(!is_system_icon_image(192, 192, px(64.), 1.5));
         // At 100% the same icon is 64 px.
-        assert!(is_system_icon_image(64, px(64.), 1.));
-        assert!(!is_system_icon_image(96, px(64.), 1.));
+        assert!(is_system_icon_image(64, 64, px(64.), 1.));
+        assert!(!is_system_icon_image(96, 96, px(64.), 1.));
         // The largest icon frame is the limit.
-        assert!(is_system_icon_image(256, px(160.), 2.));
-        assert!(!is_system_icon_image(-1, px(64.), 1.));
+        assert!(is_system_icon_image(256, 256, px(160.), 2.));
+        assert!(!is_system_icon_image(-1, -1, px(64.), 1.));
+    }
+
+    #[test]
+    fn a_portrait_thumbnail_is_no_system_icon() {
+        // A 419 by 858 photo decoded to fit a 128 px box is 63 by 128: narrower than the 80 px
+        // an icon is asked for at 125%, but taller than it (#1265).
+        assert!(!is_system_icon_image(63, 128, px(64.), 1.25));
+        // A landscape one was never taken for an icon.
+        assert!(!is_system_icon_image(128, 63, px(64.), 1.25));
+        // A real icon, a square, still is.
+        assert!(is_system_icon_image(80, 80, px(64.), 1.25));
     }
 }

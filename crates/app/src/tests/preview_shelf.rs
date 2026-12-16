@@ -259,6 +259,41 @@ fn cloud_folders_are_announced_and_rechecked(cx: &mut TestAppContext) {
     assert_eq!(*shell.folder_visits.lock(), [announced, (slot, None)]);
 }
 
+/// A folder whose files are online-only looks like any folder by its attributes: it shows the
+/// cloud, as the sync client says, not the check of a folder that is all here. The sync client is
+/// asked once per folder drawn, as before.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_folder_of_online_only_files_shows_the_cloud(cx: &mut TestAppContext) {
+    use arke_core::entry::CloudStatus;
+    let fs = FakeFs::new();
+    let folder = |name: &str| Entry::new(name, EntryKind::Dir, 0, None, 0x410);
+    fs.insert_dir(
+        Path::new(r"C:\Cloud"),
+        vec![folder("here"), folder("online")],
+    );
+    let shell = Arc::new(FakeShell::default());
+    *shell.cloud.lock() = crate::shell::CloudScan {
+        sync_root: true,
+        ..Default::default()
+    };
+    *shell.holding_online_only.lock() = vec![Arc::from("online")];
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\Cloud");
+    wait_until(cx, &view, "load", loaded(r"C:\Cloud"));
+    let status = |v: &Explorer, name: &str| {
+        let sync = v.cloud.sync_of(name);
+        folder(name).cloud_status(true, sync)
+    };
+    wait_until(cx, &view, "the cloud", |v| {
+        status(v, "online") == Some(CloudStatus::OnlineOnly)
+    });
+    view.update(cx, |v, _| {
+        assert_eq!(status(v, "here"), Some(CloudStatus::Local));
+    });
+    let asked = shell.provider_reads.lock().concat();
+    assert_eq!(asked.iter().filter(|n| &***n == "online").count(), 1);
+}
+
 /// #1059: a hint that changed nothing reads again only the items still uploading, not every drawn
 /// item (each read asks the sync client, which may answer with another hint); a file written is
 /// read again.
@@ -642,7 +677,7 @@ fn dragging_the_preview_edge_resizes_and_saves_it(cx: &mut TestAppContext) {
     let wider = shell.pdf_renders.lock().last().map(|(_, _, size)| size.0);
     assert!(wider > first.map(|size| size.0), "{first:?} → {wider:?}");
 
-    // Way past the list's minimum: the list keeps its room.
+    // Way past what the list's columns need: the list keeps its room.
     let edge = view.update(cx, |v, _| v.list_bounds_for_test()).right();
     let grab = point(edge + px(3.), y);
     cx.simulate_mouse_down(grab, MouseButton::Left, Modifiers::none());
@@ -656,7 +691,7 @@ fn dragging_the_preview_edge_resizes_and_saves_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let room = view.update(cx, |v, _| v.preview_room_for_test());
     assert_eq!(width(&view, cx), px(room));
-    assert!(room < 960. && room > 600., "{room}");
+    assert!(room < 960. && room > 400., "{room}");
 
     // Double click on the edge: automatic again.
     let edge = view.update(cx, |v, _| v.list_bounds_for_test()).right();

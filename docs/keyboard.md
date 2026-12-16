@@ -4,7 +4,9 @@ Everything in Arke can be reached from the keyboard. This page lists the default
 the part of the window you are in. It is written to be read with a screen reader.
 
 - Every shortcut below can be changed in **Settings › Keyboard shortcuts**. The page also lets you
-  search for a command or a key.
+  search for a command or a key. The commands are a list that is one Tab stop: Up, Down, Home, End,
+  Page Up and Page Down move in it, Enter or Space records a new key, Delete takes the keys away,
+  and Tab goes to the command's own buttons (reset, remove) and then out of the list.
 - **Ctrl+Shift+P** opens the command palette: type part of a command's name and press Enter to run
   it. Each row shows its current key. This also works for commands that have no key by default.
 - Where this guide says "Enter", a screen reader's default action (the key that clicks the item
@@ -45,8 +47,9 @@ Moving and selecting:
 | Shift+Up, Down, Page Up, Page Down, Home, End | Extend the selection |
 | Ctrl+Up, Ctrl+Down, Ctrl+Home, Ctrl+End | Move the cursor only, without changing what is selected. Then Ctrl+Space adds or removes the item under it, so items that aren't next to each other can be picked from the keyboard. In icon views Ctrl+Left and Ctrl+Right move sideways too. A screen reader announces the item under the cursor and whether it is selected |
 | Ctrl+A | Select all |
+| Ctrl+numpad plus | Size every column of the Details view to fit its content |
 | Ctrl+Space or Ctrl+Alt+Space | Add or remove the item under the cursor from the selection. Use Ctrl+Alt+Space where Ctrl+Space turns a Chinese input method on and off |
-| Type letters | Jump to the next item whose name starts with what you typed (type-to-jump). Space is part of the name while you are typing. With a Chinese, Japanese or Korean input method, the jump comes when you commit what you composed; the composition shows in a small box under the selected item |
+| Type letters | Jump to the next item whose name starts with what you typed (type-to-jump). When no name does, Windows' default sound plays. Space is part of the name while you are typing. With a Chinese, Japanese or Korean input method, the jump comes when you commit what you composed; the composition shows in a small box under the selected item |
 | Esc | Close Quick look if it is open, otherwise clear the filter, otherwise clear the selection |
 
 Opening and navigating:
@@ -54,7 +57,7 @@ Opening and navigating:
 | Keys | Action |
 | --- | --- |
 | Enter | Open the item (a folder opens in the same tab) |
-| Ctrl+Enter | Open the folder in a new tab |
+| Ctrl+Enter | Open the folder in a new tab (several selected: each in its own, up to 8) |
 | Shift+Enter | Open file location (from search results, go to the folder that holds the item) |
 | Alt+Enter | Properties |
 | Backspace or Alt+Up | Go up to the parent folder |
@@ -112,6 +115,7 @@ keyboard starts on Continue:
 | --- | --- |
 | Ctrl+Shift+6 | Details view |
 | Ctrl+Shift+1, 2, 3, 4 | Icons: extra large, large, medium, small |
+| Ctrl+Shift+5 | List view |
 | Ctrl+Shift+9 | Photos: the photo wall |
 | Ctrl+= , Ctrl+- , Ctrl+0 | Zoom the list in, out, reset |
 
@@ -119,8 +123,12 @@ On the photo wall, Up and Down move within a column of pictures, Left and Right 
 and next item in the folder's order, Page Up and Page Down a screen within the column, and
 Ctrl+mouse wheel changes the pictures' size.
 
-Columns view and "Expand folders in the list" have no key by default; use the command palette or
-assign a key in Settings.
+In the List view, Up and Down move to the previous and next item (on into the next column), Left
+and Right to the item beside in the column before or after, and Page Up and Page Down a screen of
+columns. The mouse wheel scrolls the columns sideways.
+
+Columns view, "Expand folders in the list", "Collapse all groups" and "Expand all groups" have no
+key by default; use the command palette or assign a key in Settings.
 
 ## Sidebar
 
@@ -157,14 +165,16 @@ keyboard starts on its first button, which a screen reader announces.
 
 "Edit layout" in the command palette (a key can be given to it in Settings › Keyboard shortcuts),
 the pen beside Back and Forward, or "Edit layout…" in a toolbar button's menu opens it. It is one
-stop; a screen reader announces the item the keyboard is on, and what moved.
+stop; a screen reader announces these keys as it opens, the item the keyboard is on, and what
+moved. Once it closes the keyboard goes back to where it was.
 
 | Keys | Action |
 | --- | --- |
-| Tab, Shift+Tab | Next or previous item, then the hidden items, Cancel and Done |
-| Shift+Alt+Left, Right, Up, Down · Shift+Alt+Home, End | Move the item one place · to the first or last place; the navigation buttons go between the sidebar and the toolbar, the tabs on top between their row and the title bar |
-| Delete | Hide the item (it goes to the hidden items) |
-| Enter | Show the hidden item again; press Cancel or Done |
+| Tab, Shift+Tab, or Right, Down, Left, Up | Next or previous item, hidden ones too, then the preview's choices, the tabs' places, Reset all, Cancel and Done |
+| Home, End | First item, or Done |
+| Shift+Alt+Left, Right, Up, Down · Shift+Alt+Home, End | Move the item one place · to the first or last place; the navigation buttons go between the sidebar and the toolbar |
+| Delete | Hide the item (it stays where it is, faded) |
+| Enter or Space | Show the hidden item again; pick the choice; press the button |
 | Esc | Close the editor and put everything back as it was |
 
 ## Error messages

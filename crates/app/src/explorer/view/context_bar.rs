@@ -363,7 +363,7 @@ impl Explorer {
                 Item::Sync
                     if shown
                         && self.pane.pair_toggles
-                        && !self.locked
+                        && self.pane.syncable
                         && !fold.toggles_folded() =>
                 {
                     let sync = self.render_sync_toggle(cx);
@@ -409,8 +409,8 @@ impl Explorer {
         .id("view-tools")
     }
 
-    /// Details, Icons, Columns and the photo wall, with the view options flyout's chevron at the
-    /// end.
+    /// Details, List, Icons, Columns and the photo wall, with the view options flyout's chevron at
+    /// the end.
     fn render_view_switcher(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The shared segmented control, as the search scope strip: a recessed track with the
         // current view raised in it.
@@ -426,6 +426,15 @@ impl Explorer {
                 t!("ctx.view_details"),
                 cx.listener(|this, _: &ClickEvent, w, cx| {
                     this.view_details(&ViewDetails, w, cx);
+                }),
+            ))
+            .child(segment(
+                "view-list",
+                Icon::ViewFlow,
+                self.view_mode == ViewMode::List,
+                t!("ctx.view_list"),
+                cx.listener(|this, _: &ClickEvent, w, cx| {
+                    this.view_list(&super::super::ViewList, w, cx);
                 }),
             ))
             .child(segment(
@@ -684,7 +693,7 @@ impl Explorer {
         // Synchronized browsing and compare (the last pane of a split tab), unless hidden. A
         // pinned tab has no synchronized browsing.
         let toggles = if self.pane.pair_toggles {
-            let sync = !self.locked && bar.shows(Item::Sync);
+            let sync = self.pane.syncable && bar.shows(Item::Sync);
             let n = u8::from(sync) + u8::from(bar.shows(Item::Compare));
             toggle * f32::from(n)
         } else {
@@ -696,16 +705,16 @@ impl Explorer {
         // The view options button: padding, the view's icon, a gap and the chevron.
         let view = theme::s_6() * 2. + theme::icon() + theme::s_2() + theme::icon_sm();
         let parts = RowParts {
-            // Padding, Details, Icons, Columns and Photos, the chevron, 2 px apart; View options
-            // alone in a split pane or with the switcher hidden.
+            // Padding, Details, List, Icons, Columns and Photos, the chevron, 2 px apart; View
+            // options alone in a split pane or with the switcher hidden.
             switcher: f32::from(
                 (if self.pane.split || !bar.shows(Item::View) {
                     view
                 } else {
                     theme::s_2() * 2.
-                        + theme::scaled_px(28.) * 4.
+                        + theme::scaled_px(28.) * 5.
                         + theme::s_20()
-                        + theme::s_2() * 4.
+                        + theme::s_2() * 5.
                 }) + fixed,
             ),
             view: f32::from(view + fixed),

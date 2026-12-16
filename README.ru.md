@@ -9,7 +9,13 @@
   <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=version&color=c2410c" alt="Последний выпуск"></a>
   <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?style=flat&label=stars&color=c2410c" alt="Звезды на GitHub"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-c2410c" alt="Windows 10 и 11">
+  <a href="#предварительная-версия-для-linux"><img src="https://img.shields.io/badge/Linux-beta-c2410c" alt="Linux (бета)"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-c2410c" alt="AGPL-3.0"></a>
+</p>
+
+<p align="center">
+  <a href="https://trendshift.io/repositories/358399"><picture><source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/358399/daily?language=Rust&theme=dark"><img src="https://trendshift.io/api/badge/trendshift/repositories/358399/daily?language=Rust" width="250" height="55" alt="Trendshift: репозиторий дня № 1 на Rust"></picture></a>
+  <a href="https://upstar.dev/r/Koimsurai/Arke"><picture><source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/Koimsurai/Arke/award/windows-dark.svg"><img src="https://upstar.dev/badge/Koimsurai/Arke/award/windows.svg" width="250" height="55" alt="Upstar, Windows: № 1 по росту за неделю"></picture></a>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <b>Русский</b> · <a href="README.fr.md">Français</a> · <a href="README.ko.md">한국어</a></p>
@@ -28,7 +34,9 @@
 | **Установщик** | [arke-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe) | [arke-arm64-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64-setup.exe) |
 | **Портативная версия** | [arke.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke.exe) | [arke-arm64.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64.exe) |
 
-[Все релизы](https://github.com/Koimsurai/Arke/releases) · [Scoop](#установка)
+Не знаете, что выбрать? Большинство ПК — x64.
+
+[Все релизы](https://github.com/Koimsurai/Arke/releases) · [Scoop](#установка) · [Предварительная версия для Linux](#предварительная-версия-для-linux)
 
 </div>
 
@@ -79,10 +87,12 @@
 
 - **Поиск**: прямо по мере ввода, в папке или на всем компьютере, с фильтрами по типу, размеру и
   дате и поиском внутри файлов ([синтаксис поиска](docs/search.md), на английском).
-- **Файлы**: очередь, которую можно приостановить, отмена и повтор действий, пакетное
+- **Представления**: таблица, список, значки, столбцы и фотографии. Каждая папка помнит свое
+  представление, сортировку, группировку и столбцы.
+- **Файлы**: операции, которые можно приостанавливать по одной, отмена и повтор действий, пакетное
   переименование и полка для сбора файлов.
-- **Расположения**: сетевые папки, которые быстро выдают ошибку, если сервер не в сети, состояние
-  OneDrive, телефоны, SFTP и WebDAV (экспериментально), а также архивы zip, 7z, tar и RAR.
+- **Расположения**: сетевые папки, которые быстро выдают ошибку, если сервер не в сети, и принимают
+  много мелких файлов одновременно, состояние OneDrive, телефоны, SFTP и WebDAV (экспериментально), а также архивы zip, 7z, tar и RAR.
 - **Windows**: по желанию открывает папки вместо Проводника, а сценарии и лаунчеры могут
   взаимодействовать с ним ([интеграция](docs/integration.md), на английском).
 - **Клавиатура и средства чтения с экрана**: все доступно с клавиатуры, любое сочетание клавиш можно
@@ -132,6 +142,17 @@ Arke проверяет GitHub на наличие новой версии пр�
 подписанные его собственным ключом. Для exe нет подписи кода Windows, поэтому при первом запуске
 SmartScreen может запросить подтверждение.
 
+### Предварительная версия для Linux
+
+Arke работает и в Linux, пока как предварительная версия, которая выходит вместе с кандидатами в релизы
+(RC): X11 и Wayland, x86_64 и ARM64. Эта команда устанавливает его в домашнюю папку, без root:
+
+```bash
+curl -fsSL https://github.com/Koimsurai/Arke/releases/latest/download/install.sh | sh
+```
+
+[Пакеты, дистрибутивы и что уже работает](https://github.com/Koimsurai/Arke/issues/65) (на английском)
+
 ## Вопросы и ответы
 
 <details>
@@ -171,9 +192,9 @@ SmartScreen может запросить подтверждение.
 <details>
 <summary><b>Будет ли версия для Linux или macOS?</b></summary>
 
-Пока нет. `crates/core` в основном не зависит от платформы, но части, которые делают Arke быстрым в
-Windows (индекс MFT, интеграция с оболочкой), специфичны для Windows. Расскажите в задаче, что вам
-нужно.
+Для Linux есть [предварительная версия](#предварительная-версия-для-linux). Версия для macOS будет
+позже: первое исследование показало, что Arke может там работать, но сроков пока нет
+([текущее состояние](https://github.com/Koimsurai/Arke/discussions/1314)).
 
 </details>
 
@@ -184,10 +205,13 @@ Windows (индекс MFT, интеграция с оболочкой), спец
 
 - **Плагины, работающие внутри Arke.** Другие программы работают с ним через
   [API интеграции](docs/integration.md).
-- **Внедрение кода в другие программы**, например замена их диалогов «Открыть» и «Сохранить».
+- **Внедрение кода в другие программы по умолчанию.** Без него не заменить их диалоги «Открыть» и
+  «Сохранить»; [текущее состояние](https://github.com/Koimsurai/Arke/discussions/1288).
 - **Самостоятельный запуск от имени администратора.** Разрешение запрашивает только та операция,
   которой оно нужно.
 - **Особая поддержка отдельной программы.**
+- **Собственное контекстное меню Windows** вместо меню Arke. Пункты других программ есть и в меню Arke,
+  при желании все на первом уровне.
 - **Доступ к сети, о котором вы не просили**, и телеметрия.
 - **Веб-браузер** внутри Arke.
 - **Параметр на каждое предпочтение** и **все, что замедляет Arke.**
@@ -197,9 +221,21 @@ Windows (индекс MFT, интеграция с оболочкой), спец
 
 **Параметры › О программе и обновления › Сообщить о проблеме** заполняет задачу вашими версиями,
 основными параметрами и последними строками журнала, удаляя из них вашу учетную запись, а также
-имена компьютера, серверов и файлов. Если Arke не запускается, журнал находится в
+имена компьютера, серверов и файлов. Еще в нем указано, как установлен Arke (имена папок скрыты), и
+сколько памяти он занимает, какие антивирусы видит «Безопасность Windows» и включены ли они,
+антивирусные фильтры файловой системы, а для каждого диска — тип, файловая система, Dev Drive,
+блокировка BitLocker и свободное место (метки скрыты). Перед отправкой вы видите точный текст.
+Если Arke не запускается, журнал находится в
 `%LOCALAPPDATA%\Arke\arke.log`. Идеи и правки формулировок тоже приветствуются в виде
 [задач](https://github.com/Koimsurai/Arke/issues).
+
+## Поддержать Arke
+
+Arke бесплатен, его код открыт, платной версии нет, и все функции доступны всем. Если хотите сказать
+спасибо, это можно сделать на [Ko-fi](https://ko-fi.com/koimsurai) или на
+[爱发电 (Afdian)](https://afdian.com/a/koimsurai), где принимают WeChat Pay и Alipay.
+Деньги идут только на ИИ-инструменты для разработки Arke и на компьютеры для тестирования. Они ничего не
+открывают, и не поддерживать деньгами совершенно нормально.
 
 ## Сборка из исходного кода
 
@@ -235,12 +271,34 @@ Arke построен на [GPUI](https://github.com/zed-industries/zed/tree/mai
 обязан приложению [Files](https://files.community/), а боковая панель вкладок — поклон браузеру Arc.
 Спасибо сообществу [LINUX DO](https://linux.do).
 
-Arke упомянут в [технической рассылке Жуаня Ифэна №420](https://www.ruanyifeng.com/blog/2026/11/weekly-issue-420.html),
-а также включен в [awesome-rust](https://github.com/rust-unofficial/awesome-rust),
+Arke стал приложением недели в [Windows Weekly 1013](https://twit.tv/shows/windows-weekly/episodes/1013).
+О нем писали [Thurrott](https://www.thurrott.com/windows/windows-11/344630/tip-get-this-free-rust-based-file-explorer-replacement),
+[Neowin](https://www.neowin.net/news/all-new-windows-11-file-explorer-shows-insane-speed-feats-vs-official-microsoft-app/),
+[Wccftech](https://wccftech.com/this-free-rust-based-windows-11-file-explorer-alternative-sends-20000-files-to-the-recycle-bin-in-just-0-2-seconds-over-200x-faster-than-microsofts-own/),
+[Mado no Mori](https://forest.watch.impress.co.jp/docs/review/2163895.html) (на японском),
+[WinFuture](https://winfuture.de/news,163197.html) (на немецком),
+[IT-Connect](https://www.it-connect.fr/arke-alternative-explorateur-fichiers-windows/) (на французском) и
+[техническая рассылка Жуаня Ифэна №420](https://www.ruanyifeng.com/blog/2026/11/weekly-issue-420.html) (на
+китайском). Arke включен в [awesome-rust](https://github.com/rust-unofficial/awesome-rust),
 [awesome-gpui](https://github.com/zed-industries/awesome-gpui) и
 [AlternativeTo](https://alternativeto.net/software/arke/about/).
 
-Имя взято из греческой мифологии: Арка — сестра-близнец Ириды, обе — крылатые вестницы.
+## Название
+
+В греческой мифологии Арка (Arke) — сестра-близнец Ириды, богини радуги и вестницы богов. Сначала я
+хотел назвать программу Iris: быстрая, красивая и всегда переносит что-то с места на место. Но Ириду и
+так все знают. У Арки тоже были сияющие крылья, пока она не встала на сторону титанов и Зевс не отнял
+их. Говорят, что она — вторая, более бледная радуга рядом с радугой сестры: поищите ее, когда в
+следующий раз увидите двойную. Название — еще и дань уважения браузеру Arc.
+
+## История звезд
+
+<a href="https://www.star-history.com/#Koimsurai/Arke&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Koimsurai/Arke&type=Date&theme=dark">
+    <img src="https://api.star-history.com/svg?repos=Koimsurai/Arke&type=Date" alt="Число звезд Arke на GitHub с течением времени">
+  </picture>
+</a>
 
 ## Лицензия
 

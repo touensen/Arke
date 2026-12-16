@@ -127,3 +127,53 @@ fn the_notice_waits_for_the_pointer(cx: &mut TestAppContext) {
     wait(cx, 3);
     assert!(!shown(&view, cx), "and then it closes");
 }
+
+/// A press on the notice is the notice's: it doesn't go through to the list (and its scroll bars)
+/// under it. With "double-click empty space to go up" on, a quick second press there went up a
+/// folder.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_press_on_the_notice_does_not_reach_the_list_under_it(cx: &mut TestAppContext) {
+    use gpui::{MouseButton, MouseDownEvent, MouseUpEvent};
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\p", vec![dir("child")]);
+    fs.insert_many(r"C:\p\child", 2);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\p\child");
+    wait_until(cx, &view, "load", loaded(r"C:\p\child"));
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.double_click_up = true, cx));
+    });
+    show(&view, cx);
+    let at = cx
+        .debug_bounds("toast-notice-text")
+        .expect("the notice is drawn")
+        .center();
+    let list = view.update(cx, |v, _| v.list_bounds_for_test());
+    assert!(list.contains(&at), "the notice is over the list: {list:?}");
+    for click_count in [1, 2] {
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count,
+        });
+    }
+    // Long enough for a folder opened by mistake to be listed.
+    let until = std::time::Instant::now() + Duration::from_secs(1);
+    while std::time::Instant::now() < until && view.update(cx, |v, _| loaded(r"C:\p\child")(v)) {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        view.update(cx, |v, _| loaded(r"C:\p\child")(v)),
+        "the pane stays in its folder"
+    );
+}

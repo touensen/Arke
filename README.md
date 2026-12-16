@@ -9,7 +9,13 @@ GPU-rendered, written in Rust, one small exe.</p>
   <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=version&color=c2410c" alt="Latest release"></a>
   <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?style=flat&label=stars&color=c2410c" alt="GitHub stars"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-c2410c" alt="Windows 10 and 11">
+  <a href="#linux-preview"><img src="https://img.shields.io/badge/Linux-beta-c2410c" alt="Linux beta"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-c2410c" alt="AGPL-3.0"></a>
+</p>
+
+<p align="center">
+  <a href="https://trendshift.io/repositories/358399"><picture><source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/358399/daily?language=Rust&theme=dark"><img src="https://trendshift.io/api/badge/trendshift/repositories/358399/daily?language=Rust" width="250" height="55" alt="Trendshift: #1 Rust repository of the day"></picture></a>
+  <a href="https://upstar.dev/r/Koimsurai/Arke"><picture><source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/Koimsurai/Arke/award/windows-dark.svg"><img src="https://upstar.dev/badge/Koimsurai/Arke/award/windows.svg" width="250" height="55" alt="Upstar, Windows: #1 riser of the week"></picture></a>
 </p>
 
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.ru.md">Русский</a> · <a href="README.fr.md">Français</a> · <a href="README.ko.md">한국어</a></p>
@@ -28,7 +34,9 @@ GPU-rendered, written in Rust, one small exe.</p>
 | **Installer** | [arke-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe) | [arke-arm64-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64-setup.exe) |
 | **Portable** | [arke.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke.exe) | [arke-arm64.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64.exe) |
 
-[All releases](https://github.com/Koimsurai/Arke/releases) · [Scoop](#install)
+Not sure which one? Most PCs are x64.
+
+[All releases](https://github.com/Koimsurai/Arke/releases) · [Scoop](#install) · [Linux preview](#linux-preview)
 
 </div>
 
@@ -78,9 +86,12 @@ If Arke is useful to you, a ⭐ on GitHub helps other people find it.
 
 - **Search**: as you type, in a folder or the whole computer, with filters for type, size and date, and
   inside files ([search syntax](docs/search.md)).
-- **Files**: a queue you can pause, undo and redo, batch rename, and a shelf for collecting files.
-- **Places**: network shares that fail fast when offline, OneDrive status, phones, SFTP and WebDAV
-  (experimental), and zip, 7z, tar and RAR archives.
+- **Views**: Details, List, icons, columns and Photos. Each folder remembers its view, sorting, grouping
+  and columns.
+- **Files**: jobs you can pause one by one, undo and redo, batch rename, and a shelf for collecting
+  files.
+- **Places**: network shares that fail fast when offline and take many small files at once, OneDrive
+  status, phones, SFTP and WebDAV (experimental), and zip, 7z, tar and RAR archives.
 - **Windows**: optionally opens folders instead of File Explorer, and scripts and launchers can talk to
   it ([integration](docs/integration.md)).
 - **Keyboard and screen readers**: everything can be reached from the keyboard, every shortcut can be
@@ -128,6 +139,17 @@ scoop install arke/arke
 Arke checks GitHub for a new version about once an hour and installs only files signed with its own
 key. The exes aren't code-signed for Windows, so SmartScreen may ask for confirmation the first time.
 
+### Linux preview
+
+Arke runs on Linux too, as a preview that comes with the release candidates for now: X11 and Wayland,
+x86_64 and ARM64. This installs it in your home folder, without root:
+
+```bash
+curl -fsSL https://github.com/Koimsurai/Arke/releases/latest/download/install.sh | sh
+```
+
+[Packages, distributions and what works so far](https://github.com/Koimsurai/Arke/issues/65)
+
 ## FAQ
 
 <details>
@@ -164,8 +186,8 @@ an update, Arke puts the version you had back and says so; allow `arke.exe` and 
 <details>
 <summary><b>Will there be a Linux or macOS version?</b></summary>
 
-Not yet. `crates/core` is mostly platform-independent, but the parts that make Arke fast on Windows
-(the MFT index, shell integration) are Windows-specific. Tell me in an issue what you'd need.
+Linux is in [preview](#linux-preview). macOS comes later: a first round of research shows Arke can run
+there, but there is no date yet ([where it stands](https://github.com/Koimsurai/Arke/discussions/1314)).
 
 </details>
 
@@ -175,9 +197,12 @@ These come up often and are settled; [the reasons and what to use instead](docs/
 
 - **Plugins that run inside Arke.** Other programs work with it through the
   [integration API](docs/integration.md).
-- **Put code into other programs**, such as replacing their Open and Save dialogs.
+- **Put code into other programs by default.** Replacing their Open and Save dialogs would need it;
+  [where that stands](https://github.com/Koimsurai/Arke/discussions/1288).
 - **Run as administrator on its own.** Only the operation that needs it asks.
 - **Special support for a single program.**
+- **Windows' own context menu** in place of Arke's. Other programs' items are in Arke's menu too, all in
+  the first level if you like.
 - **Network access you didn't ask for**, or telemetry.
 - **A web browser** inside Arke.
 - **A setting for every preference**, or **anything that makes Arke slower**.
@@ -186,9 +211,21 @@ These come up often and are settled; [the reasons and what to use instead](docs/
 ## Feedback
 
 **Settings › About and updates › Report a problem** fills in an issue with your versions, the main
-settings and the latest log lines, with your account, computer, server and file names taken out. If
-Arke won't start, the log is `%LOCALAPPDATA%\Arke\arke.log` (on Linux, `~/.local/state/arke/arke.log`).
-Ideas and wording corrections are welcome as [issues](https://github.com/Koimsurai/Arke/issues) too.
+settings and the latest log lines, with your account, computer, server and file names taken out. On
+Windows it also says how Arke is installed (folder names hidden) and its memory use, the antivirus
+products Windows Security lists and whether they are on, the antivirus file system filters, and each
+drive's type, file system, Dev Drive, BitLocker lock and free space (labels hidden). You see the exact
+text before anything is sent. If Arke won't start, the log is `%LOCALAPPDATA%\Arke\arke.log` (on
+Linux, `~/.local/state/arke/arke.log`). Ideas and wording corrections are welcome as
+[issues](https://github.com/Koimsurai/Arke/issues) too.
+
+## Supporting Arke
+
+Arke is free and open source, with no paid version, and every feature is for everyone. If you'd like to
+say thanks, you can on [Ko-fi](https://ko-fi.com/koimsurai) or, with WeChat Pay or Alipay, on
+[爱发电 (Afdian)](https://afdian.com/a/koimsurai).
+The money goes only to the AI tools Arke is built with and to machines to test it on. It unlocks nothing,
+and not supporting is completely fine.
 
 ## Building from source
 
@@ -223,12 +260,34 @@ of the Zed editor. The search syntax follows [Everything](https://www.voidtools.
 lot to the [Files](https://files.community/) app, and the tab sidebar is a nod to the Arc browser.
 Thanks to the [LINUX DO](https://linux.do) community.
 
-Arke was featured in [Ruan Yifeng's tech weekly #420](https://www.ruanyifeng.com/blog/2026/11/weekly-issue-420.html)
-and is listed in [awesome-rust](https://github.com/rust-unofficial/awesome-rust),
+Arke was the app pick of [Windows Weekly 1013](https://twit.tv/shows/windows-weekly/episodes/1013) and has
+been covered by [Thurrott](https://www.thurrott.com/windows/windows-11/344630/tip-get-this-free-rust-based-file-explorer-replacement),
+[Neowin](https://www.neowin.net/news/all-new-windows-11-file-explorer-shows-insane-speed-feats-vs-official-microsoft-app/),
+[Wccftech](https://wccftech.com/this-free-rust-based-windows-11-file-explorer-alternative-sends-20000-files-to-the-recycle-bin-in-just-0-2-seconds-over-200x-faster-than-microsofts-own/),
+[Mado no Mori](https://forest.watch.impress.co.jp/docs/review/2163895.html) (Japanese),
+[WinFuture](https://winfuture.de/news,163197.html) (German),
+[IT-Connect](https://www.it-connect.fr/arke-alternative-explorateur-fichiers-windows/) (French) and
+[Ruan Yifeng's tech weekly #420](https://www.ruanyifeng.com/blog/2026/11/weekly-issue-420.html) (Chinese).
+It is listed in [awesome-rust](https://github.com/rust-unofficial/awesome-rust),
 [awesome-gpui](https://github.com/zed-industries/awesome-gpui) and on
 [AlternativeTo](https://alternativeto.net/software/arke/about/).
 
-The name comes from Greek myth: Arke is the twin sister of Iris, both winged messengers.
+## The name
+
+Arke (AR-kee) is the twin sister of Iris, the Greek goddess of the rainbow and messenger of the gods.
+I first wanted to call it Iris: fast, beautiful, and always carrying things from one place to another.
+But everyone already knows Iris. Arke had shimmering wings too, until she sided with the Titans and
+Zeus took them away. Some say she is the second, fainter rainbow beside her sister's, so look for her
+next time you see a double one. The name is also a nod to the Arc browser.
+
+## Star history
+
+<a href="https://www.star-history.com/#Koimsurai/Arke&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Koimsurai/Arke&type=Date&theme=dark">
+    <img src="https://api.star-history.com/svg?repos=Koimsurai/Arke&type=Date" alt="Arke's GitHub stars over time">
+  </picture>
+</a>
 
 ## License
 

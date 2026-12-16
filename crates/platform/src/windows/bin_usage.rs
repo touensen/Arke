@@ -245,6 +245,60 @@ impl Tracker {
         }
     }
 
+    /// Lists `bin`'s folder again and forgets the records no longer in it, or whose item (`$R`)
+    /// is gone, returning what the rest hold. A delete goes by this before deleting older items
+    /// for good to make room: a record the watcher missed going, or one left without its item,
+    /// would count bytes that aren't there (Windows doesn't count them), and room would be made
+    /// for nothing, deleting items Windows would have kept (#1163). `None` when the folder can't
+    /// be listed or the bin isn't kept track of: no room is made then.
+    pub(crate) fn reconcile(&self, bin: &Path) -> Option<u64> {
+        let tracked = self.get(bin)?;
+        let listed: HashSet<String> = match self.fs.read_dir(&tracked.path).and_then(|it| {
+            let mut records = HashSet::new();
+            let mut items = HashSet::new();
+            for entry in it {
+                let entry = entry?;
+                if let Some(rest) = entry.name.strip_prefix("$R") {
+                    items.insert(rest.to_owned());
+                } else if entry.kind == EntryKind::File && entry.name.starts_with("$I") {
+                    records.insert((*entry.name).to_owned());
+                }
+            }
+            records.retain(|name| items.contains(&name[2..]));
+            Ok(records)
+        }) {
+            Ok(listed) => listed,
+            Err(e) => {
+                log::info!(
+                    "recycle bin {}: can't be listed to check its total ({e}); no room made",
+                    bin.display()
+                );
+                return None;
+            }
+        };
+        let mut state = tracked.state.lock();
+        let before = state.total;
+        let gone: Vec<String> = state
+            .records
+            .keys()
+            .filter(|name| !listed.contains(*name))
+            .cloned()
+            .collect();
+        for name in &gone {
+            state.remove(name);
+        }
+        let total = state.total;
+        drop(state);
+        if !gone.is_empty() {
+            log::warn!(
+                "recycle bin {}: {} records counted were gone ({before} bytes counted, {total} there); corrected before making room",
+                bin.display(),
+                gone.len(),
+            );
+        }
+        Some(total)
+    }
+
     /// The items in `bin` whose record is version 2 (the layout the fast path reads), in no order.
     pub(crate) fn candidates(&self, bin: &Path) -> Vec<Candidate> {
         let Some(tracked) = self.get(bin) else {
@@ -864,6 +918,43 @@ mod tests {
         assert_eq!(tracker.bytes(&bin()), Some(70));
         tracker.note_removed(&bin(), "$INEWONE");
         assert_eq!(tracker.bytes(&bin()), Some(0));
+    }
+
+    /// #1163: records gone without the watcher saying so are dropped before room is made, so
+    /// nothing is deleted for bytes that aren't there.
+    #[test]
+    fn records_gone_unnoticed_are_dropped_before_making_room() {
+        let fs = fake();
+        add_record(&fs, "AAAAAA", VERSION, 100);
+        add_record(&fs, "BBBBBB", VERSION, 40);
+        let tracker = Tracker::new(Arc::clone(&fs) as Arc<dyn Fs>, None);
+        assert_eq!(tracker.bytes(&bin()), Some(140));
+        // Gone, and no change reported.
+        fs.remove(&bin(), "$IAAAAAA");
+        fs.remove(&bin(), "$RAAAAAA");
+        assert_eq!(tracker.bytes(&bin()), Some(140), "still counted");
+
+        assert_eq!(tracker.reconcile(&bin()), Some(40));
+        assert_eq!(tracker.bytes(&bin()), Some(40));
+        let names: Vec<String> = tracker
+            .candidates(&bin())
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(names, ["$IBBBBBB"], "no longer a candidate either");
+
+        // A record left without its item holds nothing either.
+        add_record(&fs, "CCCCCC", VERSION, 7);
+        fs.emit_changed(&bin(), &["$ICCCCCC", "$RCCCCCC"]);
+        settles(&tracker, 47);
+        fs.remove(&bin(), "$RCCCCCC");
+        assert_eq!(tracker.reconcile(&bin()), Some(40));
+
+        assert_eq!(
+            Tracker::new(FakeFs::new(), None).reconcile(&bin()),
+            None,
+            "a bin not kept track of makes no room"
+        );
     }
 
     #[test]

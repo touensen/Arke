@@ -1,9 +1,9 @@
 //! Embedded UI icons (simple SVGs drawn for this project).
 //!
 //! Each SVG is a single-color shape; GPUI draws it as a mask and `theme` picks the color.
-//! Multi-color icons are stacked layers: folders and file pages (see `explorer::kind_icon`) and
-//! colored place icons, a tinted fill under the line (see [`Icon::tint_layer`]; the app's
-//! `assets::tinted` draws them).
+//! Multi-color icons are stacked layers: folders (see `explorer::kind_icon`) and colored place
+//! icons, a tinted fill under the line (see [`Icon::tint_layer`]; the app's `assets::tinted` draws
+//! them). File type icons are pictures in full color instead ([`crate::file_art`]).
 
 use std::borrow::Cow;
 
@@ -62,6 +62,8 @@ icons![
     ViewGrid => "view-grid",
     ViewColumns => "view-columns",
     ViewPhotos => "view-photos",
+    // The List view (#364): names running down a column and on into the next
+    ViewFlow => "view-flow",
     Split => "split",
     Density => "density",
     Preview => "preview",
@@ -88,23 +90,11 @@ icons![
     // File icon layers
     FolderBack => "folder-back",
     FolderFront => "folder-front",
-    PageFill => "page-fill",
     PageLine => "page-line",
-    // Type glyphs on the file page
-    FtImage => "ft-image",
-    FtVideo => "ft-video",
-    FtAudio => "ft-audio",
+    // Glyphs of the preview's details (files' own icons are in `file_art`)
     FtArchive => "ft-archive",
-    FtCode => "ft-code",
-    FtText => "ft-text",
-    FtPdf => "ft-pdf",
-    FtDoc => "ft-doc",
     FtSheet => "ft-sheet",
     FtSlides => "ft-slides",
-    FtApp => "ft-app",
-    FtShortcut => "ft-shortcut",
-    FtFont => "ft-font",
-    FtDisk => "ft-disk",
     // Known folders (favorites tiles)
     KfHome => "kf-home",
     KfUser => "kf-user",
@@ -161,8 +151,7 @@ icons![
     Pin => "pin",
     External => "external",
     Open => "open",
-    // "Open with" / "Open with <editor>" when the app's own icon can't be read. Not `FtApp`: that
-    // is a glyph drawn small inside a file page and shrinks to a dot on its own.
+    // "Open with" / "Open with <editor>" when the app's own icon can't be read
     OpenWith => "open-with",
     Zip => "zip",
     EyeOff => "eye-off",

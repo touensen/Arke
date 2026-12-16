@@ -53,6 +53,14 @@ const KEYS: [PROPERTYKEY; 4] = [
     PKEY_AppUserModel_RelaunchIconResource,
 ];
 
+/// What [`KEYS`] are called in the log, in the same order.
+const KEY_NAMES: [&str; 4] = [
+    "AppUserModelID",
+    "RelaunchCommand",
+    "RelaunchDisplayNameResource",
+    "RelaunchIconResource",
+];
+
 /// Arke's windows with properties set ([`label_window`]), by HWND.
 static LABELED: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 
@@ -82,10 +90,40 @@ fn icon_resource(exe: &Path) -> String {
 /// Gives this process the ID `id`, before it opens a window or writes its jump list. Logged
 /// when Windows refuses: the windows then go by the exe again.
 pub fn set_for_process(id: &str) {
+    let name = id;
     let id = wide(id);
     // SAFETY: id is NUL-terminated and outlives the call.
-    if let Err(err) = unsafe { SetCurrentProcessExplicitAppUserModelID(PCWSTR(id.as_ptr())) } {
+    let result = unsafe { SetCurrentProcessExplicitAppUserModelID(PCWSTR(id.as_ptr())) };
+    if let Err(err) = &result {
         log::warn!("no AppUserModelID for the process: {err}");
+    }
+    note_step(&format!("process AppUserModelID {name}"), &result);
+}
+
+/// The steps of the taskbar identity already logged in this run, with their outcome.
+static STEPS_LOGGED: arke_core::once::Seen = arke_core::once::Seen::new();
+
+/// What [`note_step`] says about a step: the case (the step with its outcome, so each outcome is
+/// logged once) and the line.
+fn step_line(step: &str, result: &windows::core::Result<()>) -> (String, String) {
+    match result {
+        Ok(()) => (format!("{step} ok"), format!("taskbar: {step} set")),
+        Err(err) => {
+            let code = err.code().0.cast_unsigned();
+            (
+                format!("{step} {code:#010x}"),
+                format!("taskbar: {step} not set, HRESULT {code:#010x}: {err}"),
+            )
+        }
+    }
+}
+
+/// Logs how a step of the taskbar identity went, once per run for each outcome: there is a
+/// window each time, and a failure repeats for every one of them.
+fn note_step(step: &str, result: &windows::core::Result<()>) {
+    let (case, line) = step_line(step, result);
+    if STEPS_LOGGED.first(&case) {
+        log::info!("{line}");
     }
 }
 
@@ -104,43 +142,69 @@ pub fn set_for_link(link: &IShellLinkW, id: &str) -> windows::core::Result<()> {
 }
 
 /// The property store of `hwnd`, one of this process's windows.
-fn store_of(hwnd: isize) -> Option<IPropertyStore> {
+fn store_of(hwnd: isize) -> windows::core::Result<IPropertyStore> {
     // SAFETY: hwnd is one of this process's live windows (the caller's word).
-    match unsafe { SHGetPropertyStoreForWindow::<IPropertyStore>(HWND(hwnd as *mut _)) } {
-        Ok(store) => Some(store),
-        Err(err) => {
-            log::debug!("no property store for window {hwnd:#x}: {err}");
-            None
-        }
+    let store = unsafe { SHGetPropertyStoreForWindow::<IPropertyStore>(HWND(hwnd as *mut _)) };
+    if let Err(err) = &store {
+        log::debug!("no property store for window {hwnd:#x}: {err}");
     }
+    store
 }
 
 /// Gives `window`, one of Arke's live windows, the ID `id` and the relaunch command of the exe at
 /// `exe`: pinned, it starts a plain `arke.exe` with its icon. UI thread.
 pub fn label_window(window: WindowRef, id: &str, exe: &Path) {
     let hwnd = window.raw();
-    let Some(store) = store_of(hwnd) else {
-        return;
+    let store = match store_of(hwnd) {
+        Ok(store) => store,
+        Err(err) => {
+            note_step("window property store", &Err(err));
+            return;
+        }
     };
+    note_step("window property store", &Ok(()));
     let texts = [
         id.to_owned(),
         relaunch_command(exe),
         DISPLAY_NAME.to_owned(),
         icon_resource(exe),
     ];
-    for (key, text) in KEYS.iter().zip(texts) {
+    for ((key, text), name) in KEYS.iter().zip(texts).zip(KEY_NAMES) {
         let Some(value) = crate::windows::jumplist::string_variant(&text) else {
             continue;
         };
         // SAFETY: a COM call on the window's store; key and value outlive it. The store keeps a
         // copy of the value, which is freed when it drops.
-        if let Err(err) = unsafe { store.SetValue(key, &raw const value) } {
+        let result = unsafe { store.SetValue(key, &raw const value) };
+        if let Err(err) = &result {
             log::debug!("window {hwnd:#x} keeps no taskbar property: {err}");
         }
+        note_step(&format!("window {name}"), &result);
     }
     let mut labeled = LABELED.lock();
     if !labeled.contains(&hwnd) {
         labeled.push(hwnd);
+    }
+}
+
+/// Gives the notification area icon's window `hwnd` the ID Arke's name: Windows says a notification
+/// is from the program with the ID, by its Start menu shortcut, and shows the ID itself where there
+/// is none, as for a portable copy ("Koimsurai.Arke.8a9d…"). Taken off by [`forget_window`]. UI
+/// thread.
+pub(crate) fn name_notifier(hwnd: isize) {
+    if LABELED.lock().contains(&hwnd) {
+        return;
+    }
+    let result = store_of(hwnd).and_then(|store| {
+        let value = crate::windows::jumplist::string_variant(DISPLAY_NAME)
+            .ok_or_else(|| windows::core::Error::from(E_OUTOFMEMORY))?;
+        let key = PKEY_AppUserModel_ID;
+        // SAFETY: a COM call on the window's store; key and value outlive it.
+        unsafe { store.SetValue(&raw const key, &raw const value) }
+    });
+    match result {
+        Ok(()) => LABELED.lock().push(hwnd),
+        Err(err) => log::info!("notifications go by Arke's AppUserModelID: {err}"),
     }
 }
 
@@ -154,7 +218,7 @@ pub fn forget_window(hwnd: isize) {
         };
         labeled.swap_remove(at);
     }
-    let Some(store) = store_of(hwnd) else {
+    let Ok(store) = store_of(hwnd) else {
         return;
     };
     let empty = PROPVARIANT::default();
@@ -348,6 +412,21 @@ pub fn announce(updated: &[PathBuf]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_taskbar_step_is_logged_once_per_outcome() {
+        let denied =
+            windows::core::Error::from(windows::core::HRESULT(0x8007_0005_u32.cast_signed()));
+        let (case, line) = step_line("window RelaunchCommand", &Err(denied));
+        assert_eq!(case, "window RelaunchCommand 0x80070005");
+        assert!(line.starts_with("taskbar: window RelaunchCommand not set, HRESULT 0x80070005"));
+        let (case, line) = step_line("window RelaunchCommand", &Ok(()));
+        assert_eq!(case, "window RelaunchCommand ok");
+        assert_eq!(line, "taskbar: window RelaunchCommand set");
+        let seen = arke_core::once::Seen::new();
+        assert!(seen.first(&case));
+        assert!(!seen.first(&case));
+    }
 
     #[test]
     fn pins_are_where_windows_keeps_them() {

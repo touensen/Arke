@@ -58,7 +58,6 @@ pub(crate) struct Command {
     /// Default keys, the first one is shown.
     keys: &'static [&'static str],
     /// Keys bound only in the list, left as they are when `keys` change.
-    #[cfg_attr(not(test), expect(dead_code, reason = "only the list test reads it"))]
     also: &'static [&'static str],
     /// Changes files (paste, delete, new folder, undo...): never run through the integration API
     /// (`api.rs`), which only lists and runs the others. Mark new commands that change files too.
@@ -313,6 +312,19 @@ pub(crate) static COMMANDS: &[Command] = &[
         [],
         crate::explorer::TogglePreviewDetails
     ),
+    // No key by default (#489): a group header's menu does the same.
+    command!(
+        "collapse_all_groups",
+        EXPLORER,
+        [],
+        crate::explorer::CollapseAllGroups
+    ),
+    command!(
+        "expand_all_groups",
+        EXPLORER,
+        [],
+        crate::explorer::ExpandAllGroups
+    ),
     command!(
         "copy_as_path",
         EXPLORER,
@@ -360,13 +372,13 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         files "undo",
-        EXPLORER,
+        crate::explorer::ops::UNDO_CONTEXTS,
         ["ctrl-z"],
         crate::explorer::ops::UndoFileOp
     ),
     command!(
         files "redo",
-        EXPLORER,
+        crate::explorer::ops::UNDO_CONTEXTS,
         ["ctrl-y", "ctrl-shift-z"],
         crate::explorer::ops::RedoFileOp
     ),
@@ -400,6 +412,12 @@ pub(crate) static COMMANDS: &[Command] = &[
         ["ctrl-shift-4"],
         crate::explorer::ViewIconsSmall
     ),
+    command!(
+        "view_list",
+        EXPLORER,
+        ["ctrl-shift-5"],
+        crate::explorer::ViewList
+    ),
     command!("view_columns", EXPLORER, [], crate::explorer::ViewColumns),
     command!(
         "view_photos",
@@ -409,6 +427,14 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!("toggle_tree", EXPLORER, [], crate::explorer::ToggleTree),
     command!("select_all", LIST, ["ctrl-a"], crate::explorer::SelectAll),
+    // Ctrl+numpad plus, as in Explorer: every Details column to fit its content.
+    command!("fit_columns", LIST, ["ctrl-+"], crate::explorer::FitColumns),
+    command!(
+        "invert_selection",
+        LIST,
+        [],
+        crate::explorer::InvertSelection
+    ),
     command!(
         "quick_look",
         LIST,
@@ -565,7 +591,8 @@ pub(crate) fn chord_of(key: &Keystroke) -> Option<String> {
 }
 
 /// Whether a recorded keystroke can be a shortcut: not a bare key that a text box would take as
-/// typing. Control, Alt or Win with a key, a function key, or Delete.
+/// typing. Control, Alt or Win with a key, a function key, or Delete or Backspace (#881 #891; text
+/// boxes bind both deeper, so they keep deleting).
 pub(crate) fn assignable(key: &Keystroke) -> bool {
     if key.is_modifier_key() {
         return false;
@@ -575,7 +602,24 @@ pub(crate) fn assignable(key: &Keystroke) -> bool {
         .key
         .strip_prefix('f')
         .is_some_and(|n| n.parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)));
-    m.control || m.alt || m.platform || function_key || key.key == "delete"
+    let deleting = key.key == "delete" || (key.key == "backspace" && !m.shift);
+    m.control || m.alt || m.platform || function_key || deleting
+}
+
+/// Whether `binding` is a list-only key (`Command::also`) that another command has been given in
+/// Settings: Backspace goes up in the list unless it was given to something else (#881 #891).
+fn shadowed_also(binding: &KeyBinding, overrides: &Overrides) -> bool {
+    let [key] = binding.keystrokes() else {
+        return false;
+    };
+    let chord = key.unparse(OS);
+    COMMANDS.iter().any(|c| {
+        c.also
+            .iter()
+            .any(|a| canonical(a).as_deref() == Some(chord.as_str()))
+            && binding.action().partial_eq(&*c.action())
+            && holder(&chord, c.id, overrides).is_some()
+    })
 }
 
 /// [`assignable`], and for a command that works in every program also a key the system can
@@ -692,7 +736,7 @@ fn rebuild(overrides: &Overrides, cx: &mut App) {
     let kept: Vec<KeyBinding> = map
         .borrow()
         .bindings()
-        .filter(|b| !changed.iter().any(|c| replaces(c, b)))
+        .filter(|b| !changed.iter().any(|c| replaces(c, b)) && !shadowed_also(b, overrides))
         .cloned()
         .collect();
     let mut bindings = Vec::new();
@@ -782,6 +826,19 @@ mod global_tests {
         assert!(!assignable_to(global, &key("shift-delete")));
         assert!(assignable_to(global, &key("ctrl-alt-f")));
         assert!(assignable_to(global, &key("win-space")));
+    }
+
+    /// #1688: Windows hands over the character Shift made (`>`) with Shift gone, so Alt+Shift+.
+    /// arrives as `alt->`. It has to be a key the system can register, like Ctrl+Alt+. is.
+    #[test]
+    fn the_global_command_takes_alt_shift_with_punctuation() {
+        let global = find("global_search").unwrap();
+        for pressed in [
+            "alt->", "alt-<", "alt-\"", "alt-?", "alt-:", "alt-_", "alt-+",
+        ] {
+            assert!(assignable_to(global, &key(pressed)), "{pressed}");
+        }
+        assert!(assignable_to(global, &key("ctrl-alt-.")));
     }
 }
 

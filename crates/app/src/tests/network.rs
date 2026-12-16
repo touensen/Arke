@@ -203,6 +203,48 @@ fn network_drive_dialog_connects_in_the_background(cx: &mut TestAppContext) {
     );
 }
 
+/// #1650: when Windows won't keep the remembered credentials the connection is still made: the
+/// dialog closes as on any success, and the error line of the folder says what failed.
+#[gpui::test]
+fn a_login_windows_would_not_remember_still_connects(cx: &mut TestAppContext) {
+    use crate::net_dialog::NetDialogKind;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\o");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    super::screen::connect(cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            let kind = NetDialogKind::Map { letters: vec!['Z'] };
+            ws.open_net_dialog(kind, None, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    type_in(cx, &t!("net.folder"), r"\\nas\media");
+    type_in(cx, &t!("net.user_optional"), "bob");
+    type_in(cx, &t!("net.password"), "unsaved");
+    press(cx, &t!("net.remember"));
+    cx.simulate_keystrokes("enter");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while ws.update(cx, |ws, _| ws.net_dialog_for_test()).is_some() {
+        cx.run_until_parked();
+        assert!(
+            Instant::now() < deadline,
+            "dialog did not close: {:?}",
+            alerts(cx)
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(shell.net_connects.lock().last().is_some_and(|r| r.remember));
+    assert_eq!(
+        view.read_with(cx, |v, _| v.error.clone()),
+        Some(t!("net.not_remembered", code = 5).into_owned())
+    );
+}
+
 /// Remote folders compare exactly (a server may tell `Docs` from `docs`), local ones ignoring
 /// case and a trailing separator, and a local path is never the same as a remote one.
 #[test]

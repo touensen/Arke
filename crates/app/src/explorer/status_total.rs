@@ -149,7 +149,8 @@ impl Explorer {
                 Total::Known(bytes) => {
                     parts.push(t!("info.size_total", size = format_size(bytes)).into_owned());
                 }
-                Total::Unknown => {}
+                // Never asked here: the row walks on the click.
+                Total::Unknown | Total::Ask => {}
             }
         }
         parts

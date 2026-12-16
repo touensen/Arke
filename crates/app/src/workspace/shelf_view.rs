@@ -20,7 +20,9 @@ use super::Workspace;
 use super::sidebar::{Sidebar, SidebarAction, section_menu};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::explorer::{DragPreview, DraggedFiles, ShelfDrag, TakesDrops as _, kind_icon};
+use crate::explorer::{
+    DragPreview, DraggedFiles, ShelfDrag, TakesDrops as _, kind_icon, path_icon,
+};
 use crate::settings::SidebarSection;
 use crate::shelf::{ShelfItem, ShelfStore};
 use crate::theme;
@@ -170,12 +172,13 @@ impl Sidebar {
             .map(Path::to_path_buf)
     }
 
-    /// The Shelf row and, when open, its items and actions.
+    /// The Shelf row and, when open, its items and actions. `indent`: it stands under the
+    /// favorites' list, so its icon lines up with theirs, after the tree's chevron box (#1028).
     #[expect(
         clippy::too_many_lines,
         reason = "The row is one element chain (look, drop target, drag source, menu); split up it reads worse"
     )]
-    pub(super) fn render_shelf(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn render_shelf(&self, indent: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let held = ShelfStore::global(cx).read(cx).shelf().clone();
         let present: Vec<PathBuf> = held.present();
         let open = self.shelf_open;
@@ -206,6 +209,11 @@ impl Sidebar {
                 .into_any_element(),
             None => glyph.with_transformation(turn(1.)).into_any_element(),
         };
+        let (lead, trail) = if indent {
+            (Some(glyph), None)
+        } else {
+            (None, Some(glyph))
+        };
         let mut header = div()
             .id("shelf-row")
             .debug_selector(|| "shelf-row".to_owned())
@@ -223,23 +231,28 @@ impl Sidebar {
             .flex()
             .flex_none()
             .items_center()
+            .group("shelf-row")
             .gap(theme::s_4())
-            .pl(theme::s_4())
+            // A section of its own has its icon where the other top-level rows have theirs
+            // (Home, the headings: the row's 8 px); under the favorites it keeps the tree's
+            // chevron box before the icon, so the icon lines up with the favorites' (#1028).
+            .pl(if indent { theme::s_4() } else { theme::s_8() })
             .pr(theme::s_8())
             .rounded(theme::r_8())
             .cursor_pointer()
             .hover(|s| s.bg(theme::wash()))
-            .child(
+            .children(lead.map(|glyph| {
                 div()
                     .size(theme::s_20())
                     .flex()
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .child(glyph),
-            )
+                    .child(glyph)
+            }))
             .child(
                 svg()
+                    .debug_selector(|| "shelf-icon".to_owned())
                     .path(Icon::Shelf.path())
                     .size(theme::icon())
                     .flex_none()
@@ -249,9 +262,29 @@ impl Sidebar {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .flex()
+                    .items_center()
                     .pl(theme::s_4())
-                    .child(t!("shelf.title").into_owned()),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(t!("shelf.title").into_owned()),
+                    )
+                    // The chevron follows the name, as on a heading: seen on hover, and always
+                    // while the shelf is closed.
+                    .children(trail.map(|glyph| {
+                        div()
+                            .h(theme::h_row_side())
+                            .ml(theme::s_4())
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .when(open, |d| {
+                                d.invisible().group_hover("shelf-row", gpui::Styled::visible)
+                            })
+                            .child(glyph)
+                    })),
             )
             .when(!held.is_empty(), |d| {
                 d.child(
@@ -388,7 +421,11 @@ impl Sidebar {
             .cursor_pointer()
             .hover(|s| s.bg(theme::wash()))
             .when(missing, |d| d.opacity(0.5))
-            .child(kind_icon(item_kind(item), theme::icon()))
+            .child(if item.is_dir {
+                kind_icon(FileKind::Folder, theme::icon())
+            } else {
+                path_icon(&item.path, theme::icon())
+            })
             .child(
                 div()
                     .flex_1()

@@ -4,8 +4,8 @@
 //! Each arrangeable item's menu starts with what can be done to it here, and only that: "Move
 //! left" or "Move right" (up or down in the sidebar) where it has a place to go, "Hide" where it
 //! can be hidden (#836, R-2: Shift+Alt with the arrows does the same from the keyboard). Every
-//! menu of a region then has "Show hidden items ›" while something is hidden there, a level of
-//! the same menu listing them, and "Reset …" while the region isn't as built, which resets at
+//! menu of a region then has "Show hidden items ›" while something is hidden there, a submenu
+//! listing them, and "Reset …" while the region isn't as built, which resets at
 //! once and offers Undo on the notice (R-12). The pane bar's menus end with "Edit layout…", as
 //! the navigation group's pen does ([`crate::layout::EditLayout`]): the layout editor
 //! (`edit_layout.rs`). Back's and Forward's history menus end with where else the navigation
@@ -35,10 +35,14 @@ pub(super) enum LayoutAction {
     Hide(Item),
     /// A row of "Show hidden items": puts it back.
     Show(Item),
-    /// "Show hidden items ›": the menu lists the area's hidden items instead.
+    /// A row of the sidebar's "Show hidden items" for a place taken off it on its own (a drive,
+    /// a folder of This PC, #670): puts it back.
+    ShowPlace(std::path::PathBuf),
+    /// "Show hidden items ›": a submenu of the area's hidden items.
     Hidden(Area),
-    /// The first row of that list: back to the menu it came from.
-    Back,
+    /// "Add back default folders ›" in the Favorites heading's menu (#1081): a submenu of the
+    /// default folders that aren't favorites now; picking one adds it back.
+    DefaultFolders,
     /// "Reset …": the area as built, with Undo on the notice.
     Reset(Area),
     /// A button of the navigation group goes there.
@@ -48,34 +52,30 @@ pub(super) enum LayoutAction {
 }
 
 impl LayoutAction {
-    /// Its row opens another level of the menu (or goes back from one) instead of closing it.
-    pub(super) const fn stays_open(&self) -> bool {
-        matches!(self, Self::Hidden(_) | Self::Back)
-    }
-
     /// The icon on the left of its row.
     pub(super) const fn glyph(&self) -> Option<crate::assets::Icon> {
         use crate::assets::Icon;
         Some(match self {
             Self::Hide(_) => Icon::EyeOff,
-            Self::Back => Icon::ArrowLeft,
             Self::Reset(_) => Icon::Undo,
             Self::NavTo(_, NavPlace::SidebarTop) => Icon::Sidebar,
             Self::NavTo(..) => Icon::ArrowRight,
             Self::Edit => Icon::Rename,
-            Self::Move { .. } | Self::Show(_) | Self::Hidden(_) => return None,
+            Self::DefaultFolders => Icon::Plus,
+            Self::Move { .. } | Self::Show(_) | Self::ShowPlace(_) | Self::Hidden(_) => {
+                return None;
+            }
         })
     }
 
     /// Which group of the menu it is in: a line parts the groups (`sidebar/menu.rs`).
     pub(super) const fn group(&self) -> u8 {
         match self {
-            Self::Move { .. } | Self::Hide(_) => 0,
+            Self::Move { .. } | Self::Hide(_) | Self::DefaultFolders => 0,
             Self::NavTo(..) => 1,
             Self::Hidden(_) | Self::Reset(_) => 2,
             Self::Edit => 3,
-            Self::Back => 4,
-            Self::Show(_) => 5,
+            Self::Show(_) | Self::ShowPlace(_) => 4,
         }
     }
 
@@ -95,9 +95,9 @@ impl LayoutAction {
         }))
     }
 
-    /// Its row has a chevron on its right: it opens a list.
+    /// Its row opens a submenu (`sidebar/submenu.rs`).
     pub(super) const fn opens_list(&self) -> bool {
-        matches!(self, Self::Hidden(_))
+        matches!(self, Self::Hidden(_) | Self::DefaultFolders)
     }
 }
 
@@ -157,7 +157,9 @@ pub(super) fn area_rows(area: Area, cx: &App) -> Vec<SidebarRow> {
     };
     let s = &store.read(cx).settings;
     let mut rows = Vec::new();
-    if !layout::hidden_items(area, s).is_empty() {
+    // The sidebar's list has the places taken off one by one too (#670).
+    let places = area == Area::Sidebar && !s.hidden_places.is_empty();
+    if places || !layout::hidden_items(area, s).is_empty() {
         rows.push(row(t!("layout.show_hidden"), LayoutAction::Hidden(area)));
     }
     if !layout::is_builtin(area, s) {
@@ -274,6 +276,19 @@ impl Workspace {
                     s.update(|st| layout::set_hidden(st, item, hide), cx);
                 });
                 self.tell(item, layout::hidden_text(item, hide), cx);
+                // Off the sidebar the Recycle Bin is still a click away, on Home among the
+                // drives (#31).
+                if hide && item == Item::RecycleBin {
+                    self.active_view().update(cx, |e, cx| {
+                        e.notice.text = Some(t!("sidebar.recycle_on_home").into_owned());
+                        cx.notify();
+                    });
+                }
+            }
+            LayoutAction::ShowPlace(path) => {
+                SettingsStore::global(cx).update(cx, |s, cx| {
+                    s.update(|st| st.set_place_hidden(&path, false), cx);
+                });
             }
             LayoutAction::Reset(area) => self.reset_area(area, cx),
             LayoutAction::NavTo(item, place) => {
@@ -282,8 +297,8 @@ impl Workspace {
                 });
             }
             LayoutAction::Edit => self.edit_layout(&EditLayout, window, cx),
-            // Levels of the menu, which stays open for them (`sidebar/menu.rs`).
-            LayoutAction::Hidden(_) | LayoutAction::Back => {}
+            // Their rows open a submenu (`sidebar/submenu.rs`).
+            LayoutAction::Hidden(_) | LayoutAction::DefaultFolders => {}
         }
         cx.notify();
     }
@@ -389,10 +404,13 @@ mod tests {
                 t!("layout.move_up").into_owned()
             ]
         );
-        // Back moves among the buttons beside it, and can't be hidden.
+        // Back moves among the buttons beside it, and can be hidden (#948).
         assert_eq!(
             labels(&item_rows(Item::Back, &[Item::Back, Item::Forward])),
-            [t!("layout.move_right").into_owned()]
+            [
+                t!("layout.move_right").into_owned(),
+                t!("layout.hide_item", name = t!("layout.back")).into_owned()
+            ]
         );
         let Some((_, SidebarAction::Layout(step))) = middle.first() else {
             panic!("a move first: {middle:?}");

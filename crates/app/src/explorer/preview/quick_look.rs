@@ -15,10 +15,10 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::super::{AppEvent, kind_icon};
+use super::super::AppEvent;
 use super::load::{gzip_summary, shows_pixel_size};
 use super::pane::{
-    PANE_IMAGE_RATIO, PreviewEvent, PreviewPane, archive_summary, media_placeholder,
+    PANE_IMAGE_RATIO, PreviewEvent, PreviewPane, archive_summary, media_placeholder, preview_icon,
 };
 use super::zoom::{DOC_ZOOM_NORMAL, actual_size, fit_rect, shown_rect};
 use super::{PageTurn, PdfView, Preview, PreviewBody};
@@ -461,10 +461,7 @@ impl PreviewPane {
             .gap(theme::s_12())
             .pl(theme::s_16())
             .pr(theme::s_8())
-            .child(kind_icon(
-                known_kind(&preview.path, &preview.entry),
-                theme::icon_lg(),
-            ))
+            .child(preview_icon(preview, theme::icon_lg()))
             .child(
                 div()
                     .flex_1()
@@ -905,7 +902,6 @@ impl PreviewPane {
             )
             .into_any_element()
         };
-        let kind = known_kind(&preview.path, &preview.entry);
         let zoom = self.doc_zoom();
         let (width, height, image) = match &preview.body {
             PreviewBody::Image {
@@ -969,7 +965,7 @@ impl PreviewPane {
                     gzip_summary(inner)
                 );
                 return look_empty(
-                    kind_icon(kind, theme::icon_hero()),
+                    preview_icon(preview, theme::icon_hero()),
                     Some(detail.into()),
                     open(),
                 );
@@ -980,7 +976,7 @@ impl PreviewPane {
                     detail = format!("{detail} · {}", format_size(preview.entry.size));
                 }
                 return look_empty(
-                    kind_icon(kind, theme::icon_hero()),
+                    preview_icon(preview, theme::icon_hero()),
                     Some(detail.into()),
                     open(),
                 );
@@ -998,7 +994,7 @@ impl PreviewPane {
             }
             PreviewBody::Unreadable(reason) => {
                 return look_empty(
-                    kind_icon(kind, theme::icon_hero()),
+                    preview_icon(preview, theme::icon_hero()),
                     Some(reason.clone()),
                     open(),
                 );
