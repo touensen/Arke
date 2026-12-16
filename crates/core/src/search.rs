@@ -1576,6 +1576,7 @@ mod tests {
             show_hidden: false,
             query: Query::parse("x", Clock::default()),
             index: None,
+            media_meta_cache: None,
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = flume::bounded(1);
