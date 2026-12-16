@@ -1164,7 +1164,7 @@ mod tests {
         std::fs::write(&a_path, &a_new).unwrap();
         let a_entry_size_changed = entry_for("a.png", a_new.len(), 1_700_000_001);
 
-        let b_same_len = make_png(Some("mage  in shining spell"));
+        let b_same_len = make_png(Some("mage  in shining spells"));
         assert_eq!(b_same_len.len(), b_bytes.len());
         std::fs::write(&b_path, &b_same_len).unwrap();
         let b_entry_mtime_changed = entry_for("b.png", b_same_len.len(), 1_700_000_999);
@@ -1197,7 +1197,7 @@ mod tests {
                         &cancel
                     )
                     .as_deref(),
-                Some("mage  in shining spell")
+                Some("mage  in shining spells")
             );
             // Unchanged empty_png stays a cache hit.
             assert_eq!(
@@ -1360,14 +1360,16 @@ mod tests {
         }
         assert_eq!(cache.stats().overlay_entries, 0);
 
-        let mut worker = cache.worker();
-        let active = AtomicBool::new(false);
-        assert_eq!(
-            worker
-                .search_file(&fs, &a_path, &a_entry, MediaMetaKind::Png, &matcher, &active)
-                .as_deref(),
-            Some("late prompt")
-        );
+        {
+            let mut worker = cache.worker();
+            let active = AtomicBool::new(false);
+            assert_eq!(
+                worker
+                    .search_file(&fs, &a_path, &a_entry, MediaMetaKind::Png, &matcher, &active)
+                    .as_deref(),
+                Some("late prompt")
+            );
+        }
         assert_eq!(cache.stats().overlay_entries, 1);
     }
 }
