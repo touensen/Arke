@@ -367,7 +367,7 @@ pub(super) const fn worth_reading_ahead(len: u64, available: u64) -> bool {
 }
 
 #[cfg(windows)]
-fn read_ahead(bytes: &[u8]) -> bool {
+pub(crate) fn read_ahead(bytes: &[u8]) -> bool {
     use windows::Win32::System::Memory::{PrefetchVirtualMemory, WIN32_MEMORY_RANGE_ENTRY};
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     use windows::Win32::System::Threading::GetCurrentProcess;
@@ -396,7 +396,7 @@ fn read_ahead(bytes: &[u8]) -> bool {
 }
 
 #[cfg(not(windows))]
-const fn read_ahead(_bytes: &[u8]) -> bool {
+pub(crate) const fn read_ahead(_bytes: &[u8]) -> bool {
     false
 }
 

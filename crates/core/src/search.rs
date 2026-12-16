@@ -131,6 +131,7 @@ struct Unstarted {
     fs: Arc<dyn Fs>,
     sink: SearchSink,
     index: Option<TreeSource>,
+    media_meta_cache: Option<Arc<crate::media_meta_cache::MediaMetaCache>>,
     rx: flume::Receiver<Cmd>,
 }
 
@@ -151,9 +152,23 @@ impl SearchService {
                 fs,
                 sink,
                 index,
+                media_meta_cache: None,
                 rx,
             })),
         }
+    }
+
+    /// Attaches an on-disk PNG/MP4 metadata cache so repeated content searches skip reopening
+    /// unchanged media files. Must be called before the first search starts.
+    #[must_use]
+    pub fn with_media_meta_cache(
+        self,
+        cache: Option<Arc<crate::media_meta_cache::MediaMetaCache>>,
+    ) -> Self {
+        if let Some(unstarted) = self.unstarted.lock().as_mut() {
+            unstarted.media_meta_cache = cache;
+        }
+        self
     }
 
     /// Starts the coordinator thread, the first time. Commands sent before wait in its channel.
@@ -162,6 +177,7 @@ impl SearchService {
             fs,
             sink,
             index,
+            media_meta_cache,
             rx,
         }) = self.unstarted.lock().take()
         else {
@@ -170,7 +186,7 @@ impl SearchService {
         let wake_tx = self.cmd.downgrade();
         let spawned = std::thread::Builder::new()
             .name("search".into())
-            .spawn(move || coordinator(&fs, index, &sink, &rx, &wake_tx));
+            .spawn(move || coordinator(&fs, index, media_meta_cache, &sink, &rx, &wake_tx));
         if let Err(err) = spawned {
             log::error!("failed to spawn search thread: {err}");
         }
@@ -268,6 +284,7 @@ type Notify = Arc<dyn Fn() + Send + Sync>;
 struct Coordinator {
     fs: Arc<dyn Fs>,
     index: Option<TreeSource>,
+    media_meta_cache: Option<Arc<crate::media_meta_cache::MediaMetaCache>>,
     notify: Notify,
     wake_pending: Arc<AtomicBool>,
     nucleo: Option<Nucleo<Arc<SearchHit>>>,
@@ -282,6 +299,7 @@ struct Coordinator {
 fn coordinator(
     fs: &Arc<dyn Fs>,
     index: Option<TreeSource>,
+    media_meta_cache: Option<Arc<crate::media_meta_cache::MediaMetaCache>>,
     sink: &SearchSink,
     rx: &flume::Receiver<Cmd>,
     wake_tx: &flume::WeakSender<Cmd>,
@@ -303,6 +321,7 @@ fn coordinator(
     let mut c = Coordinator {
         fs: Arc::clone(fs),
         index,
+        media_meta_cache,
         notify,
         wake_pending,
         nucleo: None,
@@ -400,6 +419,7 @@ impl Coordinator {
                 show_hidden,
                 query: query.clone(),
                 index: self.index.clone(),
+                media_meta_cache: self.media_meta_cache.as_ref().map(Arc::clone),
             },
             nucleo.injector(),
             Arc::clone(&self.notify),
@@ -577,6 +597,7 @@ struct WalkSpec {
     query: Query,
     /// Takes the place of the walk where it covers the root.
     index: Option<TreeSource>,
+    media_meta_cache: Option<Arc<crate::media_meta_cache::MediaMetaCache>>,
 }
 
 fn spawn_walk(
@@ -645,6 +666,8 @@ fn walk_tree(
     let network = crate::fs::is_network_path(&spec.root);
     let (list_threads, read_threads) = if network {
         (NET_THREADS, NET_THREADS)
+    } else if spec.query.content_needle().is_some() {
+        (4, CONTENT_THREADS)
     } else {
         (1, CONTENT_THREADS)
     };
@@ -676,16 +699,26 @@ fn walk_tree(
     let mut name_matcher = nucleo::Matcher::default();
     let mut buf = Vec::new();
     std::thread::scope(|scope| {
-        let (tx, rx) = flume::bounded::<SearchHit>(1024);
+        let (tx, rx) = flume::bounded::<SearchHit>(4096);
         for _ in 0..read_threads {
             let (rx, matcher) = (rx.clone(), &matcher);
+            let meta_cache = spec.media_meta_cache.as_ref();
             scope.spawn(move || {
+                let mut cache_worker =
+                    meta_cache.map(crate::media_meta_cache::MediaMetaCache::worker);
                 while let Ok(mut hit) = rx.recv() {
                     if cancel.load(Ordering::Relaxed) {
                         return;
                     }
                     let path = spec.root.join(&*hit.rel);
-                    let found = matcher.find_in(&**fs, &path, cancel);
+                    let found =
+                        if let Some(kind) = crate::media_meta_text::media_meta_kind(&hit.entry.name)
+                            && let Some(worker) = cache_worker.as_mut()
+                        {
+                            worker.search_file(&**fs, &path, &hit.entry, kind, matcher, cancel)
+                        } else {
+                            matcher.find_in(&**fs, &path, cancel)
+                        };
                     progress.read.fetch_add(1, Ordering::Relaxed);
                     if let Some(line) = found {
                         hit.snippet = Some(Arc::from(line));
@@ -716,6 +749,9 @@ fn walk_tree(
             },
         );
     });
+    if let Some(cache) = &spec.media_meta_cache {
+        cache.maybe_compact();
+    }
 }
 
 /// Hands every item below the root to `found`: from `index` (its items, plus a walk of the folders
@@ -1886,5 +1922,110 @@ mod tests {
             long_len / 1024,
             huge_len / 1024
         );
+    }
+
+    #[test]
+    fn media_meta_cache_avoids_reopening_unchanged_pngs() {
+        use crate::fs::{DirIter, ReadSeek, RealFs, WatchCallback};
+        use std::sync::atomic::AtomicUsize;
+
+        struct CountingFs {
+            inner: RealFs,
+            opens: AtomicUsize,
+        }
+        impl Fs for CountingFs {
+            fn read_dir(&self, path: &Path) -> io::Result<DirIter> {
+                self.inner.read_dir(path)
+            }
+            fn stat(&self, path: &Path) -> io::Result<Entry> {
+                self.inner.stat(path)
+            }
+            fn watch(&self, path: &Path, on_event: WatchCallback) -> io::Result<Box<dyn Send>> {
+                self.inner.watch(path, on_event)
+            }
+            fn read(&self, path: &Path, max_len: u64) -> io::Result<Vec<u8>> {
+                self.opens.fetch_add(1, Ordering::Relaxed);
+                self.inner.read(path, max_len)
+            }
+            fn read_head(&self, path: &Path, len: u64) -> io::Result<Vec<u8>> {
+                self.inner.read_head(path, len)
+            }
+            fn open_sequential(&self, path: &Path) -> io::Result<Box<dyn ReadSeek>> {
+                self.opens.fetch_add(1, Ordering::Relaxed);
+                self.inner.open_sequential(path)
+            }
+            fn open(&self, path: &Path) -> io::Result<Box<dyn ReadSeek>> {
+                self.opens.fetch_add(1, Ordering::Relaxed);
+                self.inner.open(path)
+            }
+        }
+
+        let make_png = |text: &str| {
+            let payload = serde_json::json!({ "1": { "inputs": { "text": text } } }).to_string();
+            let mut chunk = b"prompt\0".to_vec();
+            chunk.extend_from_slice(payload.as_bytes());
+            let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+            let push_chunk = |out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]| {
+                out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+                out.extend_from_slice(tag);
+                out.extend_from_slice(data);
+                out.extend_from_slice(&[0u8; 4]);
+            };
+            push_chunk(&mut png, b"IHDR", &[0u8; 13]);
+            push_chunk(&mut png, b"tEXt", &chunk);
+            push_chunk(&mut png, b"IDAT", &[0xAA; 32]);
+            push_chunk(&mut png, b"IEND", &[]);
+            png
+        };
+
+        let media_dir = tempfile::tempdir().unwrap();
+        let cache_dir = tempfile::tempdir().unwrap();
+        std::fs::write(media_dir.path().join("a.png"), make_png("slime girl one")).unwrap();
+        std::fs::write(media_dir.path().join("b.png"), make_png("forest elf two")).unwrap();
+        std::fs::write(media_dir.path().join("c.png"), make_png("slime girl three")).unwrap();
+
+        let fs = Arc::new(CountingFs {
+            inner: RealFs,
+            opens: AtomicUsize::new(0),
+        });
+        let cache =
+            crate::media_meta_cache::MediaMetaCache::new(cache_dir.path().join("media-meta.bin"));
+        let (sink, rx) = collect();
+        let svc = SearchService::new(Arc::clone(&fs) as Arc<dyn Fs>, sink)
+            .with_media_meta_cache(Some(Arc::clone(&cache)));
+
+        let g = svc.start(
+            media_dir.path().to_path_buf(),
+            false,
+            r#"content:"slime girl""#,
+            Clock::default(),
+        );
+        assert_eq!(sorted(&settle(&rx, g)), ["a.png", "c.png"]);
+        assert_eq!(fs.opens.load(Ordering::Relaxed), 3);
+
+        // Second search across the same unchanged folder skips reopening all 3 PNGs.
+        let g = svc.start(
+            media_dir.path().to_path_buf(),
+            false,
+            r#"content:"forest elf""#,
+            Clock::default(),
+        );
+        assert_eq!(sorted(&settle(&rx, g)), ["b.png"]);
+        assert_eq!(fs.opens.load(Ordering::Relaxed), 3);
+
+        // Modify b.png with a different size so only b.png is reopened.
+        std::fs::write(
+            media_dir.path().join("b.png"),
+            make_png("slime girl modified longer text"),
+        )
+        .unwrap();
+        let g = svc.start(
+            media_dir.path().to_path_buf(),
+            false,
+            r#"content:"slime girl""#,
+            Clock::default(),
+        );
+        assert_eq!(sorted(&settle(&rx, g)), ["a.png", "b.png", "c.png"]);
+        assert_eq!(fs.opens.load(Ordering::Relaxed), 4);
     }
 }

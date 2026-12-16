@@ -123,6 +123,7 @@ pub mod journal;
 pub mod link;
 pub mod loader;
 pub mod media_info;
+pub mod media_meta_cache;
 pub mod media_meta_text;
 pub mod model;
 pub mod net;

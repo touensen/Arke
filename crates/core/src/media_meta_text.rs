@@ -42,6 +42,8 @@ const MAX_RAW_CHUNK: u64 = 16 * 1024 * 1024;
 const MAX_DECOMPRESSED: u64 = 16 * 1024 * 1024;
 /// Total metadata bytes read per file.
 const MAX_META_BUDGET: u64 = 32 * 1024 * 1024;
+/// Maximum deduplicated extracted text cached per file (2 MiB).
+pub const MAX_EXTRACTED_TEXT: usize = 2 * 1024 * 1024;
 /// Guard against malformed loops in PNG chunk headers.
 const MAX_PNG_CHUNKS: usize = 4096;
 /// Guard against malformed loops in MP4 box trees.
@@ -64,6 +66,43 @@ pub fn search_text<T>(
         }
         MediaMetaKind::Mp4 => search_mp4(&mut *reader, stop, found),
     }
+}
+
+/// Extracts all unique metadata lines from `reader` joined by `\n`, capped at
+/// [`MAX_EXTRACTED_TEXT`]. Returns `None` if `stop` requested early termination so partial
+/// results are never cached; returns `Some("")` for valid containers with no text metadata.
+pub fn extract_text(
+    reader: Box<dyn ReadSeek>,
+    kind: MediaMetaKind,
+    stop: &mut dyn FnMut() -> bool,
+) -> Option<String> {
+    let mut stopped = false;
+    let mut check_stop = || {
+        if stop() {
+            stopped = true;
+            true
+        } else {
+            false
+        }
+    };
+    let mut seen: std::collections::HashSet<(usize, u64)> = std::collections::HashSet::new();
+    let mut out = String::new();
+    let _ = search_text::<()>(reader, kind, &mut check_stop, &mut |line| {
+        let key = (line.len(), crate::hash::fnv1a(line.as_bytes()));
+        if !seen.insert(key) {
+            return None;
+        }
+        let sep = usize::from(!out.is_empty());
+        if out.len() + sep + line.len() > MAX_EXTRACTED_TEXT {
+            return Some(());
+        }
+        if sep > 0 {
+            out.push('\n');
+        }
+        out.push_str(line);
+        None
+    });
+    if stopped { None } else { Some(out) }
 }
 
 fn search_png<R: Read + Seek + ?Sized, T>(
@@ -869,5 +908,48 @@ mod tests {
             Some("legacy comment line")
         );
         assert_eq!(run_search(mp4, MediaMetaKind::Mp4, "missing_term"), None);
+    }
+
+    #[test]
+    fn extract_text_deduplicates_handles_empty_and_honors_stop() {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(png_chunk(b"IHDR", &[0u8; 13]));
+        let mut t1 = b"prompt\0".to_vec();
+        t1.extend_from_slice(br#"{"1":{"inputs":{"text":"shared prompt\nunique one"}}}"#);
+        png.extend(png_chunk(b"tEXt", &t1));
+        let mut t2 = b"workflow\0".to_vec();
+        t2.extend_from_slice(br#"{"nodes":[{"widgets_values":["shared prompt\nunique two"]}]}"#);
+        png.extend(png_chunk(b"tEXt", &t2));
+        png.extend(png_chunk(b"IDAT", &[0xAA; 32]));
+        png.extend(png_chunk(b"IEND", &[]));
+
+        let extracted = extract_text(
+            Box::new(Cursor::new(png.clone())),
+            MediaMetaKind::Png,
+            &mut || false,
+        )
+        .unwrap();
+        assert_eq!(extracted.matches("shared prompt").count(), 1);
+        assert!(extracted.contains("unique one"));
+        assert!(extracted.contains("unique two"));
+
+        let mut empty_png = b"\x89PNG\r\n\x1a\n".to_vec();
+        empty_png.extend(png_chunk(b"IHDR", &[0u8; 13]));
+        empty_png.extend(png_chunk(b"IDAT", &[0x55; 16]));
+        empty_png.extend(png_chunk(b"IEND", &[]));
+        assert_eq!(
+            extract_text(
+                Box::new(Cursor::new(empty_png)),
+                MediaMetaKind::Png,
+                &mut || false
+            )
+            .as_deref(),
+            Some("")
+        );
+
+        assert_eq!(
+            extract_text(Box::new(Cursor::new(png)), MediaMetaKind::Png, &mut || true),
+            None
+        );
     }
 }

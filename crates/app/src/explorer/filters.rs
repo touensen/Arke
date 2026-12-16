@@ -937,6 +937,7 @@ impl Explorer {
         });
         self.filter.inflight = Some(key.clone());
         let fs = Arc::clone(&self.services.fs);
+        let meta_cache = super::media_meta_cache();
         let (tx, rx) = flume::unbounded::<Found>();
         spawn_thread("content-filter", move || {
             let candidates: Vec<Entry> = filter_by_query(&entries, &query)
@@ -946,7 +947,16 @@ impl Explorer {
                 .collect();
             total.store(candidates.len(), Ordering::Relaxed);
             let _ = tx.send(Found::Progress);
-            read_candidates(&*fs, &matcher, &dir, &candidates, &cancel, &read, &tx);
+            read_candidates(
+                &*fs,
+                &matcher,
+                &dir,
+                &candidates,
+                meta_cache.as_ref(),
+                &cancel,
+                &read,
+                &tx,
+            );
             if !cancel.load(Ordering::Relaxed) {
                 let _ = tx.send(Found::Done);
             }
@@ -993,11 +1003,16 @@ impl Explorer {
 /// Reads `candidates` (files in `dir`) for `matcher`, sending matches and progress to `tx`. On a
 /// file server each file waits on a round trip: several are read at once. Matches carry their
 /// place in the folder, so the list keeps the folder's order.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "threaded reader parameters plus optional metadata cache"
+)]
 fn read_candidates(
     fs: &dyn arke_core::Fs,
     matcher: &ContentMatcher,
     dir: &std::path::Path,
     candidates: &[Entry],
+    meta_cache: Option<&Arc<arke_core::media_meta_cache::MediaMetaCache>>,
     cancel: &AtomicBool,
     read: &AtomicUsize,
     tx: &flume::Sender<Found>,
@@ -1012,6 +1027,8 @@ fn read_candidates(
         for _ in 0..readers.min(candidates.len()) {
             let next = &next;
             scope.spawn(move || {
+                let mut cache_worker =
+                    meta_cache.map(arke_core::media_meta_cache::MediaMetaCache::worker);
                 let mut last = Instant::now();
                 loop {
                     let at = next.fetch_add(1, Ordering::Relaxed);
@@ -1021,7 +1038,15 @@ fn read_candidates(
                     if cancel.load(Ordering::Relaxed) {
                         return;
                     }
-                    let hit = matcher.find_in(fs, &dir.join(&*entry.name), cancel);
+                    let path = dir.join(&*entry.name);
+                    let hit =
+                        if let Some(kind) = arke_core::media_meta_text::media_meta_kind(&entry.name)
+                            && let Some(worker) = cache_worker.as_mut()
+                        {
+                            worker.search_file(fs, &path, entry, kind, matcher, cancel)
+                        } else {
+                            matcher.find_in(fs, &path, cancel)
+                        };
                     read.fetch_add(1, Ordering::Relaxed);
                     if hit.is_some() {
                         let _ = tx.send(Found::Match(at, entry.clone()));
@@ -1033,6 +1058,9 @@ fn read_candidates(
             });
         }
     });
+    if let Some(cache) = meta_cache {
+        cache.maybe_compact();
+    }
 }
 
 /// Adds a match in its place in the folder; true once the readers are done.

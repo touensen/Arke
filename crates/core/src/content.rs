@@ -247,6 +247,32 @@ impl ContentMatcher {
         self.find_blocks(reader, cancel, BLOCK)
     }
 
+    /// Searches pre-extracted `\n`-separated UTF-8 lines using the SIMD prefilter first,
+    /// checking full lines only around prefilter candidates.
+    pub fn match_utf8_bytes(&self, bytes: &[u8]) -> Option<String> {
+        if bytes.is_empty() {
+            return None;
+        }
+        let mut start = 0;
+        while start < bytes.len() {
+            let at = self.prefilter.find(&bytes[start..])?;
+            let at = start + at;
+            let line_start =
+                memchr::memrchr(b'\n', &bytes[start..at]).map_or(start, |i| start + i + 1);
+            let line_end = memchr::memchr(b'\n', &bytes[at..]).map_or(bytes.len(), |i| at + i);
+            let line_bytes = &bytes[line_start..line_end];
+            let line = String::from_utf8_lossy(line_bytes);
+            if let Some(hit) = self.match_line(line.trim_end_matches('\r')) {
+                return Some(hit);
+            }
+            if line_end >= bytes.len() {
+                break;
+            }
+            start = line_end + 1;
+        }
+        None
+    }
+
     fn find_blocks(
         &self,
         reader: &mut dyn Read,
@@ -1014,5 +1040,48 @@ mod tests {
             matcher.find_in(&RealFs, &docx, &AtomicBool::new(true)),
             None
         );
+    }
+
+    #[test]
+    fn match_utf8_bytes_matches_ascii_cjk_and_unfiltered() {
+        let corpus = "first line\r\nMasterpiece, Slime Girl\nVAEデコード\nÄgypten trip\nİstanbul skyline\nK發 tag".as_bytes();
+
+        let ascii = ContentMatcher::new("slime girl").unwrap();
+        assert_eq!(
+            ascii.match_utf8_bytes(corpus).as_deref(),
+            Some("Masterpiece, Slime Girl")
+        );
+
+        let cjk = ContentMatcher::new("デコード").unwrap();
+        assert_eq!(
+            cjk.match_utf8_bytes(corpus).as_deref(),
+            Some("VAEデコード")
+        );
+
+        let accented = ContentMatcher::new("ägypten").unwrap();
+        assert_eq!(
+            accented.match_utf8_bytes(corpus).as_deref(),
+            Some("Ägypten trip")
+        );
+
+        let unfiltered_i = ContentMatcher::new("İstanbul").unwrap();
+        assert_eq!(
+            unfiltered_i.match_utf8_bytes(corpus).as_deref(),
+            Some("İstanbul skyline")
+        );
+
+        let unfiltered_k = ContentMatcher::new("k發").unwrap();
+        assert_eq!(
+            unfiltered_k.match_utf8_bytes(corpus).as_deref(),
+            Some("K發 tag")
+        );
+
+        let single = b"only one line without newline";
+        assert_eq!(
+            ContentMatcher::new("WITHOUT").unwrap().match_utf8_bytes(single).as_deref(),
+            Some("only one line without newline")
+        );
+        assert_eq!(ContentMatcher::new("missing").unwrap().match_utf8_bytes(corpus), None);
+        assert_eq!(ContentMatcher::new("slime").unwrap().match_utf8_bytes(b""), None);
     }
 }

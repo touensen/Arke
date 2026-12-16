@@ -202,6 +202,11 @@ pub fn index_cache_file() -> Option<PathBuf> {
     cache_file("index.bin")
 }
 
+/// `media-meta.bin` in the cache folder: extracted PNG/MP4 metadata text for fast content search.
+pub fn media_meta_cache_file() -> Option<PathBuf> {
+    cache_file("media-meta.bin")
+}
+
 /// `menu-icons.bin` in the cache folder: the pinned menu commands' pictures.
 pub fn menu_icons_file() -> Option<PathBuf> {
     cache_file("menu-icons.bin")
@@ -258,11 +263,13 @@ mod tests {
         if let Some(dir) = cache_dir() {
             assert_eq!(dir.file_name().and_then(|n| n.to_str()), Some(APP_DIR));
             assert_eq!(index_cache_file(), Some(dir.join("index.bin")));
+            assert_eq!(media_meta_cache_file(), Some(dir.join("media-meta.bin")));
             assert_eq!(menu_icons_file(), Some(dir.join("menu-icons.bin")));
             assert_eq!(thumbs_dir(), Some(dir.join("thumbs")));
             assert_eq!(updates_dir(), Some(dir.join("updates")));
         } else {
             assert_eq!(index_cache_file(), None);
+            assert_eq!(media_meta_cache_file(), None);
         }
         // Windows keeps the cache with the local files.
         if cfg!(windows) {

@@ -1223,6 +1223,23 @@ pub(crate) struct NoticeAction {
 
 pub(crate) use crate::platform::spawn_thread;
 
+/// Process-wide on-disk PNG/MP4 metadata cache (lazy-loaded on the first content search;
+/// disabled in unit tests so tests never touch the user's cache directory).
+pub(super) fn media_meta_cache() -> Option<Arc<arke_core::media_meta_cache::MediaMetaCache>> {
+    if cfg!(test) {
+        return None;
+    }
+    static CACHE: std::sync::OnceLock<Option<Arc<arke_core::media_meta_cache::MediaMetaCache>>> =
+        std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            crate::paths::media_meta_cache_file()
+                .map(arke_core::media_meta_cache::MediaMetaCache::new)
+        })
+        .as_ref()
+        .map(Arc::clone)
+}
+
 /// Most folders the back and forward buttons' menu lists.
 pub(crate) const HISTORY_MENU_MAX: usize = 15;
 
@@ -1445,7 +1462,8 @@ impl Explorer {
                 let _ = search_tx.send(AppEvent::Search(results));
             }),
             Some(Arc::new(crate::global_search::indexed_tree)),
-        );
+        )
+        .with_media_meta_cache(media_meta_cache());
         // Background results are handled in order on this foreground task; awaiting doesn't block
         // the UI thread.
         let event_loop = cx.spawn(async move |this, cx| {
