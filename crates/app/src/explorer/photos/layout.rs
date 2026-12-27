@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The photo wall's masonry (#289), without GPUI: where each picture goes, which are on screen,
 //! which the marquee reaches and where the arrow keys go. Plain `f32` logical pixels, so it can be
 //! tested without a window.

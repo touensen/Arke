@@ -29,12 +29,9 @@ const WINDOWS_11_BUILD_NUMBER: u32 = 22000;
 /// The two draw the window border differently, which matters for windows that
 /// hide the system title bar: see [`WindowsWindowInner::top_border_height`].
 pub(crate) fn is_windows_10() -> bool {
-    static IS_WINDOWS_10: OnceLock<bool> = OnceLock::new();
-    *IS_WINDOWS_10.get_or_init(|| {
-        let mut version = unsafe { std::mem::zeroed() };
-        let status = unsafe { RtlGetVersion(&mut version) };
-        status.is_ok() && version.dwBuildNumber < WINDOWS_11_BUILD_NUMBER
-    })
+    // Arke: from the build read once for the whole crate; 0 is a build that couldn't be read.
+    let build = windows_build_number();
+    build != 0 && build < WINDOWS_11_BUILD_NUMBER
 }
 
 /// Colour of the border Windows 10 draws around an *inactive* window, in
@@ -227,8 +224,17 @@ fn dark_mode_attribute(build: u32) -> Option<DWMWINDOWATTRIBUTE> {
     }
 }
 
+/// Arke (#1868): whether `build` keeps the mouse from the frame around a window made with
+/// `WS_EX_NOREDIRECTIONBITMAP`. On Windows 10 1809 (17763) input there goes to whatever is behind
+/// the window, though `WindowFromPoint` and `WM_NCHITTEST` answer for the window: none of the
+/// edges outside its client area resized it. Made with a redirection bitmap, under what
+/// DirectComposition draws, all of them do. 1903 (18362) is the first build after it.
+pub(crate) const fn frame_needs_redirection_bitmap(build: u32) -> bool {
+    build != 0 && build < 18362
+}
+
 /// Arke: the Windows build number, read once. 0 when it can't be read.
-fn windows_build_number() -> u32 {
+pub(crate) fn windows_build_number() -> u32 {
     static BUILD: OnceLock<u32> = OnceLock::new();
     *BUILD.get_or_init(|| {
         let mut version = unsafe { std::mem::zeroed() };
@@ -254,6 +260,14 @@ mod dark_mode_tests {
         assert_eq!(dark_mode_attribute(18362), Some(DWMWINDOWATTRIBUTE(19)));
         assert_eq!(dark_mode_attribute(18985), Some(DWMWA_USE_IMMERSIVE_DARK_MODE));
         assert_eq!(dark_mode_attribute(26100), Some(DWMWA_USE_IMMERSIVE_DARK_MODE));
+    }
+
+    #[test]
+    fn only_1809_needs_a_redirection_bitmap_for_its_frame() {
+        assert!(frame_needs_redirection_bitmap(17763));
+        for build in [0, 18362, 19045, 22631, 26100] {
+            assert!(!frame_needs_redirection_bitmap(build), "{build}");
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 Arke: input for a window that was just closed is dropped with a debug line, not logged as an error (#1283).
 
 diff --git a/src/window.rs b/src/window.rs
-index f95e008014daa36a7e5e35c1617823ade1eb1ed8..a74298ecc209cfc95a62edb5a4683e5df2d98881 100644
+index aefc0c825301febb81a82c8291acecca52bf6f73..b143b6a20d524a20916e347f80e2146a8648de9a 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -2294,13 +2294,25 @@ impl Window {

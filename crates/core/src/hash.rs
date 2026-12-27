@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Hashes whose values are kept on disk, so they must not change between runs, Rust versions or
 //! Arke versions (std's hashers promise none of that).
 

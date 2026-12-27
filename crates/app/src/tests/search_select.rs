@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for selecting in search results (#413, `explorer/search_select.rs`): Ctrl+A,
 //! Ctrl and Shift clicks and keys, the marquee, and the actions on a selection from several
 //! folders (delete, copy, the menu, the shelf, drag); and for opening a hit's folder from its
@@ -564,4 +568,67 @@ fn open_file_location_in_new_tab_stops_at_the_limit(cx: &mut TestAppContext) {
     run_command(&view, cx, MenuCommand::OpenHitLocationInNewTab);
     let tabs = ws.update(cx, |ws, _| ws.tab_views().count());
     assert_eq!(tabs, 1 + crate::explorer::search_select::MAX_LOCATION_TABS);
+}
+
+/// #1912: more matches than the list shows are all kept and counted (the search keeps a small
+/// handle of each, not a copy), the first ones listed; sorting them by a header, selecting,
+/// copying and going to a hit's folder work on them as on a few.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn more_matches_than_listed_are_counted_and_the_listed_ones_work(cx: &mut TestAppContext) {
+    use arke_core::search::MAX_HITS;
+    let many = MAX_HITS + 1;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\s", vec![dir("many"), file("other.md", 1)]);
+    fs.insert_many(r"C:\s\many", many);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\s");
+    wait_until(cx, &view, "load", loaded(r"C:\s"));
+    cx.dispatch_action(FocusSearch);
+    cx.simulate_input("file_");
+    wait_until(cx, &view, "every match counted", |v| {
+        v.search
+            .results
+            .as_ref()
+            .is_some_and(|r| !r.searching && r.matched as usize == many)
+    });
+    view.update(cx, |v, cx| {
+        let r = v.search.results.as_ref().expect("results");
+        assert_eq!(r.hits.len(), MAX_HITS, "the list shows the first ones");
+        assert!(!r.truncated);
+        assert!(r.hits.iter().all(|h| h.rel.starts_with(r"many\file_")));
+        let parts = v.info_parts(cx);
+        assert!(
+            parts[0].starts_with(&*tn!("info.matched", many)),
+            "{parts:?}"
+        );
+        assert!(!parts.contains(&t!("info.truncated").into_owned()));
+    });
+
+    // Sorted by name, the hits keep their paths and entries.
+    view.update(cx, |v, cx| {
+        v.click_search_header(arke_core::SearchColumn::Name, cx);
+    });
+    cx.run_until_parked();
+    let hits = view.update(cx, |v, _| final_hits(v));
+    assert_eq!(hits.len(), MAX_HITS);
+    assert!(hits.windows(2).all(|w| w[0] < w[1]), "by name");
+
+    // The hit under the cursor is copied with its whole path.
+    cx.simulate_keystrokes("down");
+    let picked = selected(&view, cx);
+    assert_eq!(picked.len(), 1);
+    cx.simulate_keystrokes("ctrl-c");
+    wait_shell("put on clipboard", || shell.clipboard().is_some());
+    let copied = shell.clipboard().expect("files");
+    assert_eq!(copied.paths, [Path::new(r"C:\s").join(&picked[0])]);
+
+    // And its folder opens with it selected.
+    cx.simulate_keystrokes("shift-enter");
+    wait_until(cx, &view, "the hit's folder", loaded(r"C:\s\many"));
+    let name = picked[0].trim_start_matches(r"many\").to_owned();
+    view.update(cx, |v, _| {
+        assert!(!v.search.mode);
+        assert_eq!(selected_name(v), Some(name));
+    });
 }

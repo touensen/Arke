@@ -1,0 +1,329 @@
+perf(gpui): park the X11 refresh loop while a window is idle
+
+A tick in which GPUI neither asked for a frame nor drew one stops the window's refresh timer; schedule_frame, the frame waker and a draw ping the client to start it again. After zed#67766, parking after one idle tick like the Windows frame gate.
+
+
+diff --git a/src/linux/x11/client.rs b/src/linux/x11/client.rs
+index 38209559a6907017e045f361d4de150b0487475b..adc996ce39dbb3173c1b73776de82c0c3753e893 100644
+--- a/src/linux/x11/client.rs
++++ b/src/linux/x11/client.rs
+@@ -82,6 +82,8 @@ const GPUI_X11_SCALE_FACTOR_ENV: &str = "GPUI_X11_SCALE_FACTOR";
+ pub(crate) struct WindowRef {
+     window: X11WindowStatePtr,
+     refresh_state: Option<RefreshState>,
++    /// Arke: the ping source that starts a parked refresh loop again (see `FrameDemand`).
++    wake_token: Option<RegistrationToken>,
+     last_visibility: Visibility,
+     is_mapped: bool,
+ }
+@@ -115,6 +117,11 @@ enum RefreshState {
+     Hidden {
+         refresh_rate: Duration,
+     },
++    /// Arke: visible but idle, so its refresh timer is stopped until a frame is asked for (see
++    /// `FrameDemand`).
++    Parked {
++        refresh_rate: Duration,
++    },
+     PeriodicRefresh {
+         refresh_rate: Duration,
+         event_loop_token: RegistrationToken,
+@@ -274,12 +281,16 @@ impl X11ClientStatePtr {
+         };
+         let mut state = client.0.borrow_mut();
+ 
+-        if let Some(window_ref) = state.windows.remove(&x_window)
+-            && let Some(RefreshState::PeriodicRefresh {
++        if let Some(window_ref) = state.windows.remove(&x_window) {
++            if let Some(RefreshState::PeriodicRefresh {
+                 event_loop_token, ..
+             }) = window_ref.refresh_state
+-        {
+-            state.loop_handle.remove(event_loop_token);
++            {
++                state.loop_handle.remove(event_loop_token);
++            }
++            if let Some(token) = window_ref.wake_token {
++                state.loop_handle.remove(token);
++            }
+         }
+         if state.mouse_focused_window == Some(x_window) {
+             state.mouse_focused_window = None;
+@@ -354,11 +365,14 @@ impl Drop for X11Connection {
+         let refresh_tokens = state
+             .windows
+             .values_mut()
+-            .filter_map(|window| match window.refresh_state.take() {
+-                Some(RefreshState::PeriodicRefresh {
+-                    event_loop_token, ..
+-                }) => Some(event_loop_token),
+-                _ => None,
++            .flat_map(|window| {
++                let refresh = match window.refresh_state.take() {
++                    Some(RefreshState::PeriodicRefresh {
++                        event_loop_token, ..
++                    }) => Some(event_loop_token),
++                    _ => None,
++                };
++                refresh.into_iter().chain(window.wake_token.take())
+             })
+             .collect::<Vec<_>>();
+         for token in refresh_tokens {
+@@ -1741,9 +1755,35 @@ impl X11Client {
+         }
+         xcb_flush(&state.xcb_connection);
+ 
++        // Arke: a ping lets frame demand start a parked refresh loop again without borrowing the
++        // client state, which may already be borrowed when GPUI asks for a frame (see
++        // `FrameDemand`). Without one the loop never parks.
++        let wake_token = match calloop::ping::make_ping() {
++            Ok((ping, source)) => {
++                let this = state.this.clone();
++                let token = state
++                    .loop_handle
++                    .insert_source(source, move |(), &mut (), _| {
++                        if let Some(client) = this.get_client() {
++                            client.0.borrow_mut().wake_refresh_loop(x_window);
++                        }
++                    })
++                    .log_err();
++                if token.is_some() {
++                    *window.0.frame_demand.wake.borrow_mut() = Some(ping);
++                }
++                token
++            }
++            Err(error) => {
++                log::error!("no frame ping, the refresh loop will not park: {error}");
++                None
++            }
++        };
++
+         let window_ref = WindowRef {
+             window: window.0.clone(),
+             refresh_state: None,
++            wake_token,
+             last_visibility: Visibility::UNOBSCURED,
+             is_mapped: false,
+         };
+@@ -2005,9 +2045,13 @@ impl X11ClientState {
+         match (is_visible, window_ref.refresh_state.take()) {
+             (false, refresh_state @ Some(RefreshState::Hidden { .. }))
+             | (false, refresh_state @ None)
+-            | (true, refresh_state @ Some(RefreshState::PeriodicRefresh { .. })) => {
++            | (true, refresh_state @ Some(RefreshState::PeriodicRefresh { .. }))
++            | (true, refresh_state @ Some(RefreshState::Parked { .. })) => {
+                 window_ref.refresh_state = refresh_state;
+             }
++            (false, Some(RefreshState::Parked { refresh_rate })) => {
++                window_ref.refresh_state = Some(RefreshState::Hidden { refresh_rate });
++            }
+             (
+                 false,
+                 Some(RefreshState::PeriodicRefresh {
+@@ -2077,16 +2121,44 @@ impl X11ClientState {
+         }
+     }
+ 
++    /// Arke: frame demand for a parked window (see `FrameDemand`): its refresh loop starts again.
++    fn wake_refresh_loop(&mut self, x_window: xproto::Window) {
++        let Some(window_ref) = self.windows.get_mut(&x_window) else {
++            return;
++        };
++        let Some(RefreshState::Parked { refresh_rate }) = window_ref.refresh_state else {
++            return;
++        };
++        let event_loop_token = self.start_refresh_loop(x_window, refresh_rate);
++        if let Some(window_ref) = self.windows.get_mut(&x_window) {
++            window_ref.refresh_state = Some(RefreshState::PeriodicRefresh {
++                refresh_rate,
++                event_loop_token,
++            });
++        }
++    }
++
+     #[must_use]
+     fn start_refresh_loop(
+         &self,
+         x_window: xproto::Window,
+         refresh_rate: Duration,
+     ) -> RegistrationToken {
++        // Arke: the loop parks after a tick without frame demand (see `FrameDemand`).
++        let demand = self
++            .windows
++            .get(&x_window)
++            .map(|window| window.window.frame_demand.clone());
++        if let Some(demand) = &demand {
++            demand.parked.set(false);
++        }
+         self.loop_handle
+             .insert_source(calloop::timer::Timer::immediate(), {
+                 let this = self.this.clone();
+                 move |mut instant, (), _| {
++                    if let Some(demand) = &demand {
++                        demand.wanted.set(false);
++                    }
+                     let Some(client) = this.get_client() else {
+                         return calloop::timer::TimeoutAction::Drop;
+                     };
+@@ -2107,6 +2179,23 @@ impl X11ClientState {
+                     };
+                     client.process_x11_events(&xcb_connection).log_err();
+ 
++                    // Arke: nothing asked for a frame or presented one this tick: stop until
++                    // something does, instead of waking on every vblank.
++                    if let Some(demand) = &demand
++                        && !demand.wanted.get()
++                        && demand.wake.borrow().is_some()
++                    {
++                        let mut state = client.0.borrow_mut();
++                        if let Some(window_ref) = state.windows.get_mut(&x_window)
++                            && let Some(RefreshState::PeriodicRefresh { refresh_rate, .. }) =
++                                window_ref.refresh_state
++                        {
++                            window_ref.refresh_state = Some(RefreshState::Parked { refresh_rate });
++                            demand.parked.set(true);
++                            return calloop::timer::TimeoutAction::Drop;
++                        }
++                    }
++
+                     // Take into account that some frames have been skipped
+                     let now = Instant::now();
+                     while instant < now {
+diff --git a/src/linux/x11/window.rs b/src/linux/x11/window.rs
+index 0be70a4160a21397275135872537da4570d61645..e8ff9fa82d458a13b8a0da7364d3d49bbd1375ac 100644
+--- a/src/linux/x11/window.rs
++++ b/src/linux/x11/window.rs
+@@ -29,7 +29,13 @@ use x11rb::{
+ };
+ 
+ use std::{
+-    cell::RefCell, ffi::c_void, fmt::Display, num::NonZeroU32, ptr::NonNull, rc::Rc, sync::Arc,
++    cell::{Cell, RefCell},
++    ffi::c_void,
++    fmt::Display,
++    num::NonZeroU32,
++    ptr::NonNull,
++    rc::Rc,
++    sync::Arc,
+ };
+ 
+ use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES};
+@@ -501,6 +507,37 @@ pub(crate) struct X11WindowStatePtr {
+     pub(crate) callbacks: Rc<RefCell<Callbacks>>,
+     xcb: Rc<XCBConnection>,
+     pub(crate) x_window: xproto::Window,
++    /// Arke: whether the window wants frames, so its refresh loop stops while it is idle.
++    pub(crate) frame_demand: Rc<FrameDemand>,
++}
++
++/// Arke: a window's frame demand, after zed-industries/zed#67766 (open upstream). A visible
++/// window's refresh timer used to fire on every vblank whether or not anything changed. Now a
++/// tick in which GPUI neither asked for a frame (`schedule_frame`, the frame waker) nor presented
++/// one parks the loop (`RefreshState::Parked`), and the next demand pings the client to start it
++/// again. As on Windows (`frame_gate.rs` in gpui-pre-windows), one tick without demand is enough:
++/// a present counts as demand, which gives anything deferred during a draw its tick.
++#[derive(Default)]
++pub(crate) struct FrameDemand {
++    /// A frame was asked for, or presented, since the current tick began.
++    pub(crate) wanted: Cell<bool>,
++    /// The refresh loop is parked: the next demand pings `wake`.
++    pub(crate) parked: Cell<bool>,
++    /// Starts the parked loop again (`X11ClientState::wake_refresh_loop`) without borrowing the
++    /// client state, which may already be borrowed when GPUI asks for a frame. `None`: the loop
++    /// never parks.
++    pub(crate) wake: RefCell<Option<calloop::ping::Ping>>,
++}
++
++impl FrameDemand {
++    pub(crate) fn schedule(&self) {
++        self.wanted.set(true);
++        if self.parked.replace(false)
++            && let Some(wake) = self.wake.borrow().as_ref()
++        {
++            wake.ping();
++        }
++    }
+ }
+ 
+ impl rwh::HasWindowHandle for RawWindow {
+@@ -1212,6 +1249,7 @@ impl X11Window {
+             callbacks: Rc::new(RefCell::new(Callbacks::default())),
+             xcb: xcb.clone(),
+             x_window,
++            frame_demand: Rc::new(FrameDemand::default()),
+         };
+ 
+         let state = ptr.state.borrow_mut();
+@@ -1707,6 +1745,20 @@ impl X11WindowStatePtr {
+ }
+ 
+ impl PlatformWindow for X11Window {
++    // Arke: frame demand restarts a parked refresh loop (see `FrameDemand`).
++    fn schedule_frame(&self) {
++        self.0.frame_demand.schedule();
++    }
++
++    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
++        let frame_demand = Rc::downgrade(&self.0.frame_demand);
++        Some(Rc::new(move || {
++            if let Some(frame_demand) = frame_demand.upgrade() {
++                frame_demand.schedule();
++            }
++        }))
++    }
++
+     fn bounds(&self) -> Bounds<Pixels> {
+         self.0.state.borrow().bounds
+     }
+@@ -2106,6 +2158,9 @@ impl PlatformWindow for X11Window {
+     }
+ 
+     fn draw(&self, scene: &Scene) {
++        // Arke: a window that draws gets one more tick, which serves anything deferred meanwhile
++        // and the frame a GPU recovery below asks for (see `FrameDemand`).
++        self.0.frame_demand.schedule();
+         let mut inner = self.0.state.borrow_mut();
+         let inner = &mut *inner;
+         let Some(renderer) = &mut inner.renderer else {
+@@ -2466,3 +2521,41 @@ mod startup_id_tests {
+         assert!(!mesa_before_24_0_2("NVIDIA 550.54"));
+     }
+ }
++
++#[cfg(test)]
++mod frame_demand_tests {
++    use super::FrameDemand;
++    use std::time::Duration;
++
++    #[test]
++    fn frame_demand_wakes_only_a_parked_refresh_loop() {
++        let mut event_loop = calloop::EventLoop::<usize>::try_new().expect("event loop");
++        let (ping, source) = calloop::ping::make_ping().expect("ping");
++        event_loop
++            .handle()
++            .insert_source(source, |(), &mut (), wakes| *wakes += 1)
++            .expect("ping source");
++        let demand = FrameDemand::default();
++        *demand.wake.borrow_mut() = Some(ping);
++        let mut wakes = 0;
++
++        // While the loop is running, a frame request only marks a frame as wanted.
++        demand.schedule();
++        event_loop
++            .dispatch(Some(Duration::ZERO), &mut wakes)
++            .expect("dispatch");
++        assert!(demand.wanted.get());
++        assert_eq!(wakes, 0);
++
++        // While the loop is parked, several frame requests wake it once.
++        demand.wanted.set(false);
++        demand.parked.set(true);
++        demand.schedule();
++        demand.schedule();
++        event_loop
++            .dispatch(Some(Duration::ZERO), &mut wakes)
++            .expect("dispatch");
++        assert!(!demand.parked.get());
++        assert_eq!(wakes, 1);
++    }
++}

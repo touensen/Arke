@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests: a setting that differs from its default is marked and can be put back, one row at a
 //! time ("↺", its menu), by page or all at once, with a confirmation and "Undo"
 //! (`workspace/settings_panel/reset.rs`).

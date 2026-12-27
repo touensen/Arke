@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Name conflicts of a copy or move, settled in Arke before anything runs, the way File Explorer
 //! settles them, so Windows' "Replace or Skip Files" dialog never appears.
 //!
@@ -26,6 +30,7 @@ use std::time::{Duration, SystemTime};
 
 use arke_core::fs::Fs;
 use arke_core::path::{is_within, key as path_key};
+use arke_core::site::off_disk;
 use arke_core::{Entry, EntryKind};
 
 use super::AppEvent;
@@ -132,11 +137,48 @@ pub(crate) struct Scan {
     taken: HashMap<String, HashSet<String>>,
 }
 
+impl Scan {
+    /// What happens to conflict `ix` with the user's `choices` (one per conflict, in order): the
+    /// answer when it is there and the conflict allows it, else Keep both. `None` when there is
+    /// no such conflict. The one place that turns an answer into a decision, for [`settle`] and
+    /// for the log alike.
+    fn choice(&self, ix: usize, choices: &[Choice]) -> Option<Choice> {
+        let conflict = self.conflicts.get(ix)?;
+        Some(
+            choices
+                .get(ix)
+                .copied()
+                .filter(|c| conflict.allows(*c))
+                .unwrap_or(Choice::KeepBoth),
+        )
+    }
+
+    /// One line for the log with how many conflicts each choice settles, and how many answers
+    /// asked for Replace where it isn't offered: they were kept as both.
+    fn describe(&self, choices: &[Choice]) -> String {
+        let (mut both, mut replace, mut skip, mut refused) = (0, 0, 0, 0);
+        for (ix, conflict) in self.conflicts.iter().enumerate() {
+            match self.choice(ix, choices) {
+                Some(Choice::Replace) => replace += 1,
+                Some(Choice::Skip) => skip += 1,
+                _ => both += 1,
+            }
+            if choices.get(ix) == Some(&Choice::Replace) && !conflict.replaceable {
+                refused += 1;
+            }
+        }
+        format!(
+            "name conflicts settled: {both} keep both, {replace} replace, {skip} skip \
+             ({refused} asked to replace where that isn't offered)"
+        )
+    }
+}
+
 /// What a folder holds, by name as the folder matches names: whatever their case on Windows, as
 /// written on most Linux file systems ([`Fs::folds_case`]), where `a.txt` and `A.TXT` are two
 /// items and a copy of one must never replace the other.
 #[derive(Default)]
-struct Listing {
+pub(super) struct Listing {
     folds: bool,
     entries: HashMap<String, Entry>,
 }
@@ -160,18 +202,18 @@ impl Listing {
     }
 
     /// The item there that `name` would land on.
-    fn get(&self, name: &str) -> Option<&Entry> {
+    pub(super) fn get(&self, name: &str) -> Option<&Entry> {
         self.entries.get(&self.key(name))
     }
 
     /// The names there, lowercased, as [`Scan::taken`] holds them.
-    fn lowered(&self) -> impl Iterator<Item = String> + '_ {
+    pub(super) fn lowered(&self) -> impl Iterator<Item = String> + '_ {
         self.entries.values().map(|e| e.name.to_lowercase())
     }
 }
 
-/// The items in `folder` by name; `None` when it can't be read.
-fn listing(fs: &dyn Fs, folder: &Path) -> Option<Listing> {
+/// The items in `folder` by name; `None` when it can't be read. Background thread.
+pub(super) fn listing(fs: &dyn Fs, folder: &Path) -> Option<Listing> {
     let entries = fs.read_dir(folder).ok()?;
     let mut out = Listing::empty(fs, folder);
     for entry in entries {
@@ -181,15 +223,11 @@ fn listing(fs: &dyn Fs, folder: &Path) -> Option<Listing> {
     Some(out)
 }
 
-/// The items of `folder`, in name order; `None` when it can't be read.
-fn items(fs: &dyn Fs, folder: &Path) -> Option<Vec<Entry>> {
-    let mut entries: Vec<Entry> = fs
-        .read_dir(folder)
-        .ok()?
-        .collect::<std::io::Result<_>>()
-        .ok()?;
+/// The items of `folder`, hidden ones too, in name order. Background thread.
+pub(super) fn items(fs: &dyn Fs, folder: &Path) -> std::io::Result<Vec<Entry>> {
+    let mut entries: Vec<Entry> = fs.read_dir(folder)?.collect::<std::io::Result<_>>()?;
     entries.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
-    Some(entries)
+    Ok(entries)
 }
 
 /// Whether two items of the same name merge: the item is a plain folder (a link being copied or
@@ -197,6 +235,29 @@ fn items(fs: &dyn Fs, folder: &Path) -> Option<Vec<Entry>> {
 /// Users see both as folders, so a link there must not turn the row into a question (#713).
 fn merges(incoming: &Entry, existing: &Entry) -> bool {
     incoming.kind == EntryKind::Dir && existing.is_dir_like()
+}
+
+/// Whether the items of the folder `source` may go into `target`, which holds `existing`: always
+/// for a folder. A link only when where it points is known and is neither `source`, inside it nor
+/// around it: the items would land on themselves or inside themselves.
+fn may_enter(fs: &dyn Fs, source: &Path, target: &Path, existing: &Entry) -> bool {
+    existing.kind == EntryKind::Dir
+        || fs
+            .read_link(target)
+            .is_ok_and(|points| !is_within(&points, source) && !is_within(source, &points))
+}
+
+/// Whether the items of the folder `source` can go into the folder `target`, whose name it was to
+/// get (#2150), as two folders of the same name merge. Only on the disk: a folder on a server or
+/// in an archive isn't taken away once it is empty. Background thread.
+pub(super) fn can_merge(fs: &dyn Fs, source: &Path, target: &Path) -> bool {
+    if off_disk(source) || off_disk(target) {
+        return false;
+    }
+    let (Ok(incoming), Ok(existing)) = (fs.stat(source), fs.stat(target)) else {
+        return false;
+    };
+    merges(&incoming, &existing) && may_enter(fs, source, target, &existing)
 }
 
 /// The scan in progress.
@@ -222,17 +283,6 @@ impl Scanner<'_> {
         }
     }
 
-    /// Whether the items of the folder `source` may go into `target`, which holds `existing`:
-    /// always for a folder. A link only when where it points is known and is neither `source`,
-    /// inside it nor around it: the items would land on themselves or inside themselves.
-    fn may_enter(&self, source: &Path, target: &Path, existing: &Entry) -> bool {
-        existing.kind == EntryKind::Dir
-            || self
-                .fs
-                .read_link(target)
-                .is_ok_and(|points| !is_within(&points, source) && !is_within(source, &points))
-    }
-
     /// `name` is put into `folder` under its own name.
     fn take(&mut self, folder: &Path, name: &str) {
         self.taken
@@ -252,11 +302,10 @@ impl Scanner<'_> {
         folder: &Path,
     ) -> Option<Node> {
         let target = folder.join(&*existing.name);
-        if merges(incoming, existing) && self.may_enter(source, &target, existing) {
+        if merges(incoming, existing) && may_enter(self.fs, source, &target, existing) {
             // Both folders must be read to know what meets what inside; one that can't be read
             // is asked about as a whole instead (kept as both or skipped).
-            if let (Some(there), Some(inside)) = (listing(self.fs, &target), items(self.fs, source))
-            {
+            if let (Some(there), Ok(inside)) = (listing(self.fs, &target), items(self.fs, source)) {
                 self.merges = true;
                 let children = self.merge(source, &target, rel, &there, &inside)?;
                 return Some(Node::Merge {
@@ -272,8 +321,12 @@ impl Scanner<'_> {
             incoming,
             existing,
             // Replacing is allowed only while the file there is the one listed, which takes
-            // knowing when it was last written.
-            replaceable: !incoming.is_dir && !existing.is_dir && existing.modified.is_some(),
+            // knowing when it was last written. Some programs give what they zip no date, and
+            // some devices and servers give none either: the size has to do then, and the file is
+            // looked at once more before it is replaced.
+            replaceable: !incoming.is_dir
+                && !existing.is_dir
+                && (existing.modified.is_some() || off_disk(folder)),
         };
         Some(self.ask(conflict, folder))
     }
@@ -414,7 +467,8 @@ pub(crate) fn scan(fs: &dyn Fs, op: &FileOp, cancel: &AtomicBool) -> Option<Scan
 /// Where every item of the scanned operation lands with `choices` (one per conflict, in order;
 /// a missing one, or one a conflict doesn't allow, is Keep both). Keep both names are free in
 /// their folder and unique across the operation. `None` when nothing is left to do (everything
-/// skipped, or a move into its own folder).
+/// skipped, or a move into its own folder); a move of folders with nothing but folders in them,
+/// all there already, still has those to take away.
 pub(crate) fn settle(scan: &Scan, choices: &[Choice]) -> Option<SettledOp> {
     let (FileOp::Copy { sources, dest } | FileOp::Move { sources, dest }) = &scan.op else {
         return Some(SettledOp::plain(scan.op.clone()));
@@ -435,7 +489,7 @@ pub(crate) fn settle(scan: &Scan, choices: &[Choice]) -> Option<SettledOp> {
             kept.insert(path_key(source));
         }
     }
-    if settling.items.is_empty() {
+    if settling.items.is_empty() && (settling.emptied.is_empty() || !scan.conflicts.is_empty()) {
         return None;
     }
     let sources: Vec<PathBuf> = sources
@@ -489,12 +543,7 @@ impl<'a> Settling<'a> {
             }
             Node::Asked { ix, folder } => {
                 let conflict = scan.conflicts.get(*ix)?;
-                let choice = self
-                    .choices
-                    .get(*ix)
-                    .copied()
-                    .filter(|c| conflict.allows(*c))
-                    .unwrap_or(Choice::KeepBoth);
+                let choice = scan.choice(*ix, self.choices)?;
                 let source = conflict.source.as_path();
                 let name = source.file_name()?.to_string_lossy().into_owned();
                 match choice {
@@ -588,23 +637,39 @@ pub(crate) fn settle_with_user(
         return Ok(settle(&scan, &[]));
     }
     if let Some(choices) = answered_before(&scan.conflicts, earlier) {
+        log::info!("{}", scan.describe(&choices));
         return Ok(settle(&scan, &choices));
     }
     let (reply, answer) = flume::bounded(1);
-    progress.asking.store(true, Ordering::Relaxed);
     let question = AppEvent::ConflictAsk(Box::new(Ask {
         scan: Arc::clone(&scan),
         progress: Arc::clone(progress),
         reply,
     }));
-    // Asked in another window when the tab is gone.
-    let choices = if crate::finish_first::deliver(ask, question) {
+    let choices = ask_user(ask, question, &answer, progress)
+        .flatten()
+        .ok_or(OpOutcome::Cancelled)?;
+    log::info!("{}", scan.describe(&choices));
+    Ok(settle(&scan, &choices))
+}
+
+/// Puts a job's `question` to the user, through `ask`, and waits for what comes back on `answer`;
+/// the job's card says so meanwhile. Asked in another window when the tab is gone. `None` when the
+/// job was cancelled in the operation center, the dialog went away unanswered, or nobody is left
+/// to ask. Background thread.
+pub(super) fn ask_user<T: 'static>(
+    ask: &flume::Sender<AppEvent>,
+    question: AppEvent,
+    answer: &flume::Receiver<T>,
+    progress: &OpProgress,
+) -> Option<T> {
+    progress.asking.store(true, Ordering::Relaxed);
+    let answer = if crate::finish_first::deliver(ask, question) {
         loop {
             match answer.recv_timeout(ANSWER_POLL) {
-                Ok(choices) => break choices,
+                Ok(answer) => break Some(answer),
                 Err(flume::RecvTimeoutError::Timeout)
                     if !progress.cancel.load(Ordering::Relaxed) => {}
-                // Cancelled in the operation center, or the dialog went away unanswered.
                 Err(_) => break None,
             }
         }
@@ -612,8 +677,7 @@ pub(crate) fn settle_with_user(
         None
     };
     progress.asking.store(false, Ordering::Relaxed);
-    let choices = choices.ok_or(OpOutcome::Cancelled)?;
-    Ok(settle(&scan, &choices))
+    answer
 }
 
 #[cfg(test)]
@@ -1010,6 +1074,101 @@ mod tests {
         fs.insert_dir(r"C:\dst\Skill", vec![file("SKILL.md", 1, 10)]);
         let scan = scanned(&fs, &copy(&[r"C:\src\Skill"], r"C:\dst"));
         assert_eq!(rels(&scan), ["Skill"], "where the link points is unknown");
+    }
+
+    /// Which folders a folder can go into when it is given their name (#2150): a folder, or a link
+    /// to one elsewhere; not a file, nothing, a link that leads back, or one off the disk. A link
+    /// and a file go into nothing.
+    #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
+    fn a_folder_can_go_into_another_folder_only() {
+        let fs = FakeFs::new();
+        fs.insert_dir(
+            r"C:\r",
+            vec![
+                dir("alpha"),
+                dir("beta"),
+                dir_link("elsewhere"),
+                dir_link("back"),
+                dir_link("around"),
+                dir_link("unknown"),
+                file("file", 1, 1),
+            ],
+        );
+        fs.insert_link(r"C:\r\elsewhere", r"C:\store");
+        fs.insert_link(r"C:\r\back", r"C:\r\alpha\sub");
+        fs.insert_link(r"C:\r\around", r"C:\r");
+        let into = |source: &str, target: &str| {
+            let folder = Path::new(r"C:\r");
+            can_merge(&*fs, &folder.join(source), &folder.join(target))
+        };
+        assert!(into("alpha", "beta"));
+        assert!(into("alpha", "elsewhere"));
+        for target in ["back", "around", "unknown", "file", "nothing"] {
+            assert!(!into("alpha", target), "{target}");
+        }
+        assert!(!into("elsewhere", "beta"), "a link is moved as itself");
+        assert!(!into("file", "beta"));
+        let phone = Path::new("mtp://phone/Internal");
+        fs.insert_dir(phone, vec![dir("a"), dir("b")]);
+        assert!(!can_merge(&*fs, &phone.join("a"), &phone.join("b")));
+    }
+
+    /// A move of a folder that holds only folders which are all there already has nothing to put
+    /// anywhere, and still takes the folders away. Not when something in it was skipped, and a
+    /// copy leaves them.
+    #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
+    fn folders_with_nothing_to_move_are_taken_away() {
+        let fs = FakeFs::new();
+        fs.insert_dir(r"C:\src\Docs\sub", Vec::new());
+        fs.insert_dir(r"C:\dst\Docs\sub", Vec::new());
+        let settled = settle(&scanned(&fs, &moving(&[r"C:\src\Docs"], r"C:\dst")), &[]).unwrap();
+        assert!(settled.items.is_empty());
+        assert_eq!(
+            settled.emptied,
+            [r"C:\src\Docs\sub", r"C:\src\Docs"].map(PathBuf::from)
+        );
+        let copied = scanned(&fs, &copy(&[r"C:\src\Docs"], r"C:\dst"));
+        assert!(settle(&copied, &[]).is_none());
+
+        fs.insert_dir(r"C:\src\Docs", vec![file("a.txt", 1, 1)]);
+        fs.insert_dir(r"C:\dst\Docs", vec![file("a.txt", 2, 2)]);
+        let clash = scanned(&fs, &moving(&[r"C:\src\Docs"], r"C:\dst"));
+        assert!(settle(&clash, &[Choice::Skip]).is_none());
+    }
+
+    /// A file on a device or server that dates nothing can still be replaced (#2281): its size
+    /// stands in for the date. On a disk, a file without a date can't be, and a Replace asked for
+    /// there is kept as both and said so in the log.
+    #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
+    fn replace_is_offered_on_a_device_that_dates_nothing() {
+        let undated = |name: &str, size: u64| Entry::new(name, EntryKind::File, size, None, 0);
+        let fs = FakeFs::new();
+        fs.insert_dir(r"C:\src", vec![file("a.txt", 5, 20)]);
+        fs.insert_dir("mtp://phone/Internal/Download", vec![undated("a.txt", 4)]);
+        fs.insert_dir(r"C:\dst", vec![undated("a.txt", 4)]);
+
+        let there = scanned(
+            &fs,
+            &copy(&[r"C:\src\a.txt"], "mtp://phone/Internal/Download"),
+        );
+        assert!(there.conflicts[0].replaceable);
+        assert_eq!(there.choice(0, &[Choice::Replace]), Some(Choice::Replace));
+        assert!(
+            there
+                .describe(&[Choice::Replace])
+                .contains("0 keep both, 1 replace")
+        );
+
+        let here = scanned(&fs, &copy(&[r"C:\src\a.txt"], r"C:\dst"));
+        assert!(!here.conflicts[0].replaceable);
+        assert_eq!(here.choice(0, &[Choice::Replace]), Some(Choice::KeepBoth));
+        assert!(
+            here.describe(&[Choice::Replace])
+                .contains("1 keep both, 0 replace, 0 skip (1 asked")
+        );
     }
 
     /// The scan stops when its job is cancelled.

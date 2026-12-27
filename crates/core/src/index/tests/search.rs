@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Tests of queries: matching, ranking, the first pass, narrowing and cancelling.
 
 use std::collections::HashSet;
@@ -162,7 +166,6 @@ fn chinese_names_are_found_by_pinyin() {
         assert!(with("bg", NameMatch::Similar).is_empty());
     }
     // Added since the build.
-    let mut overlay = Overlay::default();
     let seen = Seen {
         is_dir: false,
         hidden: false,
@@ -171,9 +174,9 @@ fn chinese_names_are_found_by_pinyin() {
         size: 1,
         modified: 0,
     };
-    overlay.record(PathBuf::from(r"C:\docs\新建报告.txt"), Some(seen));
-    let query = q("xjbg");
-    let hits = overlay.apply(index.find(&query, 10, false, 2), &query, 10, false);
+    let changes: Changes = vec![(PathBuf::from(r"C:\docs\新建报告.txt"), Some(seen))];
+    let (index, delta) = with_changes(index, &changes);
+    let hits = find_with(&index, &delta, "xjbg", 10, false);
     assert_eq!(paths(&hits), [r"C:\docs\新建报告.txt"]);
     assert_eq!(hits[0].highlights, vec![0..12]);
 }
@@ -360,7 +363,6 @@ fn the_first_pass_over_names_finds_the_same() {
     check(&index);
 
     // Live changes folded in: added, renamed in case, removed.
-    let mut overlay = Overlay::default();
     let seen = |size| Seen {
         is_dir: false,
         hidden: false,
@@ -369,11 +371,19 @@ fn the_first_pass_over_names_finds_the_same() {
         size,
         modified: 0,
     };
-    overlay.record(PathBuf::from(r"C:\proj1\new-report.md"), Some(seen(5)));
-    overlay.record(PathBuf::from(r"C:\proj2\Index.js"), Some(seen(6)));
-    overlay.record(PathBuf::from(r"C:\proj4\report-4-7.txt"), None);
+    let changes: Changes = vec![
+        (PathBuf::from(r"C:\proj1\new-report.md"), Some(seen(5))),
+        (PathBuf::from(r"C:\proj2\Index.js"), Some(seen(6))),
+        (PathBuf::from(r"C:\proj4\report-4-7.txt"), None),
+    ];
+    let (index, delta) = with_changes(index, &changes);
     let merged = index
-        .merged(&overlay, &BuildRules::default(), &AtomicBool::new(false))
+        .merged(
+            Some(&delta),
+            None,
+            &BuildRules::default(),
+            &AtomicBool::new(false),
+        )
         .unwrap()
         .index;
     check(&merged);
@@ -575,7 +585,6 @@ fn exact_and_similar_searches_split_the_fuzzy_matches() {
     assert_eq!(with("ext:exe", NameMatch::Exact).len(), 2);
 
     // Files added since the build split the same way.
-    let mut overlay = Overlay::default();
     let seen = Some(Seen {
         is_dir: false,
         hidden: false,
@@ -584,17 +593,70 @@ fn exact_and_similar_searches_split_the_fuzzy_matches() {
         size: 1,
         modified: 0,
     });
-    overlay.record(PathBuf::from(r"C:\new\validrive-old.exe"), seen);
-    overlay.record(PathBuf::from(r"C:\new\vxalidrive.zip"), seen);
+    let changes: Changes = vec![
+        (PathBuf::from(r"C:\new\validrive-old.exe"), seen),
+        (PathBuf::from(r"C:\new\vxalidrive.zip"), seen),
+    ];
+    let (_, delta) = with_changes(index, &changes);
     let added = |names: NameMatch| {
         let query = Query {
             names,
             ..q("validrive")
         };
-        paths(&overlay.apply(Vec::new(), &query, 10, false))
+        let found = delta.search(&Search {
+            query: &query,
+            limit: 10,
+            show_hidden: false,
+            threads: 2,
+            within: None,
+            collect_matched: false,
+            cancel: None,
+        });
+        paths(&found.hits)
     };
     assert_eq!(added(NameMatch::Exact), [r"C:\new\validrive-old.exe"]);
     assert_eq!(added(NameMatch::Similar), [r"C:\new\vxalidrive.zip"]);
+}
+
+/// How many match in all, however few are asked for (#953); not told with a folder's name in the
+/// query, which only the best candidates are held to.
+#[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn matches_past_the_limit_are_counted() {
+    let fs = FakeFs::new();
+    let mut files: Vec<Entry> = (0..30).map(|i| file(&format!("report{i}.txt"))).collect();
+    files.push(file("notes.txt"));
+    fs.insert_dir(r"C:\", files);
+    let index = Index::build(
+        fs.as_ref(),
+        &[PathBuf::from(r"C:\")],
+        2,
+        &AtomicBool::new(false),
+        &BuildProgress::default(),
+        &|| {},
+        false,
+    );
+    let count = |text: &str| {
+        let query = Query {
+            names: NameMatch::Exact,
+            ..q(text)
+        };
+        let found = index.search(&Search {
+            query: &query,
+            limit: 5,
+            show_hidden: false,
+            threads: 2,
+            within: None,
+            collect_matched: false,
+            cancel: None,
+        });
+        assert!(found.hits.len() <= 5);
+        found.count
+    };
+    assert_eq!(count("report"), Some(30));
+    assert_eq!(count("ext:txt"), Some(31));
+    assert_eq!(count("nothing"), Some(0));
+    assert_eq!(count(r"c\report"), None);
 }
 
 /// Exact names are left out while scanning, not afterwards: many exact matches scoring

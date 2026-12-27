@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The plain data the platform layer and the rest of Arke hand each other: file operations and
 //! their progress, undo records, Recycle Bin items, the system's context menu, failures and
 //! system errors. No behavior of its own beyond small helpers; the user-facing text for these
@@ -52,9 +56,23 @@ pub struct OsError {
 }
 
 impl OsError {
+    /// An error with `code` and `message`, for what a system call would have reported.
+    pub fn new(code: i32, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
     /// The system's code for it (on Windows, the HRESULT).
     pub const fn code(&self) -> i32 {
         self.code
+    }
+
+    /// "Class not registered" (`REGDB_E_CLASSNOTREG`, 0x80040154): what asking for a Windows
+    /// component that isn't installed answers, as the PDF one is on a slimmed-down Windows.
+    pub const fn is_class_not_registered(&self) -> bool {
+        self.code == -2_147_221_164
     }
 
     /// The system's text for it, as given (it may be empty).
@@ -102,6 +120,11 @@ impl Access {
     /// Whether typing `typed` picks this key.
     pub fn matches(self, typed: char) -> bool {
         self.key.to_lowercase().eq(typed.to_lowercase())
+    }
+
+    /// Whether it can be `label`'s: a key read back from a file may be of another text.
+    pub fn fits(self, label: &str) -> bool {
+        (self.at).is_none_or(|at| at < label.len() && label.is_char_boundary(at))
     }
 }
 
@@ -556,6 +579,16 @@ impl Seen {
             .unwrap_or_else(|later| later.duration());
         !found.is_dir && found.size == self.size && gap <= SEEN_SLACK
     }
+
+    /// Whether `found` is still the file the user saw where neither reading has a date: some
+    /// devices, servers and zip programs give none, so a size that is still the same has to do.
+    /// Never for a disk, whose files always have one ([`Seen::is`]).
+    pub const fn is_undated(&self, found: &Found) -> bool {
+        self.modified.is_none()
+            && found.modified.is_none()
+            && !found.is_dir
+            && found.size == self.size
+    }
 }
 
 /// A file operation whose name conflicts Arke has settled with the user before it runs, so the
@@ -724,6 +757,39 @@ pub struct RecycledItem {
     pub is_dir: bool,
 }
 
+/// What a delete asks before anything of it moves: some of its items don't fit the Recycle Bin, and
+/// could only be deleted for good (#1132).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BinQuestion {
+    /// How many items the delete has in all.
+    pub total: usize,
+    /// The ones that don't fit, in the delete's order: each alone bigger than its drive's bin may
+    /// hold, or past it together with the items before it.
+    pub over: Vec<PathBuf>,
+}
+
+impl BinQuestion {
+    /// How many items go to the Recycle Bin, unless the answer is [`BinAnswer::Cancel`].
+    pub const fn fitting(&self) -> usize {
+        self.total.saturating_sub(self.over.len())
+    }
+}
+
+/// The answer to a [`BinQuestion`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinAnswer {
+    /// Recycle what fits and delete the rest for good. The recycle itself never does the latter:
+    /// whoever asked does it, once what fits is in the bin.
+    All,
+    /// Recycle what fits and leave the rest where it is.
+    Fitting,
+    /// Delete nothing.
+    Cancel,
+}
+
+/// Asks a [`BinQuestion`] and waits for the answer, on the operation's own thread.
+pub type AskBin = Arc<dyn Fn(BinQuestion) -> BinAnswer + Send + Sync>;
+
 /// The shell's own IDs of Recycle Bin items, read in the background when a drag of them starts
 /// so the drag can leave the window (see `drag_out_recycled`): plain bytes, so they can cross
 /// threads. Empty (the default) when nothing could be read.
@@ -743,13 +809,14 @@ pub struct OpProgress {
     pub cancel: std::sync::atomic::AtomicBool,
     /// Items completed.
     pub done: std::sync::atomic::AtomicU64,
-    /// Work reported by Windows (done/total); total is 0 while still counting.
-    pub work_done: std::sync::atomic::AtomicU64,
+    /// Work done of the bar's total. Private: every producer goes through the `work` methods and
+    /// every reader through [`Self::work`], so no operation counts or ends its own way.
+    work_done: std::sync::atomic::AtomicU64,
     /// Work to do in all, in the same unit as `work_done`; 0 while still counting.
-    pub work_total: std::sync::atomic::AtomicU64,
+    work_total: std::sync::atomic::AtomicU64,
     /// `work_done` and `work_total` count bytes (or work weighted by bytes), not items: until
     /// some is done, the total is no count of items to show.
-    pub work_in_bytes: std::sync::atomic::AtomicBool,
+    work_in_bytes: std::sync::atomic::AtomicBool,
     /// Bytes of files finished copying or moving across volumes, for speed. Same-volume moves are renames and do not count.
     pub bytes: std::sync::atomic::AtomicU64,
     /// Total size to copy, computed in the background at start (0 if unknown or too many to count).
@@ -780,6 +847,9 @@ pub struct OpProgress {
     /// Items on their way to the Recycle Bin were deleted for good instead: Windows asked, as
     /// they didn't fit, and the user agreed (#1132).
     pub deleted_for_good: std::sync::atomic::AtomicBool,
+    /// Asks about items that don't fit the Recycle Bin before any item moves (#1132). Without it,
+    /// what fits is recycled and the rest reported ([`FailReason::TooBigForBin`]).
+    pub ask_bin: parking_lot::Mutex<Option<AskBin>>,
     /// Paused from its card: the operation starts no new work until resumed (see [`Pause`]).
     pub pause: Pause,
     /// What the operation did, for the one line it leaves in the log when it ends.
@@ -788,7 +858,105 @@ pub struct OpProgress {
     cancelled_at: std::sync::OnceLock<std::time::Instant>,
 }
 
+/// What the progress bar shows, read at one moment: how much of how much is done, and in which
+/// unit. The one place that turns the counters into a fraction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    /// Work done so far (may run past `total` while a producer under-counts).
+    pub done: u64,
+    /// Work to do in all; 0 while still counting.
+    pub total: u64,
+    /// `done` and `total` count bytes, not items.
+    pub in_bytes: bool,
+}
+
+impl Work {
+    /// `done`, never more than `total`.
+    pub fn done_clamped(&self) -> u64 {
+        self.done.min(self.total)
+    }
+
+    /// How far it got, 0 to 1; `None` until a total is known and some of it is done.
+    pub fn fraction(&self) -> Option<f32> {
+        (self.total > 0 && self.done > 0).then(|| self.done_clamped() as f32 / self.total as f32)
+    }
+
+    /// All of the work is done (a total is known and reached).
+    pub fn is_complete(&self) -> bool {
+        self.total > 0 && self.done >= self.total
+    }
+}
+
 impl OpProgress {
+    /// What the bar shows now; the one way to read the work counters.
+    pub fn work(&self) -> Work {
+        use std::sync::atomic::Ordering;
+        Work {
+            done: self.work_done.load(Ordering::Relaxed),
+            total: self.work_total.load(Ordering::Relaxed),
+            in_bytes: self.work_in_bytes.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Starts the bar over: nothing done, no total yet, counting items.
+    pub fn reset_work(&self) {
+        self.set_work(Work::default());
+    }
+
+    /// Sets all three at once, for a producer that reports absolute numbers (a recorder of the
+    /// system's own progress, a restored snapshot).
+    pub fn set_work(&self, work: Work) {
+        use std::sync::atomic::Ordering;
+        self.work_in_bytes.store(work.in_bytes, Ordering::Relaxed);
+        self.work_total.store(work.total, Ordering::Relaxed);
+        self.work_done.store(work.done, Ordering::Relaxed);
+    }
+
+    /// Declares the unit and sets the total (items, or bytes when `in_bytes`).
+    pub fn set_work_total(&self, total: u64, in_bytes: bool) {
+        use std::sync::atomic::Ordering;
+        self.work_in_bytes.store(in_bytes, Ordering::Relaxed);
+        self.work_total.store(total, Ordering::Relaxed);
+    }
+
+    /// Adds `more` to the total, for a total that is found as the work goes (folders listed as
+    /// they are reached).
+    pub fn grow_work_total(&self, more: u64, in_bytes: bool) {
+        use std::sync::atomic::Ordering;
+        self.work_in_bytes.store(in_bytes, Ordering::Relaxed);
+        self.work_total.fetch_add(more, Ordering::Relaxed);
+    }
+
+    /// `n` more of the work is done.
+    pub fn add_work_done(&self, n: u64) {
+        self.work_done
+            .fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Everything but `outstanding` of the total counts as done. For work counted by items whose
+    /// parts could not all be counted (already gone, failed): once the item is dealt with, only the
+    /// items still to come are outstanding. Never takes work back.
+    pub fn settle_work(&self, outstanding: u64) {
+        use std::sync::atomic::Ordering;
+        let total = self.work_total.load(Ordering::Relaxed);
+        self.work_done
+            .fetch_max(total.saturating_sub(outstanding), Ordering::Relaxed);
+    }
+
+    /// The operation is over: all of the work counts as done, whatever the producer reported (one
+    /// that under-counted must not leave the bar short). With no total known, the work done is the
+    /// total, and at least one, so it reads as complete.
+    pub fn finish_work(&self) {
+        use std::sync::atomic::Ordering;
+        let total = self
+            .work_total
+            .load(Ordering::Relaxed)
+            .max(self.work_done.load(Ordering::Relaxed))
+            .max(1);
+        self.work_total.store(total, Ordering::Relaxed);
+        self.work_done.store(total, Ordering::Relaxed);
+    }
+
     /// When the operation was cancelled through [`Self::request_cancel`], if it was.
     pub fn cancelled_at(&self) -> Option<std::time::Instant> {
         self.cancelled_at.get().copied()
@@ -926,6 +1094,17 @@ pub struct DragImageRequest {
     pub badge: [u8; 3],
 }
 
+/// What a program or library says of itself. A text it doesn't have is empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProgramVersion {
+    /// The file's version, "10.0.26100.1".
+    pub version: String,
+    /// What it is, "Notepad".
+    pub description: String,
+    /// Who made it.
+    pub company: String,
+}
+
 /// What a Properties window shows that a folder listing does not have.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FileDetails {
@@ -1054,6 +1233,20 @@ pub struct LoadedModule {
     pub publisher: Option<String>,
 }
 
+/// What this process holds of the system's limited resources at one moment. A count the system
+/// doesn't give (GDI and USER objects exist on Windows only) is `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ResourceCounts {
+    /// Open handles (file descriptors on Linux).
+    pub handles: Option<u32>,
+    /// GDI objects.
+    pub gdi: Option<u32>,
+    /// USER objects (windows, menus, cursors, hooks).
+    pub user: Option<u32>,
+    /// Threads.
+    pub threads: Option<u32>,
+}
+
 /// One monitor as a problem report describes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MonitorReport {
@@ -1170,8 +1363,10 @@ pub struct CloudScan {
 }
 
 /// What a file dialog asks for (Settings' Browse buttons).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PickRequest {
+    /// Asks for a folder; the filter says nothing then.
+    pub folders: bool,
     /// Dialog title.
     pub title: String,
     /// Name of the file type filter ("Images").
@@ -1186,6 +1381,86 @@ pub struct PickRequest {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// Nothing is a fraction until a total is known and some of it is done.
+    #[test]
+    fn work_has_no_fraction_before_it_has_a_total_and_progress() {
+        let progress = OpProgress::default();
+        assert_eq!(progress.work(), Work::default());
+        assert_eq!(progress.work().fraction(), None);
+        progress.set_work_total(4, false);
+        assert_eq!(progress.work().fraction(), None);
+        progress.add_work_done(1);
+        assert_eq!(progress.work().fraction(), Some(0.25));
+        assert!(!progress.work().in_bytes);
+        progress.set_work_total(100, true);
+        assert!(progress.work().in_bytes);
+        progress.reset_work();
+        assert_eq!(progress.work(), Work::default());
+    }
+
+    /// A total found as the work goes only grows, and the fraction never passes 1, also while a
+    /// producer reports more done than the total says.
+    #[test]
+    fn work_totals_grow_and_the_fraction_stays_within_one() {
+        let progress = OpProgress::default();
+        progress.set_work_total(2, false);
+        progress.grow_work_total(8, false);
+        assert_eq!(progress.work().total, 10);
+        let mut last = 0.;
+        for _ in 0..10 {
+            progress.add_work_done(1);
+            let fraction = progress.work().fraction().unwrap();
+            assert!(
+                fraction >= last && fraction <= 1.,
+                "{fraction} after {last}"
+            );
+            last = fraction;
+        }
+        assert!(progress.work().is_complete());
+        progress.add_work_done(5);
+        assert_eq!(progress.work().fraction(), Some(1.));
+        assert_eq!(progress.work().done_clamped(), 10);
+    }
+
+    /// Work counted by items, whose parts could not all be counted, settles to the items still to
+    /// come, and never takes work back.
+    #[test]
+    fn settling_leaves_only_the_items_to_come() {
+        let progress = OpProgress::default();
+        progress.set_work_total(3, false);
+        progress.settle_work(2);
+        assert_eq!(progress.work().done, 1);
+        progress.add_work_done(1);
+        progress.settle_work(2);
+        assert_eq!(progress.work().done, 2, "work done stays done");
+        progress.settle_work(0);
+        assert_eq!(progress.work().done, 3);
+    }
+
+    /// Finishing counts all of the work as done: a short count is made whole, and an operation that
+    /// never reported reads as complete.
+    #[test]
+    fn finishing_completes_the_work_however_it_was_counted() {
+        let short = OpProgress::default();
+        short.set_work_total(10, true);
+        short.add_work_done(3);
+        short.finish_work();
+        let work = short.work();
+        assert_eq!((work.done, work.total, work.in_bytes), (10, 10, true));
+
+        let over = OpProgress::default();
+        over.set_work_total(2, false);
+        over.add_work_done(5);
+        over.finish_work();
+        assert_eq!(over.work().total, 5, "never less than what was done");
+        assert!(over.work().is_complete());
+
+        let silent = OpProgress::default();
+        silent.finish_work();
+        assert!(silent.work().is_complete());
+        assert_eq!(silent.work().fraction(), Some(1.));
+    }
 
     /// A paused operation's thread sleeps where it looks at the pause until it is resumed, and a
     /// cancel wakes it too; not paused, it goes straight on.

@@ -1,11 +1,20 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Marquee selection: drag from empty list space (below or right of the rows, gaps in the grid) to
-//! select everything inside the box, in a folder's list or in search results. Ctrl adds to the
-//! selection; dragging past the edge auto-scrolls.
+//! select everything inside the box, in a folder's list or in search results. With Ctrl the
+//! selection from before the drag is kept and the box flips what it reaches, selecting unselected
+//! items and unselecting selected ones (#1950); dragging past the edge auto-scrolls.
 //! Pressing on an item still starts a file drag, like Explorer. In the Details view, the column
 //! view's current column and the List view the blank space of a row that isn't selected counts as
 //! empty space, as in File Explorer (#917): only its icon and the text of its cells drag the item.
 //! A selected row drags from anywhere on it (#973). The List view scrolls sideways, so a box
 //! dragged past its left or right edge scrolls it that way.
+//!
+//! A finger moving the way the list scrolls scrolls it. Any other way it is a press there, as in
+//! File Explorer (#2409): on a selected item it drags what is selected, anywhere else, an item
+//! that isn't selected included, it draws a marquee.
 //!
 //! The start point is kept in content coordinates (window minus scroll) so the box grows while
 //! scrolling. Drag events are registered with the window during paint so they arrive outside the
@@ -16,9 +25,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Bounds, Context, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, UniformListScrollHandle, Window, canvas, div, point, prelude::*,
-    px,
+    AnyElement, Axis, Bounds, Context, DispatchPhase, HitboxBehavior, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, TouchDragEvent, TouchPhase,
+    UniformListScrollHandle, Window, canvas, div, point, prelude::*, px,
 };
 
 use super::{Explorer, ViewMode, layout};
@@ -36,6 +45,9 @@ pub(crate) struct Marquee {
     current: Point<Pixels>,
     /// Selection before the drag (kept with Ctrl)
     base: Vec<Arc<str>>,
+    /// Started with Ctrl (#1950): the box flips what it reaches into instead of adding it, as in
+    /// File Explorer, so dragging over selected items unselects them.
+    toggle: bool,
     /// Past the threshold: only then draw the box and change the selection
     dragging: bool,
     /// The item whose row's blank space it was started from (#917): that row doesn't drag its
@@ -60,6 +72,12 @@ impl Explorer {
         self.marquee_list().0.borrow().base_handle.offset()
     }
 
+    /// How far what the marquee started on has moved since it was at the list's start: the list's
+    /// scroll, and in the column view the strip's, which moves the current column sideways.
+    fn content_offset(&self) -> Point<Pixels> {
+        self.scroll_offset() + point(self.strip_back(), px(0.))
+    }
+
     /// Marquee works in the plain list or grid, in search results and in the column view's
     /// current column.
     fn marquee_allowed(&self) -> bool {
@@ -67,11 +85,11 @@ impl Explorer {
     }
 
     /// Where the rows start: the list's corner, and in the column view the current column's (right
-    /// of the parent column, under its top padding).
+    /// of the levels', under its top padding).
     fn marquee_origin(&self) -> Point<Pixels> {
         let origin = self.list_bounds.get().origin;
         if self.columns_active() {
-            origin + point(self.parent_column_drawn(), theme::s_4())
+            origin + point(self.current_column_left(), theme::s_4())
         } else {
             origin
         }
@@ -96,7 +114,11 @@ impl Explorer {
         if std::mem::take(&mut self.press.row) || !self.marquee_allowed() {
             return;
         }
-        // Presses in the parent column are not the current column's: no marquee, nothing cleared.
+        // While a tag is stuck on items, a press beside them is a miss.
+        if super::tagging::carried(cx).is_some() {
+            return;
+        }
+        // Presses in the levels above are not the current column's: no marquee, nothing cleared.
         if self.columns_active() && event.position.x < self.marquee_origin().x {
             return;
         }
@@ -105,43 +127,66 @@ impl Explorer {
         let base = if self.search.mode {
             self.search_marquee_base(additive)
         } else {
+            self.drop_level_pick();
             if !additive {
                 self.selection.clear();
                 self.cursor = None;
             }
             self.selection.names().cloned().collect()
         };
-        let offset = self.scroll_offset();
+        let offset = self.content_offset();
         self.marquee = Some(Marquee {
             start: event.position - offset,
             current: event.position,
             base,
+            toggle: additive,
             dragging: false,
             row: None,
         });
         cx.notify();
     }
 
+    /// Whether a finger that went down at `start` in the list and has moved `by` presses there
+    /// instead of scrolling (#2409): it moves a way the list doesn't scroll.
+    fn takes_finger(&self, start: Point<Pixels>, by: Point<Pixels>, cx: &Context<Self>) -> bool {
+        let axis = if by.x.abs() > by.y.abs() {
+            Axis::Horizontal
+        } else {
+            Axis::Vertical
+        };
+        // The levels above the column view's current column have no marquee.
+        let above = self.columns_active() && start.x < self.marquee_origin().x;
+        self.marquee_allowed()
+            && !above
+            && super::tagging::carried(cx).is_none()
+            && !self.finger_scrolls(axis)
+    }
+
     /// A left press on item `ix`'s row (`on_name`: on its name). When it lands on the row's blank
     /// space, returns the selection a marquee drawn from there starts from, as one from empty
     /// space does: the selection before the press with Ctrl, nothing without. `None`: the press
     /// is on the item (its icon or a text) or the item was selected already, and may drag it.
+    /// A finger that swiped (#2409) draws one from anywhere on an item that isn't selected.
     pub(super) fn blank_press_base(
         &self,
         ix: usize,
         on_name: bool,
         event: &MouseDownEvent,
         window: &Window,
+        cx: &Context<Self>,
     ) -> Option<Vec<Arc<str>>> {
-        let selected = self
-            .view()
-            .and_then(|v| v.get(ix).map(|e| self.selection.contains(&e.name)))
-            .unwrap_or(false);
-        if selected
-            || is_double_click(event.click_count)
-            || !self.marquee_allowed()
-            || !self.press_on_blank(ix, on_name, event.position, window)
-        {
+        let selected = if self.search.mode {
+            self.hit_ix_selected(ix)
+        } else {
+            self.view()
+                .and_then(|v| v.get(ix).map(|e| self.selection.contains(&e.name)))
+                .unwrap_or(false)
+        };
+        let blank = || {
+            crate::touch_hold::swiped(cx)
+                || self.press_on_blank(ix, on_name, event.position, window)
+        };
+        if selected || is_double_click(event.click_count) || !self.marquee_allowed() || !blank() {
             return None;
         }
         Some(if event.modifiers.control {
@@ -159,12 +204,14 @@ impl Explorer {
         ix: usize,
         position: Point<Pixels>,
         base: Vec<Arc<str>>,
+        toggle: bool,
     ) {
-        let offset = self.scroll_offset();
+        let offset = self.content_offset();
         self.marquee = Some(Marquee {
             start: position - offset,
             current: position,
             base,
+            toggle,
             dragging: false,
             row: Some(ix),
         });
@@ -230,27 +277,12 @@ impl Explorer {
         let text_w = |text: &str, size: Pixels| {
             super::details::text_width(window, text, size, gpui::FontWeight::NORMAL)
         };
-        let mut start = cols.name;
-        for col in self.detail_columns() {
-            // The gap between two columns is blank.
-            start += layout::col_gap();
-            if x < start {
-                return true;
-            }
-            let width = self.col_width(col);
-            if x < start + width {
-                let text = self.cell_text_width(col, entry, &text_w).min(width);
-                let at = x - start;
-                // Size is aligned right, the others left.
-                return if col == Col::Size {
-                    at < width - text
-                } else {
-                    at >= text
-                };
-            }
-            start += width;
-        }
-        true
+        let cells = self
+            .detail_columns()
+            .map(|col| (col, self.col_width(col), col == Col::Size));
+        beside_text(x - cols.name, layout::col_gap(), cells, |col| {
+            self.cell_text_width(col, entry, &text_w)
+        })
     }
 
     fn marquee_move(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
@@ -266,11 +298,12 @@ impl Explorer {
         let offset = handle.offset();
         let view = self.list_bounds.get();
         let sideways = self.flow_active();
+        let content = self.content_offset();
         let Some(marquee) = self.marquee.as_mut() else {
             return;
         };
         marquee.current = position;
-        let moved = (position - (marquee.start + offset)).map(|v| v.abs());
+        let moved = (position - (marquee.start + content)).map(|v| v.abs());
         let threshold = cx.drag_threshold();
         if !marquee.dragging && moved.x < threshold.width && moved.y < threshold.height {
             return;
@@ -328,15 +361,16 @@ impl Explorer {
         let origin = self.marquee_origin();
         // Convert to list content coordinates (origin at the list's top-left when scrolled to top).
         let to_content = |p: Point<Pixels>| p - origin;
-        let a = to_content(marquee.start + offset) - offset;
+        let a = to_content(marquee.start + self.content_offset()) - offset;
         let b = to_content(marquee.current) - offset;
         let area = Bounds::from_corners(
             point(a.x.min(b.x), a.y.min(b.y)),
             point(a.x.max(b.x), a.y.max(b.y)),
         );
         let base = marquee.base.clone();
+        let toggle = marquee.toggle;
         if self.search.mode {
-            self.apply_search_marquee(area, base);
+            self.apply_search_marquee(area, base, toggle);
             return;
         }
         let Some(view) = self.view() else {
@@ -353,13 +387,13 @@ impl Explorer {
             // Grouped rows include headers: map to items and skip the headers.
             self.marquee_rows(area, len, |row| self.item_at_row(row))
         };
-        // The selection before the drag (kept with Ctrl) and the items in the box.
-        self.selection.select_names(
-            base.into_iter().chain(
-                hits.iter()
-                    .filter_map(|&ix| view.get(ix).map(|e| Arc::clone(&e.name))),
-            ),
-        );
+        // The selection before the drag (kept with Ctrl) and the items in the box: added, or with
+        // Ctrl flipped (#1950).
+        let inside = hits
+            .iter()
+            .filter_map(|&ix| view.get(ix).map(|e| Arc::clone(&e.name)));
+        self.selection
+            .select_names(marquee_selection(base, inside, toggle));
         if let Some(&last) = hits.last() {
             self.cursor = Some(last);
             self.selection
@@ -528,10 +562,24 @@ impl Explorer {
             // A new width draws again: the icon grid's columns come from it (#854).
             move |b, window, _| {
                 if bounds.replace(b).size.width != b.size.width {
-                    window.refresh();
+                    crate::redraw::after_this_frame(window);
                 }
+                window.insert_hitbox(b, HitboxBehavior::Normal)
             },
-            move |_, (), window, _| {
+            move |_, hitbox, window, _| {
+                let target = this.clone();
+                window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
+                    let by = e.position - e.start_position;
+                    // Offered as it goes down too, when it isn't known yet which way it moves.
+                    if phase == DispatchPhase::Bubble
+                        && e.phase == TouchPhase::Started
+                        && by != Point::default()
+                        && hitbox.is_hovered(window)
+                        && target.update(cx, |this, cx| this.takes_finger(e.start_position, by, cx))
+                    {
+                        crate::touch_hold::start_swipe(e, window, cx);
+                    }
+                });
                 if !active {
                     return;
                 }
@@ -563,7 +611,7 @@ impl Explorer {
             let origin = self.list_bounds.get().origin;
             // In the column view the box stays in the current column.
             let left = self.marquee_origin().x - origin.x;
-            let start = marquee.start + self.scroll_offset() - origin;
+            let start = marquee.start + self.content_offset() - origin;
             let end = marquee.current - origin;
             let (start, end) = (
                 point(start.x.max(left), start.y),
@@ -573,6 +621,62 @@ impl Explorer {
         }
         out
     }
+}
+
+/// What a marquee selects: the selection before the drag (`base`) plus the names in the box, or
+/// with `toggle` (Ctrl, #1950) `base` with each name in the box flipped. Worked out from `base`
+/// each time, so a name the box leaves goes back to how it was.
+pub(super) fn marquee_selection(
+    base: Vec<Arc<str>>,
+    inside: impl Iterator<Item = Arc<str>>,
+    toggle: bool,
+) -> Vec<Arc<str>> {
+    if !toggle {
+        return base.into_iter().chain(inside).collect();
+    }
+    // In the box's order, as without Ctrl; the sets only answer what is where.
+    let inside: Vec<Arc<str>> = inside.collect();
+    let in_box: std::collections::HashSet<&Arc<str>> = inside.iter().collect();
+    let before: std::collections::HashSet<&Arc<str>> = base.iter().collect();
+    let added: Vec<Arc<str>> = inside
+        .iter()
+        .filter(|name| !before.contains(name))
+        .cloned()
+        .collect();
+    let mut kept: Vec<Arc<str>> = base
+        .into_iter()
+        .filter(|name| !in_box.contains(name))
+        .collect();
+    kept.extend(added);
+    kept
+}
+
+/// Whether `x` along a row misses the text of its `cells`, so a press there is on blank space
+/// (#917): in the `gap` before a cell, in what a cell's text leaves of it, or past the last one.
+/// `x` counts from where the gap before the first cell starts. A cell is what `text_width` knows
+/// it by, how wide it is, and whether its text is at its right edge; only the one at `x` is
+/// measured.
+pub(crate) fn beside_text<T>(
+    x: Pixels,
+    gap: Pixels,
+    cells: impl IntoIterator<Item = (T, Pixels, bool)>,
+    text_width: impl FnOnce(T) -> Pixels,
+) -> bool {
+    let mut start = px(0.);
+    for (cell, width, right) in cells {
+        // The gap between two columns is blank.
+        start += gap;
+        if x < start {
+            return true;
+        }
+        if x < start + width {
+            let text = text_width(cell).min(width);
+            let at = x - start;
+            return if right { at < width - text } else { at >= text };
+        }
+        start += width;
+    }
+    true
 }
 
 /// The marquee's box from `start` to `end` (relative to the list), cut to the list's `size`: once

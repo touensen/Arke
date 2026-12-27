@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The List view (#364), as File Explorer's List: small icons and names running down a column and
 //! on into the next, the list scrolling sideways (the vertical wheel too), Left and Right between
 //! the columns, only the columns in view drawn, the marquee, dragging, and the view remembered per
@@ -127,6 +131,37 @@ fn only_the_columns_in_view_are_drawn(cx: &mut TestAppContext) {
     assert_eq!(cursor(&view, cx), Some(0));
     assert!(row(cx, 0).is_some());
     assert_eq!(view.update(cx, |v, _| v.list_scroll_for_test()).x, px(0.));
+}
+
+/// A mouse wheel set in Windows to scroll one screen at a time does that, in the list's rows and
+/// sideways in its columns, and doesn't jump to the end (#2660).
+#[gpui::test]
+fn a_wheel_set_to_a_screen_at_a_time_scrolls_one(cx: &mut TestAppContext) {
+    let (view, cx) = open_list(cx, numbered(6000));
+    let turn = |cx: &mut VisualTestContext, notches: f32| {
+        let list = view.update(cx, |v, _| v.list_bounds_for_test());
+        cx.simulate_event(ScrollEvent {
+            position: list.center(),
+            delta: ScrollDelta::Lines(point(0., -notches * u32::MAX as f32)),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+        (list, view.update(cx, |v, _| v.list_scroll_for_test()))
+    };
+    let within = |moved: Pixels, page: Pixels| moved > page * 0.8 && moved <= page;
+
+    let (list, scrolled) = turn(cx, 1.);
+    assert!(within(-scrolled.x, list.size.width), "{scrolled:?}");
+    turn(cx, -1.);
+
+    view.update(cx, |v, cx| v.pick_view_mode(ViewMode::Details, cx));
+    cx.run_until_parked();
+    let (list, one) = turn(cx, 1.);
+    assert!(within(-one.y, list.size.height), "{one:?} of {list:?}");
+    // A wheel that turns by less than a notch scrolls that much of a screen.
+    let (_, half) = turn(cx, 0.5);
+    let more = one.y - half.y;
+    assert!((more + one.y * 0.5).abs() < px(1.), "{one:?} then {half:?}");
 }
 
 /// The vertical mouse wheel scrolls the columns sideways, as in File Explorer.
@@ -284,22 +319,80 @@ fn the_marquee_and_dragging_work_in_the_columns(cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-/// A name longer than a column has room for is cut off, and the columns don't grow past their
-/// limit for it; short names don't make columns narrower than a short name needs.
+/// A name longer than the list is wide is cut off: its column stops at the list's width (#1736).
+/// The columns of short names beside it stay narrow, but not narrower than a short name needs.
 #[gpui::test]
 fn a_long_name_doesnt_widen_the_columns_without_end(cx: &mut TestAppContext) {
-    let mut names = numbered(60);
+    let mut names = numbered(40);
     names.push(format!("z{}.txt", "long name ".repeat(40)));
-    let (_view, cx) = open_list(cx, names);
+    let (view, cx) = open_list(cx, names);
     let rows = rows_per_column(cx);
     let first = row(cx, 0).expect("drawn");
     let next = row(cx, rows).expect("drawn");
+    let long = row(cx, 40).expect("the long name's column is drawn");
+    let list = view.update(cx, |v, _| v.list_bounds_for_test());
+    assert!(
+        long.size.width <= list.size.width,
+        "the column stops at the list's width: {:?} of {:?}",
+        long.size.width,
+        list.size.width
+    );
     let pitch = next.left() - first.left();
     assert!(
-        pitch < px(400.),
-        "the columns stop at their limit: {pitch:?}"
+        pitch < long.size.width,
+        "the short names' columns stay narrow: {pitch:?}"
     );
     assert!(first.size.width > px(100.), "{:?}", first.size.width);
+}
+
+/// How wide `text` is drawn in a row's font.
+fn text_width(cx: &mut VisualTestContext, text: &str) -> Pixels {
+    cx.update(|window, _| {
+        let run = gpui::TextRun {
+            len: text.len(),
+            font: crate::theme::ui_font_at(gpui::FontWeight::NORMAL),
+            color: gpui::Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_line(
+                gpui::SharedString::from(text.to_owned()),
+                crate::theme::fs_14(),
+                &[run],
+                None,
+            )
+            .width
+    })
+}
+
+/// Each column is as wide as its own longest name, as File Explorer sizes them (#1736): a long name
+/// that fits in the list shows whole, and the columns of short names beside it stay narrow.
+#[gpui::test]
+fn each_column_is_as_wide_as_its_own_longest_name(cx: &mut TestAppContext) {
+    let long = format!("a {}.txt", "long name ".repeat(4));
+    let mut names = vec![long.clone()];
+    names.extend(numbered(80));
+    let (_view, cx) = open_list(cx, names);
+    let rows = rows_per_column(cx);
+    let first = row(cx, 0).expect("drawn");
+    let second = row(cx, rows).expect("the second column is drawn");
+    let third = row(cx, 2 * rows).expect("the third column is drawn");
+    let wide = second.left() - first.left();
+    let narrow = third.left() - second.left();
+    assert!(
+        wide > narrow,
+        "the long name's column is the wider: {wide:?}, {narrow:?}"
+    );
+    let whole = text_width(cx, &long);
+    let shown: &'static str = Box::leak(format!("name:{long}").into_boxed_str());
+    assert!(
+        drawn(cx, shown).size.width >= whole - px(0.5),
+        "the long name shows whole: {:?} of {whole:?}",
+        drawn(cx, shown).size.width
+    );
 }
 
 /// F2 renames the item in place, its box in the item's own column.

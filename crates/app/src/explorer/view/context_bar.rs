@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The pane row's controls: the search box the top bar places, and the context bar's folder and
 //! selection actions, view switcher, Copy/Move to the other pane, what folds into "⋯", and the
 //! info text about the folder or selection.
@@ -8,21 +12,24 @@ use std::rc::Rc;
 
 use arke_core::format::format_count;
 use arke_core::search::MAX_HITS;
+use arke_remote::mtp::Access;
 use gpui::{
     AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, SharedString,
     Window, div, prelude::*, px, svg,
 };
 
+use super::super::drop_policy::Target as DropTarget;
+use super::super::enter::{into_zip, is_zip};
 use super::super::fold::{self, Info, RowLayout, RowParts, SelectionLayout, SelectionParts};
 use super::super::layout;
 use super::super::ops::DeletePermanently;
 use super::super::toolbar::ToolbarStop as _;
 use super::super::{
-    CopyFiles, CutFiles, DeleteFiles, Explorer, ExplorerEvent, NewFolder, OpenSelected, PasteFiles,
-    RenameFile, ViewColumns, ViewDetails, ViewMode,
+    Added, CopyFiles, CutFiles, DeleteFiles, DropPlace, Explorer, ExplorerEvent, NewFolder,
+    OpenSelected, PasteFiles, RenameFile, TakesDrops as _, ViewColumns, ViewDetails, ViewMode,
 };
 use super::Tone;
-use super::buttons::vertical_divider;
+use super::buttons::{vertical_divider, view_segment as segment};
 use super::cells::lists_shares;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -32,11 +39,11 @@ use crate::workspace::TooltipBelowExt as _;
 
 /// Below this pane width context bar buttons show icons only
 fn compact_bar() -> gpui::Pixels {
-    crate::theme::scaled_px(860.)
+    crate::theme::width_for_text(860.)
 }
 /// Below this pane width "Copy to/Move to the other side" show icons only (split view)
 fn peer_labels_min() -> gpui::Pixels {
-    crate::theme::scaled_px(600.)
+    crate::theme::width_for_text(600.)
 }
 
 impl Explorer {
@@ -60,7 +67,7 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let focused = state == layout::SearchBox::Typing;
-        let active = !self.query.is_empty() || self.search.mode || self.search.waiting.is_some();
+        let active = !self.query.is_empty() || self.searching() || self.search.waiting.is_some();
         let collapsed = !in_path && width <= theme::h_ctl();
         // Not in use but holding text: it shows from its start and ends in "…"; the tooltip has
         // all of it.
@@ -108,7 +115,7 @@ impl Explorer {
             .overflow_hidden()
             .when(collapsed, |d| {
                 d.tooltip_below(if self.query.is_empty() {
-                    t!("filter.placeholder").into_owned()
+                    crate::commands::with_key(t!("filter.placeholder"), "focus_filter", cx)
                 } else {
                     self.query.clone()
                 })
@@ -185,6 +192,7 @@ impl Explorer {
             // what was asked for.
             .when(
                 focused
+                    && !self.shows_shelf()
                     && !self.panel.dismissed
                     && (self.query.is_empty() || self.panel.strip_open)
                     && !self.filter_input.read(cx).menu_open(),
@@ -234,20 +242,70 @@ impl Explorer {
 
     /// Whether paste (the clipboard holds files) and new folder are drawn with nothing selected:
     /// a folder is loaded, not a server's share list (it takes no new items), and not searched.
-    fn folder_buttons(&self) -> (bool, bool) {
-        let loaded =
-            self.model.is_some() && !lists_shares(self.current_path()) && !self.search.mode;
-        (loaded && self.can_paste_here(), loaded)
+    /// An archive that can't be changed takes nothing: the one being opened counts, as for paste,
+    /// while the folder before it is still listed (its password may be asked for meanwhile).
+    pub(crate) fn folder_buttons(&self) -> (bool, bool) {
+        (
+            self.lists_a_folder() && self.can_paste_here(),
+            self.can_new_folder(),
+        )
+    }
+
+    /// A folder's own items are listed: not a server's share list, and not searched.
+    fn lists_a_folder(&self) -> bool {
+        self.model.is_some() && !lists_shares(self.current_path()) && !self.search.mode
+    }
+
+    /// Whether "New folder" is drawn, with or without a selection (#2385). Apart from paste, so
+    /// the selection's row doesn't ask the clipboard.
+    fn can_new_folder(&self) -> bool {
+        let takes = self.device_allows_here().is_none_or(|allows| allows.create);
+        let fixed = self
+            .display_path()
+            .is_some_and(|opening| self.fixed_archive(opening).is_some());
+        self.lists_a_folder() && !fixed && takes
+    }
+
+    /// With a selection, "New folder" is the first of the pane row's buttons to move into "⋯",
+    /// whose menu (the selection's) has to offer it then.
+    pub(in crate::explorer) fn new_folder_folded(&self, row: &RowLayout) -> bool {
+        row.selection.is_some_and(|selection| selection.hidden > 0)
+            && self.selection_order().first() == Some(&Act::NewFolder)
+    }
+
+    /// The folder listed is in an archive that can't be changed.
+    fn in_fixed_archive(&self) -> bool {
+        self.current_path()
+            .is_some_and(|here| self.fixed_archive(here).is_some())
+    }
+
+    /// What the device the folder shown is on said it allows there (#737); `None` off devices,
+    /// and before it was asked.
+    fn device_allows_here(&self) -> Option<Access> {
+        let here = self.current_path()?;
+        crate::remote_shell::device_allows(&self.services.remotes, here)
+    }
+
+    /// "Extract" in an archive, where File Explorer has "Extract all".
+    fn extract_button(&self, compact: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.archive_to_extract()?;
+        let button = action_button(
+            "extract-all",
+            Icon::Zip,
+            t!("ctx.extract"),
+            Tone::Normal,
+            compact,
+            cx.listener(|this, _: &ClickEvent, _, cx| this.extract_all(cx)),
+        );
+        Some(button.into_any_element())
     }
 
     /// Whether Paste has something for this folder: files, or a picture or text to make a file of
-    /// (#675), which a remote folder can't take.
+    /// (#675), which a remote folder can't take. An archive that can't be changed takes neither.
     pub(in crate::explorer) fn can_paste_here(&self) -> bool {
-        let shell = &self.services.shell;
-        if self.on_remote() {
-            shell.clipboard_has_files()
-        } else {
-            shell.clipboard_can_paste()
+        match self.display_path() {
+            Some(dir) => self.can_paste_into(dir),
+            None => self.services.shell.clipboard_can_paste(),
         }
     }
 
@@ -255,11 +313,7 @@ impl Explorer {
     /// selection's, or paste and new folder.
     pub(in crate::explorer) fn actions_present(&self) -> Vec<Item> {
         if !self.search.mode && !self.selection.is_empty() {
-            let peer = self.peer_target().is_some();
-            let mut items: Vec<Item> = hide_order(peer, self.selection.len())
-                .iter()
-                .map(|act| act.item())
-                .collect();
+            let mut items: Vec<Item> = self.selection_acts().map(Act::item).collect();
             items.dedup();
             return items;
         }
@@ -296,20 +350,10 @@ impl Explorer {
                 )),
                 // Regular button, not accent: new folder isn't common enough to be the loudest
                 // thing on screen.
-                Item::NewFolder if can_new => buttons.push(self.bar_item(
-                    Item::NewFolder,
-                    action_button(
-                        "new-folder",
-                        Icon::FolderPlus,
-                        t!("ctx.new_folder"),
-                        Tone::Normal,
-                        compact,
-                        cx.listener(|this, _: &ClickEvent, w, cx| {
-                            this.new_folder(&NewFolder, w, cx);
-                        }),
-                    ),
-                    cx,
-                )),
+                Item::NewFolder if can_new => {
+                    let button = new_folder_button(compact, cx);
+                    buttons.push(self.bar_item(Item::NewFolder, button, cx));
+                }
                 _ => {}
             }
         }
@@ -321,6 +365,7 @@ impl Explorer {
             .items_center()
             .gap(theme::s_4())
             .children(self.render_compare_chip(cx))
+            .children(self.extract_button(compact, cx))
             .children(buttons)
     }
 
@@ -378,11 +423,23 @@ impl Explorer {
                     tools.push(self.bar_item(Item::Preview, preview, cx));
                 }
                 Item::Split if shown => {
+                    let pane = cx.entity().downgrade();
+                    let place = DropPlace::new(DropTarget::Split, Self::drop_tab(cx))
+                        .key("split-button")
+                        .on_add(move |added, _, cx| {
+                            if let Added::Beside(folders) = added {
+                                let _ = pane.update(cx, |_, cx| {
+                                    cx.emit(ExplorerEvent::OpenBeside { folders });
+                                });
+                            }
+                        });
                     let split = split_button(
-                        self.pane.split,
+                        self.pane.beside,
+                        place,
                         cx.listener(|_, _: &ClickEvent, _, cx| {
                             cx.emit(ExplorerEvent::ToggleSplit);
                         }),
+                        cx,
                     );
                     tools.push(self.bar_item(Item::Split, split, cx));
                 }
@@ -423,7 +480,7 @@ impl Explorer {
                 "view-details",
                 Icon::ViewList,
                 self.view_mode == ViewMode::Details,
-                t!("ctx.view_details"),
+                crate::commands::with_key(t!("ctx.view_details"), "view_details", cx),
                 cx.listener(|this, _: &ClickEvent, w, cx| {
                     this.view_details(&ViewDetails, w, cx);
                 }),
@@ -432,7 +489,7 @@ impl Explorer {
                 "view-list",
                 Icon::ViewFlow,
                 self.view_mode == ViewMode::List,
-                t!("ctx.view_list"),
+                crate::commands::with_key(t!("ctx.view_list"), "view_list", cx),
                 cx.listener(|this, _: &ClickEvent, w, cx| {
                     this.view_list(&super::super::ViewList, w, cx);
                 }),
@@ -441,7 +498,7 @@ impl Explorer {
                 "view-icons",
                 Icon::ViewGrid,
                 self.view_mode == ViewMode::Icons,
-                self.icons.size.tooltip(),
+                self.icons.size.tooltip(cx),
                 cx.listener(|this, _: &ClickEvent, _, cx| this.show_icons(cx)),
             ))
             .child(segment(
@@ -457,7 +514,7 @@ impl Explorer {
                 "view-photos",
                 Icon::ViewPhotos,
                 self.view_mode == ViewMode::Photos,
-                t!("ctx.view_photos"),
+                crate::commands::with_key(t!("ctx.view_photos"), "view_photos", cx),
                 cx.listener(|this, _: &ClickEvent, w, cx| {
                     this.view_photos(&super::super::ViewPhotos, w, cx);
                 }),
@@ -474,7 +531,8 @@ impl Explorer {
         }
     }
 
-    /// The selection's buttons in the pane row, drawn as `layout` says (see [`Self::row_layout`]).
+    /// The selection's buttons in the pane row, and "New folder" with them (#2385), drawn as
+    /// `layout` says (see [`Self::row_layout`]).
     /// How many are selected and their size are in the status row under the list (#528).
     pub(in crate::explorer) fn render_selection_actions(
         &self,
@@ -538,19 +596,31 @@ impl Explorer {
         .into_any_element()
     }
 
-    /// The selection's buttons in the order they move into "⋯" ([`hide_order`]), without the
-    /// ones the user hid.
-    fn selection_order(&self) -> Vec<Act> {
+    /// The selection's buttons in the order they move into "⋯" ([`hide_order`]): of items in an
+    /// archive that can't be changed, only the ones that leave it alone. "New folder" acts on
+    /// the folder, so it has the folder's own condition.
+    fn selection_acts(&self) -> impl Iterator<Item = Act> + use<> {
+        let fixed = self.in_fixed_archive();
+        let allows = self.device_allows_here();
+        let can_new = self.can_new_folder();
         hide_order(self.peer_target().is_some(), self.selection.len())
             .iter()
             .copied()
+            .filter(move |act| *act != Act::NewFolder || can_new)
+            .filter(move |act| !fixed || !act.changes())
+            .filter(move |act| allows.is_none_or(|allows| act.allowed_by(allows)))
+    }
+
+    /// [`Self::selection_acts`] without the ones the user hid.
+    fn selection_order(&self) -> Vec<Act> {
+        self.selection_acts()
             .filter(|act| self.display.bar.shows(act.item()))
             .collect()
     }
 
-    /// One of the selection's regular buttons: Open, Cut, Copy, Rename or Delete. Next to Copy
-    /// to/Move to there are no Open, Cut, Copy and Rename buttons: Enter, Ctrl+X, Ctrl+C, F2 and
-    /// the context menu still work.
+    /// One of the selection row's regular buttons: New folder, Open, Cut, Copy, Rename or
+    /// Delete. Next to Copy to/Move to there are no Open, Cut, Copy and Rename buttons: Enter,
+    /// Ctrl+X, Ctrl+C, F2 and the context menu still work.
     #[expect(
         clippy::unused_self,
         reason = "called like the pane bar's other parts, on the pane"
@@ -559,6 +629,7 @@ impl Explorer {
         // Action buttons are always icon-only to keep the bar uncluttered.
         let compact = true;
         Some(match act {
+            Act::NewFolder => new_folder_button(compact, cx),
             Act::Open => action_button(
                 "sel-open",
                 Icon::ArrowRight,
@@ -730,6 +801,8 @@ impl Explorer {
         };
         let path = self.path_bar.slot.get();
         if path <= px(0.) {
+            self.path_bar.set_ahead(None);
+            self.row_slots.drawn.set(None);
             let needs = if self.pane.split { 600. } else { 720. };
             let room = if selecting && self.measured.paper_width < theme::scaled_px(needs) {
                 0.
@@ -743,6 +816,28 @@ impl Explorer {
         let room = path + info + tools;
         let share = self.path_bar_share();
         let layout = fold::row_layout(room, share, &parts);
+        // What the path bar gets in this frame: the measured slot moved by what the info and the
+        // tools take now against what they took when it was measured. The measured width alone
+        // is a frame late whenever the info changes (going up selects the folder left), and
+        // the levels of a long path folded for the old width in that frame (#2129). A squeezed
+        // row isn't predicted: its slot is the pane's own minimum.
+        let ahead = if layout.squeezed {
+            self.row_slots.drawn.set(None);
+            None
+        } else {
+            let (info_w, tools_w) = parts.widths(&layout);
+            let now = info_w.ceil() + tools_w.ceil();
+            // What is left of the room the three shared last frame, as measured, once the info
+            // and the tools take what they take now. Not moved by an estimate of what they took
+            // before: that one's rounding and what the estimate leaves out moved the levels a
+            // step at some widths. Not predicted after a squeezed frame, whose slot wasn't the
+            // room's remainder.
+            self.row_slots
+                .drawn
+                .replace(Some(now))
+                .map(|_| px((room - now).max(0.)))
+        };
+        self.path_bar.set_ahead(ahead);
         // Once per change: the row draws on every hover.
         let seen = (path, info, tools, share, layout);
         if log::log_enabled!(target: "arke::fold", log::Level::Debug)
@@ -858,11 +953,12 @@ impl Explorer {
                         "sel-copy-peer",
                         Icon::Copy,
                         t!("sel.copy_to", name = name),
-                        "Alt+C",
+                        "copy_to_peer",
                         labels,
                         cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.transfer_to_peer(false, cx);
                         }),
+                        cx,
                     ))
                 })
                 .when(moves, |d| {
@@ -870,11 +966,12 @@ impl Explorer {
                         "sel-move-peer",
                         Icon::Cut,
                         t!("sel.move_to", name = name),
-                        "Alt+M",
+                        "move_to_peer",
                         labels,
                         cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.transfer_to_peer(true, cx);
                         }),
+                        cx,
                     ))
                 })
                 .when(divider, |d| d.child(vertical_divider())),
@@ -882,33 +979,46 @@ impl Explorer {
     }
 
     /// Where a drop on item `ix` goes, and whether the item itself is that target (drawn as
-    /// one). A folder takes drops itself. A file inside a folder expanded in the list passes them
-    /// to that folder, which is where it sits (#260): dropped on the folder's own file, a file
-    /// stays put instead of moving up a level. Other files take none (the list's folder does).
-    /// Among search results only a folder found takes them; nothing else there does.
+    /// one). A folder takes drops itself, and so does a zip, into it (#1490). A file inside a
+    /// folder expanded in the list passes them to that folder, which is where it sits (#260):
+    /// dropped on the folder's own file, a file stays put instead of moving up a level. Other
+    /// files take none (the list's folder does). Among search results only a folder or a zip
+    /// found takes them; nothing else there does.
     pub(in crate::explorer) fn drop_dir(&self, ix: usize) -> Option<(PathBuf, bool)> {
         if self.search.mode {
-            return self.path_at(ix).filter(|(_, is_dir)| *is_dir);
+            let (path, is_dir) = self.path_at(ix)?;
+            let dir = if is_dir { Some(path) } else { into_zip(&path) };
+            return dir.map(|dir| (dir, true));
         }
         let model = self.model.as_ref()?;
         let entry = self.view()?.get(ix)?.clone();
         if entry.is_dir_like() {
             return Some((model.path.join(&*entry.name), true));
         }
+        // By the name first: this is asked for each row drawn.
+        if is_zip(&entry.name)
+            && let Some(zip) = into_zip(&model.path.join(&*entry.name))
+        {
+            return Some((zip, true));
+        }
         arke_core::tree::parent(&entry.name).map(|parent| (model.path.join(parent), false))
     }
 
-    /// The program, batch script or shortcut item `ix` is, which opens files dropped on it
-    /// (#458), as a place to drop on; `None` for any other item, and in search results.
-    pub(super) fn drop_program(&self, ix: usize) -> Option<PathBuf> {
+    /// Item `ix` as a place to drop on, if it is a program, a shortcut or a script, which opens
+    /// files dropped on it (#458, #1268) unless the shortcut leads to a folder (#1786); `None` for
+    /// any other item. Among search results only a shortcut to a folder takes any.
+    pub(super) fn drop_program(&self, ix: usize, cx: &Context<Self>) -> Option<DropPlace> {
         if self.search.mode {
-            return None;
+            let (path, _) = self.path_at(ix).filter(|(_, is_dir)| !is_dir)?;
+            return DropPlace::shortcut(&path, None, Self::drop_tab(cx));
         }
         let model = self.model.as_ref()?;
         let view = self.view()?;
         let entry = view.get(ix)?;
-        (!entry.is_dir_like() && super::super::dnd::runs_dropped_files(&entry.name))
-            .then(|| model.path.join(&*entry.name))
+        let takes_files = super::super::dnd::runs_dropped_files(&entry.name)
+            || crate::type_facts::TAKES_FILES.of(entry.extension());
+        (!entry.is_dir_like() && takes_files)
+            .then(|| DropPlace::program(model.path.join(&*entry.name), Self::drop_tab(cx)))
     }
 
     /// Total size of the selection: its files, and its folders whose size is known. Skipped
@@ -921,16 +1031,23 @@ impl Explorer {
     /// count and the like (`explorer/status_chip.rs`).
     pub(crate) fn info_parts(&self, cx: &App) -> Vec<String> {
         let mut parts: Vec<String> = Vec::new();
-        if self.search.global {
+        if self.search.global && !self.searches_tags() {
             return self.computer_info(cx);
         }
         if self.search.mode {
             if let Some(r) = &self.search.results {
+                if self.shows_shelf() && self.nothing_to_search() {
+                    return vec![tn!("info.items", r.matched as usize).into_owned()];
+                }
                 let mut s = tn!("info.matched", r.matched as usize).into_owned();
                 if r.matched as usize > MAX_HITS {
                     s.push_str(&t!("info.showing_first", count = format_count(MAX_HITS)));
                 }
                 parts.push(s);
+                if self.searches_tags() {
+                    // Nothing was looked through for them.
+                    return parts;
+                }
                 let scanned = if r.contents {
                     tn!("info.content_read", r.read as usize).into_owned()
                 } else {
@@ -964,10 +1081,14 @@ impl Explorer {
             }
             if self.hidden_count > 0 {
                 let count = format_count(self.hidden_count);
-                parts.push(if self.compact_bar() {
-                    t!("info.hidden_short", count = count).into_owned()
-                } else {
-                    t!("info.hidden", count = count).into_owned()
+                // The key the user gave "Show hidden items", not the default one; none, no hint.
+                let shortcut =
+                    crate::commands::key_now("toggle_hidden", cx).filter(|_| !self.compact_bar());
+                parts.push(match shortcut {
+                    Some(shortcut) => {
+                        t!("info.hidden", count = count, shortcut = shortcut).into_owned()
+                    }
+                    None => t!("info.hidden_short", count = count).into_owned(),
                 });
             }
             // Cached contents of a network folder: fresh data still loading or server unreachable.
@@ -980,7 +1101,11 @@ impl Explorer {
             }
         }
         if self.pending.is_some() {
-            parts.push(t!("info.loading").into_owned());
+            // A folder slow to open says why instead, when its place knows (`held_up.rs`).
+            parts.push(
+                self.held_up_text()
+                    .unwrap_or_else(|| t!("info.loading").into_owned()),
+            );
         }
         parts
     }
@@ -988,15 +1113,28 @@ impl Explorer {
 
 /// The other pane's folder as Copy to/Move to name it.
 fn peer_name(peer: &Path) -> String {
-    peer.file_name().map_or_else(
-        || peer.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    )
+    arke_core::path::shown_name(peer)
 }
 
-/// The selection's buttons, as [`hide_order`] lists them.
+/// "New folder" in the pane row: the same button with and without a selection.
+fn new_folder_button(compact: bool, cx: &mut Context<Explorer>) -> AnyElement {
+    action_button(
+        "new-folder",
+        Icon::FolderPlus,
+        t!("ctx.new_folder"),
+        Tone::Normal,
+        compact,
+        cx.listener(|this, _: &ClickEvent, w, cx| {
+            this.new_folder(&NewFolder, w, cx);
+        }),
+    )
+    .into_any_element()
+}
+
+/// The selection row's buttons, as [`hide_order`] lists them.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Act {
+    NewFolder,
     Open,
     Rename,
     Cut,
@@ -1010,6 +1148,7 @@ impl Act {
     /// The item it is in the user's arrangement (`layout.rs`): Copy to and Move to are one.
     const fn item(self) -> Item {
         match self {
+            Self::NewFolder => Item::NewFolder,
             Self::Open => Item::Open,
             Self::Rename => Item::Rename,
             Self::Cut => Item::Cut,
@@ -1019,10 +1158,29 @@ impl Act {
         }
     }
 
+    /// It changes the folder the items are in.
+    const fn changes(self) -> bool {
+        match self {
+            Self::NewFolder | Self::Rename | Self::Cut | Self::MoveToPeer | Self::Delete => true,
+            Self::Open | Self::Copy | Self::CopyToPeer => false,
+        }
+    }
+
+    /// A device that allows `allows` where the items are lets it be done (#737).
+    const fn allowed_by(self, allows: Access) -> bool {
+        match self {
+            Self::NewFolder => allows.create,
+            Self::Rename => allows.rename,
+            Self::Cut | Self::MoveToPeer | Self::Delete => allows.delete,
+            Self::Open | Self::Copy | Self::CopyToPeer => true,
+        }
+    }
+
     /// The regular button an item of the arrangement is; `None` for Copy to/Move to (drawn
-    /// together) and the folder's buttons.
+    /// together) and Paste.
     const fn of(item: Item) -> Option<Self> {
         Some(match item {
+            Item::NewFolder => Self::NewFolder,
             Item::Open => Self::Open,
             Item::Rename => Self::Rename,
             Item::Cut => Self::Cut,
@@ -1033,15 +1191,28 @@ impl Act {
     }
 }
 
-/// The selection's buttons in the order they move into "⋯" as the pane row narrows (#528), the
-/// least used first: Open (Enter and a double click do it), Rename (F2), Cut, Copy, and Delete
-/// last. In split view Copy to/Move to the other side take the place of Open, Cut, Copy and
-/// Rename; Move to goes before Copy to, as Cut goes before Copy.
+/// The selection row's buttons in the order they move into "⋯" as the pane row narrows (#528):
+/// New folder before any of the selection's (#2385), then the least used first: Open (Enter and a
+/// double click do it), Rename (F2), Cut, Copy, and Delete last. In split view Copy to/Move to
+/// the other side take the place of Open, Cut, Copy and Rename; Move to goes before Copy to, as
+/// Cut goes before Copy.
 const fn hide_order(peer: bool, count: usize) -> &'static [Act] {
     match (peer, count) {
-        (true, _) => &[Act::MoveToPeer, Act::CopyToPeer, Act::Delete],
-        (false, 1) => &[Act::Open, Act::Rename, Act::Cut, Act::Copy, Act::Delete],
-        (false, _) => &[Act::Open, Act::Cut, Act::Copy, Act::Delete],
+        (true, _) => &[
+            Act::NewFolder,
+            Act::MoveToPeer,
+            Act::CopyToPeer,
+            Act::Delete,
+        ],
+        (false, 1) => &[
+            Act::NewFolder,
+            Act::Open,
+            Act::Rename,
+            Act::Cut,
+            Act::Copy,
+            Act::Delete,
+        ],
+        (false, _) => &[Act::NewFolder, Act::Open, Act::Cut, Act::Copy, Act::Delete],
     }
 }
 
@@ -1088,7 +1259,7 @@ fn slot_probe(slot: &super::super::path_bar::SlotWidth) -> impl IntoElement + us
     gpui::canvas(
         move |b, window, _| {
             if slot.replace(b.size.width) != b.size.width {
-                window.on_next_frame(|window, _| window.refresh());
+                crate::redraw::after_this_frame(window);
             }
         },
         |_, (), _, _| {},
@@ -1136,7 +1307,12 @@ fn action_button(
 /// Toggle the side preview pane (setting shared by all tabs).
 fn preview_button(on: bool, cx: &mut Context<Explorer>) -> impl IntoElement + use<> {
     use crate::settings::SettingsStore;
-    crate::components::Toggle::new("toggle-preview", Icon::Preview, t!("ctx.preview"), on)
+    // Names the key of Quick Look as it is now; with none, only the pane.
+    let tip = match crate::commands::key_now("quick_look", cx) {
+        Some(shortcut) => t!("ctx.preview", shortcut = shortcut).into_owned(),
+        None => t!("settings.preview").into_owned(),
+    };
+    crate::components::Toggle::new("toggle-preview", Icon::Preview, tip.clone(), on)
         .into_div()
         .toolbar_button(
             "toggle-preview",
@@ -1145,31 +1321,35 @@ fn preview_button(on: bool, cx: &mut Context<Explorer>) -> impl IntoElement + us
                     .update(cx, |s, cx| s.update(|st| st.preview_pane = !on, cx));
             }),
         )
-        .tooltip_below(t!("ctx.preview"))
+        .tooltip_below(tip)
 }
 
-/// Split / unsplit.
+/// Split / unsplit. Folders let go on it open side by side (`place`).
 fn split_button(
     split: bool,
+    place: DropPlace,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
 ) -> impl IntoElement {
     let label = if split {
         t!("ctx.split_off")
     } else {
         t!("ctx.split_on")
     };
+    let tip = crate::commands::with_key(&label, "toggle_split", cx);
     crate::components::Toggle::new(
         // Different ids per state so the old tooltip ("Split into two panes") doesn't linger
         // after the click.
         if split { "toggle-split-off" } else { "toggle-split" },
         Icon::Split,
-        label.clone(),
+        label,
         split,
     )
     .into_div()
     // One id in both states, so the keyboard stays on it.
     .toolbar_button("toggle-split", on_click)
-    .tooltip_below(label)
+    .drop_target(place)
+    .tooltip_below(tip)
 }
 
 /// Split view "Copy to/Move to the other side": thin accent outline naming the destination.
@@ -1177,12 +1357,16 @@ fn peer_button(
     id: &'static str,
     icon: Icon,
     label: impl std::fmt::Display,
-    key: &'static str,
+    command: &'static str,
     show_label: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
 ) -> impl IntoElement {
+    let tip = crate::commands::with_key(&label, command, cx);
+    let key = crate::commands::key_now(command, cx);
     div()
         .id(id)
+        .debug_selector(move || id.to_owned())
         .h(theme::h_ctl_sm())
         .px(theme::s_8())
         .flex()
@@ -1209,40 +1393,7 @@ fn peer_button(
             d.child(div().min_w_0().truncate().child(label.to_string()))
         })
         .a11y_lazy(gpui::Role::Button, || label.to_string())
-        .aria_keyshortcuts(key)
-        .tooltip_below(format!("{label} ({key})"))
+        .when_some(key, gpui::StatefulInteractiveElement::aria_keyshortcuts)
+        .tooltip_below(tip)
         .toolbar_button(id, on_click)
-}
-
-/// One segment of a segmented toggle.
-fn segment(
-    id: &'static str,
-    icon: Icon,
-    active: bool,
-    tip: impl std::fmt::Display,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .w(crate::theme::scaled_px(28.))
-        .h(super::super::viewopts::segment_h())
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .map(|d| crate::components::segment(d, active, theme::text_subtle()))
-        .toolbar_button(id, on_click)
-        .child(
-            svg()
-                .path(icon.path())
-                .size(theme::icon())
-                .text_color(if active {
-                    theme::text()
-                } else {
-                    theme::text_subtle()
-                }),
-        )
-        .a11y_lazy(gpui::Role::RadioButton, || tip.to_string())
-        .aria_toggled(crate::a11y::toggled(active))
-        .tooltip_below(tip.to_string())
 }

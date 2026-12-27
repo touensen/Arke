@@ -1,9 +1,15 @@
-//! The password for a protected zip or 7z (#346), asked when extracting it.
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
+//! The password for a protected zip or 7z (#346), asked when extracting it, and when something
+//! that is in one is opened, copied out or looked at (#515).
 //!
-//! The password lives only in this dialog's input and the extraction it starts: never logged,
-//! never saved, not copyable. A wrong one brings the dialog back at once (the password is checked
-//! before anything is extracted) with that said and the input empty, without the opening motion,
-//! so it reads as the same dialog staying open.
+//! The password lives only in this dialog's input and the extraction it starts, or for an archive
+//! that is open as a folder in memory ([`arke_core::archive_service`]): never logged, never saved,
+//! not copyable. A wrong one brings the dialog back at once (the password is checked before
+//! anything is extracted) with that said and the input empty, without the opening motion, so it
+//! reads as the same dialog staying open.
 
 use gpui::{
     App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
@@ -36,6 +42,22 @@ pub(crate) struct PasswordAsk {
     pub(crate) here: bool,
     /// The last password didn't open it.
     pub(crate) wrong: bool,
+    /// The folder it goes on extracting into, whatever folder the pane shows by then.
+    pub(crate) parent: std::path::PathBuf,
+    /// As administrator, which the user agreed to.
+    pub(crate) as_admin: bool,
+}
+
+/// Something in the background that stopped for a password and waits for the answer.
+pub(crate) struct PasswordQuestion {
+    /// The archive's file name.
+    pub(crate) name: String,
+    /// The last password didn't open it.
+    pub(crate) wrong: bool,
+    /// Where the answer goes; `None` for no password.
+    pub(crate) reply: flume::Sender<Option<String>>,
+    /// Its other end is dropped once nobody waits any more.
+    pub(crate) waiting: flume::Receiver<()>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +77,8 @@ pub(crate) struct ArchivePasswordDialog {
     appear: bool,
     /// Cancelled, and fading out until the window drops it.
     leaving: bool,
+    /// What the button does with the password.
+    ok: String,
     focus: FocusHandle,
     password: Entity<TextInput>,
     _input: Subscription,
@@ -87,10 +111,18 @@ impl ArchivePasswordDialog {
             wrong,
             appear: !wrong,
             leaving: false,
+            ok: t!("archive_password.ok").into_owned(),
             focus: cx.focus_handle(),
             password,
             _input: input,
         }
+    }
+
+    /// Asked for what is in the archive, not to extract all of it.
+    #[must_use]
+    pub(crate) fn for_opening(mut self) -> Self {
+        self.ok = t!("menu.open").into_owned();
+        self
     }
 
     /// Enter extracts and Esc cancels in the input; typing clears "wrong password".
@@ -183,11 +215,8 @@ impl Render for ArchivePasswordDialog {
         .buttons(DialogButtons::new(
             Button::new("archive-password-cancel", t!("confirm.cancel").into_owned())
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx))),
-            Button::new(
-                "archive-password-ok",
-                t!("archive_password.ok").into_owned(),
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.submit(window, cx))),
+            Button::new("archive-password-ok", self.ok.clone())
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.submit(window, cx))),
         ))
     }
 }

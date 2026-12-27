@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! A key that works in every program (#293): `RegisterHotKey` on a thread of its own.
 //!
 //! The thread owns the registration (a hotkey belongs to the thread that made it) and sleeps in

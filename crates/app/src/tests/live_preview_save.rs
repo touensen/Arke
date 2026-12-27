@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Live: a previewed file saved the way editors do it, on the real file system with the real
 //! watcher (#434). Only this test's own `arke-test-presave-*` temp folder is touched.
 //!

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Who is connected, and which changed paths they may hear of: those in a folder they could list
 //! themselves. The journal holds every user's changes; root sees them all.
 //!

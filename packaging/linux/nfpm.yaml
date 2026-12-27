@@ -87,6 +87,11 @@ contents:
     expand: true
     file_info:
       mode: 0644
+  - src: ${ARKE_APP_DIR}/share/doc/arke/NOTICE
+    dst: /usr/share/doc/arke/NOTICE
+    expand: true
+    file_info:
+      mode: 0644
   # Debian keeps the license as `copyright`; Arch under /usr/share/licenses.
   - src: ${ARKE_APP_DIR}/share/doc/arke/LICENSE
     dst: /usr/share/doc/arke/copyright

@@ -1,6 +1,11 @@
-//! The pictures a folder shows on its icon in the icons view (#324): which of its files are
-//! picked (images, and videos by a frame, #1001), and the two prints laid out over a transparent
-//! square that the folder's front flap is drawn over.
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
+//! What a folder shows of its contents on its icon in the icons view (#324): which of its files
+//! are picked (images, and videos by a frame, #1001), and the two prints laid out over a
+//! transparent square that the folder's front flap is drawn over. A folder with no picture to show
+//! has the type of a file in it instead, and one with nothing in it is empty (#2185).
 //!
 //! Picking reads one directory listing and nothing else; the files are only named here. The
 //! caller makes (or finds cached) their thumbnails and hands them to [`compose`].
@@ -14,8 +19,10 @@
 
 use std::io;
 
-use crate::entry::Entry;
-use crate::filetype::{can_thumbnail, can_video_thumbnail};
+use crate::entry::{Entry, EntryKind};
+use crate::filetype::{
+    can_raw_thumbnail, can_shell_image_thumbnail, can_thumbnail, can_video_thumbnail,
+};
 use crate::thumbs::Thumbnail;
 
 /// Pictures on a folder icon.
@@ -37,26 +44,85 @@ fn is_cover(entry: &Entry) -> bool {
         .is_some_and(|dot| COVER_STEMS.contains(&&name[..dot]))
 }
 
-/// The files of a folder that show on its icon, best first: at most [`MAX_CANDIDATES`] images the
-/// thumbnail pipeline can decode, or videos (#1001), whose frame Windows makes (never an
-/// online-only cloud file: reading it would download it). A `folder.*` or `cover.*` picture comes
-/// first, even a hidden one (media players hide theirs); then the images in File Explorer's name
-/// order, then the videos, skipping hidden ones: a picture costs less than a video's frame, so a
-/// folder of both shows its pictures. Looks at the first [`SCAN_LIMIT`] entries of `listing`.
-/// [`is_video`] tells the two apart.
-pub fn pick(listing: impl IntoIterator<Item = io::Result<Entry>>) -> Vec<Entry> {
-    let mut found: Vec<(bool, bool, Entry)> = listing
+/// What a folder's icon can show of what it holds.
+#[derive(Debug, Default)]
+pub struct Inside {
+    /// The pictures and videos, as [`pick`] gives them.
+    pub pictures: Vec<Entry>,
+    /// The first file that isn't hidden, by name: its type shows when no picture does (#2185).
+    pub file: Option<Entry>,
+    /// Nothing at all is in it, not even a hidden file.
+    pub empty: bool,
+}
+
+impl Inside {
+    /// Looks at the first [`SCAN_LIMIT`] entries of `listing`.
+    pub fn of(listing: impl IntoIterator<Item = io::Result<Entry>>) -> Self {
+        let mut empty = true;
+        let listing: Vec<Entry> = listing
+            .into_iter()
+            .take(SCAN_LIMIT)
+            .inspect(|_| empty = false)
+            .filter_map(Result::ok)
+            .collect();
+        let file = listing
+            .iter()
+            .filter(|entry| entry.kind == EntryKind::File && !entry.is_hidden())
+            .min_by(|a, b| a.collation().cmp(b.collation()))
+            .cloned();
+        Self {
+            pictures: pick(listing),
+            file,
+            empty,
+        }
+    }
+
+    /// The file whose type stands for the folder when none of its pictures could be made: the
+    /// first of those, or else the first file.
+    #[must_use]
+    pub fn typed(&self) -> Option<&Entry> {
+        self.pictures.first().or(self.file.as_ref())
+    }
+}
+
+/// Whose picture a file has, the ones that cost least first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Source {
+    /// Arke decodes it: an image, or the one a camera raw file carries.
+    Decoded,
+    /// An image Arke can't decode, such as HEIC or JPEG XL (#2868): Windows' thumbnail of it.
+    SystemImage,
+    /// A video (#1001): a frame Windows makes.
+    Video,
+}
+
+impl Source {
+    fn of(entry: &Entry) -> Option<Self> {
+        if can_thumbnail(entry) || can_raw_thumbnail(entry) {
+            Some(Self::Decoded)
+        } else if can_shell_image_thumbnail(entry) {
+            Some(Self::SystemImage)
+        } else {
+            can_video_thumbnail(entry).then_some(Self::Video)
+        }
+    }
+}
+
+/// The files of a folder that show on its icon, best first: at most [`MAX_CANDIDATES`] images or
+/// videos (never an online-only cloud file: reading it would download it). A `folder.*` or
+/// `cover.*` picture comes first, even a hidden one (media players hide theirs); then the others by
+/// what their picture costs ([`Source`]), in File Explorer's name order, skipping hidden ones: a
+/// folder of images and videos shows its images.
+fn pick(listing: Vec<Entry>) -> Vec<Entry> {
+    let mut found: Vec<(bool, Source, Entry)> = listing
         .into_iter()
-        .take(SCAN_LIMIT)
-        .filter_map(Result::ok)
-        .filter(|entry| can_thumbnail(entry) || is_video(entry))
-        .map(|entry| (is_cover(&entry), is_video(&entry), entry))
+        .filter_map(|entry| Some((is_cover(&entry), Source::of(&entry)?, entry)))
         .filter(|(cover, _, entry)| *cover || !entry.is_hidden())
         .collect();
-    found.sort_by(|(a_cover, a_video, a), (b_cover, b_video, b)| {
+    found.sort_by(|(a_cover, a_source, a), (b_cover, b_source, b)| {
         b_cover
             .cmp(a_cover)
-            .then_with(|| a_video.cmp(b_video))
+            .then_with(|| a_source.cmp(b_source))
             .then_with(|| a.collation().cmp(b.collation()))
     });
     found
@@ -66,10 +132,9 @@ pub fn pick(listing: impl IntoIterator<Item = io::Result<Entry>>) -> Vec<Entry> 
         .collect()
 }
 
-/// Whether a file [`pick`] chose is a video, whose picture is a frame Windows makes rather than an
-/// image Arke decodes.
-pub fn is_video(entry: &Entry) -> bool {
-    can_video_thumbnail(entry)
+/// Whether Windows makes the picture of a file [`pick`] chose, rather than Arke.
+pub fn made_by_windows(entry: &Entry) -> bool {
+    matches!(Source::of(entry), Some(Source::SystemImage | Source::Video))
 }
 
 /// A print's place on the folder icon, in sixteenths of its side: left, top, right, bottom. The
@@ -115,6 +180,53 @@ pub fn compose(photos: &[Thumbnail], side: u32) -> Option<Thumbnail> {
         height: side,
         rgba,
     })
+}
+
+/// The place of a file's type icon in the folder (#2185), as a [`Slot`]: its page as wide as a
+/// print, its top as far above the folder's back.
+const TYPE: Slot = [2.0, 0.2, 14.0, 12.2];
+
+/// The side in pixels to draw a type icon at for [`compose_type`]; `None` for a folder icon too
+/// small to show one.
+#[must_use]
+pub fn type_side(side: u32) -> Option<u32> {
+    let place = Placed::new(&TYPE, side)?;
+    (side >= 16).then_some(place.w.cast_unsigned())
+}
+
+/// The folder with a file's type icon in it, `icon` being [`type_side`] pixels each way: a square
+/// of `side` pixels like [`compose`]'s, the icon as it is. `None` for a damaged one.
+#[must_use]
+pub fn compose_type(icon: &Thumbnail, side: u32) -> Option<Thumbnail> {
+    let place = Placed::new(&TYPE, side)?;
+    let (w, h) = (icon.width as usize, icon.height as usize);
+    let mut out = compose_empty(side);
+    if w == 0 || icon.rgba.len() != w * h * 4 {
+        return None;
+    }
+    let (left, top) = (
+        usize::try_from(place.x).ok()?,
+        usize::try_from(place.y).ok()?,
+    );
+    let width = side as usize;
+    let fits = w.min(width.checked_sub(left)?) * 4;
+    for (row, line) in icon.rgba.chunks_exact(w * 4).enumerate() {
+        let at = ((top + row) * width + left) * 4;
+        if let Some(below) = out.rgba.get_mut(at..at + fits) {
+            below.copy_from_slice(&line[..fits]);
+        }
+    }
+    Some(out)
+}
+
+/// The folder with nothing in it: a see-through square of `side` pixels.
+#[must_use]
+pub fn compose_empty(side: u32) -> Thumbnail {
+    Thumbnail {
+        width: side,
+        height: side,
+        rgba: vec![0; side as usize * side as usize * 4],
+    }
 }
 
 /// A print's rectangle in pixels of the icon.
@@ -239,7 +351,54 @@ fn average(photo: &Thumbnail, from: (f32, f32), size: (f32, f32)) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entry::EntryKind;
+
+    /// The pictures of a listing.
+    fn pick(listing: impl IntoIterator<Item = io::Result<Entry>>) -> Vec<Entry> {
+        Inside::of(listing).pictures
+    }
+
+    /// What stands for a folder without a picture is the first file one sees in it, whatever its
+    /// type; folders in it don't, and it is empty only with nothing in it at all.
+    #[test]
+    fn any_file_stands_for_a_folder_without_pictures() {
+        let typed = |listing: Vec<io::Result<Entry>>| {
+            let inside = Inside::of(listing);
+            let name = inside.typed().map(|file| file.name.to_string());
+            (name, inside.empty)
+        };
+        let folder = || Ok(Entry::new("a folder", EntryKind::Dir, 0, None, 0x10));
+        assert_eq!(
+            typed(vec![
+                folder(),
+                file("run.exe", 10, 0),
+                file("data.qqq", 0, 0),
+                file("abc.ini", 10, 0x2),
+            ]),
+            (Some("data.qqq".to_owned()), false)
+        );
+        // A video whose frame can't be made still says what it is.
+        assert_eq!(
+            typed(vec![file("a.txt", 10, 0), file("trip.mp4", 10, 0)]),
+            (Some("trip.mp4".to_owned()), false)
+        );
+        assert_eq!(typed(vec![folder()]), (None, false));
+        assert_eq!(typed(vec![file("desktop.ini", 10, 0x6)]), (None, false));
+        assert_eq!(typed(Vec::new()), (None, true));
+    }
+
+    #[test]
+    fn a_type_icon_goes_in_as_it_is() {
+        let side = type_side(96).expect("room for one");
+        let icon = compose_type(&solid(side, side, [10, 20, 30]), 96).expect("drawn");
+        assert_eq!((icon.width, icon.height), (96, 96));
+        assert_eq!(alpha_at(&icon, 48, 30), 255);
+        assert_eq!(alpha_at(&icon, 4, 30), 0);
+        assert_eq!(alpha_at(&icon, 92, 30), 0);
+        let at = ((30 * 96 + 48) * 4) as usize;
+        assert_eq!(icon.rgba[at..at + 3], [10, 20, 30]);
+        assert_eq!(type_side(8), None);
+        assert!(compose_empty(96).rgba.iter().all(|&v| v == 0));
+    }
 
     #[expect(
         clippy::unnecessary_wraps,
@@ -279,7 +438,7 @@ mod tests {
             file("c.webp", 10, 0),
         ]);
         assert_eq!(names(&picked), ["A.png", "b.jpg", "c.webp", "clip.mp4"]);
-        assert!(is_video(&picked[3]) && !is_video(&picked[0]));
+        assert!(made_by_windows(&picked[3]) && !made_by_windows(&picked[0]));
         let picked = pick([
             file("trip.mkv", 10, 0),
             file("empty.mp4", 0, 0),
@@ -288,6 +447,21 @@ mod tests {
             file("online.mp4", 10, 0x40_0000),
         ]);
         assert_eq!(names(&picked), ["Beach.MOV", "trip.mkv"]);
+    }
+
+    /// #2868: images Arke can't decode show too, after the ones it can and before videos.
+    #[test]
+    fn images_windows_decodes_are_picked() {
+        let picked = pick([
+            file("a.mp4", 10, 0),
+            file("b.jxl", 10, 0),
+            file("a.heic", 10, 0),
+            file("z.cr2", 10, 0),
+        ]);
+        assert_eq!(names(&picked), ["z.cr2", "a.heic", "b.jxl", "a.mp4"]);
+        let windows: Vec<bool> = picked.iter().map(made_by_windows).collect();
+        assert_eq!(windows, [false, true, true, true]);
+        assert!(pick([file("online.jxl", 10, 0x40_0000)]).is_empty());
     }
 
     #[test]

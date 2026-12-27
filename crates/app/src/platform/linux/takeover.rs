@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "Open folders in Arke" on Linux (`platform/takeover.rs` has what shared code needs of it):
 //! Arke is made the app that opens folders in the user's `mimeapps.list`, and, while it runs,
 //! answers for the desktop's file manager on the session bus (`org.freedesktop.FileManager1`),
@@ -28,7 +32,7 @@ use gpui::{App, Entity};
 use parking_lot::Mutex;
 
 pub(crate) use super::super::unported::takeover::{
-    KeyHook, ShowInFolder, Watcher, admin_programs_status, catch_show_in_folder,
+    DirectLaunchWatch, KeyHook, ShowInFolder, Watcher, admin_programs_status, catch_show_in_folder,
     fix_admin_programs, key_skips_handler, key_skips_handler_details, set_key_wanted,
 };
 
@@ -120,7 +124,7 @@ pub(crate) fn follow_registration(store: &Entity<SettingsStore>, resident: bool,
         if !store.loaded {
             return;
         }
-        let wanted = store.settings.open_folders_in_arke;
+        let wanted = store.settings.folders_open_in_arke();
         if applied.replace(wanted) != Some(wanted) {
             let _ = tx.send(wanted);
         }

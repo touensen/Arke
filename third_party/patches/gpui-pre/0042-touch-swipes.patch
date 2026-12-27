@@ -1,0 +1,97 @@
+Arke (#2409): a touch is offered as a drag again once it moves, before it becomes a pan, and a scroll says whether it is a finger's (`Window::is_touch_scroll`).
+
+diff --git a/src/gestures.rs b/src/gestures.rs
+index ff8360afecd1f0631fbdce746d452a035919e324..62278c8d9f96ffcbf4233f9d7aa4e8ae04ecac91 100644
+--- a/src/gestures.rs
++++ b/src/gestures.rs
+@@ -1034,6 +1034,36 @@ impl TouchGestureRecognizer {
+         }))
+     }
+ 
++    /// Arke: offers the touch as a drag once more when `event` takes it past the slop, just before
++    /// it becomes a pan: only now is it known which way it goes. `position` is where the touch is,
++    /// apart from `start_position`, which tells this offer from the one at the start.
++    pub(crate) fn offer_moving_touch(
++        &mut self,
++        event: &TouchEvent,
++    ) -> Option<RecognizedTouchGesture> {
++        let TouchGestureState::Pending {
++            touch,
++            touch_drag_offered,
++            ..
++        } = &mut self.state
++        else {
++            return None;
++        };
++        let moved = event.position - touch.start_position;
++        if event.phase != TouchPhase::Moved
++            || touch.id != event.id
++            || moved.magnitude() <= f64::from(self.tuning.touch_slop)
++        {
++            return None;
++        }
++        *touch_drag_offered = true;
++        Some(RecognizedTouchGesture::TouchDrag(TouchDragEvent {
++            phase: TouchPhase::Started,
++            start_position: touch.start_position,
++            position: event.position,
++        }))
++    }
++
+     pub(crate) fn resolve_touch_drag(&mut self, claimed: bool) {
+         if !claimed {
+             return;
+diff --git a/src/window.rs b/src/window.rs
+index 6bfffe6192de33e1c83ba6f307e3c0bead9a4ccf..8a0cb18e266816273d4f4c0706903c3d5ca22e21 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1304,6 +1304,8 @@ pub struct Window {
+     key_held: bool,
+     touch_gestures: TouchGestureRecognizer,
+     touch_prediction_enabled: bool,
++    /// Arke: the scroll being dispatched is a finger's on a touch screen, or its momentum.
++    touch_scroll: bool,
+     long_press_timer: Option<Task<()>>,
+     long_press_capture: Option<EntityId>,
+     pub(crate) refreshing: bool,
+@@ -2547,6 +2549,7 @@ impl Window {
+                     .map_or_else(GestureTuning::default, |gestures| gestures.tuning()),
+             ),
+             touch_prediction_enabled: true,
++            touch_scroll: false,
+             long_press_timer: None,
+             long_press_capture: None,
+             refreshing: false,
+@@ -6541,6 +6544,12 @@ impl Window {
+         self.touch_prediction_enabled = enabled;
+     }
+ 
++    /// Arke: whether the scroll event being handled comes from a finger on a touch screen (or
++    /// glides on after one), not from a wheel or a touchpad.
++    pub fn is_touch_scroll(&self) -> bool {
++        self.touch_scroll
++    }
++
+     /// Runs the portable gesture recognizer over a raw touch event and
+     /// dispatches whatever it resolves (scroll steps, synthesized taps)
+     /// through the ordinary mouse-event path.
+@@ -6549,6 +6558,9 @@ impl Window {
+         if !self.touch_prediction_enabled {
+             event.predicted_position = None;
+         }
++        if let Some(touch_drag) = self.touch_gestures.offer_moving_touch(&event) {
++            self.dispatch_recognized_touch_gesture(touch_drag, cx);
++        }
+         let recognized_gestures = self.touch_gestures.handle_event(&event);
+         if event.phase == crate::TouchPhase::Started
+             && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
+@@ -6588,7 +6600,9 @@ impl Window {
+             RecognizedTouchGesture::Scroll(scroll_wheel) => {
+                 self.mouse_position = scroll_wheel.position;
+                 cx.propagate_event = true;
++                self.touch_scroll = true;
+                 self.dispatch_mouse_event(&scroll_wheel, cx);
++                self.touch_scroll = false;
+             }
+             RecognizedTouchGesture::Tap { down, up } => {
+                 self.mouse_position = up.position;

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The folder's own items in the drop menu: what its drag-and-drop handlers add, as File Explorer
 //! adds them to the menu of a drop with the right button (an archiver's "Extract here", a link
 //! tool's "Drop as hardlink").
@@ -9,7 +13,8 @@
 //! another program's, whose drag is over by the time the menu shows. Arke's own items (move, copy,
 //! shortcuts) show at once; each handler's rows follow, after a separator and in the folder's
 //! order, as it answers, drawn like Arke's own rows. A handler that adds nothing adds no row.
-//! Virtual files, servers and phones get none: the shell has nothing there to hand a handler.
+//! Virtual files, servers, phones and archives get none: the shell has nothing there to hand a
+//! handler.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,7 +39,7 @@ impl Explorer {
         };
         let on_disk = drop.virtual_files.is_none()
             && !drop.sources.is_empty()
-            && !drop.sources.iter().any(|p| arke_core::remote::is_remote(p));
+            && !drop.sources.iter().any(|p| arke_core::site::off_disk(p));
         // Only out of Arke's process: the handlers are third-party code.
         if !on_disk
             || !matches!(dest_kind(&dest), DestKind::Local | DestKind::Unc)
@@ -214,18 +219,20 @@ mod tests {
     /// the folder's order of the handlers whatever order they answer in.
     #[gpui::test]
     fn handler_rows_follow_arkes_items_in_the_folders_order(cx: &mut gpui::TestAppContext) {
-        let focus = cx.update(|cx| cx.focus_handle());
-        let mut menu = ContextMenu::new(
-            gpui::Point::default(),
-            vec![
-                row("Move"),
-                row("Copy"),
-                MenuEntry::Separator,
-                row("Cancel"),
-            ],
-            focus,
-            Vec::new(),
-        );
+        let mut menu = cx.update(|cx| {
+            ContextMenu::new(
+                gpui::Point::default(),
+                vec![
+                    row("Move"),
+                    row("Copy"),
+                    MenuEntry::Separator,
+                    row("Cancel"),
+                ],
+                cx.focus_handle(),
+                Vec::new(),
+                None,
+            )
+        });
         menu.highlighted = Some(3);
         menu.add_drop_rows(2, vec![row("Last")]);
         menu.add_drop_rows(0, vec![row("First a"), row("First b")]);

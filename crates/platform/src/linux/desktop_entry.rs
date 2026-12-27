@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Arke's own desktop entry: the application menu shortcut (`applications/<id>.desktop` and its
 //! icons in the user's data folder) and start at login (`autostart/<id>.desktop` in the user's
 //! config folder), both as the XDG Desktop Entry, Icon Theme and Autostart specs have them. Plain

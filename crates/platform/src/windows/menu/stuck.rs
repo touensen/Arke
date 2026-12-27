@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What a whole menu read that takes too long is stuck in (#726).
 //!
 //! A read that gives no answer is killed after a while, and all that was left in the log was

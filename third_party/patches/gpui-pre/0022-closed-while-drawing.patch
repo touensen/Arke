@@ -1,7 +1,7 @@
 Arke: a window that closes itself while drawing (a popup once it has faded out) ends that frame there, instead of logging an error for the follow-up frame it can no longer schedule.
 
 diff --git a/src/window.rs b/src/window.rs
-index aefc0c825301febb81a82c8291acecca52bf6f73..7ef045a6124b7641db0964e13c58aca4b8eaf9b5 100644
+index b143b6a20d524a20916e347f80e2146a8648de9a..f2bf16a5fd12aaddd0de4931da5e7b953ae27574 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -2072,7 +2072,7 @@ impl Window {

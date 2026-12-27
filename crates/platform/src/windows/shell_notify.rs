@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Telling File Explorer windows and the desktop about changes Arke makes itself (#831).
 //!
 //! What goes through the copy engine (`IFileOperation`) is reported to the shell by the engine.

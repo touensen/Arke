@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Selecting in search results (#413) and opening a hit's folder from its Location (#398).
 //!
 //! The results use the file list's own [`Selection`], keyed by each hit's path below the search
@@ -16,10 +20,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use arke_core::{Entry, NavKind, SearchHit, SearchResults, Selection};
-use gpui::{Bounds, Context, Modifiers, Pixels, ScrollStrategy};
+use gpui::{Bounds, Context, Modifiers, Pixels, ScrollStrategy, point, px};
 
 use super::Explorer;
-use super::similar::hit_at_row;
+use super::similar::{hit_at_row, row_of_hit};
 
 /// Most tabs one "Open file location in new tab" opens (#487, #695).
 pub(crate) const MAX_LOCATION_TABS: usize = 8;
@@ -33,6 +37,82 @@ pub(super) fn rel_entry(hit: &SearchHit) -> Entry {
     let mut entry = hit.entry.clone();
     entry.name = Arc::clone(&hit.rel);
     entry
+}
+
+/// Why results come to the screen ([`Explorer::show_search_results`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fresh {
+    /// They are a query's the user made, or its walk goes on: the cursor keeps its row.
+    Query,
+    /// The query on screen asked again because something changed on disk: nothing moves but what
+    /// changed. The cursor and the row at the top stay on their hits, and results that are the
+    /// same leave the ones on screen alone.
+    Changed,
+}
+
+/// Where the results were scrolled to ([`Explorer::search_top`]).
+struct SearchTop {
+    /// The hit at the top.
+    hit: usize,
+    /// Where "Similar results" was.
+    at: Option<usize>,
+    top: Pixels,
+    row_h: Pixels,
+}
+
+/// Where the hits that were shown are among the ones shown now.
+struct Moves(Vec<Option<usize>>);
+
+impl Moves {
+    fn new(before: &[Arc<SearchHit>], now: &[Arc<SearchHit>]) -> Self {
+        let at: HashMap<&str, usize> = now
+            .iter()
+            .enumerate()
+            .map(|(ix, hit)| (&*hit.rel, ix))
+            .collect();
+        Self(
+            before
+                .iter()
+                .map(|hit| at.get(&*hit.rel).copied())
+                .collect(),
+        )
+    }
+
+    /// Where hit `ix` is now.
+    fn now(&self, ix: usize) -> Option<usize> {
+        self.0.get(ix).copied().flatten()
+    }
+
+    /// The first hit from `ix` on that is still there: where it was, and where it is.
+    fn next_there(&self, ix: usize) -> Option<(usize, usize)> {
+        (ix..self.0.len()).find_map(|old| Some((old, self.now(old)?)))
+    }
+}
+
+/// Puts the hits of `shown` in place of the equal ones in `results`, so what didn't change is the
+/// same hit still.
+fn keep_same_hits(shown: &[Arc<SearchHit>], results: &mut SearchResults) {
+    let known: HashMap<&str, &Arc<SearchHit>> = shown.iter().map(|hit| (&*hit.rel, hit)).collect();
+    let same = |a: &Entry, b: &Entry| {
+        a.name == b.name
+            && a.kind == b.kind
+            && a.size == b.size
+            && a.modified == b.modified
+            && a.attributes == b.attributes
+    };
+    results.hits = Arc::new(
+        results
+            .hits
+            .iter()
+            .map(|hit| {
+                let old = known.get(&*hit.rel).copied();
+                Arc::clone(
+                    old.filter(|old| same(&old.entry, &hit.entry))
+                        .unwrap_or(hit),
+                )
+            })
+            .collect(),
+    );
 }
 
 /// Selection state of the search results (see the module docs).
@@ -66,9 +146,10 @@ impl Explorer {
         Some(keys)
     }
 
-    /// A new query, or no results: nothing chosen yet.
+    /// A new query, or no results: nothing chosen yet, and nothing renamed.
     pub(super) fn reset_search_pick(&mut self) {
         self.search_pick = SearchPick::default();
+        self.search.renamed.clear();
     }
 
     /// Whether hit `ix` is selected.
@@ -81,7 +162,7 @@ impl Explorer {
     }
 
     /// Hit `ix` is selected (`false` past the end).
-    fn hit_ix_selected(&self, ix: usize) -> bool {
+    pub(super) fn hit_ix_selected(&self, ix: usize) -> bool {
         self.search
             .results
             .as_ref()
@@ -281,19 +362,109 @@ impl Explorer {
         self.search_pick.selection.toggle(&keys, ix);
     }
 
-    /// Fresh results on screen: the cursor stays where it was (or goes to the first hit), and a
-    /// selection the user made keeps the hits that are still there.
-    pub(super) fn show_search_results(&mut self, results: SearchResults) {
+    /// Fresh results on screen, less what was deleted or moved away and in the order the header
+    /// chose; `why` says what stays where it is. A selection the user made keeps the hits that are
+    /// still there. Returns whether anything is shown otherwise than before.
+    pub(super) fn show_search_results(&mut self, results: SearchResults, why: Fresh) -> bool {
+        let mut results = self.with_renamed(self.without_gone(results));
+        // The hits shown until now, when these are the same query's.
+        let before = self
+            .search
+            .results
+            .as_ref()
+            .filter(|_| why == Fresh::Changed)
+            .map(|shown| Arc::clone(&shown.hits));
+        if let Some(shown) = &before {
+            keep_same_hits(shown, &mut results);
+            if self.already_lists(&results) {
+                return false;
+            }
+        }
+        let top = before.as_ref().and_then(|_| self.search_top());
+        let results = self.arrange_results(results);
         let len = results.hits.len();
-        self.search.cursor = match self.search.cursor {
+        let moves = before.map(|shown| Moves::new(&shown, &results.hits));
+        self.search.cursor = match (self.search.cursor, &moves) {
             _ if len == 0 => None,
-            Some(ix) => Some(ix.min(len - 1)),
+            // On its hit, or on the one now in its place.
+            (Some(ix), Some(moves)) => Some(moves.next_there(ix).map_or(len - 1, |(_, now)| now)),
+            (Some(ix), None) => Some(ix.min(len - 1)),
             // On "Similar results" (just opened): it stays there.
-            None if self.similar_focused() => None,
-            None => Some(0),
+            (None, _) if self.similar_focused() => None,
+            // The user took the selection away: a change elsewhere doesn't bring one.
+            (None, Some(_)) if self.search_pick.picked => None,
+            // Nothing is picked out of the whole shelf, as in a folder just opened.
+            (None, _) if self.shows_shelf() && self.nothing_to_search() => None,
+            (None, _) => Some(0),
         };
         self.search.results = Some(results);
+        if let Some(moves) = moves {
+            self.press_follows(&moves);
+            if let Some(top) = top {
+                self.keep_search_top(&top, &moves);
+            }
+        }
         self.sync_search_pick();
+        true
+    }
+
+    /// Whether `results`, in relevance order and with the hits shown now in place of their equals
+    /// ([`keep_same_hits`]), are what is listed.
+    fn already_lists(&self, results: &SearchResults) -> bool {
+        self.search.results.as_ref().is_some_and(|shown| {
+            let hits = self.search.relevance.as_ref().unwrap_or(&shown.hits);
+            shown.similar == results.similar
+                && hits.len() == results.hits.len()
+                && hits
+                    .iter()
+                    .zip(results.hits.iter())
+                    .all(|(a, b)| Arc::ptr_eq(a, b))
+        })
+    }
+
+    /// What a press left for its release goes on to its hit's new place.
+    fn press_follows(&mut self, moves: &Moves) {
+        self.press.on_release = self
+            .press
+            .on_release
+            .take()
+            .and_then(|(ix, what)| Some((moves.now(ix)?, what)));
+        let pick = &mut self.search_pick;
+        pick.location_pressed = pick.location_pressed.and_then(|ix| moves.now(ix));
+        pick.location_click = pick.location_click.and_then(|ix| moves.now(ix));
+    }
+
+    /// Where the results are scrolled to; `None` at the very top, which stays the top.
+    fn search_top(&self) -> Option<SearchTop> {
+        let row_h = self.laid_out_row_height();
+        let top = -self.search.scroll.0.borrow().base_handle.offset().y;
+        if row_h <= px(0.) || top <= px(0.) {
+            return None;
+        }
+        let at = self.similar_row().map(|(at, _)| at);
+        // Not negative, and a row count.
+        let row = (top / row_h).floor() as usize;
+        // "Similar results" is no hit: the one under it.
+        let hit = hit_at_row(row, at).unwrap_or(row);
+        Some(SearchTop {
+            hit,
+            at,
+            top,
+            row_h,
+        })
+    }
+
+    /// Scrolls so the hit that was at the top (or the next one still there) is where it was.
+    fn keep_search_top(&self, was: &SearchTop, moves: &Moves) {
+        let Some((old, now)) = moves.next_there(was.hit) else {
+            return;
+        };
+        let by = self.search_row_of(now) as f32 - row_of_hit(old, was.at) as f32;
+        let top = (was.top + was.row_h * by).max(px(0.));
+        let state = self.search.scroll.0.borrow();
+        let x = state.base_handle.offset().x;
+        // The list clamps it to the end of the content when it paints.
+        state.base_handle.set_offset(point(x, -top));
     }
 
     /// The hits changed: hits that left the results leave the selection, and the cursor follows
@@ -301,6 +472,10 @@ impl Explorer {
     /// now in its place is selected, as after a delete in a folder.
     pub(super) fn sync_search_pick(&mut self) {
         if !self.search_pick.picked {
+            return;
+        }
+        // Nothing was: nothing left.
+        if self.search_pick.selection.is_empty() && self.search.cursor.is_none() {
             return;
         }
         let Some(keys) = self.search_keys() else {
@@ -345,8 +520,13 @@ impl Explorer {
     }
 
     /// The marquee covers `area` (list content coordinates): `base` and the hits it reaches
-    /// into are selected.
-    pub(super) fn apply_search_marquee(&mut self, area: Bounds<Pixels>, base: Vec<Arc<str>>) {
+    /// into are selected, or with `toggle` (Ctrl, #1950) flipped.
+    pub(super) fn apply_search_marquee(
+        &mut self,
+        area: Bounds<Pixels>,
+        base: Vec<Arc<str>>,
+        toggle: bool,
+    ) {
         let Some(keys) = self.search_keys() else {
             return;
         };
@@ -354,12 +534,10 @@ impl Explorer {
         let hits = self.marquee_rows(area, keys.len(), |row| hit_at_row(row, at));
         // The selection before the drag (kept with Ctrl) and the hits in the box.
         let selection = &mut self.search_pick.selection;
-        selection.select_names(
-            base.into_iter().chain(
-                hits.iter()
-                    .filter_map(|&ix| keys.get(ix).map(|e| Arc::clone(&e.name))),
-            ),
-        );
+        let inside = hits
+            .iter()
+            .filter_map(|&ix| keys.get(ix).map(|e| Arc::clone(&e.name)));
+        selection.select_names(super::marquee::marquee_selection(base, inside, toggle));
         if let Some(&last) = hits.last() {
             self.search.cursor = Some(last);
             self.similar.unfocus();

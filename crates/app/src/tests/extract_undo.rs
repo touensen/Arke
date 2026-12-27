@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for undoing an extraction: the new folder it made goes to the Recycle Bin while
 //! everything in it is as extracted. Where what it made can't be told from the rest, Ctrl+Z says
 //! so and never undoes the operation before it instead.

@@ -67,6 +67,8 @@ pub(crate) struct TestWindowState {
     external_drag_files: Vec<(PathBuf, bool)>,
     start_external_drag_result: bool,
     window_moves: usize,
+    key_down_repeated: bool,
+    text_is_alt_code: bool,
     a11y: Option<A11yCallbacks>,
 }
 
@@ -151,6 +153,8 @@ impl TestWindow {
             external_drag_files: Vec::new(),
             start_external_drag_result: false,
             window_moves: 0,
+            key_down_repeated: false,
+            text_is_alt_code: false,
             a11y: None,
         })))
     }
@@ -403,6 +407,16 @@ impl TestWindow {
         self.0.lock().external_drag_files.clone()
     }
 
+    /// Arke: what [`Window::last_key_down_repeated`] answers from now on.
+    pub fn set_key_down_repeated(&self, repeated: bool) {
+        self.0.lock().key_down_repeated = repeated;
+    }
+
+    /// Arke: what [`Window::text_is_alt_code`] answers from now on.
+    pub fn set_text_is_alt_code(&self, alt_code: bool) {
+        self.0.lock().text_is_alt_code = alt_code;
+    }
+
     /// How many times the window asked the platform to start moving it ([`Window::start_window_move`]).
     pub fn window_moves(&self) -> usize {
         self.0.lock().window_moves
@@ -496,6 +510,14 @@ impl PlatformWindow for TestWindow {
 
     fn set_text_input_configuration(&mut self, configuration: TextInputConfiguration) {
         self.0.lock().text_input_configurations.push(configuration);
+    }
+
+    fn show_deferred(&self) {
+        let mut lock = self.0.lock();
+        let platform = lock.platform.upgrade();
+        if let Some(size) = platform.and_then(|platform| platform.size_when_shown.take()) {
+            lock.bounds.size = size;
+        }
     }
 
     fn a11y_init(&self, callbacks: A11yCallbacks) {
@@ -755,6 +777,14 @@ impl PlatformWindow for TestWindow {
 
     fn start_window_move(&self) {
         self.0.lock().window_moves += 1;
+    }
+
+    fn last_key_down_repeated(&self) -> bool {
+        self.0.lock().key_down_repeated
+    }
+
+    fn text_is_alt_code(&self) -> bool {
+        self.0.lock().text_is_alt_code
     }
 
     fn can_start_external_drag(&self) -> bool {

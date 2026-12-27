@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "New" in a folder's menu (#735): Folder, Shortcut, then the file types programs register for
 //! it, as in File Explorer.
 //!
@@ -20,7 +24,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Global};
 use rust_i18n::t;
 
-use super::{ContextMenu, MenuCommand, MenuEntry, ShellMenuEvent, decorate, item, lab};
+use super::{ContextMenu, KEYED, MenuCommand, MenuEntry, ShellMenuEvent, decorate, item, lab};
 use crate::explorer::{AppEvent, Explorer, spawn_thread};
 use crate::media::MenuIcon;
 use crate::shell::{NewType, NewTypes};
@@ -77,7 +81,7 @@ pub(super) fn new_rows(list: &NewList) -> Vec<MenuEntry> {
     use MenuCommand as C;
     let mut rows = vec![item(
         lab("new_sub_folder", t!("menu.new_sub_folder")),
-        Some("Ctrl+Shift+N"),
+        KEYED,
         C::NewFolder,
     )];
     if list.shortcut.is_some() {
@@ -123,7 +127,7 @@ pub(super) fn new_rows(list: &NewList) -> Vec<MenuEntry> {
 impl ContextMenu {
     /// A folder menu's "New" takes the list just read (one made before it was in shows Folder
     /// and the text document only). The highlight in it stays where it was.
-    fn show_new_list(&mut self, list: &NewList) {
+    fn show_new_list(&mut self, list: &NewList, cx: &gpui::App) {
         if self.new_list.is_none() {
             return;
         }
@@ -139,7 +143,8 @@ impl ContextMenu {
         }) else {
             return;
         };
-        let rows = new_rows(list);
+        let mut rows = new_rows(list);
+        super::show_keys(&mut rows, cx);
         let count = rows.len();
         if let Some(MenuEntry::Submenu { children, .. }) = self.entries.get_mut(at) {
             *children = rows;
@@ -211,10 +216,10 @@ impl Explorer {
         known.read_at = Some(Instant::now());
         known.reading = false;
         if let Some(early) = self.context_menu.early.as_mut() {
-            early.menu.show_new_list(&list);
+            early.menu.show_new_list(&list, cx);
         }
         if let Some(menu) = self.context_menu.open.as_mut() {
-            menu.show_new_list(&list);
+            menu.show_new_list(&list, cx);
             cx.notify();
         }
     }

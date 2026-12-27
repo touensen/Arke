@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! How much each Recycle Bin holds, kept in memory for the fast Recycle Bin (#379).
 //!
 //! Windows' `SHQueryRecycleBinW` lists the whole bin and reads every `$I` record each time it is
@@ -122,6 +126,11 @@ struct State {
     listed: Option<bool>,
     /// Records the watcher named, to look at again.
     pending: HashSet<String>,
+    /// Records a fast delete of this process is writing ([`Tracker::writing`]): the watcher leaves
+    /// them alone until it ends, as the delete counts them itself ([`Tracker::note_added`]).
+    /// Reading one as it was written made closing it wait for real-time antivirus, now and then
+    /// for 60 ms (20,000 files took 27 s where the same calls alone took 8, 12-18).
+    own: HashSet<String>,
     /// The watcher lost changes: list the folder again.
     rescan: bool,
     /// Bumped by each scan, so it tells the records it saw from ones gone since.
@@ -235,6 +244,25 @@ impl Tracker {
             let mut state = tracked.state.lock();
             let seen = state.scan;
             state.insert(name.to_owned(), Rec { head, stamp, seen });
+        }
+    }
+
+    /// The fast path is about to write the record `name`: the watcher leaves it alone until
+    /// [`Self::settled`].
+    pub(crate) fn writing(&self, bin: &Path, name: &str) {
+        if let Some(tracked) = self.get(bin) {
+            tracked.state.lock().own.insert(name.to_owned());
+        }
+    }
+
+    /// The fast delete that wrote the records `names` ended: the watcher looks at them again
+    /// when it names them (they were counted, [`Self::note_added`], or never written).
+    pub(crate) fn settled(&self, bin: &Path, names: &[String]) {
+        if let Some(tracked) = self.get(bin) {
+            let mut state = tracked.state.lock();
+            for name in names {
+                state.own.remove(name);
+            }
         }
     }
 
@@ -487,9 +515,12 @@ impl Bin {
         let mut state = self.state.lock();
         match event {
             WatchEvent::Changed(paths) => {
-                state
-                    .pending
-                    .extend(paths.into_iter().filter_map(|p| record_name(&p)));
+                let names: Vec<String> = paths
+                    .into_iter()
+                    .filter_map(|p| record_name(&p))
+                    .filter(|name| !state.own.contains(name))
+                    .collect();
+                state.pending.extend(names);
             }
             WatchEvent::Rescan => state.rescan = true,
             // Only tree watches say it; this watches one folder.
@@ -551,7 +582,8 @@ impl Bin {
             }
         };
         let unknown: Vec<(String, Stamp)> = {
-            let mut state = self.state.lock();
+            let mut guard = self.state.lock();
+            let state = &mut *guard;
             let unknown: Vec<(String, Stamp)> = listed
                 .into_iter()
                 .filter(|(name, stamp)| match state.records.get_mut(name) {
@@ -559,7 +591,8 @@ impl Bin {
                         rec.seen = scan;
                         false
                     }
-                    _ => true,
+                    // Being written by a fast delete, which counts it ([`State::own`]).
+                    _ => !state.own.contains(name),
                 })
                 .collect();
             state.reading = Some(Reading {
@@ -567,6 +600,7 @@ impl Bin {
                 total: unknown.len(),
                 done: 0,
             });
+            drop(guard);
             unknown
         };
         let read = unknown.len();
@@ -918,6 +952,30 @@ mod tests {
         assert_eq!(tracker.bytes(&bin()), Some(70));
         tracker.note_removed(&bin(), "$INEWONE");
         assert_eq!(tracker.bytes(&bin()), Some(0));
+    }
+
+    /// A record the fast path is writing isn't read when the watcher names it, nor by a new
+    /// listing: the fast path counts it itself. Once its delete ends, the watcher's next word
+    /// about it is looked at again.
+    #[test]
+    fn records_being_written_are_left_to_the_fast_path() {
+        let fs = fake();
+        let tracker = Tracker::new(Arc::clone(&fs) as Arc<dyn Fs>, None);
+        assert_eq!(tracker.bytes(&bin()), Some(0));
+        tracker.writing(&bin(), "$IOWNONE");
+        add_record(&fs, "OWNONE", VERSION, 40);
+        fs.emit_changed(&bin(), &["$IOWNONE", "$ROWNONE"]);
+        fs.emit(&bin(), &WatchEvent::Rescan);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(
+            tracker.bytes(&bin()),
+            Some(0),
+            "not read while it is written"
+        );
+
+        tracker.settled(&bin(), &["$IOWNONE".to_owned()]);
+        fs.emit_changed(&bin(), &["$IOWNONE"]);
+        settles(&tracker, 40);
     }
 
     /// #1163: records gone without the watcher saying so are dropped before room is made, so

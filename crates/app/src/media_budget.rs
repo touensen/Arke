@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The rules of the decoded-image cache (`media.rs`), kept apart from GPUI so they are tested on
 //! their own.
 //!
@@ -62,8 +66,12 @@ impl<K: Clone + Eq + Hash, V> Decoded<K, V> {
         self.slots.contains_key(key)
     }
 
+    /// Every entry's key, those known to fail too.
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &K> {
+        self.slots.keys()
+    }
+
     /// Bytes counted: pixels plus [`ENTRY_BYTES`] per entry.
-    #[cfg(test)]
     pub(crate) const fn bytes(&self) -> usize {
         self.bytes
     }
@@ -134,7 +142,13 @@ impl<K: Clone + Eq + Hash, V> Decoded<K, V> {
     /// Frees the least recently used entries that aren't `pinned` until the cache is within its
     /// budget (or only pinned ones are left). Returns the freed images.
     pub(crate) fn evict(&mut self, pinned: impl Fn(&K) -> bool) -> Vec<V> {
-        let mut over = self.bytes.saturating_sub(self.budget);
+        self.evict_to(self.budget, pinned)
+    }
+
+    /// [`Self::evict`] down to `target` bytes instead of the budget: 0 frees everything that
+    /// isn't `pinned`.
+    pub(crate) fn evict_to(&mut self, target: usize, pinned: impl Fn(&K) -> bool) -> Vec<V> {
+        let mut over = self.bytes.saturating_sub(target);
         if over == 0 {
             return Vec::new();
         }

@@ -8,12 +8,126 @@
 //! messages for them. Pen, touchpad and mouse pointers go to `DefWindowProc` as before.
 
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use gpui::{Pixels, Point, TouchId, TouchPhase};
 use smallvec::SmallVec;
-use windows::Win32::UI::Input::Pointer::{
-    POINTER_FLAG_CANCELED, POINTER_FLAG_DOWN, POINTER_FLAG_UP, POINTER_FLAGS,
+use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetCapture, GetKeyboardState, SetKeyboardState, VK_LBUTTON,
 };
+use windows::Win32::UI::Input::Pointer::{
+    GetPointerInfo, POINTER_FLAG_CANCELED, POINTER_FLAG_DOWN, POINTER_FLAG_INCONTACT,
+    POINTER_FLAG_UP, POINTER_FLAGS, POINTER_INFO,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, PostMessageW, SetCursorPos, WM_MOUSEMOVE,
+};
+
+/// Windows' id of the touch contact followed for a drag out to other programs, or [`NO_CONTACT`].
+/// One for the whole process: the drag loop is, too.
+static CONTACT: AtomicU32 = AtomicU32::new(NO_CONTACT);
+
+const NO_CONTACT: u32 = u32::MAX;
+
+/// The pointer followed after a message about `pointer` with `flags`, `followed` being the one
+/// followed so far: a contact that went down is the one, the one that ended is let go.
+fn followed_after(followed: u32, pointer: u32, flags: POINTER_FLAGS) -> u32 {
+    if flags.contains(POINTER_FLAG_DOWN) {
+        pointer
+    } else if followed == pointer
+        && (flags.contains(POINTER_FLAG_UP) || flags.contains(POINTER_FLAG_CANCELED))
+    {
+        NO_CONTACT
+    } else {
+        followed
+    }
+}
+
+/// Notes a message about the touch `pointer`, for [`touch_contact`].
+pub(crate) fn follow(pointer: u32, flags: POINTER_FLAGS) {
+    let followed = CONTACT.load(Ordering::Relaxed);
+    CONTACT.store(followed_after(followed, pointer, flags), Ordering::Relaxed);
+}
+
+/// Where a finger is on the screen, in physical pixels, while one is down on a window of this
+/// process. Windows' drag loop reads the mouse button, which a finger doesn't hold, so the app
+/// asks this instead (a drag out to other programs, #1621). Asks Windows each time, so a contact
+/// whose end was never heard of isn't believed.
+pub fn touch_contact() -> Option<(i32, i32)> {
+    let pointer = CONTACT.load(Ordering::Relaxed);
+    if pointer == NO_CONTACT {
+        return None;
+    }
+    let mut info = POINTER_INFO::default();
+    // SAFETY: a valid out pointer; fails for a pointer that has ended.
+    let down = unsafe { GetPointerInfo(pointer, &raw mut info) }.is_ok()
+        && info.pointerFlags.contains(POINTER_FLAG_INCONTACT);
+    if !down {
+        CONTACT.store(NO_CONTACT, Ordering::Relaxed);
+        return None;
+    }
+    Some((info.ptPixelLocation.x, info.ptPixelLocation.y))
+}
+
+thread_local! {
+    /// Whether this thread sees the left mouse button as held for a finger (see [`hold_button`]).
+    static HOLDS_BUTTON: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Has this thread see the left mouse button as held while a finger drags files out, and as let go
+/// again. Windows' drag loop tells the program under the pointer which buttons are down, and a
+/// drop with none is taken for one of the right button: File Explorer asked what to do with the
+/// files (#1621). Does nothing where the button isn't held for a finger, so the real one stays.
+pub(crate) fn hold_button(held: bool) {
+    if HOLDS_BUTTON.replace(held) == held {
+        return;
+    }
+    let mut keys = [0; 256];
+    // SAFETY: a buffer of the size both calls want; they are about this thread's own key state.
+    unsafe {
+        if GetKeyboardState(&mut keys).is_ok() {
+            keys[usize::from(VK_LBUTTON.0)] = if held { 0x80 } else { 0 };
+            let _ = SetKeyboardState(&keys);
+        }
+    }
+}
+
+/// Puts the mouse pointer where the finger is, for Windows' drag loop to find it there.
+pub(crate) fn nudge_cursor_to(at: (i32, i32)) {
+    // SAFETY: a plain call; the position is on the screen the finger touches.
+    let _ = unsafe { SetCursorPos(at.0, at.1) };
+}
+
+/// Has Windows' drag loop on this thread look again, with the finger at `at`. It only looks when a
+/// mouse message comes, and a finger makes none (it is reported as touch). Moving the pointer to
+/// the finger makes one, but not where the pointer is already, as when the finger lifts where it
+/// last was: then one is posted to the window the loop holds the mouse with.
+pub(crate) fn wake_drag_loop(at: (i32, i32)) {
+    let mut before = POINT::default();
+    // SAFETY: a valid out pointer; the capture window is one of this thread's, or none.
+    unsafe {
+        let there = GetCursorPos(&raw mut before).is_ok() && (before.x, before.y) == at;
+        if !there {
+            nudge_cursor_to(at);
+            return;
+        }
+        let window = GetCapture();
+        if window.is_invalid() {
+            return;
+        }
+        let _ = ScreenToClient(window, &raw mut before);
+        let place = (before.y as u16 as u32) << 16 | before.x as u16 as u32;
+        let _ = PostMessageW(
+            Some(window),
+            WM_MOUSEMOVE,
+            // `MK_LBUTTON` while the button is held for the finger: the loop goes by this too.
+            WPARAM(usize::from(HOLDS_BUTTON.get())),
+            LPARAM(place as i32 as isize),
+        );
+    }
+}
 
 /// The touch contacts in progress in one window.
 #[derive(Default)]
@@ -112,7 +226,18 @@ impl Touches {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::UI::Input::Pointer::{POINTER_FLAG_INCONTACT, POINTER_FLAG_UPDATE};
+    use windows::Win32::UI::Input::Pointer::POINTER_FLAG_UPDATE;
+
+    #[test]
+    fn the_contact_followed_is_the_one_that_moved_until_it_ends() {
+        assert_eq!(followed_after(NO_CONTACT, 4, DOWN), 4);
+        assert_eq!(followed_after(4, 4, MOVE), 4);
+        assert_eq!(followed_after(4, 4, POINTER_FLAG_UP), NO_CONTACT);
+        assert_eq!(followed_after(4, 4, POINTER_FLAG_CANCELED), NO_CONTACT);
+        // Another finger moving or lifting doesn't change which one is followed.
+        assert_eq!(followed_after(4, 5, MOVE), 4);
+        assert_eq!(followed_after(4, 5, POINTER_FLAG_UP), 4);
+    }
 
     const DOWN: POINTER_FLAGS = POINTER_FLAGS(POINTER_FLAG_DOWN.0 | POINTER_FLAG_INCONTACT.0);
     const MOVE: POINTER_FLAGS = POINTER_FLAGS(POINTER_FLAG_UPDATE.0 | POINTER_FLAG_INCONTACT.0);

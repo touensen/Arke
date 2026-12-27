@@ -1,13 +1,19 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The rows about files and folders: what the list shows and how clicking and moving around
 //! behave (Browsing), copying, moving and deleting (File operations), and the external copy and
 //! preview programs (Integration). The page's own state here is those programs' command lines.
 
 use std::borrow::Cow;
 
-use gpui::{AnyElement, ClickEvent, Context, Entity, Focusable as _, Window, div, prelude::*};
+use gpui::{AnyElement, ClickEvent, Context, Entity, Focusable as _, Window, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{card, choice, command_field, set, sub_row, sub_row_with, switch, text_button};
+use super::rows::{
+    card, choice, command_field, set, sub_row, sub_row_with, switch, text_button, two_controls,
+};
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
 use crate::explorer::drop_policy::DragDefault;
@@ -81,6 +87,22 @@ on_off_line!(
     network_thumbnails
 );
 on_off_row!(
+    status_marks,
+    Icon::VersionModified,
+    t!("settings.status_marks"),
+    Some(t!("settings.status_marks_desc")),
+    "status-marks",
+    status_marks
+);
+on_off_row!(
+    tags,
+    Icon::Tag,
+    t!("tag.list"),
+    Some(t!("tag.setting_desc")),
+    "tags",
+    tags_on
+);
+on_off_row!(
     folder_sizes,
     Icon::Drive,
     t!("settings.folder_sizes"),
@@ -112,17 +134,12 @@ fn thumbnail_controls(s: &Settings, cx: &mut Context<SettingsPanel>) -> AnyEleme
         return toggle;
     };
     let size = arke_core::format::format_size_base(bytes, s.decimal_sizes);
-    div()
-        .flex()
-        .items_center()
-        .gap(theme::s_12())
-        .child(text_button(
-            "clear-thumbnail-cache",
-            t!("settings.clear_thumbnail_cache", size = size),
-            cx.listener(|_, _: &ClickEvent, _, cx| SettingsPanel::clear_thumbnail_cache(cx)),
-        ))
-        .child(toggle)
-        .into_any_element()
+    let clear = text_button(
+        "clear-thumbnail-cache",
+        t!("settings.clear_thumbnail_cache", size = size),
+        cx.listener(|_, _: &ClickEvent, _, cx| SettingsPanel::clear_thumbnail_cache(cx)),
+    );
+    two_controls(clear, theme::s_12(), toggle)
 }
 
 // Browsing › Clicking and navigating.
@@ -144,6 +161,15 @@ pub(super) fn point_to_select(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> A
         }),
     )
 }
+
+on_off_row!(
+    archives_as_folders,
+    Icon::Zip,
+    t!("settings.archives_as_folders"),
+    Some(t!("settings.archives_as_folders_desc")),
+    "archives-as-folders",
+    archives_as_folders
+);
 
 // What the list shows of the selection: the check boxes, and under them the item count with the
 // selection's summary in the status row under the list (#528).
@@ -365,6 +391,46 @@ impl SettingsPanel {
         });
         if matches!(event, InputEvent::Confirm | InputEvent::Cancel) {
             window.focus(&self.focus, cx);
+        }
+    }
+
+    /// The boxes' placeholders, given to them as they were made, in the language chosen since.
+    /// Asked for by name: who applies the language may hear of it after this page.
+    pub(super) fn translate_boxes(&mut self, cx: &mut Context<Self>) {
+        let language = SettingsStore::global(cx).read(cx).settings.language;
+        if std::mem::replace(&mut self.boxes_language, language) == language {
+            return;
+        }
+        let locale = &*language.locale();
+        for (input, text) in [
+            (
+                &self.search.input,
+                t!("settings.find_setting", locale = locale),
+            ),
+            (
+                &self.shortcuts.search,
+                t!("shortcuts.search", locale = locale),
+            ),
+            (
+                &self.exclude_box.input,
+                t!("settings.search_exclude_hint", locale = locale),
+            ),
+            (
+                &self.image_input,
+                t!("settings.background_path", locale = locale),
+            ),
+            (
+                &self.import_input,
+                t!("backup.import_placeholder", locale = locale),
+            ),
+            (&self.app_input, t!("openwith.placeholder", locale = locale)),
+            (
+                &self.route_input,
+                t!("update.route_placeholder", locale = locale),
+            ),
+        ] {
+            let text = text.into_owned();
+            input.update(cx, |input, cx| input.set_placeholder(text, cx));
         }
     }
 

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! `--details <file>`: a video's or audio file's details from GStreamer's discoverer, printed as
 //! the subset of `ffprobe -print_format json -show_format -show_streams` Arke reads
 //! (`arke_platform`'s `linux/ffprobe.rs`), so one parser reads either.

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! How the pane row gives way (#388, #474, #528), kept free of gpui state so it can be tested
 //! over generated widths.
 //!
@@ -26,8 +30,9 @@
 //! 6. with all of that folded, the path bar gives up its share and takes what is left
 //!    ([`RowLayout::squeezed`]).
 //!
-//! "⋯" is one per row: the selection's, or with nothing selected one among the view tools. The
-//! view options button, new folder, paste and the preview and split toggles never fold: the
+//! "⋯" is one per row: the selection's, or with nothing selected one among the view tools. With a
+//! selection, new folder is the first of its buttons to fold (#2385). The view options button,
+//! the preview and split toggles, and with nothing selected new folder and paste, never fold: the
 //! flyout holds settings found nowhere else in the row's menus, and a toggle that changes the
 //! pane's width would fold away under the pointer that pressed it (and is the way out of a narrow
 //! pane).

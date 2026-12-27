@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Home, Settings and Recycle Bin are pages owned by a single tab, so they can sit beside folder tabs
 //! as in Files. A page survives tab switches and closes only when its tab navigates away or is closed.
 
@@ -23,13 +27,6 @@ pub(super) struct Owner {
     opener: Option<EntityId>,
 }
 
-impl Owner {
-    /// The tab was opened just for this page.
-    pub(super) const fn own_tab(&self) -> bool {
-        self.own_tab
-    }
-}
-
 /// The pages open in the window's tabs, each with the tab that owns it: every tab may have its
 /// own Home, and Settings, the Recycle Bin, What's new and the welcome page are open in one tab
 /// at most. Each page's
@@ -48,6 +45,10 @@ pub(super) struct Pages {
     )>,
     /// Open Home pages, one per tab at most.
     pub(super) homes: Vec<super::home_page::HomeView>,
+    /// The favorite last moved on Home, while they are in groups.
+    pub(super) home_move: Option<super::home_page::HomeMove>,
+    /// Home was off when this window was last drawn (`Settings::home_on`).
+    pub(super) home_off: bool,
     /// Open What's new page.
     pub(super) whats_new: Option<super::whats_new_page::WhatsNewView>,
     /// Open welcome page (`welcome.rs`).
@@ -482,6 +483,17 @@ impl Workspace {
         true
     }
 
+    /// The tab What's new was opened from, while it still shows a folder.
+    pub(super) fn folder_before_whats_new(&self) -> Option<usize> {
+        let opener = self.pages.whats_new.as_ref()?.owner.opener?;
+        let ix = self
+            .tabs
+            .iter()
+            .position(|t| t.panes.iter().any(|p| p.view.entity_id() == opener))?;
+        let shown = self.tabs[ix].view().entity_id();
+        self.pages.kind_of(shown).is_none().then_some(ix)
+    }
+
     /// A middle click on a page's entry (Home, Settings, the Recycle Bin): the page opens in a
     /// new tab behind the active one, which stays shown. A page that exists once and is open
     /// already isn't opened again: its tab flashes instead, as a folder's does (#599). With
@@ -546,7 +558,7 @@ impl Workspace {
     /// Opens a tab for a page, at the current folder, at the end of the tabs.
     pub(super) fn open_page_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.current_dir(cx);
-        let at = self.tabs.len();
+        let at = self.end_of_tabs();
         self.pages.opener = Some(self.active_view().entity_id());
         self.open_tab(path, at, true, window, cx);
     }
@@ -597,9 +609,10 @@ impl Workspace {
             return format!("{page} - Arke");
         }
         let explorer = view.read(cx);
-        match explorer.display_path() {
-            Some(_) => format!("{} - Arke", explorer.tab_title()),
-            None => "Arke".into(),
+        if explorer.display_path().is_some() || explorer.shows_shelf() {
+            format!("{} - Arke", explorer.tab_title())
+        } else {
+            "Arke".into()
         }
     }
 

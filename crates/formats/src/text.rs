@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Encoding detection for text previews: BOM, then UTF-16 (with or without BOM), then
 //! UTF-8, then the system legacy code page (Big5 on Traditional Chinese systems).
 //!

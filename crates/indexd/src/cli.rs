@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Command line for the background service: `arke-indexd.exe <command>`, or
 //! `arke.exe --indexd <command>` in the single-exe build. Reads the NTFS USN journal and hands
 //! changes to Arke as paths. Installing it is opt-in.
@@ -18,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use crate::proto::PIPE_NAME;
 
+use crate::removal::Lent;
 use crate::server::{Config, Server};
 use crate::{changes, install, logger, service, usn};
 
@@ -171,6 +176,14 @@ fn probe(args: &[String]) -> ExitCode {
         Ok(d) => d,
         Err(err) => return fail(&format!("no change journal on {}: {err}", root.display())),
     };
+    let on = volume.handle();
+    let lent = match Lent::new(volume, on) {
+        Ok(lent) => lent,
+        Err(err) => return fail(&format!("cannot follow {}: {err}", root.display())),
+    };
+    if let Err(err) = lent.registered() {
+        out(&format!("not told before a removal: {err}"));
+    }
     out(&format!(
         "journal {:#x}: first {} next {} ({:.1} MB of history)",
         data.id,
@@ -183,7 +196,7 @@ fn probe(args: &[String]) -> ExitCode {
     let mut usn = data.first;
     let mut buf = vec![0u8; 64 * 1024];
     let mut count = 0usize;
-    let mut resolve = changes::Cached::new(|frn| volume.path_of(frn));
+    let mut resolve = changes::Cached::new(|frn| lent.with(|v| v.path_of(frn)).flatten());
     let privacy = changes::Privacy {
         profiles: None,
         mine: None,
@@ -191,10 +204,14 @@ fn probe(args: &[String]) -> ExitCode {
     };
     let mut paths = 0usize;
     while usn < data.next {
-        match volume.read(data.id, usn, &mut buf) {
+        let Some(read) = lent.with(|v| v.read(data.id, usn, &mut buf)) else {
+            out("let go: Windows wants the drive");
+            return ExitCode::SUCCESS;
+        };
+        match read {
             Ok((next, records)) if next > usn => {
                 count += records.len();
-                paths += changes::to_changes(&records, &mut resolve, &privacy).len();
+                paths += changes::to_changes(&records, &mut resolve, &privacy, true).len();
                 usn = next;
             }
             Ok(_) => break,
@@ -211,10 +228,18 @@ fn probe(args: &[String]) -> ExitCode {
     ));
     let until = Instant::now() + Duration::from_secs(seconds);
     while Instant::now() < until {
-        match volume.read(data.id, usn, &mut buf) {
+        let Some(read) = lent.with(|v| v.read(data.id, usn, &mut buf)) else {
+            out("let go: Windows wants the drive");
+            return ExitCode::SUCCESS;
+        };
+        match read {
             Ok((next, records)) if next > usn => {
-                for c in changes::to_changes(&records, &mut resolve, &privacy) {
-                    let mark = if c.moved_in { " (folder moved in)" } else { "" };
+                for c in changes::to_changes(&records, &mut resolve, &privacy, true) {
+                    let mark = match &c.renamed_from {
+                        Some(from) => format!(" (folder moved from {})", from.display()),
+                        None if c.moved_in => " (folder moved in)".to_owned(),
+                        None => String::new(),
+                    };
                     out(&format!("  {}{mark}", c.path.display()));
                 }
                 usn = next;

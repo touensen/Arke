@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Custom names for mapped network drives, network places and saved remote locations, and the
 //! names given to favorites (#259).
 //!
@@ -73,9 +77,12 @@ pub(crate) fn drive_letter(path: &Path) -> Option<char> {
     }
 }
 
-/// What to show for `path` when it is a place with a custom name: the name, and for a drive root
-/// the letter after it, like File Explorer shows a drive.
+/// What to show for `path` when it is a place with a name of its own: the name given to it, for a
+/// drive root with the letter after it, like File Explorer shows a drive; a phone's name.
 pub(crate) fn shown_name(names: &Names, path: &Path) -> Option<String> {
+    if let Some(phone) = crate::remote_shell::phone_name(path) {
+        return Some(phone);
+    }
     if names.is_empty() {
         return None;
     }
@@ -84,6 +91,12 @@ pub(crate) fn shown_name(names: &Names, path: &Path) -> Option<String> {
         Some(letter) => format!("{custom} ({letter}:)"),
         None => custom.clone(),
     })
+}
+
+/// What a folder is called where no custom names are at hand: a phone by its name, any other as
+/// [`arke_core::path::shown_name`] has it.
+pub(crate) fn folder_name(path: &Path) -> String {
+    crate::remote_shell::phone_name(path).unwrap_or_else(|| arke_core::path::shown_name(path))
 }
 
 /// A share's default name: `\\nas\docs` -> "docs (nas)".
@@ -213,17 +226,21 @@ impl Settings {
     }
 }
 
-/// Stores `name` for `path` in `names`, cleaned up (no control characters, trimmed, at most
-/// [`NAME_MAX`] characters); empty or `default` removes the entry instead.
-fn set_name(names: &mut Names, path: &Path, name: &str, default: &str) {
-    let name: String = name
-        .chars()
+/// A typed name as it is kept: no control characters, trimmed, at most [`NAME_MAX`] characters.
+pub(crate) fn clean_name(name: &str) -> String {
+    name.chars()
         .filter(|c| !c.is_control())
         .collect::<String>()
         .trim()
         .chars()
         .take(NAME_MAX)
-        .collect();
+        .collect()
+}
+
+/// Stores `name` for `path` in `names`, cleaned up ([`clean_name`]); empty or `default` removes
+/// the entry instead.
+fn set_name(names: &mut Names, path: &Path, name: &str, default: &str) {
+    let name = clean_name(name);
     if name.is_empty() || name == default {
         names.remove(&key(path));
     } else {

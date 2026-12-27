@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for extracting several archives at once (#407): each goes into a folder of its own,
 //! and a tab's extractions and compressions run one after another. The ones waiting are listed in
 //! the operation center, where Cancel takes one out of the line before it starts.
@@ -148,6 +152,56 @@ fn several_archives_extract_each_into_its_own_folder(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #1501: with two panes, archives extract into the other pane's folder, each in a folder of its
+/// own, and files compress into a zip there. Neither is offered with one pane, nor extracting for
+/// what isn't an archive.
+#[gpui::test]
+fn archives_go_to_and_come_from_the_other_pane(cx: &mut TestAppContext) {
+    let dir = sandbox("peer");
+    let other = dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    make_zip(&dir.join("one.zip"), "one.txt", "first");
+    std::fs::write(dir.join("a.txt"), "plain").unwrap();
+    let fs = FakeFs::new();
+    fs.insert_dir(&dir, vec![file("a.txt", 5), file("one.zip", 100)]);
+    fs.insert_dir(&other, vec![]);
+    let (ws, cx) = setup_workspace(cx, fs, dir.to_str().unwrap());
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(dir.to_str().unwrap()));
+    let extract = t!("menu.extract_to_other_pane").into_owned();
+    let compress = t!("menu.compress_to_other_pane").into_owned();
+
+    menu_on(&view, cx, &["one.zip"]);
+    let labels = menu_labels(&view, cx).expect("menu open");
+    assert!(
+        !labels.contains(&extract) && !labels.contains(&compress),
+        "{labels:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    let (left, _) = tabs::split_to(&ws, cx, other.to_str().unwrap());
+
+    menu_on(&left, cx, &["one.zip"]);
+    let labels = menu_labels(&left, cx).expect("menu open");
+    assert!(labels.contains(&extract), "{labels:?}");
+    run_command(&left, cx, MenuCommand::ExtractToPeer);
+    wait_until(cx, &left, "extracted", |v| v.archives.jobs.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(other.join("one").join("one.txt")).unwrap(),
+        "first"
+    );
+    assert!(!dir.join("one").exists(), "nothing here");
+
+    menu_on(&left, cx, &["a.txt"]);
+    let labels = menu_labels(&left, cx).expect("menu open");
+    assert!(!labels.contains(&extract), "{labels:?}");
+    assert!(labels.contains(&compress), "{labels:?}");
+    run_command(&left, cx, MenuCommand::CompressToPeer);
+    wait_until(cx, &left, "compressed", |v| v.archives.jobs.is_empty());
+    assert!(other.join("a.zip").is_file());
+    assert!(!dir.join("a.zip").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Two archives that would make the same folder: the second, queued before the first has made
 /// it, still gets a folder of its own.
 #[gpui::test]
@@ -223,13 +277,20 @@ fn a_second_extraction_waits_in_the_line_and_can_be_cancelled(cx: &mut TestAppCo
         view.update(cx, |v, _| v.ops_list.is_open()),
         "the list is open"
     );
-    let details: Vec<String> =
-        cx.update(|_, cx| OpCenter::jobs(cx).iter().map(Job::detail).collect());
-    // Each with its place in line (#741).
-    let mut details = details;
-    details.sort();
+    // Each with its place in line (#741), which it has once its own thread stands in it.
     let place = |n: usize| t!("ops.state_queued_at", place = n, total = 2).to_string();
-    assert_eq!(details, [place(1), place(2)], "{details:?}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let mut details: Vec<String> =
+            cx.update(|_, cx| OpCenter::jobs(cx).iter().map(Job::detail).collect());
+        details.sort();
+        if details == [place(1), place(2)] {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{details:?}");
+        std::thread::sleep(Duration::from_millis(5));
+        cx.run_until_parked();
+    }
     let cancel = cx
         .debug_bounds("op-center-action-0")
         .expect("the newest row has Cancel");

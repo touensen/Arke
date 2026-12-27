@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Camera raw files' own previews (#333): the JPEG a camera keeps inside its raw file, found from
 //! the file's structure alone, without a raw decoder.
 //!
@@ -5,13 +9,15 @@
 //!   RW2, Pentax PEF and the others below): the JPEGs the directories point to
 //!   ([`crate::exif::jpeg_candidates`]); the largest one an ordinary decoder can show is taken
 //!   (not the raw data some cameras keep in a lossless JPEG). IFD0's orientation says how to turn
-//!   it, its EXIF what the camera was.
+//!   it, its EXIF what the camera was. Olympus and OM System name their full-size preview in the
+//!   maker note instead (#2321), which is read the same way. Directories past [`HEAD`] (a DNG
+//!   carries the camera's maker data after the picture) are read where they lie.
 //! - Fujifilm RAF: a whole JPEG, with its own EXIF, at an offset the header gives.
 //! - Canon CR3: the JPEG in its `PRVW` box; orientation and EXIF from its `CMT1`/`CMT2` boxes.
 //!
-//! Every read is bounded: the file's first [`HEAD`] bytes for its structure, the start of each
-//! candidate for its frame header, and the chosen JPEG itself only if it is at most
-//! [`MAX_PREVIEW`]. Damaged files give `None`, never a panic.
+//! Every read is bounded: the file's first [`HEAD`] bytes for its structure, one directory at a
+//! time for those past it, the start of each candidate for its frame header, and the chosen JPEG
+//! itself only if it is at most [`MAX_PREVIEW`]. Damaged files give `None`, never a panic.
 
 use std::io::{Read, Seek, SeekFrom};
 
@@ -71,7 +77,7 @@ fn u32_be(bytes: &[u8], at: usize) -> Option<u32> {
 /// The largest viewable JPEG the directories point to.
 fn tiff<R: Read + Seek + ?Sized>(r: &mut R, head: &[u8], len: u64) -> Option<RawPreview> {
     let summary = exif::summary(head)?;
-    let (offset, length) = exif::jpeg_candidates(head)
+    let (offset, length) = exif::jpeg_candidates(r, head, len)
         .into_iter()
         .filter(|&(offset, length)| {
             (MIN_PREVIEW..=MAX_PREVIEW).contains(&length)
@@ -191,6 +197,154 @@ pub mod fixtures {
         out
     }
 
+    /// Which header an Olympus or OM System maker note starts with.
+    #[derive(Clone, Copy)]
+    pub enum MakerHeader {
+        /// `OLYMP\0`: offsets from the TIFF start, the file's byte order.
+        Old,
+        /// `OLYMPUS\0II\x03\0`: offsets from the note's start.
+        Olympus,
+        /// `OM SYSTEM\0\0\0II\x04\0`: offsets from the note's start.
+        OmSystem,
+    }
+
+    fn entry(out: &mut Vec<u8>, little: bool, (tag, kind, count, value): (u16, u16, u32, u32)) {
+        let u16b = |v: u16| {
+            if little {
+                v.to_le_bytes()
+            } else {
+                v.to_be_bytes()
+            }
+        };
+        let u32b = |v: u32| {
+            if little {
+                v.to_le_bytes()
+            } else {
+                v.to_be_bytes()
+            }
+        };
+        out.extend_from_slice(&u16b(tag));
+        out.extend_from_slice(&u16b(kind));
+        out.extend_from_slice(&u32b(count));
+        out.extend_from_slice(&u32b(value));
+    }
+
+    /// A raw file of an Olympus or OM System camera: IFD0 with only the Exif pointer, the Exif
+    /// directory with the maker note, and in the note the camera settings naming `preview` (which
+    /// lies inside the note, as the cameras write it). `gap` zero bytes lie between IFD0 and the
+    /// Exif directory, to push the maker data past the file's first megabyte. `maker_little` is the
+    /// byte order of a new-style header (the old one has the file's). With `gap` 0 the Exif
+    /// pointer's value is at byte 18, the `MakerNote` entry's offset at 36, and the camera
+    /// settings pointer at `44 + header length + 10`.
+    pub fn orf_raw(
+        header: MakerHeader,
+        file_little: bool,
+        maker_little: bool,
+        gap: usize,
+        preview: &[u8],
+    ) -> Vec<u8> {
+        let u16b = |v: u16, little: bool| {
+            if little {
+                v.to_le_bytes()
+            } else {
+                v.to_be_bytes()
+            }
+        };
+        let u32b = |v: u32, little: bool| {
+            if little {
+                v.to_le_bytes()
+            } else {
+                v.to_be_bytes()
+            }
+        };
+        let to32 = |n: usize| u32::try_from(n).unwrap_or(0);
+        let little_of_maker = match header {
+            MakerHeader::Old => file_little,
+            _ => maker_little,
+        };
+        let order: &[u8] = if little_of_maker { b"II" } else { b"MM" };
+        let mut head: Vec<u8> = match header {
+            MakerHeader::Old => b"OLYMP\0\x01\0".to_vec(),
+            MakerHeader::Olympus => b"OLYMPUS\0".to_vec(),
+            MakerHeader::OmSystem => b"OM SYSTEM\0\0\0".to_vec(),
+        };
+        if !matches!(header, MakerHeader::Old) {
+            head.extend_from_slice(order);
+            let version: u16 = if matches!(header, MakerHeader::Olympus) {
+                3
+            } else {
+                4
+            };
+            head.extend_from_slice(&u16b(version, little_of_maker));
+        }
+        // header 8 | IFD0 (1 entry) | gap | Exif IFD (1 entry) | note
+        let exif_at = to32(8 + 2 + 12 + 4 + gap);
+        let note_at = exif_at + 2 + 12 + 4;
+        let maker_dir = to32(head.len());
+        let settings_dir = maker_dir + 2 + 12 + 4;
+        let preview_rel = settings_dir + 2 + 2 * 12 + 4;
+        let base = if matches!(header, MakerHeader::Old) {
+            0
+        } else {
+            note_at
+        };
+        let note_len = preview_rel + to32(preview.len());
+
+        let mut out = if file_little {
+            b"II*\0".to_vec()
+        } else {
+            b"MM\0*".to_vec()
+        };
+        out.extend_from_slice(&u32b(8, file_little));
+        out.extend_from_slice(&u16b(1, file_little));
+        entry(&mut out, file_little, (0x8769, 4, 1, exif_at));
+        out.extend_from_slice(&[0; 4]);
+        out.resize(out.len() + gap, 0);
+        out.extend_from_slice(&u16b(1, file_little));
+        entry(&mut out, file_little, (0x927C, 7, note_len, note_at));
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(&head);
+        out.extend_from_slice(&u16b(1, little_of_maker));
+        let rel = |n: u32| note_at + n - base;
+        entry(
+            &mut out,
+            little_of_maker,
+            (0x2020, 13, 1, rel(settings_dir)),
+        );
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(&u16b(2, little_of_maker));
+        entry(&mut out, little_of_maker, (0x0101, 4, 1, rel(preview_rel)));
+        entry(
+            &mut out,
+            little_of_maker,
+            (0x0102, 4, 1, to32(preview.len())),
+        );
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(preview);
+        out
+    }
+
+    /// A little-endian DNG-like file whose only preview is in a SubIFD (a single JPEG strip) that
+    /// lies `gap` bytes into the file.
+    pub fn far_subifd(gap: usize, preview: &[u8]) -> Vec<u8> {
+        let len = |b: &[u8]| u32::try_from(b.len()).unwrap_or(0);
+        let sub_at = u32::try_from(8 + 2 + 12 + 4 + gap).unwrap_or(0);
+        let preview_at = sub_at + 2 + 3 * 12 + 4;
+        let mut out = b"II*\0".to_vec();
+        out.extend_from_slice(&8u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        entry(&mut out, true, (0x014A, 4, 1, sub_at));
+        out.extend_from_slice(&[0; 4]);
+        out.resize(out.len() + gap, 0);
+        out.extend_from_slice(&3u16.to_le_bytes());
+        entry(&mut out, true, (0x0103, 3, 1, 7));
+        entry(&mut out, true, (0x0111, 4, 1, preview_at));
+        entry(&mut out, true, (0x0117, 4, 1, len(preview)));
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(preview);
+        out
+    }
+
     /// A Fujifilm RAF: the header, then `jpeg` at the offset it names.
     pub fn raf(jpeg: &[u8]) -> Vec<u8> {
         let mut out = b"FUJIFILMCCD-RAW 0201FF383501".to_vec();
@@ -224,7 +378,7 @@ pub mod fixtures {
 
 #[cfg(test)]
 mod tests {
-    use super::fixtures::{cr3, raf, tiff_raw};
+    use super::fixtures::{MakerHeader, cr3, far_subifd, orf_raw, raf, tiff_raw};
     use super::*;
     use crate::photo_header::fixtures::{jpeg_head, tiff_block};
     use std::io::Cursor;
@@ -270,6 +424,92 @@ mod tests {
         assert_eq!(got.jpeg, preview);
         assert_eq!(got.orientation, Some(6));
         assert_eq!(got.size, Some((6000, 4000)));
+    }
+
+    fn head_len() -> usize {
+        usize::try_from(HEAD).unwrap()
+    }
+
+    /// Every maker note header, in each byte order it can have, leads to the preview it names (#2321).
+    #[test]
+    fn an_olympus_maker_note_names_the_preview() {
+        let preview = jpeg(4000, 3000);
+        for file_little in [true, false] {
+            for maker_little in [true, false] {
+                for header in [
+                    MakerHeader::Old,
+                    MakerHeader::Olympus,
+                    MakerHeader::OmSystem,
+                ] {
+                    let file = orf_raw(header, file_little, maker_little, 0, &preview);
+                    let got = embedded_preview(&mut Cursor::new(file)).unwrap();
+                    assert_eq!(got.jpeg, preview, "file little {file_little}");
+                }
+            }
+        }
+    }
+
+    /// A DNG's directories and maker data past the first megabyte are read where they are.
+    #[test]
+    fn directories_past_the_head_are_read() {
+        let preview = jpeg(1620, 1080);
+        let far = far_subifd(head_len() + 4096, &preview);
+        assert!(far.len() > head_len());
+        let got = embedded_preview(&mut Cursor::new(far)).unwrap();
+        assert_eq!(got.jpeg, preview);
+        for header in [MakerHeader::Olympus, MakerHeader::OmSystem] {
+            let file = orf_raw(header, true, true, head_len() + 4096, &preview);
+            let got = embedded_preview(&mut Cursor::new(file)).unwrap();
+            assert_eq!(got.jpeg, preview);
+        }
+    }
+
+    /// A maker note's preview cut short by the end of the file is not shown.
+    #[test]
+    fn a_cut_maker_note_preview_is_not_shown() {
+        let mut file = orf_raw(MakerHeader::OmSystem, true, true, 0, &jpeg(4000, 3000));
+        file.truncate(file.len() - 10);
+        assert_eq!(embedded_preview(&mut Cursor::new(file)), None);
+    }
+
+    /// Offsets outside the file, loops, and cut files give nothing and never panic.
+    #[test]
+    fn damaged_maker_data_gives_nothing() {
+        let preview = jpeg(4000, 3000);
+        let put = |file: &mut Vec<u8>, at: usize, value: u32| {
+            file[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        };
+        let header = 12;
+        let settings_ptr = 44 + header + 10;
+        let base = orf_raw(MakerHeader::Olympus, true, true, 0, &preview);
+        assert!(embedded_preview(&mut Cursor::new(base.clone())).is_some());
+        // (where, what): the Exif pointer, the note's offset, the settings pointer and the
+        // preview's start and length, each outside the file; then loops.
+        let cases: [(usize, u32); 8] = [
+            (18, u32::MAX),
+            (36, u32::MAX),
+            (settings_ptr, u32::MAX),
+            (settings_ptr + 18, u32::MAX),
+            (settings_ptr + 30, u32::MAX),
+            // The settings directory is the maker directory itself.
+            (settings_ptr, u32::try_from(header).unwrap()),
+            // The note starts at the Exif directory; the Exif pointer is IFD0.
+            (36, 26),
+            (18, 8),
+        ];
+        for (at, value) in cases {
+            let mut file = base.clone();
+            put(&mut file, at, value);
+            assert_eq!(
+                embedded_preview(&mut Cursor::new(file)),
+                None,
+                "{at} -> {value}"
+            );
+        }
+        // Cut anywhere: no panic.
+        for end in 0..base.len() {
+            let _ = embedded_preview(&mut Cursor::new(base[..end].to_vec()));
+        }
     }
 
     #[test]

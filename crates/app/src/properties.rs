@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Arke's own Properties window (Alt+Enter, "Properties" in the menus).
 //!
 //! One scrolling page in a window of its own (several can be open), built like the main window:
@@ -22,6 +26,7 @@ use std::time::Instant;
 use arke_core::Entry;
 use arke_core::dirsize::{Category, Space};
 use arke_core::exif::PhotoInfo;
+use arke_core::path::shown_name as leaf;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyBinding, RenderImage, Subscription, Window,
     actions, prelude::*,
@@ -34,6 +39,7 @@ use crate::shell::{FileDetails, FileOp, Place};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 
+mod archived;
 mod cards;
 mod commands;
 mod count;
@@ -65,9 +71,10 @@ actions!(
 
 const CONTEXT: &str = "Properties";
 
-/// One of the window's sizes (`window.rs`, `view.rs`) at the interface scale.
+/// One of the window's sizes (`window.rs`, `view.rs`) at the interface scale and the text size: it
+/// is nearly all text.
 fn sc(base: f32) -> f32 {
-    f32::from(theme::scaled_px(base))
+    f32::from(theme::width_for_text(base))
 }
 /// Estimated heights, to size the window to its content.
 const EST_TITLE: f32 = 44.;
@@ -112,6 +119,7 @@ struct PhotoMeta {
 }
 
 /// What the first read of the items brings.
+#[derive(Default)]
 struct Loaded {
     rows: Vec<Row>,
     unreadable: usize,
@@ -128,9 +136,15 @@ struct Loaded {
     photo: Option<PhotoMeta>,
     /// Video/audio dimensions, duration, and bitrate from the system property store.
     media: Option<arke_core::media_info::MediaDetails>,
+    /// What a program or library says of itself (#848).
+    program: Option<crate::shell::ProgramVersion>,
     /// The file came from the internet (`Zone.Identifier`).
     blocked: bool,
+    /// A folder here that can be shared on the network: whether it is (#2141).
+    shared: Option<bool>,
     places: Vec<Place>,
+    /// They are in an archive, which says this of them.
+    archived: Option<archived::Archived>,
 }
 
 /// Where counting a folder stands.
@@ -175,6 +189,8 @@ enum Msg {
     },
     App(Result<Option<String>, String>),
     Native(Result<(), String>),
+    /// The sharing window closed: whether the folder is shared now, or why it failed.
+    Shared(Result<Option<bool>, String>),
     Hash(HashState),
     Unblocked(Result<(), String>),
     /// Reading this drive's file table took this long (ms): remembered for the next count.
@@ -187,7 +203,7 @@ pub(crate) struct Properties {
     services: Services,
     /// The search index, which answers a folder's space at once when it follows its drive live
     /// (`IndexService::usage_below`); otherwise the folder is walked.
-    index: Option<Arc<arke_core::index_service::IndexService>>,
+    index: Option<Arc<arke_core::index_service::IndexSet>>,
     /// How long reading each drive's file table took before (`Settings::mft_list`).
     table_times: std::collections::BTreeMap<String, crate::settings::TableTime>,
     focus: FocusHandle,
@@ -213,6 +229,7 @@ pub(crate) struct Properties {
     name_error: Option<String>,
     attr_error: Option<String>,
     app_error: Option<String>,
+    share_error: Option<String>,
     native_error: Option<String>,
     action_error: Option<String>,
     unblock_error: Option<String>,
@@ -235,13 +252,6 @@ impl Drop for Properties {
         self.cancel.store(true, Ordering::Relaxed);
         self.hash_cancel.store(true, Ordering::Relaxed);
     }
-}
-
-fn leaf(path: &Path) -> String {
-    path.file_name().map_or_else(
-        || path.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    )
 }
 
 /// `C:\` for `C:\a\b`; `None` for paths without a drive (servers, relative paths).
@@ -290,7 +300,8 @@ impl Properties {
         let input_focus = name_input.read(cx).focus_handle(cx);
         let user_sized = SettingsStore::global(cx)
             .read(cx)
-            .settings
+            .state
+            .get()
             .properties_window
             .as_ref()
             .is_some_and(|p| p.height.is_some());
@@ -352,6 +363,7 @@ impl Properties {
             name_error: None,
             attr_error: None,
             app_error: None,
+            share_error: None,
             native_error: None,
             action_error: None,
             unblock_error: None,
@@ -390,6 +402,18 @@ impl Properties {
         let targets = self.targets.clone();
         let tx = self.tx.clone();
         let cancel = Arc::clone(&self.cancel);
+        if targets
+            .iter()
+            .any(|(path, _)| arke_core::archive_path::in_archive(path))
+        {
+            spawn_thread("properties-load", move || {
+                let (loaded, space) = archived::read_archived(&services, &targets);
+                // First, so the sizes are there when the window has something to show.
+                let _ = tx.send(Msg::Space(space, Counting::Done));
+                let _ = tx.send(Msg::Loaded(Box::new(loaded)));
+            });
+            return;
+        }
         // The count needs the rows, the details and the cluster size, nothing else: it starts the
         // moment `read_items` has them, on its own thread, not after the picture, the program and
         // the places (shell calls that can take seconds on a slow drive or a busy virus scanner).
@@ -471,6 +495,15 @@ impl Properties {
                 Err(error) => self.app_error = Some(error),
             },
             Msg::Native(result) => self.native_error = result.err(),
+            Msg::Shared(result) => match result {
+                Ok(shared) => {
+                    self.share_error = None;
+                    if let Some(loaded) = self.loaded.as_mut() {
+                        loaded.shared = shared;
+                    }
+                }
+                Err(error) => self.share_error = Some(error),
+            },
             Msg::Hash(state) => {
                 // Cancelled meanwhile: what arrives late is dropped.
                 if matches!(self.hash, HashState::Running(_)) {

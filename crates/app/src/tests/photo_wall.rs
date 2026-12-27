@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for the photo wall (#289, `explorer/photos.rs`): a folder is laid out at its
 //! pictures' own shapes, and the keyboard, clicks, Ctrl+wheel and the timeline work on it.
 

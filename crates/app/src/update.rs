@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Auto-update: look on GitHub Releases (`build_info::RELEASES_REPO`) for a newer version, download
 //! the single exe, swap it in and restart.
 //!
@@ -680,9 +684,30 @@ pub(crate) fn install(new_exe: &Path) -> Result<PathBuf, UpdateError> {
 /// The swap of [`install`] alone, for a download that just passed [`check_download`] and is still
 /// held by it. The download stays, so [`roll_back`] undoes all of it. Returns the new exe's path.
 pub(crate) fn put_in(new_exe: &Path) -> Result<PathBuf, UpdateError> {
-    let me = std::env::current_exe()?;
+    let me = crate::paths::own_exe()?;
     swap_in(new_exe, &me)?;
     Ok(me)
+}
+
+/// The file steps that put a new program in place ([`swap_in`]) or take it back ([`roll_back`]).
+/// Tests fail one of them on purpose: whichever fails, a program is left at its place (#2169).
+trait SwapSteps {
+    fn copy(&self, from: &Path, to: &Path) -> std::io::Result<()>;
+    /// Renames `from` to `to`, replacing `to` when it is there.
+    fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()>;
+}
+
+/// [`SwapSteps`] on the disk.
+struct DiskSteps;
+
+impl SwapSteps for DiskSteps {
+    fn copy(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        std::fs::copy(from, to).map(|_| ())
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        std::fs::rename(from, to)
+    }
 }
 
 /// Puts `new_exe` where `exe` is, keeping the old one as `.old`. The slow copy goes to a file next
@@ -690,35 +715,109 @@ pub(crate) fn put_in(new_exe: &Path) -> Result<PathBuf, UpdateError> {
 /// while Windows shuts down, which may end Arke at any point. A release tarball gives its program
 /// ([`TARBALL_PROGRAM`]) and the video host beside it ([`TARBALL_VIDEO_HOST`]); the rest of it
 /// (icons, menu entry, license texts) is install.sh's.
+///
+/// Every way of updating the program file goes through here and [`roll_back`]: whatever step
+/// fails, `exe` is there afterwards, the new version or the one from before ([`keep_program`]).
 fn swap_in(new_exe: &Path, exe: &Path) -> Result<(), UpdateError> {
+    swap_in_with(&DiskSteps, new_exe, exe)
+}
+
+/// [`swap_in`] through `steps`.
+fn swap_in_with(steps: &dyn SwapSteps, new_exe: &Path, exe: &Path) -> Result<(), UpdateError> {
     let mut staged = exe.as_os_str().to_owned();
     staged.push(".new");
     let staged = PathBuf::from(staged);
     let copied = if is_tarball(new_exe) {
         extract_program(new_exe, TARBALL_PROGRAM, &staged)
     } else {
-        std::fs::copy(new_exe, &staged).map(|_| ())
+        steps.copy(new_exe, &staged)
     };
     if let Err(e) = copied {
         let _ = std::fs::remove_file(&staged);
+        keep_program(steps, exe);
         return Err(UpdateError::Replace(e));
     }
     let old = old_path(exe);
-    free_old(&old);
-    if let Err(e) = std::fs::rename(exe, &old) {
-        let _ = std::fs::remove_file(&staged);
-        return Err(UpdateError::Replace(e));
+    // The program can be gone before anything here touched it: a security program took it, or an
+    // update before this one couldn't put it back (#2169). Then nothing is set aside: the new
+    // version goes where the program was, and `.old` (the version running now, when it is that)
+    // stays where it is, to come back should even that fail.
+    let set_aside = if exe.exists() {
+        free_old(&old);
+        steps.rename(exe, &old)
+    } else {
+        Err(std::io::ErrorKind::NotFound.into())
+    };
+    match set_aside {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            log::warn!(
+                "update: {} was missing; the new version goes in its place",
+                exe.display()
+            );
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&staged);
+            return Err(UpdateError::Replace(e));
+        }
     }
-    if let Err(e) = std::fs::rename(&staged, exe) {
-        // Couldn't place it: rename back and leave things as they were.
-        let _ = std::fs::rename(&old, exe);
+    if let Err(e) = steps.rename(&staged, exe) {
+        // Couldn't place it: the version from before goes back and things are as they were.
         let _ = std::fs::remove_file(&staged);
+        keep_program(steps, exe);
         return Err(UpdateError::Replace(e));
     }
     if is_tarball(new_exe) {
         swap_in_video_host(new_exe, exe);
     }
     Ok(())
+}
+
+/// After a step of an update failed: makes sure the program `exe` is there. When it is gone, the
+/// version set aside as `.old` comes back, by a rename or else by a copy (a security program
+/// reading it may hold it against renames). Returns whether `exe` is there now.
+///
+/// When even that fails, nothing would start in its place, and File Explorer would answer every
+/// folder opened with "Class not registered" (#2169): [`program_lost`] gives folders back to it.
+fn keep_program(steps: &dyn SwapSteps, exe: &Path) -> bool {
+    if exe.exists() {
+        return true;
+    }
+    let old = old_path(exe);
+    let back = steps.rename(&old, exe).or_else(|renamed| {
+        log::warn!(
+            "update: the version from before couldn't be renamed back ({renamed}), copying it"
+        );
+        steps.copy(&old, exe)
+    });
+    match back {
+        Ok(()) => {
+            log::warn!(
+                "update: {} was gone; the version from before is back",
+                exe.display()
+            );
+            true
+        }
+        Err(err) => {
+            log::error!(
+                "update: {} is gone and the version from before can't come back: {err}",
+                exe.display()
+            );
+            program_lost(exe);
+            false
+        }
+    }
+}
+
+/// The program `exe` is gone for good ([`keep_program`]). When it is this very Arke's and folders
+/// open in it, File Explorer opens them again, as removing Arke does; the setting stays on, so the
+/// next Arke that starts (installed again) registers itself again. Any other path (tests use
+/// folders of their own) is left alone.
+fn program_lost(exe: &Path) {
+    if crate::paths::own_exe().ok().as_deref() != Some(exe) {
+        return;
+    }
+    crate::platform::takeover::give_back_for_missing(exe);
 }
 
 /// Puts the tarball's video host beside the program `exe` just put in place, so the two speak
@@ -819,7 +918,7 @@ fn delete_old(exe: &Path) {
 /// this version or older (the update that ran, or one overtaken). Returns a download for a newer
 /// version, waiting to be installed (downloaded in the background before a restart).
 pub(crate) fn clean_up_old() -> Option<PathBuf> {
-    if let Ok(me) = std::env::current_exe() {
+    if let Ok(me) = crate::paths::own_exe() {
         delete_old(&me);
     }
     let current = Version::parse(build_info::VERSION)?;
@@ -854,7 +953,13 @@ fn failed_setups(dir: &Path, current: &Version, suffix: &str) -> Vec<String> {
         .filter(|n| Version::parse(n).is_some_and(|v| v > *current))
         .collect();
     for version in &versions {
-        log::warn!("update: the installer of {version} failed, see setup-failed.log");
+        log::warn!(
+            "update: the installer of {version} failed, see {}",
+            setup_failed_log().map_or_else(
+                || "setup-failed.log".to_owned(),
+                |log| log.display().to_string()
+            )
+        );
     }
     versions
 }
@@ -1213,12 +1318,20 @@ pub(crate) enum UpdateState {
     Downloading(Release, u64, u64),
     /// Downloaded and swapped; "Restart" switches to the new version
     Ready(Release, PathBuf),
-    /// The downloaded installer stopped before installing (the Windows approval prompt was
-    /// declined or timed out). It is kept: "Try again" runs it again.
-    Canceled(Release, PathBuf),
+    /// The downloaded installer didn't install it; why. It is kept: "Try again" runs it again.
+    Canceled(Release, PathBuf, Stopped),
     /// What went wrong, as shown to the user (the typed error is turned into text here, where
     /// it reaches the UI).
     Failed(String),
+}
+
+/// Why an installer didn't install.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stopped {
+    /// Windows asked for approval and it was declined, or the question timed out.
+    Declined,
+    /// It ended by itself before it was done; its log says why.
+    Midway,
 }
 
 impl Global for UpdateState {}
@@ -1327,6 +1440,9 @@ pub(crate) fn start_download(release: Release, cx: &mut App) {
             }
         })
         .and_then(|path| install(&path));
+        // Whether an installer needs "Update as administrator" (`needs_admin`), found out here
+        // rather than when the card is drawn.
+        crate::update_quiet::probe_install_folder();
         let _ = tx.send(Err(result));
     });
     cx.spawn(async move |cx| {
@@ -1357,6 +1473,10 @@ pub(crate) fn start_download(release: Release, cx: &mut App) {
 /// An installer is handled by [`run_setup`], a background download by `update_quiet.rs`. Waits
 /// for the running file operations.
 pub(crate) fn restart(exe: &Path, cx: &mut App) {
+    if needs_admin(exe, cx) {
+        update_as_admin(exe, cx);
+        return;
+    }
     if crate::update_quiet::owns(exe, cx) {
         crate::update_quiet::restart_now(cx);
         return;
@@ -1403,6 +1523,92 @@ pub(crate) fn release_setup() {
     SETUP_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// Whether the downloaded `file` is an installer that can't go in without administrator approval:
+/// Arke's folder can't be written as this user (#2165, a per-user install put under a Program
+/// Files folder, or an install for all users). It goes in only by "Update as administrator"
+/// ([`update_as_admin`]), never by itself or as Arke quits. The folder was looked at on a
+/// background thread when the download finished or was found at startup.
+pub(crate) fn needs_admin(file: &Path, cx: &App) -> bool {
+    is_setup(file) && !crate::update_quiet::host(cx).installs_silently()
+}
+
+/// Set while the installer started by [`update_as_admin`] runs: the `--quit` it sends doesn't close
+/// Arke, which starts the new version itself once the installer ends
+/// ([`crate::resident_service`]).
+#[derive(Default)]
+struct AdminSetup {
+    running: bool,
+}
+
+impl gpui::Global for AdminSetup {}
+
+/// Whether the installer started by "Update as administrator" is running.
+pub(crate) fn admin_setup_running(cx: &App) -> bool {
+    cx.try_global::<AdminSetup>().is_some_and(|a| a.running)
+}
+
+/// "Update as administrator" (#2165): runs the installer `file` with administrator approval, once
+/// the running file operations are done. Only when the user presses it. Installed, the new version
+/// starts as this user and this one quits; refused or failed, this version stays and the card
+/// says the update wasn't installed, with "Try again".
+pub(crate) fn update_as_admin(file: &Path, cx: &mut App) {
+    let file = file.to_path_buf();
+    crate::update_quiet::restart_when_done(move |cx| run_as_admin(&file, cx), cx);
+}
+
+fn run_as_admin(file: &Path, cx: &mut App) {
+    if !claim_setup() {
+        return;
+    }
+    let release = match UpdateState::get(cx) {
+        UpdateState::Ready(release, _) | UpdateState::Canceled(release, ..) => Some(release),
+        _ => None,
+    };
+    log::info!("update: updating as administrator, as the user asked");
+    cx.default_global::<AdminSetup>().running = true;
+    let host = crate::update_quiet::host(cx);
+    let work = cx.background_executor().spawn({
+        let file = file.to_path_buf();
+        async move { host.apply_as_admin(&file) }
+    });
+    let file = file.to_path_buf();
+    cx.spawn(async move |cx| {
+        let done = work.await;
+        cx.update(|cx| {
+            release_setup();
+            cx.default_global::<AdminSetup>().running = false;
+            let not_installed = |why: String, stopped| {
+                log::warn!("update: not installed as administrator ({why}); this version stays");
+                match release {
+                    Some(release) => UpdateState::Canceled(release, file, stopped),
+                    None => UpdateState::Failed(why),
+                }
+            };
+            match done {
+                crate::update_quiet::AsAdmin::Quit => {
+                    log::info!("update: installed as administrator, the new version starts");
+                    crate::update_quiet::quit(crate::update_quiet::QuitReason::Update, cx);
+                }
+                crate::update_quiet::AsAdmin::Declined => {
+                    let why = t!("update.declined").into_owned();
+                    UpdateState::set(cx, not_installed(why, Stopped::Declined));
+                }
+                crate::update_quiet::AsAdmin::NotInstalled(why) => {
+                    UpdateState::set(cx, not_installed(why, Stopped::Midway));
+                }
+                crate::update_quiet::AsAdmin::NotStarted(why) => {
+                    log::warn!(
+                        "update: installed as administrator, but the new version didn't start: \
+                         {why}"
+                    );
+                    UpdateState::set(cx, UpdateState::Failed(why));
+                }
+            }
+        });
+    })
+    .detach();
+}
+
 /// Run the installer without its wizard. Arke stays open: the installer closes it once it starts
 /// installing (`arke --quit`, then Windows) and starts the new version when done. Windows first
 /// asks for approval when Arke is installed for all users; if that's declined the installer exits
@@ -1420,10 +1626,7 @@ fn run_setup(exe: &Path, cx: &mut App) {
     let (tx, rx) = flume::bounded(1);
     crate::explorer::spawn_thread("update-setup-start", move || {
         let started = check_download(&exe).and_then(|checked| {
-            let child = std::process::Command::new(&exe)
-                .args(setup_flags(per_user))
-                .arg(SETUP_LAUNCH)
-                .spawn()?;
+            let child = setup_command(&exe, per_user).arg(SETUP_LAUNCH).spawn()?;
             Ok((child, checked))
         });
         let _ = tx.send(started);
@@ -1461,10 +1664,54 @@ pub(crate) fn setup_flags(per_user: bool) -> Vec<&'static str> {
     }
     flags
 }
+
+/// The installer `setup` with [`setup_flags`], as both [`run_setup`] and an update going in by
+/// itself start it. Says in the log which copy it updates and how, for a report of an update that
+/// didn't go in (#2165): the installer goes by the install it finds, which may be in a folder
+/// this user can't write to without approval.
+pub(crate) fn setup_command(setup: &Path, per_user: bool) -> std::process::Command {
+    let mut command = std::process::Command::new(setup);
+    command.args(setup_args(setup, per_user, false));
+    command
+}
+
+/// [`setup_flags`] for running `setup`, said in the log with the copy it updates, as this user or
+/// as administrator (`elevated`, "Update as administrator"). Every way of running the installer
+/// for an update goes through here, so a report shows how it ran.
+pub(crate) fn setup_args(setup: &Path, per_user: bool, elevated: bool) -> Vec<&'static str> {
+    let flags = setup_flags(per_user);
+    let exe =
+        std::env::current_exe().map_or_else(|_| "?".to_owned(), |exe| exe.display().to_string());
+    log::info!(
+        "update: running {} {} {} for the copy at {exe} (installed by the installer: {}, its \
+         folder writable without approval: {per_user}); a failure is kept in {}",
+        setup.display(),
+        flags.join(" "),
+        if elevated {
+            "as administrator"
+        } else {
+            "as this user"
+        },
+        installed_by_setup(),
+        setup_failed_log().map_or_else(|| "?".to_owned(), |log| log.display().to_string()),
+    );
+    flags
+}
+
+/// Where the installer keeps its log when it fails (`installer/arke.iss`, `AfterFailure`):
+/// `setup-failed.log` beside Arke's own log.
+pub(crate) fn setup_failed_log() -> Option<PathBuf> {
+    crate::crashlog::log_path().map(|log| log.with_file_name("setup-failed.log"))
+}
+
 /// The installer starts Arke again when it is done, with the tabs that were open.
 pub(crate) const SETUP_LAUNCH: &str = "/LAUNCH";
 /// With [`SETUP_LAUNCH`]: in the background instead, no window (`--background`).
 pub(crate) const SETUP_BACKGROUND: &str = "/BACKGROUND";
+
+/// The exit code of an installer that asked for approval and didn't get it (Windows'
+/// `ERROR_CANCELLED`).
+const APPROVAL_DECLINED: i32 = 1223;
 
 /// An installer's exit code once it ends, from a background thread.
 pub(crate) type SetupExit = flume::Receiver<std::io::Result<Option<i32>>>;
@@ -1502,21 +1749,36 @@ pub(crate) fn watch_installer(rx: SetupExit, cx: &mut App) {
             match result {
                 // Installed, but this copy wasn't closed: the new version is already starting.
                 Ok(Some(0)) => {
+                    log::info!("update: the installer exited with 0 and this copy still runs");
                     crate::update_quiet::quit(crate::update_quiet::QuitReason::Update, cx);
                 }
                 Ok(code) => {
-                    log::warn!("update: the installer exited with {code:?} before installing");
+                    log::warn!(
+                        "update: the installer exited with {code:?} before installing; its log, \
+                         when it failed: {}",
+                        setup_failed_log()
+                            .map_or_else(|| "?".to_owned(), |log| log.display().to_string())
+                    );
+                    let stopped = if code == Some(APPROVAL_DECLINED) {
+                        Stopped::Declined
+                    } else {
+                        Stopped::Midway
+                    };
                     // Keep the downloaded installer, the notice and the badge, so the user sees
                     // why nothing happened and can try again.
                     let state = match UpdateState::get(cx) {
-                        UpdateState::Ready(release, exe) | UpdateState::Canceled(release, exe) => {
-                            UpdateState::Canceled(release, exe)
+                        UpdateState::Ready(release, exe)
+                        | UpdateState::Canceled(release, exe, _) => {
+                            UpdateState::Canceled(release, exe, stopped)
                         }
                         _ => UpdateState::Failed(t!("update.setup_canceled").into_owned()),
                     };
                     UpdateState::set(cx, state);
                 }
-                Err(e) => UpdateState::set(cx, UpdateState::Failed(e.to_string())),
+                Err(e) => {
+                    log::warn!("update: the installer's exit code is unknown: {e}");
+                    UpdateState::set(cx, UpdateState::Failed(e.to_string()));
+                }
             }
         });
     })
@@ -1526,6 +1788,11 @@ pub(crate) fn watch_installer(rx: SetupExit, cx: &mut App) {
 /// Undoes [`install`] when the new exe can't be started (antivirus software often blocks a new,
 /// unsigned exe): the running version's file goes back to `exe`, the new one is dropped.
 pub(crate) fn roll_back(exe: &Path) -> std::io::Result<()> {
+    roll_back_with(&DiskSteps, exe)
+}
+
+/// [`roll_back`] through `steps`.
+fn roll_back_with(steps: &dyn SwapSteps, exe: &Path) -> std::io::Result<()> {
     let old = old_path(exe);
     if !old.is_file() {
         return Err(std::io::Error::new(
@@ -1533,8 +1800,14 @@ pub(crate) fn roll_back(exe: &Path) -> std::io::Result<()> {
             "the previous version is gone",
         ));
     }
-    std::fs::remove_file(exe)?;
-    std::fs::rename(&old, exe)
+    // One rename that replaces the new program: there is never a moment without one, and a new
+    // program a security program already took away doesn't stop the old one coming back. Deleting
+    // the new one first stopped right there when it was gone, and left no program at all (#2169).
+    let back = steps.rename(&old, exe);
+    if back.is_err() && !exe.exists() && keep_program(steps, exe) {
+        return Ok(());
+    }
+    back
 }
 
 /// What to do with the shown result once the update channel changes.
@@ -1617,6 +1890,7 @@ const CHECK_EVERY_SECS: u64 = 50 * 60;
 /// Automatic check after startup and on the hourly timer: when enabled and at least
 /// [`CHECK_EVERY_SECS`] since the last check.
 pub(crate) fn auto_check(cx: &mut App) {
+    landed_while_resident(cx);
     let settings = crate::settings::SettingsStore::global(cx)
         .read(cx)
         .settings
@@ -1630,6 +1904,73 @@ pub(crate) fn auto_check(cx: &mut App) {
     } else {
         // Found on a metered connection: download it once the connection allows.
         crate::update_quiet::resume(cx);
+    }
+}
+
+/// A package manager upgraded Arke while this process kept running in the background (#1920): the
+/// new program is on disk, but this one still shows the old version. It is told as a downloaded
+/// update waiting for a restart is ([`UpdateState::Ready`]): the sidebar badge, and Settings >
+/// About with "Restart", which starts the new program and quits this one ([`restart`]). Looked at on
+/// the hourly timer ([`auto_check`]) and when a window is activated or opened (at most once a
+/// minute), and cheap: the system says whether the file was replaced
+/// (`platform::sys::replaced_program`, one link read), and only then is the new program asked its
+/// version, on a thread of its own.
+pub(crate) fn landed_while_resident(cx: &mut App) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST_LOOK: AtomicU64 = AtomicU64::new(0);
+    if package_manager().is_none() || matches!(UpdateState::get(cx), UpdateState::Ready(..)) {
+        return;
+    }
+    let now = unix_now();
+    let last = LAST_LOOK.load(Ordering::Relaxed);
+    if now >= last && now - last < 60 {
+        return;
+    }
+    LAST_LOOK.store(now, Ordering::Relaxed);
+    let Some(exe) = crate::platform::sys::replaced_program() else {
+        return;
+    };
+    let (tx, rx) = flume::bounded(1);
+    crate::explorer::spawn_thread("update-replaced", move || {
+        let version = program_version(&exe);
+        let _ = tx.send((exe, version));
+    });
+    cx.spawn(async move |cx| {
+        let Ok((exe, version)) = rx.recv_async().await else {
+            return;
+        };
+        cx.update(|cx| {
+            log::info!("update: the program was replaced on disk by {version}; restart to use it");
+            UpdateState::set(cx, UpdateState::Ready(release_on_disk(version), exe));
+        });
+    })
+    .detach();
+}
+
+/// The version `exe` says it is (`arke --version` prints `arke 0.13.2`), as far as it tells.
+fn program_version(exe: &Path) -> String {
+    std::process::Command::new(exe)
+        .arg("--version")
+        .output()
+        .ok()
+        .and_then(|out| {
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            text.split_whitespace().last().map(str::to_owned)
+        })
+        .unwrap_or_default()
+}
+
+/// A release that is only on disk already: nothing to download, so only its version is filled in.
+fn release_on_disk(version: String) -> Release {
+    Release {
+        version,
+        exe_url: String::new(),
+        exe_name: String::new(),
+        size: 0,
+        sha_url: None,
+        sig_url: String::new(),
+        notes: String::new(),
+        page: String::new(),
     }
 }
 
@@ -1881,7 +2222,7 @@ mod tests {
         let held = [
             UpdateState::Downloading(release.clone(), 1, 2),
             UpdateState::Ready(release.clone(), PathBuf::new()),
-            UpdateState::Canceled(release, PathBuf::new()),
+            UpdateState::Canceled(release, PathBuf::new(), Stopped::Midway),
         ];
         for state in held {
             assert_eq!(on_channel_change(&state, true), OnChannelChange::Keep);
@@ -2447,6 +2788,147 @@ mod tests {
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         assert_eq!(std::fs::read(old_path(&exe)).unwrap(), b"old");
         assert!(!dir.join("arke.exe.new").exists());
+    }
+
+    /// [`SwapSteps`] on the disk that fail on purpose: every copy when `copy` says so, and the
+    /// first `times` renames onto a file named `rename_to`.
+    struct Failing {
+        copy: bool,
+        rename_to: &'static str,
+        times: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Failing {
+        fn renames(rename_to: &'static str, times: usize) -> Self {
+            Self {
+                copy: false,
+                rename_to,
+                times: std::sync::atomic::AtomicUsize::new(times),
+            }
+        }
+    }
+
+    impl SwapSteps for Failing {
+        fn copy(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+            if self.copy {
+                return Err(std::io::Error::other("copy refused"));
+            }
+            DiskSteps.copy(from, to)
+        }
+
+        fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+            use std::sync::atomic::Ordering;
+            let named = to.file_name().is_some_and(|n| n == self.rename_to);
+            if named
+                && self
+                    .times
+                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .is_ok()
+            {
+                return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+            }
+            DiskSteps.rename(from, to)
+        }
+    }
+
+    /// A folder with the program `arke.exe` holding `program` (none for `None`), what is set aside
+    /// as `arke.exe.old` (none for `None`), and the download `arke-0.6.0.exe`.
+    fn update_folder(
+        program: Option<&[u8]>,
+        set_aside: Option<&[u8]>,
+    ) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let exe = tmp_dir.path().join("arke.exe");
+        let new = tmp_dir.path().join("arke-0.6.0.exe");
+        if let Some(program) = program {
+            std::fs::write(&exe, program).unwrap();
+        }
+        if let Some(set_aside) = set_aside {
+            std::fs::write(old_path(&exe), set_aside).unwrap();
+        }
+        std::fs::write(&new, b"new").unwrap();
+        (tmp_dir, exe, new)
+    }
+
+    /// Whichever step of putting the new program in place fails, a program is left at its place:
+    /// the version from before (#2169).
+    #[test]
+    fn a_failed_step_never_leaves_no_program() {
+        // The download is gone before it is copied.
+        let (_dir, exe, new) = update_folder(Some(b"old"), None);
+        std::fs::remove_file(&new).unwrap();
+        assert!(matches!(swap_in(&new, &exe), Err(UpdateError::Replace(_))));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+
+        // The copy fails.
+        let (dir, exe, new) = update_folder(Some(b"old"), None);
+        let copy = Failing {
+            copy: true,
+            ..Failing::renames("", 0)
+        };
+        assert!(swap_in_with(&copy, &new, &exe).is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        assert!(!dir.path().join("arke.exe.new").exists());
+
+        // The running program can't be set aside.
+        let (dir, exe, new) = update_folder(Some(b"old"), None);
+        assert!(swap_in_with(&Failing::renames("arke.exe.old", 1), &new, &exe).is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        assert!(!dir.path().join("arke.exe.new").exists());
+
+        // The new one can't be moved in: the one set aside is renamed back.
+        let (dir, exe, new) = update_folder(Some(b"old"), None);
+        assert!(swap_in_with(&Failing::renames("arke.exe", 1), &new, &exe).is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        assert!(!dir.path().join("arke.exe.new").exists());
+
+        // Nor can the one set aside be renamed back (a security program reads it): it is copied.
+        let (_dir, exe, new) = update_folder(Some(b"old"), None);
+        assert!(swap_in_with(&Failing::renames("arke.exe", 2), &new, &exe).is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+    }
+
+    /// The program was already gone when the update went in, as in #2169's log (`os error 2` on
+    /// the swap): the new version goes in its place, and the version running now, set aside as
+    /// `.old` before, stays there to come back if even that fails.
+    #[test]
+    fn a_program_already_gone_is_replaced_by_the_new_version() {
+        let (_dir, exe, new) = update_folder(None, Some(b"running"));
+        swap_in(&new, &exe).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        assert_eq!(std::fs::read(old_path(&exe)).unwrap(), b"running");
+
+        let (_dir, exe, new) = update_folder(None, Some(b"running"));
+        assert!(swap_in_with(&Failing::renames("arke.exe", 1), &new, &exe).is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"running");
+
+        // Nothing to bring back: an error, and nothing else is touched (this isn't the running
+        // program, so the folder handler is left alone).
+        let (dir, exe, new) = update_folder(None, None);
+        assert!(swap_in_with(&Failing::renames("arke.exe", 3), &new, &exe).is_err());
+        assert!(!exe.exists());
+        assert!(!dir.path().join("arke.exe.new").exists());
+        assert!(new.exists(), "the download stays for another try");
+    }
+
+    /// Rolling back puts the version from before in place even when the new program is already
+    /// gone (a security program took it as it failed to start), and copies it when it can't be
+    /// renamed (#2169). Before, it stopped at deleting the new program and left none.
+    #[test]
+    fn rolling_back_never_leaves_no_program() {
+        let (_dir, exe, _new) = update_folder(None, Some(b"old"));
+        roll_back(&exe).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        assert!(!old_path(&exe).exists());
+
+        let (_dir, exe, _new) = update_folder(None, Some(b"old"));
+        roll_back_with(&Failing::renames("arke.exe", 2), &exe).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+
+        // The new program is there but can't be replaced (still held): it stays, never none.
+        let (_dir, exe, _new) = update_folder(Some(b"new"), Some(b"old"));
+        assert!(roll_back_with(&Failing::renames("arke.exe", 1), &exe).is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
     }
 
     /// Something still runs from the program of the update before (a menu command's window): the

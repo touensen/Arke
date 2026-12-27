@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Where the integration API (`api.rs`) meets the app: requests sent to a window or the
 //! resident pipe, and `arke.exe --api` on the command line.
 
@@ -52,6 +56,7 @@ fn api_window(cx: &App, target: api::Target) -> Option<gpui::WindowHandle<Worksp
 /// Does what an API request queued (`api.rs`).
 fn apply_api(cx: &mut App, services: &Services, action: api::Action) {
     match action {
+        api::Action::FreshRedraw => crate::fresh_redraw::run(cx),
         api::Action::Open {
             target,
             path,
@@ -71,6 +76,17 @@ fn apply_api(cx: &mut App, services: &Services, action: api::Action) {
             }
             // No window open (only the notification area icon): one opens on it.
             open_target(cx, services, Target::Folder(path), &select, None);
+        }
+        api::Action::RenameText {
+            target,
+            text,
+            caret,
+        } => {
+            if let Some(host) = api_window(cx, target) {
+                let _ = host.update(cx, |workspace, _, cx| {
+                    workspace.api_rename_text(text, caret, cx);
+                });
+            }
         }
         api::Action::Run { target, id } => {
             let Some(command) = commands::find(id) else {
@@ -149,7 +165,7 @@ fn api_unavailable() -> Vec<u8> {
 /// Starts Arke in the background (`--background`, no window) for an API request that needs one.
 /// It gets no console handles, so a script reading this command's output isn't held open by it.
 fn start_background_arke() -> bool {
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = crate::paths::own_exe() else {
         return false;
     };
     let mut command = std::process::Command::new(exe);

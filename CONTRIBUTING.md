@@ -1,8 +1,15 @@
 # Contributing
 
+<p align="center"><b>English</b> · <a href="CONTRIBUTING.zh-CN.md">简体中文</a> · <a href="CONTRIBUTING.zh-TW.md">繁體中文</a> · <a href="CONTRIBUTING.ja.md">日本語</a> · <a href="CONTRIBUTING.de.md">Deutsch</a> · <a href="CONTRIBUTING.es.md">Español</a> · <a href="CONTRIBUTING.pt-BR.md">Português (Brasil)</a> · <a href="CONTRIBUTING.ru.md">Русский</a> · <a href="CONTRIBUTING.fr.md">Français</a> · <a href="CONTRIBUTING.ko.md">한국어</a></p>
+
+The translations cover this page up to Translations; development and releases are in English only.
+
 Bug reports, ideas and feedback are very welcome as
-[issues](https://github.com/Koimsurai/Arke/issues). The notes below are for building Arke yourself
-or working on a fork.
+[issues](https://github.com/Koimsurai/Arke/issues), and questions in
+[Discussions](https://github.com/Koimsurai/Arke/discussions). If someone asked for the same thing
+already, add a 👍 to that issue instead of opening a new one: the pinned
+[most requested features](https://github.com/Koimsurai/Arke/issues/1716) are counted from those.
+The notes below are for building Arke yourself or working on a fork.
 
 ## Pull requests
 
@@ -12,9 +19,23 @@ machine, and keep the same standard everywhere. Reviewing outside code properly 
 than writing it, and it's hard to tell whether a contributor understands the code they're sending.
 I plan to open them around 1.0.
 
-What helps most is an issue: a bug with the steps to reproduce it (Settings › About › Report a
-problem copies the version and the recent log for you), or an idea with what you are trying to do.
-If you have found the cause in the code, say where in the issue; that is often most of the fix.
+What helps most is an issue: a bug with the steps to reproduce it (Settings › About and updates ›
+Report a problem copies the version and the recent log for you), or an idea with what you are
+trying to do. If you have found the cause in the code, say where in the issue; that is often most
+of the fix.
+
+## Translations
+
+Arke's languages are translated with AI and checked by hand, so corrections from people who speak
+them are the most useful help there is. Use the
+[translation form](https://github.com/Koimsurai/Arke/issues/new?template=translation.yml): which
+language, where in Arke, what it says now and what it should say. Several small fixes in one
+language can go in one issue.
+
+Translations aren't taken from forks or patches, for the same reason as pull requests: every text
+has to stay in the same files, with the same checks, as the rest. When a new language comes, the
+people who asked for it are asked to read it in the release candidate, and their corrections go in
+before the stable release.
 
 ## Development
 
@@ -88,6 +109,33 @@ Ground rules for the code:
   [third_party/README.md](third_party/README.md)).
 - Code, comments, log messages and tests are in English.
 
+## Adding a language
+
+Arke's languages are one list, `crates/lang/src/lib.rs`: each entry has the language's name in its
+own words, the system locales that stand for it, whether its menus underline a letter of the words
+or write the access key after them as `(C)`, and its plural forms. Everything else that used to
+name the languages one by one (the setting, its list in Settings, the tests, the platform layer)
+reads it. `cargo xtask i18n add` writes the entry, so a missing field is a decision to make, not a
+compile error to find later:
+
+```bash
+cargo xtask i18n add vi --native "Tiếng Việt" --system vi --keys in-word --plural single \
+    --files <a folder with Files' Strings/ folder> [--files-folder vi-VN] [--with zh-TW]
+```
+
+With `--files` it first takes, from a checkout of Files' `.resw` files that is already on this
+disk (nothing is downloaded), their translation of every text whose English is word for word
+Arke's; their license is in `THIRD_PARTY_NOTICES.md`. It then writes `target/i18n-<code>.tsv`: the
+other texts to translate, with the rules (variables, line breaks, access keys, full stops) and a
+glossary of Files' words for our terms at its top. `cargo xtask i18n merge <code> <file>` takes the
+translated file in, and writes nothing if a text has other `%{variables}` than the English one,
+other line breaks, is empty, or an access key that isn't one letter. `cargo xtask i18n check` makes
+the same checks over every language and over the places that list the languages and can't be made
+from the list (the READMEs' language lines, `.typos.toml`, the changelogs' three languages, the
+installer's); `cargo xtask i18n report` counts, per language, the texts from Files, the
+translator's and those still missing. The app's access-key tests (`access_tests`) check that a
+row's letter is in its word and that no two rows of a menu share one.
+
 ## Releases
 
 Arke ships as a single executable. There are three channels:
@@ -104,12 +152,13 @@ prereleases; it still has a dry-run option that builds both exes without publish
 Record user-visible changes as changesets:
 
 ```bash
-cargo xtask change minor "Tabs can be reordered by dragging" --zh-TW "分頁可以拖曳排序" --zh-CN "标签页可以拖动排序"
+cargo xtask change minor "Tabs can be reordered by dragging" --area tabs --issues 312 --zh-TW "分頁可以拖曳排序" --zh-CN "标签页可以拖动排序"
 cargo xtask status
 ```
 
-`patch` is a fix, `minor` a feature, `major` a breaking change. The files in `.changeset/` use
-the same format as changesets and knope, with the two translations added (see
+`patch` is a fix, `minor` a feature, `major` a breaking change; `--area` is the part of the notes
+it is listed in, and `--behavior` marks what works differently after the update. The files in
+`.changeset/` use the same format as changesets and knope, with the two translations added (see
 `.changeset/README.md`): Arke shows each version's notes in the user's language, from the three
 changelogs built into the exe.
 
@@ -118,9 +167,13 @@ Stable release:
 ```bash
 cargo xtask version            # consume changesets, bump Cargo.toml, update CHANGELOG.md
 cargo xtask licenses           # refresh THIRD_PARTY_LICENSES.md (git add it if it is new)
+git switch -c release/0.2.0
 git commit -am "chore(release): 0.2.0"
+git push -u origin release/0.2.0   # open a pull request, so CI checks it before it is tagged
+# once its checks pass and it is merged:
+git switch main && git pull
 git tag v0.2.0
-git push --follow-tags         # the release workflow tests, builds and publishes
+git push origin v0.2.0         # the release workflow tests, builds and publishes
 ```
 
 The release workflow fails if the tag isn't the version xtask would publish (the `Cargo.toml`

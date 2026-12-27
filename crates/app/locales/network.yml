@@ -1,7 +1,7 @@
 _version: 2
 # UI text: network locations (shares, sign-in, remote servers). The UI text is split by topic over
-# the files of this folder; rust-i18n reads them all. To add a language, add a line under each key
-# in every file (e.g. ja: ...) and map it in arke_platform::locale::locale_for.
+# the files of this folder; rust-i18n reads them all. To add a language, run `cargo xtask i18n add
+# <code>` (CONTRIBUTING.md): it adds the language to crates/lang and writes the texts to translate.
 # %{name} is substituted; %USERPROFILE% (no braces) is left as is.
 
 net.login_title:
@@ -16,6 +16,12 @@ net.login_title:
   fr: "Se connecter au dossier partagé"
   ko: "공유 폴더에 로그인"
   th: "ลงชื่อเข้าใช้โฟลเดอร์ที่แชร์"
+  vi: Đăng nhập vào thư mục chia sẻ
+  it: Accedi alla cartella condivisa
+  pl: Zaloguj się do folderu udostępnionego
+  uk: Вхід до спільної папки
+  sk: Prihlásenie k zdieľanému priečinku
+  cs: Přihlášení ke sdílené složce
 net.login_intro:
   en: "Enter the user name and password for %{name}"
   zh-TW: "輸入 %{name} 的使用者名稱與密碼"
@@ -28,6 +34,12 @@ net.login_intro:
   fr: "Saisissez le nom d'utilisateur et le mot de passe pour %{name}"
   ko: "%{name}의 사용자 이름과 암호를 입력하세요"
   th: "ป้อนชื่อผู้ใช้และรหัสผ่านสำหรับ %{name}"
+  vi: Nhập tên người dùng và mật khẩu cho %{name}
+  it: Immetti nome utente e password per %{name}
+  pl: "Wpisz nazwę użytkownika i hasło dla: %{name}"
+  uk: Введіть ім’я користувача та пароль для %{name}
+  sk: "Zadajte používateľské meno a heslo pre: %{name}"
+  cs: "Zadejte uživatelské jméno a heslo pro: %{name}"
 net.login_ok:
   en: Sign in
   zh-TW: 登入
@@ -40,6 +52,12 @@ net.login_ok:
   fr: "Se connecter"
   ko: "로그인"
   th: "ลงชื่อเข้าใช้"
+  vi: Đăng nhập
+  it: Accedi
+  pl: Zaloguj się
+  uk: Увійти
+  sk: Prihlásiť sa
+  cs: Přihlásit se
 net.map_title:
   en: "Map network drive"
   zh-TW: "連線網路磁碟機"
@@ -52,18 +70,67 @@ net.map_title:
   fr: "Connecter un lecteur réseau"
   ko: "네트워크 드라이브 연결"
   th: "แมปไดรฟ์เครือข่าย"
+  vi: Ánh xạ ổ đĩa mạng
+  it: Connetti disco di rete
+  pl: Mapuj dysk sieciowy
+  uk: Під’єднати мережевий диск
+  sk: Pripojiť sieťovú jednotku
+  cs: Připojit síťovou jednotku
 net.map_intro:
-  en: "Give a shared folder its own drive letter"
-  zh-TW: "為共用資料夾指派磁碟機代號"
-  zh-CN: "为共享文件夹分配一个驱动器号"
-  de: Einem freigegebenen Ordner einen eigenen Laufwerkbuchstaben geben
-  es: Asigne una letra de unidad a una carpeta compartida
-  pt-BR: Dê a uma pasta compartilhada sua própria letra de unidade
-  ja: 共有フォルダーに専用のドライブ文字を割り当てます
-  ru: "Назначьте общей папке отдельную букву диска"
-  fr: "Donnez à un dossier partagé sa propre lettre de lecteur"
-  ko: "공유 폴더에 전용 드라이브 문자를 지정합니다"
-  th: "กำหนดตัวอักษรไดรฟ์ให้โฟลเดอร์ที่แชร์"
+  en: "Add a shared folder, with its own drive letter or without one"
+  zh-TW: "新增共用資料夾，可指派磁碟機代號，也可以不指派"
+  zh-CN: "添加共享文件夹，可分配驱动器号，也可以不分配"
+  de: Einen freigegebenen Ordner hinzufügen, mit eigenem Laufwerkbuchstaben oder ohne
+  es: Añada una carpeta compartida, con su propia letra de unidad o sin ella
+  pt-BR: Adicione uma pasta compartilhada, com sua própria letra de unidade ou sem ela
+  ja: 共有フォルダーを追加します。ドライブ文字は割り当てても割り当てなくてもかまいません
+  ru: "Добавьте общую папку с отдельной буквой диска или без неё"
+  fr: "Ajoutez un dossier partagé, avec sa propre lettre de lecteur ou sans"
+  ko: "공유 폴더를 추가합니다. 드라이브 문자는 지정해도 되고 안 해도 됩니다"
+  th: "เพิ่มโฟลเดอร์ที่แชร์ โดยจะกำหนดตัวอักษรไดรฟ์หรือไม่ก็ได้"
+  vi: Thêm một thư mục chia sẻ, có ký tự ổ đĩa riêng hoặc không
+  it: Aggiungi una cartella condivisa, con una propria lettera di unità o senza
+  pl: Dodaj folder udostępniony — z literą dysku lub bez niej
+  uk: Додайте спільну папку з окремою літерою диска або без неї
+  sk: Pridajte zdieľaný priečinok s vlastným písmenom jednotky alebo bez neho
+  cs: Přidejte sdílenou složku s vlastním písmenem jednotky nebo bez něj
+net.no_letter:
+  en: None
+  zh-TW: 不指派
+  zh-CN: 不分配
+  de: Keiner
+  es: Ninguna
+  pt-BR: Nenhuma
+  ja: なし
+  ru: "Нет"
+  fr: "Aucune"
+  ko: "없음"
+  th: "ไม่มี"
+  it: Nessuno
+  pl: Brak
+  vi: Không
+  uk: Немає
+  sk: Žiadne
+  cs: Žádné
+# A shared folder kept as a network location, named like File Explorer names it (#1291).
+net.location_name:
+  en: "%{share} on %{server}"
+  zh-TW: "%{server} 上的 %{share}"
+  zh-CN: "%{server} 上的 %{share}"
+  de: "%{share} auf %{server}"
+  es: "%{share} en %{server}"
+  pt-BR: "%{share} em %{server}"
+  ja: "%{server} の %{share}"
+  ru: "%{share} на %{server}"
+  fr: "%{share} sur %{server}"
+  ko: "%{server}의 %{share}"
+  th: "%{share} บน %{server}"
+  vi: "%{share} trên %{server}"
+  it: "%{share} su %{server}"
+  pl: "%{share} na %{server}"
+  uk: "%{share} на %{server}"
+  sk: "%{share} na %{server}"
+  cs: "%{share} na %{server}"
 net.map_ok:
   en: Connect
   zh-TW: 連線
@@ -76,6 +143,12 @@ net.map_ok:
   fr: "Connecter"
   ko: "연결"
   th: "เชื่อมต่อ"
+  vi: Kết nối
+  it: Connetti
+  pl: Połącz
+  uk: Підключитися
+  sk: Pripojiť
+  cs: Připojit
 net.folder:
   en: Folder
   zh-TW: 資料夾
@@ -88,6 +161,12 @@ net.folder:
   fr: "Dossier"
   ko: "폴더"
   th: "โฟลเดอร์"
+  vi: Thư mục
+  it: Cartella
+  pl: Folder
+  uk: Папка
+  sk: Priečinok
+  cs: Složka
 net.protocol:
   en: Connection type
   zh-TW: 連線類型
@@ -100,6 +179,12 @@ net.protocol:
   fr: "Type de connexion"
   ko: "연결 형식"
   th: "ชนิดการเชื่อมต่อ"
+  vi: Loại kết nối
+  it: Tipo di connessione
+  pl: Typ połączenia
+  uk: Тип підключення
+  sk: Typ pripojenia
+  cs: Typ připojení
 net.letter:
   en: Drive letter
   zh-TW: 磁碟機代號
@@ -112,6 +197,12 @@ net.letter:
   fr: "Lettre de lecteur"
   ko: "드라이브 문자"
   th: "ตัวอักษรไดรฟ์"
+  vi: Ký tự ổ đĩa
+  it: Lettera dell’unità
+  pl: Litera dysku
+  uk: Літера диска
+  sk: Písmeno jednotky
+  cs: Písmeno jednotky
 net.user:
   en: User name
   zh-TW: 使用者名稱
@@ -124,6 +215,12 @@ net.user:
   fr: "Nom d'utilisateur"
   ko: "사용자 이름"
   th: "ชื่อผู้ใช้"
+  vi: Tên người dùng
+  it: Nome utente
+  pl: Nazwa użytkownika
+  uk: Ім’я користувача
+  sk: Používateľské meno
+  cs: Uživatelské jméno
 net.user_optional:
   en: User name (leave empty to use your Windows account)
   zh-TW: "使用者名稱（使用目前的 Windows 帳戶則留空）"
@@ -136,6 +233,12 @@ net.user_optional:
   fr: "Nom d'utilisateur (laissez vide pour utiliser votre compte Windows)"
   ko: "사용자 이름(비워 두면 Windows 계정 사용)"
   th: "ชื่อผู้ใช้ (เว้นว่างเพื่อใช้บัญชี Windows ของคุณ)"
+  vi: Tên người dùng (để trống để dùng tài khoản Windows của bạn)
+  it: Nome utente (lascia vuoto per usare il tuo account Windows)
+  pl: Nazwa użytkownika (zostaw puste, aby użyć konta systemu Windows)
+  uk: Ім’я користувача (залиште порожнім, щоб використати обліковий запис Windows)
+  sk: Používateľské meno (ak ho nevyplníte, použije sa účet Windows)
+  cs: Uživatelské jméno (nechte prázdné pro použití účtu Windows)
 net.user_hint:
   en: 'name, or DOMAIN\name'
   zh-TW: '名稱，或 網域\名稱'
@@ -148,6 +251,12 @@ net.user_hint:
   fr: "nom, ou DOMAINE\\nom"
   ko: "이름 또는 DOMAIN\\이름"
   th: 'ชื่อ หรือ DOMAIN\ชื่อ'
+  vi: "tên, hoặc DOMAIN\\tên"
+  it: "nome oppure DOMINIO\\nome"
+  pl: "nazwa lub DOMENA\\nazwa"
+  uk: "ім’я або ДОМЕН\\ім’я"
+  sk: "meno alebo DOMÉNA\\meno"
+  cs: "jméno nebo DOMÉNA\\jméno"
 net.password:
   en: Password
   zh-TW: 密碼
@@ -160,6 +269,12 @@ net.password:
   fr: "Mot de passe"
   ko: "암호"
   th: "รหัสผ่าน"
+  vi: Mật khẩu
+  it: Password
+  pl: Hasło
+  uk: Пароль
+  sk: Heslo
+  cs: Heslo
 net.remember:
   en: "Remember my credentials (kept by Windows)"
   zh-TW: "記住我的認證（由 Windows 保存）"
@@ -172,6 +287,12 @@ net.remember:
   fr: "Mémoriser mes informations d'identification (conservées par Windows)"
   ko: "내 자격 증명 기억(Windows에서 보관)"
   th: "จดจำข้อมูลประจำตัวของฉัน (เก็บโดย Windows)"
+  vi: Ghi nhớ thông tin đăng nhập của tôi (do Windows lưu giữ)
+  it: Memorizza le mie credenziali (conservate da Windows)
+  pl: Zapamiętaj moje poświadczenia (przechowuje je system Windows)
+  uk: Запам’ятати мої облікові дані (зберігає Windows)
+  sk: Zapamätať moje poverenia (uchováva ich Windows)
+  cs: Zapamatovat si moje přihlašovací údaje (uchovává je Windows)
 net.need_folder:
   en: 'Enter a shared folder, like \\server\share'
   zh-TW: "請輸入共用資料夾，例如 \\\\server\\share"
@@ -184,6 +305,12 @@ net.need_folder:
   fr: "Saisissez un dossier partagé, comme \\\\serveur\\partage"
   ko: "\\\\server\\share와 같은 공유 폴더를 입력하세요"
   th: 'ป้อนโฟลเดอร์ที่แชร์ เช่น \\server\share'
+  vi: "Nhập một thư mục chia sẻ, chẳng hạn \\\\server\\share"
+  it: "Immetti una cartella condivisa, ad esempio \\\\server\\share"
+  pl: "Wpisz folder udostępniony, np. \\\\serwer\\udział"
+  uk: "Введіть спільну папку, наприклад \\\\server\\share"
+  sk: "Zadajte zdieľaný priečinok, napr. \\\\server\\zdieľanie"
+  cs: "Zadejte sdílenou složku, např. \\\\server\\sdílení"
 net.need_user:
   en: Enter a user name
   zh-TW: "請輸入使用者名稱"
@@ -196,6 +323,12 @@ net.need_user:
   fr: "Saisissez un nom d'utilisateur"
   ko: "사용자 이름을 입력하세요"
   th: "ป้อนชื่อผู้ใช้"
+  vi: Nhập tên người dùng
+  it: Immetti un nome utente
+  pl: Wpisz nazwę użytkownika
+  uk: Введіть ім’я користувача
+  sk: Zadajte používateľské meno
+  cs: Zadejte uživatelské jméno
 net.failed:
   en: Couldn't connect
   zh-TW: 連線失敗
@@ -208,6 +341,12 @@ net.failed:
   fr: "Connexion impossible"
   ko: "연결할 수 없습니다"
   th: "เชื่อมต่อไม่สำเร็จ"
+  vi: Không thể kết nối
+  it: Impossibile connettersi
+  pl: Nie można nawiązać połączenia
+  uk: Не вдалося підключитися
+  sk: Nepodarilo sa pripojiť
+  cs: Připojení se nezdařilo
 net.connecting:
   en: Connecting…
   zh-TW: 連線中…
@@ -220,6 +359,12 @@ net.connecting:
   fr: "Connexion…"
   ko: "연결하는 중…"
   th: "กำลังเชื่อมต่อ…"
+  vi: Đang kết nối…
+  it: Connessione in corso…
+  pl: Łączenie…
+  uk: Підключення…
+  sk: Pripája sa…
+  cs: Připojování…
 net.use_system:
   en: Use the Windows dialog…
   zh-TW: "改用 Windows 對話方塊…"
@@ -232,6 +377,12 @@ net.use_system:
   fr: "Utiliser la boîte de dialogue Windows…"
   ko: "Windows 대화 상자 사용…"
   th: "ใช้กล่องโต้ตอบของ Windows…"
+  vi: Dùng hộp thoại của Windows…
+  it: Usa la finestra di Windows…
+  pl: Użyj okna dialogowego systemu Windows…
+  uk: Використати діалогове вікно Windows…
+  sk: Použiť dialógové okno Windows…
+  cs: Použít dialogové okno Windows…
 net.bad_login:
   en: The user name or password is wrong
   zh-TW: "使用者名稱或密碼不正確"
@@ -244,6 +395,12 @@ net.bad_login:
   fr: "Le nom d'utilisateur ou le mot de passe est incorrect"
   ko: "사용자 이름 또는 암호가 올바르지 않습니다"
   th: "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง"
+  vi: Tên người dùng hoặc mật khẩu không đúng
+  it: Il nome utente o la password non sono corretti
+  pl: Nazwa użytkownika lub hasło jest nieprawidłowe
+  uk: Неправильне ім’я користувача або пароль
+  sk: Používateľské meno alebo heslo je nesprávne
+  cs: Uživatelské jméno nebo heslo je nesprávné
 net.conflict:
   en: This server is already connected with another account. Disconnect that first.
   zh-TW: "已經用另一個帳戶連線到這台伺服器，請先中斷該連線再試一次"
@@ -256,6 +413,12 @@ net.conflict:
   fr: "Ce serveur est déjà connecté avec un autre compte. Déconnectez-le d'abord."
   ko: "이 서버는 이미 다른 계정으로 연결되어 있습니다. 먼저 그 연결을 끊으세요."
   th: "เซิร์ฟเวอร์นี้เชื่อมต่ออยู่กับบัญชีอื่นแล้ว ให้ยกเลิกการเชื่อมต่อนั้นก่อน"
+  vi: Máy chủ này đã được kết nối bằng một tài khoản khác. Hãy ngắt kết nối đó trước.
+  it: Questo server è già connesso con un altro account. Disconnettilo prima.
+  pl: Ten serwer jest już połączony z innym kontem. Najpierw się od niego rozłącz.
+  uk: Цей сервер уже підключено з іншим обліковим записом. Спершу відключіть його.
+  sk: Tento server je už pripojený s iným účtom. Najprv ho odpojte.
+  cs: K tomuto serveru je již připojeno jiné konto. Nejprve se od něj odpojte.
 net.not_found:
   en: That shared folder can't be found
   zh-TW: 找不到這個共用資料夾
@@ -268,6 +431,12 @@ net.not_found:
   fr: "Ce dossier partagé est introuvable"
   ko: "해당 공유 폴더를 찾을 수 없습니다"
   th: "ไม่พบโฟลเดอร์ที่แชร์นั้น"
+  vi: Không tìm thấy thư mục chia sẻ đó
+  it: Impossibile trovare questa cartella condivisa
+  pl: Nie można znaleźć tego folderu udostępnionego
+  uk: Не вдалося знайти цю спільну папку
+  sk: Tento zdieľaný priečinok sa nenašiel
+  cs: Tuto sdílenou složku se nepodařilo najít
 net.letter_used:
   en: That drive letter is already in use
   zh-TW: "這個磁碟機代號已在使用中"
@@ -280,6 +449,12 @@ net.letter_used:
   fr: "Cette lettre de lecteur est déjà utilisée"
   ko: "해당 드라이브 문자는 이미 사용 중입니다"
   th: "ตัวอักษรไดรฟ์นั้นถูกใช้งานอยู่แล้ว"
+  vi: Ký tự ổ đĩa đó đang được sử dụng
+  it: Questa lettera di unità è già in uso
+  pl: Ta litera dysku jest już używana
+  uk: Ця літера диска вже використовується
+  sk: Toto písmeno jednotky sa už používa
+  cs: Toto písmeno jednotky se již používá
 net.disconnect_failed:
   en: "Couldn't disconnect %{name}: %{error}"
   zh-TW: "無法中斷 %{name} 的連線：%{error}"
@@ -292,6 +467,12 @@ net.disconnect_failed:
   fr: "Impossible de déconnecter %{name} : %{error}"
   ko: "%{name}의 연결을 끊을 수 없습니다: %{error}"
   th: "ยกเลิกการเชื่อมต่อ %{name} ไม่สำเร็จ: %{error}"
+  vi: "Không thể ngắt kết nối %{name}: %{error}"
+  it: "Impossibile disconnettere %{name}: %{error}"
+  pl: "Nie można rozłączyć: %{name}: %{error}"
+  uk: "Не вдалося відключити %{name}: %{error}"
+  sk: "Nepodarilo sa odpojiť %{name}: %{error}"
+  cs: "Odpojení se nezdařilo: %{name}: %{error}"
 net.add_title:
   en: Add network location
   zh-TW: 新增網路位置
@@ -304,6 +485,12 @@ net.add_title:
   fr: "Ajouter un emplacement réseau"
   ko: "네트워크 위치 추가"
   th: "เพิ่มตำแหน่งเครือข่าย"
+  vi: Thêm vị trí mạng
+  it: Aggiungi posizione di rete
+  pl: Dodaj lokalizację sieciową
+  uk: Додати мережеве розташування
+  sk: Pridať sieťové umiestnenie
+  cs: Přidat síťové umístění
 net.proto_smb:
   en: Shared folder
   zh-TW: 共用資料夾
@@ -316,6 +503,30 @@ net.proto_smb:
   fr: "Dossier partagé"
   ko: "공유 폴더"
   th: "โฟลเดอร์ที่แชร์"
+  vi: Thư mục chia sẻ
+  it: Cartella condivisa
+  pl: Folder udostępniony
+  uk: Спільна папка
+  sk: Zdieľaný priečinok
+  cs: Sdílená složka
+net.smb_unsupported:
+  en: "Arke can't open SMB shares on this system yet. A share your system has mounted shows up under Network."
+  zh-TW: "Arke 目前還不能在這個系統上開啟 SMB 共用。系統已掛載的共用會顯示在「網路」下。"
+  zh-CN: "Arke 目前还不能在此系统上打开 SMB 共享。系统已挂载的共享会显示在“网络”下。"
+  de: "Arke kann auf diesem System noch keine SMB-Freigaben öffnen. Eine vom System eingebundene Freigabe erscheint unter „Netzwerk“."
+  es: "Arke aún no puede abrir recursos compartidos SMB en este sistema. Un recurso montado por el sistema aparece en «Red»."
+  pt-BR: "O Arke ainda não consegue abrir compartilhamentos SMB neste sistema. Um compartilhamento montado pelo sistema aparece em “Rede”."
+  ja: "このシステムでは、Arke はまだ SMB 共有を開けません。システムがマウントした共有は「ネットワーク」に表示されます。"
+  ru: "Arke пока не может открывать SMB-ресурсы в этой системе. Ресурс, подключённый системой, появится в разделе «Сеть»."
+  fr: "Arke ne peut pas encore ouvrir de partages SMB sur ce système. Un partage monté par le système apparaît sous « Réseau »."
+  ko: "이 시스템에서는 Arke가 아직 SMB 공유를 열 수 없습니다. 시스템이 마운트한 공유는 ‘네트워크’ 아래에 표시됩니다."
+  th: "Arke ยังเปิดโฟลเดอร์แชร์ SMB บนระบบนี้ไม่ได้ โฟลเดอร์แชร์ที่ระบบเมานต์ไว้จะแสดงใน “เครือข่าย”"
+  vi: "Arke chưa thể mở thư mục chia sẻ SMB trên hệ thống này. Thư mục chia sẻ do hệ thống gắn kết sẽ hiện trong “Mạng”."
+  it: "Arke non può ancora aprire condivisioni SMB su questo sistema. Una condivisione montata dal sistema appare in «Rete»."
+  pl: "Arke nie potrafi jeszcze otwierać udziałów SMB w tym systemie. Udział zamontowany przez system pojawia się w sekcji „Sieć”."
+  uk: "Arke поки не може відкривати ресурси SMB у цій системі. Ресурс, змонтований системою, з’явиться в розділі «Мережа»."
+  sk: Arke zatiaľ nevie otvárať zdieľania SMB v tomto systéme. Zdieľanie pripojené systémom sa zobrazí v časti Sieť.
+  cs: Arke zatím neumí v tomto systému otevírat sdílení SMB. Sdílení připojené systémem se zobrazí v části Síť.
 net.proto_sftp:
   en: SFTP
   zh-TW: SFTP
@@ -328,6 +539,12 @@ net.proto_sftp:
   fr: "SFTP"
   ko: "SFTP"
   th: "SFTP"
+  vi: SFTP
+  it: SFTP
+  pl: SFTP
+  uk: SFTP
+  sk: SFTP
+  cs: SFTP
 net.proto_dav:
   en: WebDAV
   zh-TW: WebDAV
@@ -340,6 +557,48 @@ net.proto_dav:
   fr: "WebDAV"
   ko: "WebDAV"
   th: "WebDAV"
+  vi: WebDAV
+  it: WebDAV
+  pl: WebDAV
+  uk: WebDAV
+  sk: WebDAV
+  cs: WebDAV
+net.proto_ftp:
+  en: FTP
+  zh-TW: FTP
+  zh-CN: FTP
+  de: FTP
+  es: FTP
+  pt-BR: FTP
+  ja: FTP
+  ru: "FTP"
+  fr: "FTP"
+  ko: "FTP"
+  th: "FTP"
+  vi: FTP
+  it: FTP
+  pl: FTP
+  uk: FTP
+  sk: FTP
+  cs: FTP
+net.ftp_intro:
+  en: Browse a server over FTP
+  zh-TW: 透過 FTP 瀏覽伺服器
+  zh-CN: 通过 FTP 浏览服务器
+  de: Server über FTP durchsuchen
+  es: Explorar un servidor mediante FTP
+  pt-BR: Navegue em um servidor via FTP
+  ja: FTP でサーバーを参照します
+  ru: "Просмотр сервера по FTP"
+  fr: "Parcourir un serveur via FTP"
+  ko: "FTP로 서버를 탐색합니다"
+  th: "เรียกดูเซิร์ฟเวอร์ผ่าน FTP"
+  vi: Duyệt máy chủ qua FTP
+  it: Esplora un server tramite FTP
+  pl: Przeglądaj serwer przez FTP
+  uk: Перегляд сервера через FTP
+  sk: Prehliadať server cez FTP
+  cs: Procházet server přes FTP
 net.sftp_intro:
   en: Browse a server over SSH
   zh-TW: 透過 SSH 瀏覽伺服器
@@ -352,6 +611,12 @@ net.sftp_intro:
   fr: "Parcourir un serveur via SSH"
   ko: "SSH로 서버를 탐색합니다"
   th: "เรียกดูเซิร์ฟเวอร์ผ่าน SSH"
+  vi: Duyệt máy chủ qua SSH
+  it: Esplora un server tramite SSH
+  pl: Przeglądaj serwer przez SSH
+  uk: Перегляд сервера через SSH
+  sk: Prehliadať server cez SSH
+  cs: Procházet server přes SSH
 net.dav_intro:
   en: "Browse a WebDAV server over https (Nextcloud, NAS, ...)"
   zh-TW: "透過 https 瀏覽 WebDAV 伺服器（Nextcloud、NAS 等）"
@@ -364,6 +629,12 @@ net.dav_intro:
   fr: "Parcourir un serveur WebDAV via https (Nextcloud, NAS, ...)"
   ko: "https로 WebDAV 서버를 탐색합니다(Nextcloud, NAS 등)"
   th: "เรียกดูเซิร์ฟเวอร์ WebDAV ผ่าน https (Nextcloud, NAS, ...)"
+  vi: Duyệt máy chủ WebDAV qua https (Nextcloud, NAS, ...)
+  it: Esplora un server WebDAV tramite https (Nextcloud, NAS, ...)
+  pl: Przeglądaj serwer WebDAV przez https (Nextcloud, NAS itp.)
+  uk: Перегляд сервера WebDAV через https (Nextcloud, NAS, ...)
+  sk: Prehliadať server WebDAV cez https (Nextcloud, NAS atď.)
+  cs: Procházet server WebDAV přes https (Nextcloud, NAS apod.)
 net.remote_login_title:
   en: Sign in to the server
   zh-TW: 登入伺服器
@@ -376,6 +647,12 @@ net.remote_login_title:
   fr: "Se connecter au serveur"
   ko: "서버에 로그인"
   th: "ลงชื่อเข้าใช้เซิร์ฟเวอร์"
+  vi: Đăng nhập vào máy chủ
+  it: Accedi al server
+  pl: Zaloguj się do serwera
+  uk: Вхід на сервер
+  sk: Prihlásenie k serveru
+  cs: Přihlášení k serveru
 net.host:
   en: Server
   zh-TW: 伺服器
@@ -388,6 +665,12 @@ net.host:
   fr: "Serveur"
   ko: "서버"
   th: "เซิร์ฟเวอร์"
+  vi: Máy chủ
+  it: Server
+  pl: Serwer
+  uk: Сервер
+  sk: Server
+  cs: Server
 net.host_hint:
   en: "nas.local, or a full URL"
   zh-TW: "nas.local，或完整網址"
@@ -400,6 +683,12 @@ net.host_hint:
   fr: "nas.local, ou une URL complète"
   ko: "nas.local 또는 전체 URL"
   th: "nas.local หรือ URL แบบเต็ม"
+  vi: nas.local, hoặc một URL đầy đủ
+  it: nas.local oppure un URL completo
+  pl: nas.local lub pełny adres URL
+  uk: nas.local або повна адреса
+  sk: nas.local alebo úplná adresa URL
+  cs: nas.local nebo úplná adresa URL
 net.port:
   en: Port
   zh-TW: 連接埠
@@ -412,6 +701,12 @@ net.port:
   fr: "Port"
   ko: "포트"
   th: "พอร์ต"
+  vi: Cổng
+  it: Porta
+  pl: Port
+  uk: Порт
+  sk: Port
+  cs: Port
 net.remote_path:
   en: Folder on the server (optional)
   zh-TW: 伺服器上的資料夾（選填）
@@ -424,6 +719,12 @@ net.remote_path:
   fr: "Dossier sur le serveur (facultatif)"
   ko: "서버의 폴더(선택 사항)"
   th: "โฟลเดอร์บนเซิร์ฟเวอร์ (ไม่บังคับ)"
+  vi: Thư mục trên máy chủ (tùy chọn)
+  it: Cartella sul server (facoltativo)
+  pl: Folder na serwerze (opcjonalnie)
+  uk: Папка на сервері (необов’язково)
+  sk: Priečinok na serveri (voliteľné)
+  cs: Složka na serveru (volitelné)
 net.user_dav:
   en: User name (optional)
   zh-TW: 使用者名稱（選填）
@@ -436,6 +737,12 @@ net.user_dav:
   fr: "Nom d'utilisateur (facultatif)"
   ko: "사용자 이름(선택 사항)"
   th: "ชื่อผู้ใช้ (ไม่บังคับ)"
+  vi: Tên người dùng (tùy chọn)
+  it: Nome utente (facoltativo)
+  pl: Nazwa użytkownika (opcjonalnie)
+  uk: Ім’я користувача (необов’язково)
+  sk: Používateľské meno (voliteľné)
+  cs: Uživatelské jméno (volitelné)
 net.sign_in_with:
   en: Sign in with
   zh-TW: 登入方式
@@ -448,6 +755,12 @@ net.sign_in_with:
   fr: "Se connecter avec"
   ko: "로그인 방법"
   th: "ลงชื่อเข้าใช้ด้วย"
+  vi: Đăng nhập bằng
+  it: Accedi con
+  pl: Zaloguj się za pomocą
+  uk: Спосіб входу
+  sk: Prihlásiť sa pomocou
+  cs: Přihlásit pomocí
 net.key_file:
   en: Key file
   zh-TW: 金鑰檔
@@ -460,6 +773,12 @@ net.key_file:
   fr: "Fichier de clé"
   ko: "키 파일"
   th: "ไฟล์คีย์"
+  vi: Tệp khóa
+  it: File della chiave
+  pl: Plik klucza
+  uk: Файл ключа
+  sk: Súbor kľúča
+  cs: Soubor klíče
 net.passphrase:
   en: Key passphrase (if it has one)
   zh-TW: 金鑰密碼（如果有）
@@ -472,6 +791,12 @@ net.passphrase:
   fr: "Phrase secrète de la clé (le cas échéant)"
   ko: "키 암호(있는 경우)"
   th: "วลีรหัสผ่านของคีย์ (ถ้ามี)"
+  vi: Cụm mật khẩu của khóa (nếu có)
+  it: Passphrase della chiave (se presente)
+  pl: Hasło klucza (jeśli je ma)
+  uk: Парольна фраза ключа (якщо є)
+  sk: Prístupová fráza kľúča (ak ju má)
+  cs: Heslo klíče (pokud je má)
 net.password_or_agent:
   en: Password (leave empty to use your SSH agent)
   zh-TW: 密碼（留空則使用 SSH 代理程式）
@@ -484,6 +809,12 @@ net.password_or_agent:
   fr: "Mot de passe (laissez vide pour utiliser votre agent SSH)"
   ko: "암호(비워 두면 SSH 에이전트 사용)"
   th: "รหัสผ่าน (เว้นว่างเพื่อใช้ SSH agent ของคุณ)"
+  vi: Mật khẩu (để trống để dùng SSH agent của bạn)
+  it: Password (lascia vuoto per usare l’agente SSH)
+  pl: Hasło (zostaw puste, aby użyć agenta SSH)
+  uk: Пароль (залиште порожнім, щоб використати агент SSH)
+  sk: Heslo (ak ho nevyplníte, použije sa agent SSH)
+  cs: Heslo (nechte prázdné pro použití agenta SSH)
 net.need_host:
   en: Enter a server name or address
   zh-TW: 請輸入伺服器名稱或位址
@@ -496,6 +827,12 @@ net.need_host:
   fr: "Saisissez un nom ou une adresse de serveur"
   ko: "서버 이름 또는 주소를 입력하세요"
   th: "ป้อนชื่อหรือที่อยู่ของเซิร์ฟเวอร์"
+  vi: Nhập tên hoặc địa chỉ máy chủ
+  it: Immetti il nome o l’indirizzo di un server
+  pl: Wpisz nazwę lub adres serwera
+  uk: Введіть ім’я або адресу сервера
+  sk: Zadajte názov alebo adresu servera
+  cs: Zadejte název nebo adresu serveru
 net.bad_address:
   en: Check the server name and port
   zh-TW: 請檢查伺服器名稱和連接埠
@@ -508,6 +845,12 @@ net.bad_address:
   fr: "Vérifiez le nom du serveur et le port"
   ko: "서버 이름과 포트를 확인하세요"
   th: "ตรวจสอบชื่อเซิร์ฟเวอร์และพอร์ต"
+  vi: Hãy kiểm tra tên máy chủ và cổng
+  it: Controlla il nome del server e la porta
+  pl: Sprawdź nazwę serwera i port
+  uk: Перевірте ім’я сервера та порт
+  sk: Skontrolujte názov servera a port
+  cs: Zkontrolujte název serveru a port
 net.need_key:
   en: Enter the path of your private key file
   zh-TW: 請輸入私密金鑰檔的路徑
@@ -520,6 +863,12 @@ net.need_key:
   fr: "Saisissez le chemin de votre fichier de clé privée"
   ko: "개인 키 파일의 경로를 입력하세요"
   th: "ป้อนพาธของไฟล์คีย์ส่วนตัวของคุณ"
+  vi: Nhập đường dẫn của tệp khóa riêng tư
+  it: Immetti il percorso del file della chiave privata
+  pl: Wpisz ścieżkę do pliku klucza prywatnego
+  uk: Введіть шлях до файлу приватного ключа
+  sk: Zadajte cestu k súboru súkromného kľúča
+  cs: Zadejte cestu k souboru soukromého klíče
 net.not_remembered:
   en: "Connected, but Windows did not save the credentials (error %{code})"
   zh-TW: "已連線，但 Windows 沒有儲存認證（錯誤 %{code}）"
@@ -532,6 +881,12 @@ net.not_remembered:
   fr: "Connecté, mais Windows n'a pas enregistré les identifiants (erreur %{code})"
   ko: "연결되었지만 Windows가 자격 증명을 저장하지 못했습니다 (오류 %{code})"
   th: "เชื่อมต่อแล้ว แต่ Windows ไม่ได้บันทึกข้อมูลรับรอง (ข้อผิดพลาด %{code})"
+  vi: Đã kết nối, nhưng Windows không lưu thông tin đăng nhập (lỗi %{code})
+  it: Connesso, ma Windows non ha salvato le credenziali (errore %{code})
+  pl: Połączono, ale system Windows nie zapisał poświadczeń (błąd %{code})
+  uk: Підключено, але Windows не зберегла облікові дані (помилка %{code})
+  sk: Pripojené, ale Windows neuložil poverenia (chyba %{code})
+  cs: Připojeno, ale Windows neuložil přihlašovací údaje (chyba %{code})
 net.key_pick_title:
   en: Choose your private key file
   zh-TW: 選擇私密金鑰檔
@@ -544,6 +899,12 @@ net.key_pick_title:
   fr: "Choisir le fichier de clé privée"
   ko: "개인 키 파일 선택"
   th: "เลือกไฟล์คีย์ส่วนตัวของคุณ"
+  vi: Chọn tệp khóa riêng tư của bạn
+  it: Scegli il file della chiave privata
+  pl: Wybierz plik klucza prywatnego
+  uk: Виберіть файл приватного ключа
+  sk: Vyberte súbor súkromného kľúča
+  cs: Vyberte soubor soukromého klíče
 net.key_pick_filter:
   en: All files
   zh-TW: 所有檔案
@@ -556,6 +917,12 @@ net.key_pick_filter:
   fr: "Tous les fichiers"
   ko: "모든 파일"
   th: "ไฟล์ทั้งหมด"
+  vi: Tất cả tệp
+  it: Tutti i file
+  pl: Wszystkie pliki
+  uk: Усі файли
+  sk: Všetky súbory
+  cs: Všechny soubory
 net.key_new_title:
   en: First connection to this server
   zh-TW: 第一次連線到這台伺服器
@@ -568,6 +935,12 @@ net.key_new_title:
   fr: "Première connexion à ce serveur"
   ko: "이 서버에 처음 연결"
   th: "การเชื่อมต่อครั้งแรกกับเซิร์ฟเวอร์นี้"
+  vi: Lần kết nối đầu tiên đến máy chủ này
+  it: Prima connessione a questo server
+  pl: Pierwsze połączenie z tym serwerem
+  uk: Перше підключення до цього сервера
+  sk: Prvé pripojenie k tomuto serveru
+  cs: První připojení k tomuto serveru
 net.key_new_body:
   en: "Make sure the fingerprint below matches the server's (ask its admin if unsure)."
   zh-TW: 請確認下方的指紋與伺服器的一致（不確定就問管理員）。
@@ -580,6 +953,12 @@ net.key_new_body:
   fr: "Vérifiez que l'empreinte ci-dessous correspond à celle du serveur (demandez à son administrateur en cas de doute)."
   ko: "아래 지문이 서버의 지문과 일치하는지 확인하세요(확실하지 않으면 서버 관리자에게 문의하세요)."
   th: "ตรวจสอบให้แน่ใจว่าลายนิ้วมือด้านล่างตรงกับของเซิร์ฟเวอร์ (สอบถามผู้ดูแลระบบหากไม่แน่ใจ)"
+  vi: Hãy chắc chắn rằng vân tay bên dưới khớp với vân tay của máy chủ (hỏi quản trị viên nếu bạn không chắc).
+  it: Verifica che l’impronta digitale qui sotto corrisponda a quella del server (se hai dubbi, chiedi all’amministratore).
+  pl: Upewnij się, że poniższy odcisk palca zgadza się z odciskiem serwera (w razie wątpliwości zapytaj administratora).
+  uk: Переконайтеся, що наведений нижче відбиток збігається з відбитком сервера (якщо не впевнені, запитайте адміністратора).
+  sk: Uistite sa, že odtlačok nižšie zodpovedá odtlačku servera (ak si nie ste istí, opýtajte sa jeho správcu).
+  cs: Ujistěte se, že níže uvedený otisk odpovídá otisku serveru (v případě pochybností se zeptejte jeho správce).
 net.key_trust:
   en: Trust and connect
   zh-TW: 信任並連線
@@ -592,6 +971,12 @@ net.key_trust:
   fr: "Approuver et se connecter"
   ko: "신뢰하고 연결"
   th: "เชื่อถือและเชื่อมต่อ"
+  vi: Tin cậy và kết nối
+  it: Considera attendibile e connetti
+  pl: Zaufaj i połącz
+  uk: Довіряти й підключитися
+  sk: Dôverovať a pripojiť
+  cs: Důvěřovat a připojit
 net.key_changed_title:
   en: "Warning: the server's key has changed"
   zh-TW: 警告：伺服器的金鑰變了
@@ -604,6 +989,12 @@ net.key_changed_title:
   fr: "Attention : la clé du serveur a changé"
   ko: "경고: 서버의 키가 변경되었습니다"
   th: "คำเตือน: คีย์ของเซิร์ฟเวอร์มีการเปลี่ยนแปลง"
+  vi: "Cảnh báo: khóa của máy chủ đã thay đổi"
+  it: "Attenzione: la chiave del server è cambiata"
+  pl: "Ostrzeżenie: klucz serwera został zmieniony"
+  uk: "Попередження: ключ сервера змінився"
+  sk: "Upozornenie: kľúč servera sa zmenil"
+  cs: "Upozornění: klíč serveru se změnil"
 net.key_changed_body:
   en: "%{host} no longer has the key Arke saw before. Someone may be intercepting the connection. Only continue if you know the server was reinstalled or its key replaced."
   zh-TW: "%{host} 的金鑰和 Arke 先前看到的不同，可能有人在攔截連線。只有確定伺服器重灌或換過金鑰時才繼續。"
@@ -616,6 +1007,12 @@ net.key_changed_body:
   fr: "%{host} n'a plus la clé qu'Arke avait vue auparavant. Quelqu'un intercepte peut-être la connexion. Ne continuez que si vous savez que le serveur a été réinstallé ou que sa clé a été remplacée."
   ko: "%{host}에서 Arke가 이전에 확인한 키가 더 이상 사용되지 않습니다. 누군가 연결을 가로채고 있을 수 있습니다. 서버를 다시 설치했거나 키를 교체한 것을 알고 있는 경우에만 계속하세요."
   th: "%{host} ไม่มีคีย์ที่ Arke เคยเห็นอีกต่อไป อาจมีผู้แอบดักการเชื่อมต่อ ดำเนินการต่อเมื่อคุณทราบว่ามีการติดตั้งเซิร์ฟเวอร์ใหม่หรือเปลี่ยนคีย์เท่านั้น"
+  vi: "%{host} không còn khóa mà Arke đã thấy trước đây. Có thể ai đó đang chặn kết nối. Chỉ tiếp tục nếu bạn biết máy chủ đã được cài đặt lại hoặc khóa của nó đã được thay."
+  it: "%{host} non ha più la chiave vista in precedenza da Arke. Qualcuno potrebbe intercettare la connessione. Continua solo se sai che il server è stato reinstallato o che la sua chiave è stata sostituita."
+  pl: Serwer %{host} nie ma już klucza, który Arke widział wcześniej. Ktoś może przechwytywać połączenie. Kontynuuj tylko wtedy, gdy wiesz, że serwer został zainstalowany ponownie lub jego klucz został wymieniony.
+  uk: Сервер %{host} більше не має ключа, який Arke бачив раніше. Підключення могли перехопити. Продовжуйте, лише якщо знаєте, що сервер перевстановлено або його ключ замінено.
+  sk: Server %{host} už nemá kľúč, ktorý Arke videl predtým. Niekto môže zachytávať pripojenie. Pokračujte, iba ak viete, že server bol nainštalovaný znova alebo mu bol vymenený kľúč.
+  cs: Server %{host} už nemá klíč, který Arke viděl dříve. Připojení může někdo odposlouchávat. Pokračujte, pouze pokud víte, že byl server přeinstalován nebo že byl jeho klíč vyměněn.
 net.key_replace:
   en: Replace key and connect
   zh-TW: 取代金鑰並連線
@@ -628,6 +1025,12 @@ net.key_replace:
   fr: "Remplacer la clé et se connecter"
   ko: "키를 교체하고 연결"
   th: "แทนที่คีย์และเชื่อมต่อ"
+  vi: Thay khóa và kết nối
+  it: Sostituisci la chiave e connetti
+  pl: Zastąp klucz i połącz
+  uk: Замінити ключ і підключитися
+  sk: Nahradiť kľúč a pripojiť
+  cs: Nahradit klíč a připojit
 net.insecure_title:
   en: This connection is not encrypted
   zh-TW: 這個連線沒有加密
@@ -640,6 +1043,12 @@ net.insecure_title:
   fr: "Cette connexion n'est pas chiffrée"
   ko: "이 연결은 암호화되지 않았습니다"
   th: "การเชื่อมต่อนี้ไม่ได้เข้ารหัส"
+  vi: Kết nối này không được mã hóa
+  it: Questa connessione non è crittografata
+  pl: To połączenie nie jest szyfrowane
+  uk: Це підключення не зашифроване
+  sk: Toto pripojenie nie je šifrované
+  cs: Toto připojení není šifrované
 net.insecure_body:
   en: "The password would be sent as plain text. Anyone on the network could read it. Allow this only for a server on a network you trust."
   zh-TW: 密碼會以明文傳送，同一個網路上的人都有可能看到。只在你信任的網路上的伺服器才允許。
@@ -652,6 +1061,30 @@ net.insecure_body:
   fr: "Le mot de passe serait envoyé en clair. Toute personne sur le réseau pourrait le lire. N'autorisez cela que pour un serveur situé sur un réseau de confiance."
   ko: "암호가 일반 텍스트로 전송됩니다. 네트워크의 누구나 읽을 수 있습니다. 신뢰할 수 있는 네트워크의 서버에만 허용하세요."
   th: "รหัสผ่านจะถูกส่งเป็นข้อความธรรมดา ทุกคนในเครือข่ายอ่านได้ อนุญาตเฉพาะกับเซิร์ฟเวอร์ในเครือข่ายที่คุณเชื่อถือเท่านั้น"
+  vi: Mật khẩu sẽ được gửi dưới dạng văn bản thuần. Bất kỳ ai trên mạng đều có thể đọc được. Chỉ cho phép với máy chủ trên mạng mà bạn tin cậy.
+  it: La password verrebbe inviata come testo normale. Chiunque sulla rete potrebbe leggerla. Consenti solo per un server su una rete attendibile.
+  pl: Hasło zostałoby wysłane jako zwykły tekst. Każdy w tej sieci mógłby je odczytać. Zezwalaj na to tylko dla serwera w zaufanej sieci.
+  uk: Пароль буде надіслано відкритим текстом. Його може прочитати будь-хто в мережі. Дозволяйте це лише для сервера в мережі, якій ви довіряєте.
+  sk: Heslo by sa odoslalo ako obyčajný text. Mohol by ho prečítať ktokoľvek v sieti. Povoľte to iba pre server v dôveryhodnej sieti.
+  cs: Heslo by bylo odesláno jako prostý text. Mohl by si ho přečíst kdokoli v síti. Povolte to pouze pro server v důvěryhodné síti.
+net.insecure_ftp_body:
+  en: "The password and the files would be sent as plain text. Anyone on the network could read them. Allow this only for a server on a network you trust."
+  zh-TW: 密碼和檔案會以明文傳送，同一個網路上的人都有可能看到。只在你信任的網路上的伺服器才允許。
+  zh-CN: 密码和文件会以明文发送，同一网络上的人都有可能看到。只在你信任的网络上的服务器才允许。
+  de: Das Kennwort und die Dateien würden als Klartext gesendet. Jeder im Netzwerk könnte sie lesen. Erlauben Sie dies nur für einen Server in einem vertrauenswürdigen Netzwerk.
+  es: La contraseña y los archivos se enviarían como texto sin formato. Cualquier persona en la red podría leerlos. Permítalo solo para un servidor en una red de confianza.
+  pt-BR: A senha e os arquivos seriam enviados como texto simples. Qualquer pessoa na rede poderia lê-los. Permita isso somente para um servidor em uma rede de confiança.
+  ja: パスワードとファイルが平文で送信されます。ネットワーク上の誰でも読み取れる可能性があります。信頼できるネットワーク上のサーバーにのみ許可してください。
+  ru: "Пароль и файлы будут отправлены открытым текстом. Любой в сети сможет их прочитать. Разрешайте это только для сервера в доверенной сети."
+  fr: "Le mot de passe et les fichiers seraient envoyés en clair. Toute personne sur le réseau pourrait les lire. N'autorisez cela que pour un serveur situé sur un réseau de confiance."
+  ko: "암호와 파일이 일반 텍스트로 전송됩니다. 네트워크의 누구나 읽을 수 있습니다. 신뢰할 수 있는 네트워크의 서버에만 허용하세요."
+  th: "รหัสผ่านและไฟล์จะถูกส่งเป็นข้อความธรรมดา ทุกคนในเครือข่ายอ่านได้ อนุญาตเฉพาะกับเซิร์ฟเวอร์ในเครือข่ายที่คุณเชื่อถือเท่านั้น"
+  vi: Mật khẩu và các tệp sẽ được gửi dưới dạng văn bản thuần. Bất kỳ ai trên mạng đều có thể đọc được. Chỉ cho phép với máy chủ trên mạng mà bạn tin cậy.
+  it: La password e i file verrebbero inviati come testo normale. Chiunque sulla rete potrebbe leggerli. Consenti solo per un server su una rete attendibile.
+  pl: Hasło i pliki zostałyby wysłane jako zwykły tekst. Każdy w tej sieci mógłby je odczytać. Zezwalaj na to tylko dla serwera w zaufanej sieci.
+  uk: Пароль і файли буде надіслано відкритим текстом. Їх може прочитати будь-хто в мережі. Дозволяйте це лише для сервера в мережі, якій ви довіряєте.
+  sk: Heslo a súbory by sa odoslali ako obyčajný text. Mohol by ich prečítať ktokoľvek v sieti. Povoľte to iba pre server v dôveryhodnej sieti.
+  cs: Heslo i soubory by byly odeslány jako prostý text. Mohl by si je přečíst kdokoli v síti. Povolte to pouze pro server v důvěryhodné síti.
 redirect.title:
   en: "Get it from another server?"
   zh-TW: "要從另一台伺服器取得嗎？"
@@ -664,6 +1097,12 @@ redirect.title:
   fr: "L'obtenir depuis un autre serveur ?"
   ko: "다른 서버에서 가져올까요?"
   th: "รับจากเซิร์ฟเวอร์อื่นหรือไม่"
+  vi: Lấy từ một máy chủ khác?
+  it: Ottenerlo da un altro server?
+  pl: Pobrać z innego serwera?
+  uk: Отримати з іншого сервера?
+  sk: Získať z iného servera?
+  cs: Získat z jiného serveru?
 redirect.body:
   en: "The server sends “%{name}” on to %{host}. Arke goes there without your user name and password, and won't ask again for this location."
   zh-TW: "伺服器把「%{name}」轉到 %{host}。前往時不會帶上你的帳號密碼，這個位置之後不會再問。"
@@ -676,6 +1115,12 @@ redirect.body:
   fr: "Le serveur renvoie « %{name} » vers %{host}. Arke s'y rend sans votre nom d'utilisateur ni votre mot de passe et ne redemandera pas pour cet emplacement."
   ko: "서버가 “%{name}”을(를) %{host}(으)로 보냅니다. Arke는 사용자 이름과 암호 없이 그곳으로 이동하며, 이 위치에서는 다시 묻지 않습니다."
   th: "เซิร์ฟเวอร์ส่งต่อ “%{name}” ไปยัง %{host} Arke จะไปที่นั่นโดยไม่ส่งชื่อผู้ใช้และรหัสผ่านของคุณ และจะไม่ถามอีกสำหรับตำแหน่งนี้"
+  vi: Máy chủ chuyển “%{name}” sang %{host}. Arke sẽ đến đó mà không kèm tên người dùng và mật khẩu của bạn, và sẽ không hỏi lại cho vị trí này.
+  it: Il server inoltra “%{name}” a %{host}. Arke vi accede senza il tuo nome utente e la tua password e non lo chiederà più per questa posizione.
+  pl: "Serwer przekierowuje „%{name}” do: %{host}. Arke przejdzie tam bez Twojej nazwy użytkownika i hasła i nie zapyta ponownie o tę lokalizację."
+  uk: Сервер перенаправляє «%{name}» на %{host}. Arke перейде туди без вашого імені користувача й пароля й не питатиме про це розташування знову.
+  sk: Server presmeruje „%{name}“ na %{host}. Arke tam prejde bez vášho používateľského mena a hesla a už sa na toto umiestnenie nespýta.
+  cs: Server přesměrovává „%{name}“ na %{host}. Arke tam přejde bez vašeho uživatelského jména a hesla a pro toto umístění se již nezeptá.
 redirect.sign_in_body:
   en: "This location sends Arke on to %{host}. Arke goes there without your user name and password, and won't ask again for this location."
   zh-TW: "這個位置把 Arke 轉到 %{host}。前往時不會帶上你的帳號密碼，這個位置之後不會再問。"
@@ -688,6 +1133,12 @@ redirect.sign_in_body:
   fr: "Cet emplacement renvoie Arke vers %{host}. Arke s'y rend sans votre nom d'utilisateur ni votre mot de passe et ne redemandera pas pour cet emplacement."
   ko: "이 위치는 Arke를 %{host}(으)로 보냅니다. Arke는 사용자 이름과 암호 없이 그곳으로 이동하며, 이 위치에서는 다시 묻지 않습니다."
   th: "ตำแหน่งนี้ส่ง Arke ต่อไปยัง %{host} Arke จะไปที่นั่นโดยไม่ส่งชื่อผู้ใช้และรหัสผ่านของคุณ และจะไม่ถามอีกสำหรับตำแหน่งนี้"
+  vi: Vị trí này chuyển Arke sang %{host}. Arke sẽ đến đó mà không kèm tên người dùng và mật khẩu của bạn, và sẽ không hỏi lại cho vị trí này.
+  it: Questa posizione indirizza Arke a %{host}. Arke vi accede senza il tuo nome utente e la tua password e non lo chiederà più per questa posizione.
+  pl: "Ta lokalizacja przekierowuje Arke do: %{host}. Arke przejdzie tam bez Twojej nazwy użytkownika i hasła i nie zapyta ponownie o tę lokalizację."
+  uk: Це розташування перенаправляє Arke на %{host}. Arke перейде туди без вашого імені користувача й пароля й не питатиме про це розташування знову.
+  sk: Toto umiestnenie presmeruje Arke na %{host}. Arke tam prejde bez vášho používateľského mena a hesla a už sa na toto umiestnenie nespýta.
+  cs: Toto umístění přesměrovává Arke na %{host}. Arke tam přejde bez vašeho uživatelského jména a hesla a pro toto umístění se již nezeptá.
 redirect.go:
   en: "Go there"
   zh-TW: "前往"
@@ -700,6 +1151,48 @@ redirect.go:
   fr: "Y aller"
   ko: "이동"
   th: "ไปที่นั่น"
+  vi: Đi đến đó
+  it: Vai
+  pl: Przejdź tam
+  uk: Перейти
+  sk: Prejsť tam
+  cs: Přejít tam
+net.old_key_title:
+  en: This server proves who it is in an outdated way
+  zh-TW: 這台伺服器用過時的方式證明身分
+  zh-CN: 此服务器用过时的方式证明身份
+  de: Dieser Server weist sich auf veraltete Weise aus
+  es: Este servidor se identifica de una forma obsoleta
+  pt-BR: Este servidor se identifica de uma forma desatualizada
+  ja: このサーバーは古い方式で身元を証明します
+  ru: Этот сервер подтверждает себя устаревшим способом
+  fr: Ce serveur prouve son identité d'une manière obsolète
+  ko: 이 서버는 오래된 방식으로 신원을 증명합니다
+  th: เซิร์ฟเวอร์นี้ยืนยันตัวตนด้วยวิธีที่ล้าสมัย
+  vi: Máy chủ này chứng minh danh tính theo cách đã lỗi thời
+  it: Questo server dimostra la propria identità in modo obsoleto
+  pl: Ten serwer potwierdza swoją tożsamość w przestarzały sposób
+  uk: Цей сервер підтверджує себе застарілим способом
+  sk: Tento server preukazuje svoju totožnosť zastaraným spôsobom
+  cs: Tento server prokazuje svou totožnost zastaralým způsobem
+net.old_key_body:
+  en: "It only signs with SHA-1 (ssh-rsa), which can be forged, so another computer could pass itself off as this server. Allow this only for a server on a network you trust."
+  zh-TW: 它只支援 SHA-1（ssh-rsa）簽章，這種簽章可能被偽造，別的電腦有機會冒充這台伺服器。只在你信任的網路上的伺服器才允許。
+  zh-CN: 它只支持 SHA-1（ssh-rsa）签名，这种签名可能被伪造，别的电脑有机会冒充此服务器。只在你信任的网络上的服务器才允许。
+  de: "Er signiert nur mit SHA-1 (ssh-rsa). Das lässt sich fälschen, sodass sich ein anderer Computer als dieser Server ausgeben könnte. Erlauben Sie dies nur für einen Server in einem Netzwerk, dem Sie vertrauen."
+  es: "Solo firma con SHA-1 (ssh-rsa), que se puede falsificar, así que otro equipo podría hacerse pasar por este servidor. Permítalo solo para un servidor de una red de confianza."
+  pt-BR: "Ele só assina com SHA-1 (ssh-rsa), que pode ser falsificado, então outro computador poderia se passar por este servidor. Permita isso somente para um servidor em uma rede em que você confia."
+  ja: SHA-1（ssh-rsa）の署名にしか対応していません。この署名は偽造できるため、別のコンピューターがこのサーバーになりすますおそれがあります。信頼できるネットワーク上のサーバーに対してのみ許可してください。
+  ru: "Он подписывает только с помощью SHA-1 (ssh-rsa). Такую подпись можно подделать, и другой компьютер сможет выдать себя за этот сервер. Разрешайте это только для сервера в сети, которой доверяете."
+  fr: "Il ne signe qu'avec SHA-1 (ssh-rsa), qui peut être falsifié : un autre ordinateur pourrait se faire passer pour ce serveur. Ne l'autorisez que pour un serveur sur un réseau de confiance."
+  ko: "SHA-1(ssh-rsa) 서명만 지원합니다. 이 서명은 위조될 수 있어 다른 컴퓨터가 이 서버인 것처럼 가장할 수 있습니다. 신뢰하는 네트워크의 서버에만 허용하세요."
+  th: "เซิร์ฟเวอร์นี้ลงลายเซ็นด้วย SHA-1 (ssh-rsa) เท่านั้น ซึ่งปลอมแปลงได้ คอมพิวเตอร์เครื่องอื่นจึงอาจแอบอ้างเป็นเซิร์ฟเวอร์นี้ อนุญาตเฉพาะเซิร์ฟเวอร์บนเครือข่ายที่คุณเชื่อถือ"
+  vi: "Máy chủ chỉ ký bằng SHA-1 (ssh-rsa), loại chữ ký có thể bị giả mạo, nên máy tính khác có thể mạo danh máy chủ này. Chỉ cho phép với máy chủ trên mạng mà bạn tin cậy."
+  it: "Firma solo con SHA-1 (ssh-rsa), che può essere falsificato: un altro computer potrebbe spacciarsi per questo server. Consentilo solo per un server su una rete attendibile."
+  pl: "Podpisuje tylko za pomocą SHA-1 (ssh-rsa), a taki podpis można sfałszować, więc inny komputer mógłby podszyć się pod ten serwer. Zezwalaj na to tylko dla serwera w sieci, której ufasz."
+  uk: "Він підписує лише за допомогою SHA-1 (ssh-rsa). Такий підпис можна підробити, тож інший комп'ютер зможе видати себе за цей сервер. Дозволяйте це лише для сервера в мережі, якій довіряєте."
+  sk: "Podpisuje len pomocou SHA-1 (ssh-rsa), čo sa dá sfalšovať, takže iný počítač by sa mohol vydávať za tento server. Povoľte to len pre server v sieti, ktorej dôverujete."
+  cs: "Podepisuje jen pomocí SHA-1 (ssh-rsa), což lze zfalšovat, takže jiný počítač by se mohl vydávat za tento server. Povolte to jen pro server v síti, které důvěřujete."
 net.insecure_allow:
   en: Allow for this location
   zh-TW: 允許這個位置
@@ -712,3 +1205,9 @@ net.insecure_allow:
   fr: "Autoriser pour cet emplacement"
   ko: "이 위치에 허용"
   th: "อนุญาตสำหรับตำแหน่งนี้"
+  vi: Cho phép với vị trí này
+  it: Consenti per questa posizione
+  pl: Zezwalaj dla tej lokalizacji
+  uk: Дозволити для цього розташування
+  sk: Povoliť pre toto umiestnenie
+  cs: Povolit pro toto umístění

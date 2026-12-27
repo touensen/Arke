@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The thread that talks to the program dropped files come from (#456).
 //!
 //! Every call into the source runs here: getting an item's contents, reading its stream, saving
@@ -43,7 +47,7 @@ use windows::core::{AgileReference, HRESULT, Owned, PCWSTR, w};
 
 use super::{
     AsyncOperation, CHUNK, ComThread, Contents, Fetched, Item, Source, Stop, contents,
-    current_thread, query, registered, write_storage,
+    current_thread, listed_files, query, registered, write_storage,
 };
 
 /// The first read asked of a stream. NetEase UU Remote answers reads this big, where a 1 MiB
@@ -153,6 +157,8 @@ pub(super) enum Ask {
     Save(PathBuf),
     /// Tell a source that finishes later how the drop went: the result, and whether it copied.
     End(HRESULT, bool),
+    /// List the files a source makes once the drop has returned (`CF_HDROP`), made now.
+    List,
 }
 
 /// An answer, in the order asked (`End` has none).
@@ -160,6 +166,7 @@ pub(super) enum Answer {
     Opened(windows::core::Result<Opened>),
     Read(ReadDone),
     Saved(windows::core::Result<()>),
+    Listed(windows::core::Result<Vec<PathBuf>>),
 }
 
 /// An item's contents, as far as the worker needs to know.
@@ -180,7 +187,7 @@ pub(super) struct ReadDone {
     pub(super) asked: usize,
     /// How many arrived, at most `asked`.
     pub(super) got: usize,
-    /// What the stream said: `S_FALSE` at its end.
+    /// What the stream said: `S_FALSE` at its end, and with some streams before it.
     pub(super) hr: HRESULT,
     /// How long the source took.
     pub(super) took: Duration,
@@ -199,6 +206,16 @@ impl ReadDone {
             took: Duration::ZERO,
             pinned: false,
         }
+    }
+
+    /// Whether it gave less than the stream was asked for.
+    pub(super) fn short(&self) -> bool {
+        let asked = if self.pinned {
+            self.asked.min(FIRST_CHUNK)
+        } else {
+            self.asked
+        };
+        self.got < asked
     }
 }
 
@@ -257,6 +274,8 @@ struct Shared {
     stop: AtomicBool,
     /// The thread has let go of everything and is ending.
     done: AtomicBool,
+    /// The log said a read is slow ([`Link::watch`]).
+    slow_said: AtomicBool,
     /// The read being made.
     reading: Mutex<Reading>,
 }
@@ -270,6 +289,7 @@ impl Shared {
             asked: if owner { Some(Signal::new()?) } else { None },
             stop: AtomicBool::new(false),
             done: AtomicBool::new(false),
+            slow_said: AtomicBool::new(false),
             reading: Mutex::new(Reading::default()),
         })
     }
@@ -403,7 +423,11 @@ impl Link {
 
     /// The next message from the source's thread on `from`. Cancel ends the wait, and interrupts
     /// the call the thread is making.
-    fn wait_for<T>(&self, from: &flume::Receiver<T>, cancel: &AtomicBool) -> Result<T, Stop> {
+    fn wait_for<T: 'static>(
+        &self,
+        from: &flume::Receiver<T>,
+        cancel: &AtomicBool,
+    ) -> Result<T, Stop> {
         loop {
             match from.try_recv() {
                 Ok(message) => return Ok(message),
@@ -428,6 +452,18 @@ impl Link {
             return;
         }
         let mut reading = self.shared.reading.lock();
+        // Said once a drop: a source that stalls shows in the log, not only as a job that waits
+        // (#1705). It is waited for all the same, as File Explorer waits; Cancel ends it.
+        if let Some((since, _)) = reading.current
+            && since.elapsed() >= super::SLOW_SOURCE
+            && !self.shared.slow_said.swap(true, Ordering::Relaxed)
+        {
+            log::info!(
+                "a read of a file from the program it comes from hasn't come back in {:?}; \
+                 waiting for it (Cancel stops it)",
+                super::SLOW_SOURCE
+            );
+        }
         if let Some((since, len)) = reading.current
             && len > FIRST_CHUNK
             && since.elapsed() >= RECOVER_AFTER
@@ -515,8 +551,9 @@ impl Serving {
 
 /// Cancels the call thread `id` is making into another process or apartment, if any. Callers
 /// name the source thread while its handle is held open, or while it serves the link (see
-/// [`Link`]), so the id is no other thread's.
-fn cancel_call(id: u32) {
+/// [`Link`]), or their own thread while it holds them (`CancelsCalls`), so the id is no other
+/// thread's.
+pub(super) fn cancel_call(id: u32) {
     // Ignored: it fails when the thread isn't calling out, and then there is nothing to cancel.
     // SAFETY: plain call; fails harmlessly when the thread isn't calling out.
     let _ = unsafe { CoCancelCall(id, 0) };
@@ -730,6 +767,7 @@ impl Server {
             Ask::Open(n) => Some(Answer::Opened(self.open(n))),
             Ask::Read(buffer, len) => Some(Answer::Read(self.read(buffer, len, shared))),
             Ask::Save(path) => Some(Answer::Saved(self.save(&path, shared))),
+            Ask::List => Some(Answer::Listed(self.list(shared))),
             Ask::End(hr, ok) => {
                 self.open = None;
                 if let Bodies::Later { operation, .. } = &mut self.bodies
@@ -835,6 +873,24 @@ impl Server {
         }
     }
 
+    /// Asks a source that makes its files once the drop has returned for them. The call lasts as
+    /// long as the making (a browser's download), so Cancel has to be able to interrupt it.
+    fn list(&mut self, shared: &Shared) -> windows::core::Result<Vec<PathBuf>> {
+        if shared.stop.load(Ordering::Relaxed) {
+            return Err(E_ABORT.into());
+        }
+        if !self.cancellable {
+            self.cancellable = enable_cancellation();
+        }
+        let Bodies::Later { resolved, .. } = &self.bodies else {
+            return Err(E_UNEXPECTED.into());
+        };
+        match resolved {
+            Ok(data) => listed_files(data),
+            Err(hr) => Err((*hr).into()),
+        }
+    }
+
     fn save(&mut self, path: &Path, shared: &Shared) -> windows::core::Result<()> {
         let Some(Contents::Storage(storage)) = self.open.take() else {
             return Err(E_UNEXPECTED.into());
@@ -877,8 +933,9 @@ fn seek_to(stream: &IStream, pos: u64) -> Result<(), HRESULT> {
     unsafe { stream.Seek(pos, STREAM_SEEK_SET, None) }.map_err(|e| e.code())
 }
 
-/// Makes this thread's calls cancellable (`CoCancelCall`); undone when it ends (`serve`).
-fn enable_cancellation() -> bool {
-    // SAFETY: plain call on this thread, paired in `serve`.
+/// Makes this thread's calls cancellable (`CoCancelCall`); undone when it ends (`serve`), or when
+/// the guard that asked drops (`CancelsCalls`).
+pub(super) fn enable_cancellation() -> bool {
+    // SAFETY: plain call on this thread, paired in `serve` or `CancelsCalls`.
     unsafe { CoEnableCallCancellation(None) }.is_ok()
 }

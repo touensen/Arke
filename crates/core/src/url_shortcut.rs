@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Internet shortcuts (`.url` files): the icon one names. Windows reads `IconFile` and `IconIndex`
 //! from the `[InternetShortcut]` section for the icon of the shortcut (Steam's game shortcuts
 //! point at an `.ico` it keeps), so Arke does the same. Pure: no file is read here.

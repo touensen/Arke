@@ -12,6 +12,7 @@ doctest = false
 
 [dependencies]
 arke-core.workspace = true
+arke-lang.workspace = true
 arke-remote.workspace = true
 flume.workspace = true
 image.workspace = true
@@ -20,14 +21,15 @@ parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# The encoding of the system's language (`windows/text.rs`), and names and archive entries in the
+# locale's legacy character set (`linux/system.rs`)
+encoding_rs.workspace = true
 # The temp folders of `test-support`
 tempfile = { workspace = true, optional = true }
 
 # The C library: local time and disk space (`linux/time.rs`, `linux/mounts.rs`)
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
-# Names and archive entries in the locale's legacy character set (`linux/system.rs`)
-encoding_rs.workspace = true
 # The descriptions of file types in shared-mime-info's XML (`linux/mime.rs`)
 quick-xml.workspace = true
 # SVG icons of the desktop's icon theme (`linux/icons.rs`), with the copy GPUI already draws with
@@ -74,6 +76,8 @@ features = [
     # (windows/video.rs)
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
+    # Whether Windows has the text drawing Arke's windows need (IDWriteFactory5)
+    "Win32_Graphics_DirectWrite",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
@@ -108,6 +112,8 @@ features = [
     "Win32_System_Ioctl",
     # Crash log: which module faulted
     "Win32_System_Diagnostics_Debug",
+    # Problem reports and the log: how many threads Arke has (a snapshot of the system's threads)
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Kernel",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",

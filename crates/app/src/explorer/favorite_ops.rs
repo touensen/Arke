@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Adding a folder or file to the favorites and taking it off them, wherever in the window that is
 //! asked: what it says, and Undo, are on the pane's notice.
 
@@ -9,7 +13,7 @@ use gpui::{App, Context};
 use rust_i18n::t;
 
 use super::{Explorer, NoticeAction};
-use crate::settings::{PinPlace, SettingsStore};
+use crate::settings::{PinPlace, Settings, SettingsStore};
 
 impl Explorer {
     /// "Add to favorites" or "Remove from favorites" in the menu of `targets`, or of the folder
@@ -62,17 +66,41 @@ impl Explorer {
             return false;
         };
         let text = t!("sidebar.favorite_removed").into_owned();
+        self.offer_settings_undo(text, move |st| st.put_back_favorite(&removed, &places), cx);
+        true
+    }
+
+    /// Takes the group of favorites called `name` apart (#1272): its favorites stay, in none. With
+    /// Undo on the toast, as for a favorite removed.
+    pub(crate) fn remove_favorite_group(&mut self, name: &str, cx: &mut Context<Self>) {
+        let mut removed = None;
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| removed = st.remove_favorite_group(name), cx);
+        });
+        if let Some(removed) = removed {
+            let text = t!("sidebar.group_removed", name = name).into_owned();
+            let undo = move |st: &mut Settings| st.put_back_favorite_group(&removed);
+            self.offer_settings_undo(text, undo, cx);
+        }
+    }
+
+    /// Says `text` on a toast with Undo, which does `undo` to the settings.
+    fn offer_settings_undo(
+        &mut self,
+        text: String,
+        undo: impl Fn(&mut Settings) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.notice.text = Some(text.clone());
         self.notice.actions = vec![NoticeAction {
             text,
             label: t!("toast.undo").into_owned().into(),
             run: Rc::new(move |cx: &mut App| {
                 SettingsStore::global(cx).update(cx, |s, cx| {
-                    s.update(|st| st.put_back_favorite(&removed, &places), cx);
+                    s.update(&undo, cx);
                 });
             }),
         }];
         cx.notify();
-        true
     }
 }

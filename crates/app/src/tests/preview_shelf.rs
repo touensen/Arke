@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for PDF and Office previews, cloud sync states and the shelf.
 
 use super::*;
@@ -105,6 +109,68 @@ fn online_only_pdfs_are_not_rendered(cx: &mut TestAppContext) {
         )
     });
     assert!(shell.pdf_renders.lock().is_empty());
+}
+
+/// What Quick Look says of a PDF the system failed to draw with `code`, and no program has a
+/// thumbnail for.
+fn pdf_failure(cx: &mut TestAppContext, code: i32) -> String {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\p", vec![file("broken.pdf", 100)]);
+    let shell = Arc::new(FakeShell::default());
+    *shell.pdf_fails_with.lock() = Some(code);
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
+    wait_until(cx, &view, "load", loaded(r"C:\p"));
+    cx.simulate_keystrokes("down space");
+    wait_until_app(cx, &view, "the reason", |v, cx| {
+        matches!(
+            v.preview.read(cx).shown().map(|p| &p.body),
+            Some(PreviewBody::Unreadable(_))
+        )
+    });
+    view.update(cx, |v, cx| {
+        match v.preview.read(cx).shown().map(|p| &p.body) {
+            Some(PreviewBody::Unreadable(reason)) => reason.to_string(),
+            _ => String::new(),
+        }
+    })
+}
+
+/// A Windows without its PDF component (a slimmed-down one answers "Class not registered") says
+/// so, not that the file may be protected or damaged (#1729); any other failure keeps its text.
+#[gpui::test]
+fn a_windows_without_the_pdf_component_says_so(cx: &mut TestAppContext) {
+    const CLASS_NOT_REGISTERED: i32 = -2_147_221_164;
+    let text = pdf_failure(cx, CLASS_NOT_REGISTERED);
+    assert!(text.contains("no PDF preview component"), "{text}");
+    assert!(!text.contains("damaged"), "{text}");
+}
+
+/// #2608: without Windows' PDF component, the first page as the PDF program's thumbnail provider
+/// makes it stands in for the text.
+#[gpui::test]
+fn a_pdf_windows_cant_draw_shows_a_programs_picture(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\p", vec![file("a.pdf", 100)]);
+    let shell = Arc::new(FakeShell::default());
+    *shell.pdf_fails_with.lock() = Some(-2_147_221_164);
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
+    wait_until(cx, &view, "load", loaded(r"C:\p"));
+    cx.simulate_keystrokes("down space");
+    wait_until_app(cx, &view, "the picture", |v, cx| {
+        matches!(
+            v.preview.read(cx).shown().map(|p| &p.body),
+            Some(PreviewBody::Image { .. })
+        )
+    });
+}
+
+#[gpui::test]
+fn a_pdf_that_cant_be_opened_keeps_its_text(cx: &mut TestAppContext) {
+    const ACCESS_DENIED: i32 = -2_147_024_891;
+    assert_eq!(
+        pdf_failure(cx, ACCESS_DENIED),
+        t!("preview.pdf_unreadable").into_owned()
+    );
 }
 
 /// Sync states come from the shell's scan (placeholders not in sync) and from attributes (plain
@@ -507,7 +573,7 @@ fn shelf_collects_items_and_copies_or_moves_them(cx: &mut TestAppContext) {
         v.navigate(PathBuf::from(r"C:\dest"), NavKind::New, cx);
     });
     wait_until(cx, &view, "dest", loaded(r"C:\dest"));
-    view.update(cx, |v, cx| v.shelf_to_here(false, cx));
+    view.update(cx, |v, cx| whole_shelf_to_here(v, false, cx));
     wait_shell("copy", || !shell.ops().is_empty());
     assert_eq!(
         shell.ops()[0],
@@ -550,7 +616,7 @@ fn shelf_collects_items_and_copies_or_moves_them(cx: &mut TestAppContext) {
     );
 
     // "Move here" moves them; once they're gone from their folders they leave the shelf.
-    view.update(cx, |v, cx| v.shelf_to_here(true, cx));
+    view.update(cx, |v, cx| whole_shelf_to_here(v, true, cx));
     wait_shell("move", || shell.ops().len() == 3);
     assert!(matches!(shell.ops()[2], FileOp::Move { .. }));
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -559,6 +625,101 @@ fn shelf_collects_items_and_copies_or_moves_them(cx: &mut TestAppContext) {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// #2203: the shelf's buttons as commands, for the keyboard: "Show shelf" opens it with the
+/// keyboard on its first item (over the content while the sidebar is collapsed), and copying and clearing say what they did, on a page too.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_shelf_works_from_the_keyboard(cx: &mut TestAppContext) {
+    use crate::workspace::{ClearShelf, OpenSettings, ShelfCopyHere, ShowShelf};
+    let focused = |cx: &mut VisualTestContext| {
+        for _ in 0..3 {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
+        let screen = super::screen::Screen::read(cx);
+        screen.focused().map(|n| n.label().to_owned())
+    };
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\one", vec![file("a.txt", 1), file("b.txt", 1)]);
+    fs.insert_dir(r"C:\dest", vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\one");
+    super::screen::connect(cx);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\one"));
+    let notice = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.notice.text.clone());
+
+    // Nothing on it: said, not silent.
+    cx.dispatch_action(ShelfCopyHere);
+    cx.run_until_parked();
+    assert_eq!(notice(cx), Some(t!("shelf.nothing_held").into_owned()));
+
+    cx.simulate_keystrokes("ctrl-a ctrl-shift-a");
+    for collapsed in [false, true] {
+        cx.update(|_, cx| {
+            crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(move |st| st.sidebar_collapsed = collapsed, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.dispatch_action(ShowShelf);
+        let item = focused(cx).expect("an item");
+        assert!(item.starts_with("a.txt"), "{item}");
+        // Enter opens it, and Escape gives the keyboard back to the list.
+        shell.opened.lock().clear();
+        cx.simulate_keystrokes("down enter");
+        wait_shell_in(cx, "opened", || !shell.opened.lock().is_empty());
+        assert_eq!(*shell.opened.lock(), [PathBuf::from(r"C:\one\b.txt")]);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.debug_bounds("shelf-row").is_none(),
+            collapsed,
+            "the sidebar opened for the keyboard goes with it"
+        );
+    }
+
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(r"C:\dest"), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "dest", loaded(r"C:\dest"));
+    cx.dispatch_action(ShelfCopyHere);
+    wait_shell("copy", || shell.ops().len() == 1);
+    wait_until(cx, &view, "copied", |v| v.running.count() == 0);
+    // However short, that it is done is said, and of what (the fake shell counts no items).
+    for _ in 0..3 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    let screen = super::screen::Screen::read(cx);
+    let said = screen.labels("Status");
+    let done = t!("ops.state_done_other", count = 0, time = "").into_owned();
+    let done = done.trim_end_matches([' ', '·']);
+    assert!(
+        said.iter().any(|s| s.contains("a.txt") && s.contains(done)),
+        "{said:?}"
+    );
+
+    // On a page there is no folder to copy into, and no notice to say it in.
+    cx.dispatch_action(OpenSettings);
+    cx.run_until_parked();
+    cx.dispatch_action(ShelfCopyHere);
+    cx.run_until_parked();
+    let screen = super::screen::Screen::read(cx);
+    let no_folder = t!("shelf.no_folder").into_owned();
+    assert!(
+        screen.with_role("Status").any(|n| n.label() == no_folder),
+        "said on the page"
+    );
+    assert_eq!(shell.ops().len(), 1);
+    cx.dispatch_action(ClearShelf);
+    cx.run_until_parked();
+    assert!(shelf_paths(cx).is_empty());
 }
 
 /// Items that disappear stay on the shelf, marked missing, and aren't copied.
@@ -595,7 +756,7 @@ fn missing_shelf_items_are_marked_and_skipped(cx: &mut TestAppContext) {
         v.navigate(PathBuf::from(r"C:\dest"), NavKind::New, cx);
     });
     wait_until(cx, &view, "dest", loaded(r"C:\dest"));
-    view.update(cx, |v, cx| v.shelf_to_here(false, cx));
+    view.update(cx, |v, cx| whole_shelf_to_here(v, false, cx));
     wait_shell("copy", || !shell.ops().is_empty());
     assert_eq!(
         shell.ops()[0],
@@ -677,7 +838,7 @@ fn dragging_the_preview_edge_resizes_and_saves_it(cx: &mut TestAppContext) {
     let wider = shell.pdf_renders.lock().last().map(|(_, _, size)| size.0);
     assert!(wider > first.map(|size| size.0), "{first:?} → {wider:?}");
 
-    // Way past what the list's columns need: the list keeps its room.
+    // Way past what the list can give: the list keeps its minimum (its columns scroll).
     let edge = view.update(cx, |v, _| v.list_bounds_for_test()).right();
     let grab = point(edge + px(3.), y);
     cx.simulate_mouse_down(grab, MouseButton::Left, Modifiers::none());
@@ -691,7 +852,11 @@ fn dragging_the_preview_edge_resizes_and_saves_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let room = view.update(cx, |v, _| v.preview_room_for_test());
     assert_eq!(width(&view, cx), px(room));
-    assert!(room < 960. && room > 400., "{room}");
+    assert!(room > 400., "{room}");
+    let (list, bare) = view.update(cx, |v, _| {
+        (v.list_bounds_for_test().size.width, v.bare_list_width())
+    });
+    assert!(list >= bare - px(1.), "{list:?} keeps {bare:?}");
 
     // Double click on the edge: automatic again.
     let edge = view.update(cx, |v, _| v.list_bounds_for_test()).right();
@@ -721,6 +886,91 @@ fn slide(v: &Explorer, cx: &App) -> Option<(usize, usize)> {
     match v.preview.read(cx).shown().map(|p| &p.body) {
         Some(PreviewBody::Slides(view)) => Some((view.page, view.deck.slides.len())),
         _ => None,
+    }
+}
+
+/// In a view whose items sit side by side, Left and Right in Quick Look go to the next file also
+/// from a presentation; Page Up and Page Down turn its slides there, as they do in Details (#2416).
+#[gpui::test]
+fn arrows_leave_a_presentation_where_items_are_side_by_side(cx: &mut TestAppContext) {
+    use crate::explorer::ViewMode;
+    use arke_core::office::fixtures;
+    let fs = FakeFs::new();
+    let deck = fixtures::pptx(&[("One", &["a"]), ("Two", &[]), ("Three", &["b"])], None);
+    let names = ["a.txt", "b.pptx", "c.txt"];
+    let size = deck.len() as u64;
+    fs.insert_dir(
+        r"C:\o",
+        vec![file(names[0], 1), file(names[1], size), file(names[2], 1)],
+    );
+    for (name, bytes) in names.into_iter().zip([b"a".to_vec(), deck, b"c".to_vec()]) {
+        fs.set_content(Path::new(r"C:\o").join(name), bytes);
+    }
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\o");
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    for mode in [ViewMode::Icons, ViewMode::Photos, ViewMode::List] {
+        view.update(cx, |v, cx| {
+            v.pick_view_mode(mode, cx);
+            v.select_index(1, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("space");
+        wait_until_app(cx, &view, "slides", |v, cx| slide(v, cx) == Some((0, 3)));
+        cx.simulate_keystrokes("pagedown");
+        wait_until_app(cx, &view, "slide 2", |v, cx| slide(v, cx) == Some((1, 3)));
+        cx.simulate_keystrokes("pageup");
+        wait_until_app(cx, &view, "slide 1", |v, cx| slide(v, cx) == Some((0, 3)));
+        assert_eq!(view.update(cx, |v, _| selected_names(v)), [names[1]]);
+        cx.simulate_keystrokes("right");
+        assert_eq!(
+            view.update(cx, |v, _| selected_names(v)),
+            [names[2]],
+            "{mode:?}"
+        );
+        cx.simulate_keystrokes("left left");
+        assert_eq!(
+            view.update(cx, |v, _| selected_names(v)),
+            [names[0]],
+            "{mode:?}: past the presentation"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+}
+
+/// However long a language's words for Quick Look's keys, where the file is in the folder and the
+/// buttons beside it stay on the narrowest card that shows them.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn key_hints_leave_room_for_the_position(cx: &mut TestAppContext) {
+    use arke_core::office::fixtures;
+    use gpui::px;
+    let fs = FakeFs::new();
+    let deck = fixtures::pptx(&[("One", &["a"]), ("Two", &[])], None);
+    fs.insert_dir(
+        r"C:\o",
+        vec![file("b.pptx", deck.len() as u64), file("c.txt", 1)],
+    );
+    fs.set_content(r"C:\o\b.pptx", deck);
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\o");
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    cx.simulate_resize(gpui::size(px(730.), px(600.)));
+    view.update(cx, |v, cx| v.select_index(0, cx));
+    cx.simulate_keystrokes("space");
+    wait_until_app(cx, &view, "slides", |v, cx| slide(v, cx) == Some((0, 2)));
+    let mut at = None;
+    for locale in arke_lang::codes() {
+        rust_i18n::set_locale(locale);
+        view.update(cx, |_, cx| cx.notify());
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let hints = cx.debug_bounds("ql-hints").expect("the hints");
+        let next = cx.debug_bounds("ql-next-item").expect("the button");
+        assert!(hints.size.width > px(0.), "{locale}");
+        // The longer words of one language would push it out from where it is in another.
+        if let Some(before) = at.replace(next.right()) {
+            assert_eq!(next.right(), before, "{locale}");
+        }
     }
 }
 
@@ -1076,6 +1326,47 @@ fn a_wide_spreadsheet_scrolls_sideways_in_the_pane(cx: &mut TestAppContext) {
     assert!(
         now.0 < -50.,
         "the thumb dragged right scrolls the columns: {now:?}"
+    );
+}
+
+/// #2534: turning the wheel past the end of a spreadsheet leaves the row numbers beside their rows
+/// and the column letters over their columns.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_spreadsheets_numbers_stay_with_their_rows_at_the_end(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let book = arke_core::office::fixtures::xlsx(&[("Data", &wide_sheet(80, 30))], &[], "");
+    fs.insert_dir(r"C:\w", vec![file("wide.xlsx", book.len() as u64)]);
+    fs.set_content(Path::new(r"C:\w\wide.xlsx"), book);
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\w");
+    wait_until(cx, &view, "load", loaded(r"C:\w"));
+    show_preview_pane(cx);
+    cx.simulate_keystrokes("down");
+    wait_until_app(cx, &view, "sheet", |v, cx| {
+        matches!(
+            v.preview.read(cx).shown().map(|p| &p.body),
+            Some(PreviewBody::Workbook(_))
+        )
+    });
+    cx.run_until_parked();
+    let sheet = cx.debug_bounds("preview-sheet").expect("the grid is drawn");
+    // Close to the end first, then a turn that reaches past it.
+    let (_, max) = pane_scroll(cx, &view);
+    plain_wheel(cx, sheet.center(), 20. - max.1);
+    plain_wheel(cx, sheet.center(), -100.);
+    shift_wheel(cx, sheet.center(), 20. - max.0);
+    shift_wheel(cx, sheet.center(), -100.);
+
+    let row = cx.debug_bounds("sheet-row-80").expect("the last row");
+    let number = cx.debug_bounds("sheet-number-80").expect("its number");
+    assert!(
+        (row.top() - number.top()).abs() < gpui::px(2.),
+        "{number:?} beside {row:?}"
+    );
+    let letter = cx.debug_bounds("sheet-column-30").expect("its letter");
+    assert!(
+        (row.right() - letter.right()).abs() < gpui::px(2.),
+        "{letter:?} over the end of {row:?}"
     );
 }
 

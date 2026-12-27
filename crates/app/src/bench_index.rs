@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! `arke --bench index [--bench-out file]`: build the whole-disk search index once, from scratch,
 //! and report how long it took and how much memory it used.
 //!
@@ -122,6 +126,7 @@ fn measure() -> Result<Report, BenchError> {
         Arc::new(|| true),
         defaults.search_skip_build_dirs,
         defaults.search_excluded,
+        crate::global_search::default_exclusions(true, &defaults.search_defaults_added_back),
     );
 
     let started = Instant::now();

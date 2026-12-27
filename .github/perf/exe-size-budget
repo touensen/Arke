@@ -2,7 +2,18 @@
 # workflow checks its own thin-LTO build against exe-size-budget-thin. First set to the size of
 # the 0.9.2 nightly (45,480,448 bytes) plus about 4%; the shipped 0.10.2 is 47,745,536 bytes, a
 # 0.11 release build 50,803,200, a 0.12 one 54,644,224, the shipped 0.13.0 55,590,400 and 0.13.1
-# 55,906,304.
+# 55,906,304 and 0.13.2 56,566,272. 0.14 is 59,443,712: changing files inside archives (about
+# 0.9 MB), the menu editor, writing to phones, FTP, and four languages (75 KB). 0.14.1 adds about
+# 1.2 MB in the thin-LTO build: the index kept up to date in place (a delta beside it, a file per
+# drive, merges written as they go, folder renames by id), the phone helper process, and
+# finishing copies the copy engine stops on for long paths. The shipped 0.14.2 is 61.4 MB, and
+# 0.15 is 67,669,504 bytes: about 5 MB of the app's own code (custom commands and the menu editor,
+# tags, the sidebar and its workspaces, tabs for each side of a split), 0.6 MB of texts with two
+# more languages, RSA host keys for SFTP (0.35 MB) and the rules of .gitignore (0.2 MB). The
+# shipped 0.15.0-rc.1 is 69,925,376: the clips that show what's new (2.3 MB, 24 files in light and
+# dark), kept as they are because smaller ones look worse. Pull requests don't see them: a build has
+# the next version's clips only from its RC on. The welcome page's clips of searching and of two
+# folders side by side add 0.8 MB; its other four are the same files as in what's new, stored once.
 # Raising it is a deliberate change: do it in the pull request that adds the weight, with a reason
 # in the commit message.
-56700000
+71100000

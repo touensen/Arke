@@ -340,6 +340,7 @@ mod tests {
                 focus_handle: cx.focus_handle(),
                 configuration: custom,
                 accepts_text_input: true,
+                painted: true,
             }
         });
         let view = window.root(cx).unwrap();
@@ -423,6 +424,7 @@ mod tests {
             focus_handle: cx.focus_handle(),
             configuration: TextInputConfiguration::default(),
             accepts_text_input: true,
+            painted: true,
         });
         let view = window.root(cx).unwrap();
         let mut test_window = cx.test_window(window.into());
@@ -502,25 +504,82 @@ mod tests {
         );
     }
 
+    /// Arke: a field that still has the focus but wasn't painted on a frame keeps its input
+    /// handler, so the platform keeps the input method on and what it composes (D#2075); with
+    /// the focus elsewhere the handler goes, as before.
+    #[gpui::test]
+    fn a_focused_field_not_painted_keeps_its_input_handler(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, cx| ConfigurationTestView {
+            focus_handle: cx.focus_handle(),
+            configuration: TextInputConfiguration::default(),
+            accepts_text_input: true,
+            painted: true,
+        });
+        let view = window.root(cx).unwrap();
+        let mut test_window = cx.test_window(window.into());
+        let window = AnyWindowHandle::from(window);
+        let focus = view.read_with(cx, |view, _| view.focus_handle.clone());
+        cx.update_window(window, |_, window, cx| {
+            window.focus(&focus, cx);
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+
+        use crate::PlatformWindow as _;
+        view.update(cx, |view, cx| {
+            view.painted = false;
+            cx.notify();
+        });
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        let kept = test_window.take_input_handler().expect("kept");
+        assert_eq!(kept.focus_id(), Some(focus.id));
+        test_window.set_input_handler(kept);
+        // Still not painted on the next frame: still kept.
+        cx.update_window(window, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        let kept = test_window.take_input_handler().expect("kept again");
+        test_window.set_input_handler(kept);
+        assert_eq!(
+            test_window.text_input_state_changes(),
+            vec![TextInputStateChange::FocusGained]
+        );
+
+        cx.update_window(window, |_, window, cx| {
+            window.blur(cx);
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        assert!(test_window.take_input_handler().is_none());
+    }
+
     struct ConfigurationTestView {
         focus_handle: FocusHandle,
         configuration: TextInputConfiguration,
         accepts_text_input: bool,
+        /// Arke: whether the field registers its input handler when painted.
+        painted: bool,
     }
 
     impl Render for ConfigurationTestView {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let view = cx.entity();
             let focus_handle = self.focus_handle.clone();
+            let painted = self.painted;
             div().size_full().track_focus(&self.focus_handle).child(
                 canvas(
                     |_, _, _| {},
                     move |bounds, _, window, cx| {
-                        window.handle_input(
-                            &focus_handle,
-                            ElementInputHandler::new(bounds, view),
-                            cx,
-                        );
+                        if painted {
+                            window.handle_input(
+                                &focus_handle,
+                                ElementInputHandler::new(bounds, view),
+                                cx,
+                            );
+                        }
                     },
                 )
                 .size_full(),

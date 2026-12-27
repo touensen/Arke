@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Settings > General > Settings data > Backup: export settings to `.json` for another machine, or
 //! import a backup.
 //!
@@ -20,10 +24,11 @@ use gpui::{
 };
 use rust_i18n::t;
 
+use super::rows::{readable, row_desc};
 use super::{Browse, SettingsEvent, SettingsPanel};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::settings::{BackupError, Settings, SettingsStore};
+use crate::settings::{BackupError, Programs, Settings, SettingsStore};
 use crate::shell::{KnownFolder, PlaceKind};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
@@ -32,10 +37,12 @@ use crate::workspace::Workspace;
 /// What the last backup action did, shown in the card.
 pub(super) enum BackupNote {
     Exported(PathBuf),
-    /// Imported file name and the settings from before the import, for undo.
+    /// Imported file name, the settings from before the import, for undo, and what the file would
+    /// have Arke run that isn't here: only shown until the user adds it.
     Imported {
         name: String,
         before: Box<Settings>,
+        programs: Programs,
     },
     Undone,
     Failed(String),
@@ -162,12 +169,14 @@ pub(super) fn import_settings(
                 Ok(imported) => {
                     let store = SettingsStore::global(cx);
                     let before = store.read(cx).settings.clone();
+                    let programs = before.offered_by(&imported);
                     store.update(cx, |s, cx| {
                         s.update(|st| *st = st.imported(imported), cx);
                     });
                     BackupNote::Imported {
                         name,
                         before: Box::new(before),
+                        programs,
                     }
                 }
                 Err(e) => BackupNote::Failed(
@@ -189,9 +198,21 @@ impl SettingsPanel {
             return;
         };
         SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(|st| *st = st.imported(*before), cx);
+            s.update(|st| *st = st.before_import(*before), cx);
         });
         self.set_backup_note(BackupNote::Undone, cx);
+    }
+
+    /// "Add these commands": what the imported file runs joins the user's own.
+    fn add_imported_programs(&mut self, cx: &mut Context<Self>) {
+        let Some(BackupNote::Imported { programs, .. }) = &mut self.backup else {
+            return;
+        };
+        let programs = std::mem::take(programs);
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.take_programs(programs), cx);
+        });
+        cx.notify();
     }
 
     fn set_backup_note(&mut self, note: BackupNote, cx: &mut Context<Self>) {
@@ -282,6 +303,72 @@ pub(super) fn backup_body(
                 ),
         )
         .children(note.map(|note| note_line(note, cx)))
+        .children(match note {
+            Some(BackupNote::Imported { programs, .. }) if *programs != Programs::default() => {
+                Some(offered_programs(programs, cx))
+            }
+            _ => None,
+        })
+        .into_any_element()
+}
+
+/// What an imported file would have Arke run, each with its name and all of its command line: the
+/// custom commands under their own names, the others under their settings'.
+fn program_rows(programs: &Programs) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = (programs.commands.iter())
+        .map(|command| (command.name.clone(), command.run.clone()))
+        .collect();
+    let mut add = |setting: Cow<'static, str>, line: &str| {
+        if !line.trim().is_empty() {
+            rows.push((setting.into_owned(), line.to_owned()));
+        }
+    };
+    if let Some(line) = &programs.external_copy {
+        add(t!("settings.external_copy"), line);
+    }
+    if let Some((line, switch)) = &programs.external_preview {
+        add(t!("settings.external_preview"), line);
+        add(t!("settings.external_preview_switch"), switch);
+    }
+    for program in &programs.open_with {
+        let name = program.file_stem().unwrap_or_default().to_string_lossy();
+        add(
+            t!("menu.open_with", name = name),
+            &program.to_string_lossy(),
+        );
+    }
+    rows
+}
+
+/// What an imported file would have Arke run, and "Add these commands".
+fn offered_programs(programs: &Programs, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let title = t!("owncmd.import_title").into_owned();
+    div()
+        .id("backup-commands")
+        .debug_selector(|| "backup-commands".to_owned())
+        .a11y_live(gpui::Role::Status, title.clone())
+        .px(theme::s_12())
+        .py(theme::s_12())
+        .flex()
+        .flex_col()
+        .gap(theme::s_8())
+        .rounded(theme::r_8())
+        .bg(theme::wash())
+        .child(div().text_size(theme::fs_12()).child(title))
+        .children(program_rows(programs).into_iter().map(|(name, line)| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme::s_2())
+                .child(readable(name))
+                .child(row_desc(line.into()))
+        }))
+        .child(div().flex().justify_end().child(button(
+            "backup-add-commands",
+            t!("owncmd.import_add"),
+            false,
+            cx.listener(|this, _: &ClickEvent, _, cx| this.add_imported_programs(cx)),
+        )))
         .into_any_element()
 }
 
@@ -300,13 +387,12 @@ fn section_text(title: Cow<'static, str>, desc: Cow<'static, str>) -> AnyElement
         .flex()
         .flex_col()
         .gap(theme::s_2())
-        .child(div().text_size(theme::fs_14()).child(title.into_owned()))
         .child(
             div()
-                .text_size(theme::fs_12())
-                .text_color(theme::text_subtle())
-                .child(desc.into_owned()),
+                .text_size(theme::fs_14())
+                .child(readable(title.into_owned())),
         )
+        .child(row_desc(desc))
         .into_any_element()
 }
 

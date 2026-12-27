@@ -1,9 +1,13 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Icon size of the Icons view: any size from Explorer's small icons to 256 px, past its extra
 //! large, picked with the slider in the view options flyout (`explorer/viewopts.rs`).
 //!
 //! - Ctrl+Shift+1/2/3/4 jump to extra large, large, medium and small icons (Explorer's keys).
-//! - Ctrl+mouse wheel over the list steps through [`IconSize::LADDER`]; past small icons it goes on
-//!   to Details, and from Details it comes back to small icons, as in Explorer.
+//! - Ctrl+mouse wheel and the touchpad pinch walk one order, [`ZoomTarget::order`]: Details, List,
+//!   then [`IconSize::LADDER`] (Explorer's order, minus the views Arke doesn't have).
 //! - The size is remembered per folder together with the view (`folder_views.rs`). The four named
 //!   sizes are stored by name, as before sizes became continuous, so older builds still read them.
 //! - Thumbnails are decoded at a size matching the tile and the display scale
@@ -13,8 +17,8 @@
 use std::borrow::Cow;
 
 use gpui::{
-    AnyElement, Context, DispatchPhase, PinchEvent, Pixels, ScrollDelta, ScrollEvent, TouchPhase,
-    Window, canvas, prelude::*, px,
+    AnyElement, Context, DispatchPhase, HitboxBehavior, PinchEvent, Pixels, ScrollDelta,
+    ScrollEvent, TouchPhase, Window, canvas, prelude::*, px,
 };
 use rust_i18n::t;
 
@@ -27,19 +31,86 @@ use crate::theme;
 pub(crate) struct IconSize(u16);
 
 /// Pixels of precise (touchpad) scrolling that count as one wheel notch.
-const PIXELS_PER_STEP: f32 = 48.;
+pub(crate) const PIXELS_PER_STEP: f32 = 48.;
 
 /// Scale change of a touchpad pinch (the sum of its `PinchEvent::delta`s, 0.2 is 20 %) that
 /// counts as one wheel notch: doubling the spread of the fingers is about three steps.
-const PINCH_PER_STEP: f32 = 0.2;
+pub(crate) const PINCH_PER_STEP: f32 = 0.2;
+
+/// How many wheel notches a scroll event is worth when zooming. A pointer wheel's `Lines` are
+/// the wheel's notches times the system's "lines per notch" (three by default, more when the user
+/// raised it), so counting lines as notches stepped three stops and Details jumped past List
+/// (#2292). Dividing by `lines_per_notch` gives back the notches, so a fast spin that Windows
+/// coalesced into two or three notches in one event is still two or three steps, and a wheel
+/// that sends fractions adds up. A touchpad's pixels are counted by [`PIXELS_PER_STEP`].
+pub(crate) fn wheel_notches(delta: ScrollDelta, lines_per_notch: f32) -> f32 {
+    match delta {
+        ScrollDelta::Lines(p) => p.y / lines_per_notch.max(1.),
+        ScrollDelta::Pixels(p) => f32::from(p.y) / PIXELS_PER_STEP,
+    }
+}
+
+/// The system's lines per wheel notch. Tests send one line per notch.
+pub(crate) fn lines_per_notch() -> f32 {
+    if cfg!(test) {
+        1.
+    } else {
+        crate::platform::sys::wheel_lines_per_notch()
+    }
+}
+
+/// Adds `notches` to what `carry` holds over and takes the whole steps out of it (positive:
+/// larger), clamped to what [`zoom`] walks. The one carry every zoom input (Ctrl+wheel, pinch, in
+/// folders and in the Recycle Bin) goes through.
+pub(crate) fn take_steps(carry: &mut f32, notches: f32) -> i32 {
+    *carry += notches;
+    let whole = carry.trunc();
+    *carry -= whole;
+    // A wheel never sends anywhere near i32's range.
+    whole.clamp(-16., 16.) as i32
+}
 
 /// What one Ctrl+wheel step lands on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ZoomTarget {
     Icons(IconSize),
     Details,
+    List,
     /// The photo wall at this size: it stays the wall.
     Photos(IconSize),
+}
+
+impl ZoomTarget {
+    /// Where the stop sits in the zoom order (smallest first); icon sizes compare by pixels, so a
+    /// slider size between two ladder stops still has a place in it.
+    fn rank(self) -> (u8, u16) {
+        match self {
+            Self::Details => (0, 0),
+            Self::List => (1, 0),
+            Self::Icons(size) | Self::Photos(size) => (2, size.0),
+        }
+    }
+
+    /// Every stop of the zoom order, smallest first: Details, the List view (when the page has
+    /// it), then the icon ladder. The one list that Ctrl+wheel and the touchpad pinch both walk,
+    /// so the views come in the same order as File Explorer's zoom.
+    fn order(list: bool) -> impl DoubleEndedIterator<Item = Self> {
+        [Self::Details]
+            .into_iter()
+            .chain(list.then_some(Self::List))
+            .chain(IconSize::LADDER.into_iter().map(Self::Icons))
+    }
+
+    /// The stop one notch from `self`, larger or smaller; `self` at the end of the order.
+    fn step(self, larger: bool, list: bool) -> Self {
+        let rank = self.rank();
+        let next = if larger {
+            Self::order(list).find(|t| t.rank() > rank)
+        } else {
+            Self::order(list).rev().find(|t| t.rank() < rank)
+        };
+        next.unwrap_or(self)
+    }
 }
 
 /// The four sizes Explorer names and the largest, smallest first, with their tile metrics.
@@ -148,7 +219,8 @@ impl IconSize {
         let k = theme::scale_pct() as f32 / 100.;
         theme::Tile {
             w: mix(ta.w, tb.w) * k,
-            h: mix(ta.h, tb.h) * k,
+            // Two lines of the name; the pictures keep their size.
+            h: theme::height_for_text(f32::from(mix(ta.h, tb.h)), 2., 12.),
             image: px(f32::from(self.0)) * k,
             icon: mix(ta.icon, tb.icon) * k,
         }
@@ -177,14 +249,15 @@ impl IconSize {
     }
 
     /// Tooltip of the view switcher's Icons button, with the shortcut of a named size.
-    pub(crate) fn tooltip(self) -> Cow<'static, str> {
-        match self.named() {
-            Some(Named::Small) => t!("ctx.view_icons_small"),
-            Some(Named::Medium) => t!("ctx.view_icons_medium"),
-            Some(Named::Large) => t!("ctx.view_icons"),
-            Some(Named::ExtraLarge) => t!("ctx.view_icons_xl"),
-            None => t!("ctx.view_icons_custom", px = self.0),
-        }
+    pub(crate) fn tooltip(self, cx: &gpui::App) -> String {
+        let (label, id) = match self.named() {
+            Some(Named::Small) => (t!("ctx.view_icons_small"), "view_icons_small"),
+            Some(Named::Medium) => (t!("ctx.view_icons_medium"), "view_icons_medium"),
+            Some(Named::Large) => (t!("ctx.view_icons"), "view_icons"),
+            Some(Named::ExtraLarge) => (t!("ctx.view_icons_xl"), "view_icons_extra_large"),
+            None => return t!("ctx.view_icons_custom", px = self.0).into_owned(),
+        };
+        crate::commands::with_key(label, id, cx)
     }
 
     /// The width the photo wall's columns are asked at for this size (#289): twice the icon's,
@@ -250,15 +323,15 @@ impl<'de> serde::Deserialize<'de> for IconSize {
     }
 }
 
-/// Where `steps` Ctrl+wheel notches (positive: larger) go from `view` at `size`. Columns view and
-/// moves that end where they started stay put (`None`).
-pub(crate) fn zoom(view: ViewMode, size: IconSize, steps: i32) -> Option<ZoomTarget> {
-    // Details sits one notch below small icons (`None` here).
+/// Where `steps` Ctrl+wheel notches (positive: larger) go from `view` at `size`, along
+/// [`ZoomTarget::order`]: Details, List (when `list` says the page has it), then the icon ladder.
+/// Columns view and moves that end where they started stay put (`None`).
+pub(crate) fn zoom(view: ViewMode, size: IconSize, steps: i32, list: bool) -> Option<ZoomTarget> {
     let start = match view {
-        ViewMode::Details => None,
-        ViewMode::Icons => Some(size),
-        // The List view's rows don't zoom; its wheel scrolls it sideways.
-        ViewMode::Columns | ViewMode::List => return None,
+        ViewMode::Details => ZoomTarget::Details,
+        ViewMode::List => ZoomTarget::List,
+        ViewMode::Icons => ZoomTarget::Icons(size),
+        ViewMode::Columns => return None,
         // The photo wall zooms within itself, from the smallest size to the largest.
         ViewMode::Photos => {
             let mut at = size;
@@ -275,13 +348,9 @@ pub(crate) fn zoom(view: ViewMode, size: IconSize, steps: i32) -> Option<ZoomTar
     let mut at = start;
     // More notches than stops can't go further than the ends.
     for _ in 0..steps.unsigned_abs().min(16) {
-        at = if steps > 0 {
-            Some(at.map_or(IconSize::SMALL, |s| s.larger().unwrap_or(s)))
-        } else {
-            at.and_then(IconSize::smaller)
-        };
+        at = at.step(steps > 0, list);
     }
-    (at != start).then(|| at.map_or(ZoomTarget::Details, ZoomTarget::Icons))
+    (at != start).then_some(at)
 }
 
 impl Explorer {
@@ -363,11 +432,7 @@ impl Explorer {
 
     /// Ctrl+wheel over the list. Returns whether the event was used (so the list doesn't scroll).
     fn on_zoom_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) -> bool {
-        let notches = match event.delta {
-            ScrollDelta::Lines(p) => p.y,
-            ScrollDelta::Pixels(p) => f32::from(p.y) / PIXELS_PER_STEP,
-        };
-        self.zoom_by_notches(notches, cx)
+        self.zoom_by_notches(wheel_notches(event.delta, lines_per_notch()), cx)
     }
 
     /// A pinch on a precision touchpad (Direct Manipulation reports it as a pinch, not as a
@@ -383,27 +448,28 @@ impl Explorer {
 
     /// Adds `notches` to what is carried over and steps the size by the whole ones.
     fn zoom_by_notches(&mut self, notches: f32, cx: &mut Context<Self>) -> bool {
-        // Quick Look covers the list and zooms its own preview. The column view and the List
-        // view don't zoom: the wheel scrolls them.
+        // Quick Look covers the list and zooms its own preview. The column view doesn't zoom: the
+        // wheel scrolls it.
         if self.quick_look.open
             || (self.search.mode && !self.search_grid_active())
-            || matches!(self.view_mode, ViewMode::Columns | ViewMode::List)
+            || self.view_mode == ViewMode::Columns
         {
             return false;
         }
-        self.icons.wheel += notches;
-        let whole = self.icons.wheel.trunc();
-        if whole == 0. {
+        let steps = take_steps(&mut self.icons.wheel, notches);
+        if steps == 0 {
             return true;
         }
-        self.icons.wheel -= whole;
-        // Clamped by `zoom` anyway; a wheel never sends anywhere near i32's range.
-        let steps = whole.clamp(-16., 16.) as i32;
-        match zoom(self.view_mode, self.icons.size, steps) {
+        match zoom(self.view_mode, self.icons.size, steps, true) {
             Some(ZoomTarget::Icons(size)) => self.pick_icon_size(size, cx),
             Some(ZoomTarget::Photos(size)) => self.pick_photo_size(size, cx),
-            Some(ZoomTarget::Details) => {
-                self.set_view_mode(ViewMode::Details, cx);
+            Some(layout @ (ZoomTarget::Details | ZoomTarget::List)) => {
+                let mode = if layout == ZoomTarget::List {
+                    ViewMode::List
+                } else {
+                    ViewMode::Details
+                };
+                self.set_view_mode(mode, cx);
                 self.remember_folder_view(cx);
             }
             None => {}
@@ -412,27 +478,35 @@ impl Explorer {
     }
 
     /// Invisible layer over the list that takes Ctrl+wheel before the list scrolls (capture phase).
+    /// Only where the list is in reach of the pointer: capture listeners hear the whole window,
+    /// so a card over the list (Quick Look open on the other side of a split tab) has to be
+    /// told apart by its hitbox, which blocks the one behind it (#1802).
     pub(super) fn render_zoom_capture(cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
         canvas(
-            |bounds, _, _| bounds,
-            move |_, bounds, window, _| {
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
                 let target = this;
                 let pinch_target = target.clone();
-                window.on_mouse_event(move |e: &PinchEvent, phase, _, cx| {
-                    if phase != DispatchPhase::Capture || !bounds.contains(&e.position) {
+                let pinch_hitbox = hitbox.clone();
+                window.on_mouse_event(move |e: &PinchEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture
+                        || !pinch_hitbox.contains(&e.position)
+                        || !pinch_hitbox.should_handle_scroll(window)
+                    {
                         return;
                     }
                     if pinch_target.update(cx, |this, cx| this.on_zoom_pinch(e, cx)) {
                         cx.stop_propagation();
                     }
                 });
-                window.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
+                window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
                     if phase != DispatchPhase::Capture
                         || !e.modifiers.control
                         || e.modifiers.alt
                         || e.modifiers.shift
-                        || !bounds.contains(&e.position)
+                        || !hitbox.contains(&e.position)
+                        || !hitbox.should_handle_scroll(window)
                     {
                         return;
                     }
@@ -452,15 +526,15 @@ impl Explorer {
         d: gpui::Stateful<gpui::Div>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        d.on_action(cx.listener(Self::view_details))
-            .on_action(cx.listener(Self::view_icons))
-            .on_action(cx.listener(Self::view_icons_xl))
-            .on_action(cx.listener(Self::view_icons_medium))
-            .on_action(cx.listener(Self::view_icons_small))
-            .on_action(cx.listener(Self::toggle_tree))
-            .on_action(cx.listener(Self::view_columns))
-            .on_action(cx.listener(Self::view_photos))
-            .on_action(cx.listener(Self::view_list))
+        d.on_action(cx.listener(Self::unless_asking(Self::view_details)))
+            .on_action(cx.listener(Self::unless_asking(Self::view_icons)))
+            .on_action(cx.listener(Self::unless_asking(Self::view_icons_xl)))
+            .on_action(cx.listener(Self::unless_asking(Self::view_icons_medium)))
+            .on_action(cx.listener(Self::unless_asking(Self::view_icons_small)))
+            .on_action(cx.listener(Self::unless_asking(Self::toggle_tree)))
+            .on_action(cx.listener(Self::unless_asking(Self::view_columns)))
+            .on_action(cx.listener(Self::unless_asking(Self::view_photos)))
+            .on_action(cx.listener(Self::unless_asking(Self::view_list)))
     }
 
     /// Decode size for grid thumbnails at the current icon size and display scale.
@@ -473,39 +547,141 @@ impl Explorer {
 mod tests {
     use super::*;
 
+    /// A pointer wheel's lines are notches times the system's lines per notch, which is divided
+    /// out (#2292): a notch is one step whatever the setting, and a coalesced fast spin of two or
+    /// three notches is two or three steps.
     #[test]
-    fn wheel_steps_through_the_ladder_and_into_details() {
+    fn lines_are_divided_by_the_lines_per_notch() {
+        let lines = |y: f32, per: f32| wheel_notches(ScrollDelta::Lines(gpui::point(0., y)), per);
+        assert_eq!(lines(3., 3.), 1., "default setting, one notch");
+        assert_eq!(
+            lines(9., 3.),
+            3.,
+            "a spin Windows coalesced into three notches"
+        );
+        assert_eq!(lines(-10., 5.), -2., "a raised setting");
+        assert_eq!(lines(1., 1.), 1.);
+        assert_eq!(lines(0.75, 3.), 0.25, "a high-resolution wheel");
+        let pixels = wheel_notches(
+            ScrollDelta::Pixels(gpui::point(px(0.), px(PIXELS_PER_STEP))),
+            3.,
+        );
+        assert_eq!(pixels, 1.);
+
+        let mut carry = 0.;
+        assert_eq!(take_steps(&mut carry, lines(0.5, 1.)), 0);
+        assert_eq!(take_steps(&mut carry, lines(0.5, 1.)), 1);
+        assert_eq!(take_steps(&mut carry, lines(-3., 3.)), -1);
+        assert_eq!(take_steps(&mut carry, 100.), 16, "clamped");
+        // From Details one notch is List, whatever the lines setting.
+        let steps = take_steps(&mut 0., lines(3., 3.));
+        assert_eq!(
+            zoom(ViewMode::Details, IconSize::LARGE, steps, true),
+            Some(ZoomTarget::List)
+        );
+    }
+
+    #[test]
+    fn wheel_walks_details_list_then_the_ladder_both_ways() {
+        use IconSize as S;
+        use ZoomTarget as Z;
+        // One order for every caller: Details, List, then each ladder stop, and back.
+        let all: Vec<Z> = Z::order(true).collect();
+        assert_eq!(all.len(), 2 + S::LADDER.len());
+        assert_eq!(&all[..3], [Z::Details, Z::List, Z::Icons(S::SMALL)]);
+        let mut at = Z::Details;
+        for want in &all[1..] {
+            let to = zoom(mode_of(at), size_of(at), 1, true);
+            assert_eq!(to, Some(*want), "up from {at:?}");
+            at = *want;
+        }
+        assert_eq!(zoom(mode_of(at), size_of(at), 1, true), None, "the end");
+        for want in all.iter().rev().skip(1) {
+            let to = zoom(mode_of(at), size_of(at), -1, true);
+            assert_eq!(to, Some(*want), "down from {at:?}");
+            at = *want;
+        }
+        assert_eq!(zoom(mode_of(at), size_of(at), -1, true), None, "Details");
+        // Notches add up along the same order.
+        assert_eq!(
+            zoom(ViewMode::Details, S::LARGE, 2, true),
+            Some(Z::Icons(S::SMALL))
+        );
+        assert_eq!(
+            zoom(ViewMode::Details, S::LARGE, 1, false),
+            Some(Z::Icons(S::SMALL))
+        );
+
+        let icons = ViewMode::Icons;
+        assert_eq!(
+            zoom(icons, S::LARGE, 1, true),
+            Some(Z::Icons(S::from_px(104.)))
+        );
+        assert_eq!(
+            zoom(icons, S::LARGE, -1, true),
+            Some(Z::Icons(S::from_px(76.)))
+        );
+        assert_eq!(zoom(icons, S::MEDIUM, -2, true), Some(Z::Icons(S::SMALL)));
+        assert_eq!(zoom(icons, S::SMALL, -1, true), Some(Z::List));
+        assert_eq!(zoom(icons, S::SMALL, -1, false), Some(Z::Details));
+        assert_eq!(
+            zoom(ViewMode::List, S::LARGE, 1, true),
+            Some(Z::Icons(S::SMALL))
+        );
+        assert_eq!(zoom(ViewMode::List, S::LARGE, -1, true), Some(Z::Details));
+        assert_eq!(zoom(icons, S::LARGE, -9, true), Some(Z::Details), "clamped");
+        assert_eq!(zoom(icons, S::LARGE, 40, true), Some(Z::Icons(S::LARGEST)));
+        assert_eq!(zoom(icons, S::MEDIUM, 0, true), None);
+        assert_eq!(zoom(ViewMode::Columns, S::LARGE, 1, true), None);
+        // A slider size between stops goes to the next stop either way.
+        let between = S::from_px(92.);
+        assert_eq!(
+            zoom(icons, between, 1, true),
+            Some(Z::Icons(S::from_px(104.)))
+        );
+        assert_eq!(zoom(icons, between, -1, true), Some(Z::Icons(S::LARGE)));
+        // The photo wall stays the wall: it stops at the ends instead of going to Details.
+        let photos = ViewMode::Photos;
+        assert_eq!(
+            zoom(photos, S::LARGE, 1, true),
+            Some(Z::Photos(S::from_px(104.)))
+        );
+        assert_eq!(zoom(photos, S::SMALL, -1, true), None, "smallest already");
+        assert_eq!(zoom(photos, S::MEDIUM, -9, true), Some(Z::Photos(S::SMALL)));
+        assert_eq!(zoom(photos, S::LARGEST, 3, true), None);
+    }
+
+    fn mode_of(at: ZoomTarget) -> ViewMode {
+        match at {
+            ZoomTarget::Details => ViewMode::Details,
+            ZoomTarget::List => ViewMode::List,
+            ZoomTarget::Icons(_) => ViewMode::Icons,
+            ZoomTarget::Photos(_) => ViewMode::Photos,
+        }
+    }
+
+    fn size_of(at: ZoomTarget) -> IconSize {
+        match at {
+            ZoomTarget::Icons(size) | ZoomTarget::Photos(size) => size,
+            _ => IconSize::LARGE,
+        }
+    }
+
+    #[test]
+    fn wheel_ends_and_big_jumps() {
         use IconSize as S;
         use ZoomTarget as Z;
         let icons = ViewMode::Icons;
-        assert_eq!(zoom(icons, S::LARGE, 1), Some(Z::Icons(S::from_px(104.))));
-        assert_eq!(zoom(icons, S::LARGE, -1), Some(Z::Icons(S::from_px(76.))));
-        assert_eq!(zoom(icons, S::MEDIUM, -2), Some(Z::Icons(S::SMALL)));
-        assert_eq!(zoom(icons, S::SMALL, -1), Some(Z::Details));
         assert_eq!(
-            zoom(icons, S::EXTRA_LARGE, 1),
+            zoom(icons, S::EXTRA_LARGE, 1, true),
             Some(Z::Icons(S::from_px(224.)))
         );
-        assert_eq!(zoom(icons, S::LARGEST, 1), None, "largest already");
-        assert_eq!(zoom(icons, S::LARGE, -9), Some(Z::Details), "clamped");
-        assert_eq!(zoom(icons, S::LARGE, 40), Some(Z::Icons(S::LARGEST)));
-        assert_eq!(zoom(icons, S::MEDIUM, 0), None);
-        // A slider size between stops goes to the next stop either way.
-        let between = S::from_px(92.);
-        assert_eq!(zoom(icons, between, 1), Some(Z::Icons(S::from_px(104.))));
-        assert_eq!(zoom(icons, between, -1), Some(Z::Icons(S::LARGE)));
-        let details = ViewMode::Details;
-        assert_eq!(zoom(details, S::EXTRA_LARGE, 1), Some(Z::Icons(S::SMALL)));
-        assert_eq!(zoom(details, S::LARGE, -1), None, "Details is the smallest");
-        assert_eq!(zoom(details, S::LARGE, 3), Some(Z::Icons(S::MEDIUM)));
-        assert_eq!(zoom(ViewMode::Columns, S::LARGE, 1), None);
-        assert_eq!(zoom(ViewMode::List, S::LARGE, -1), None);
-        // The photo wall stays the wall: it stops at the ends instead of going to Details.
-        let photos = ViewMode::Photos;
-        assert_eq!(zoom(photos, S::LARGE, 1), Some(Z::Photos(S::from_px(104.))));
-        assert_eq!(zoom(photos, S::SMALL, -1), None, "smallest already");
-        assert_eq!(zoom(photos, S::MEDIUM, -9), Some(Z::Photos(S::SMALL)));
-        assert_eq!(zoom(photos, S::LARGEST, 3), None);
+        assert_eq!(zoom(icons, S::LARGEST, 1, true), None, "largest already");
+        assert_eq!(zoom(ViewMode::Details, S::LARGE, -1, true), None, "Details");
+        assert_eq!(
+            zoom(ViewMode::Details, S::LARGE, 3, true),
+            Some(Z::Icons(S::from_px(56.)))
+        );
     }
 
     #[test]

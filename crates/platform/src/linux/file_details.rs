@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What a Properties window shows that a folder listing doesn't have: the last access time and
 //! the space a file takes on disk, from `statx`; and the read-only attribute, which is the file's
 //! write permission here.

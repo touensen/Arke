@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Undoing a restore from the Recycle Bin: the items go back to the bin. Only where every one of
 //! them was new where it went: one that took the place of something there, or was joined with it,
 //! can't be told from it any more, and then Ctrl+Z says so and undoes nothing older either

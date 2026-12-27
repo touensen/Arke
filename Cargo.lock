@@ -336,20 +336,22 @@ dependencies = [
 
 [[package]]
 name = "arke-app"
-version = "0.13.2"
+version = "0.15.1"
 dependencies = [
  "accesskit",
+ "arke-channel",
  "arke-core",
  "arke-indexd",
+ "arke-lang",
  "arke-notes",
  "arke-platform",
  "arke-remote",
  "arke-ui",
  "arke-video",
+ "base64 0.22.1",
  "embed-resource",
  "env_logger",
  "flate2",
- "flume",
  "foldhash",
  "gpui-pre",
  "gpui-pre-platform",
@@ -377,15 +379,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "arke-channel"
+version = "0.0.0"
+dependencies = [
+ "flume",
+]
+
+[[package]]
 name = "arke-core"
 version = "0.0.0"
 dependencies = [
  "aho-corasick",
+ "arke-channel",
  "arke-formats",
  "crc32fast",
  "flate2",
- "flume",
  "hashbrown 0.16.1",
+ "ignore",
  "image",
  "jiff",
  "jpeg-decoder",
@@ -404,6 +414,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sevenz-rust2",
+ "sha1",
+ "sha2 0.11.1",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -425,11 +437,11 @@ dependencies = [
 
 [[package]]
 name = "arke-indexd"
-version = "0.13.2"
+version = "0.15.1"
 dependencies = [
+ "arke-channel",
  "arke-core",
  "env_logger",
- "flume",
  "libc",
  "log",
  "parking_lot",
@@ -439,6 +451,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "arke-lang"
+version = "0.0.0"
+
+[[package]]
 name = "arke-notes"
 version = "0.0.0"
 
@@ -446,11 +462,12 @@ version = "0.0.0"
 name = "arke-platform"
 version = "0.0.0"
 dependencies = [
+ "arke-channel",
  "arke-core",
+ "arke-lang",
  "arke-remote",
  "crc32fast",
  "encoding_rs",
- "flume",
  "image",
  "ksni",
  "libc",
@@ -476,9 +493,10 @@ dependencies = [
 name = "arke-remote"
 version = "0.0.0"
 dependencies = [
+ "arke-channel",
  "arke-core",
  "base64 0.22.1",
- "flume",
+ "encoding_rs",
  "jiff",
  "log",
  "num-bigint 0.5.1",
@@ -517,7 +535,7 @@ dependencies = [
 name = "arke-video"
 version = "0.0.0"
 dependencies = [
- "flume",
+ "arke-channel",
  "libc",
  "log",
  "serde",
@@ -1803,6 +1821,16 @@ checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
  "getrandom 0.4.3",
  "hybrid-array",
+ "rand_core 0.10.1",
+]
+
+[[package]]
+name = "crypto-primes"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3633a51a39c69ebbaa4feaa694bd83d241e4093901c84a0963b19d9bb3f0cf8f"
+dependencies = [
+ "crypto-bigint",
  "rand_core 0.10.1",
 ]
 
@@ -5851,6 +5879,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkcs1"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6250dd7321adbe93d12b750aee0ced159fd13e77f625edcdf1cb6f83cd99f650"
+dependencies = [
+ "der",
+ "spki",
+]
+
+[[package]]
 name = "pkcs5"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6651,6 +6689,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "rsa"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23e77fd77e0dea28b3011fd62d15445b7de7959333b0276d930e03be0f755699"
+dependencies = [
+ "const-oid",
+ "crypto-bigint",
+ "crypto-common 0.2.2",
+ "crypto-primes",
+ "digest 0.11.3",
+ "hmac 0.13.0",
+ "pkcs1",
+ "pkcs8",
+ "rand_core 0.10.1",
+ "sha2 0.11.1",
+ "signature",
+ "spki",
+ "zeroize",
+]
+
+[[package]]
 name = "rtoolbox"
 version = "0.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6703,12 +6762,14 @@ dependencies = [
  "p521",
  "pageant",
  "pbkdf2 0.13.0",
+ "pkcs1",
  "pkcs5",
  "pkcs8",
  "polyval",
  "rand 0.10.3",
  "rand_core 0.10.1",
  "ring",
+ "rsa",
  "russh-cryptovec",
  "russh-util",
  "salsa20 0.11.0",
@@ -7598,6 +7659,7 @@ checksum = "7b54d0ed0498daf3f78d82e00e28c8eec9d75a067c4cfbcc7a0f7d0f4077749e"
 dependencies = [
  "base64ct",
  "bytes",
+ "crypto-bigint",
  "ctutils",
  "digest 0.11.3",
  "pem-rfc7468",
@@ -7620,6 +7682,7 @@ dependencies = [
  "p384",
  "p521",
  "rand_core 0.10.1",
+ "rsa",
  "sec1",
  "sha1",
  "sha2 0.11.1",
@@ -9589,6 +9652,7 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "arke-lang",
  "arke-notes",
  "base64 0.22.1",
  "minisign",
@@ -9937,7 +10001,6 @@ dependencies = [
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",
- "zopfli",
 ]
 
 [[package]]
@@ -9951,18 +10014,6 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[package]]
-name = "zopfli"
-version = "0.8.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aaf7fc5d30c28483d93805c4a5e12b05bbb52407fa67c5f8bd552374cd01fb11"
-dependencies = [
- "bumpalo",
- "crc32fast",
- "log",
- "simd-adler32",
-]
 
 [[package]]
 name = "zune-core"

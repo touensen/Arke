@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for how a quick run of clicks counts (#425): GPUI keeps counting 3, 4, 5... while
 //! the clicks stay close in time and place, but only the even ones are double-clicks on Windows.
 

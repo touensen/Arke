@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The segmented control: a recessed track with its choices side by side, the chosen one raised
 //! (the view switcher, the search scope, View options' layouts and density, a conflict's choices).
 

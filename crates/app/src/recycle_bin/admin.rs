@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "Continue as administrator" for a permanent delete on the Recycle Bin page (#1218, as #586 does
 //! for the folders' operations). Some items in the bin are only an administrator's to remove: a
 //! folder deleted from another account's bin, such as `SYSTEM`'s `S-1-5-18`, keeps its owner's

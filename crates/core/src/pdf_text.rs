@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Text of PDF files for content search (`content:` in the search box, see [`crate::content`]).
 //!
 //! The file is parsed with `lopdf` (pure Rust), then each page's content stream is walked for
@@ -660,5 +664,36 @@ mod tests {
         let mut bytes = Vec::new();
         doc.save_to(&mut bytes).unwrap();
         assert_eq!(lines(&bytes), ["HelloWorld again", "inside a form"]);
+    }
+
+    /// How long a PDF of 300 full pages takes to search to its end, in Latin letters and in CJK
+    /// characters. In release; `lopdf` built for size takes half as long again.
+    #[test]
+    #[ignore = "benchmark; run manually"]
+    #[expect(clippy::print_stderr, reason = "the result")]
+    fn search_speed() {
+        for (what, line) in [
+            (
+                "latin",
+                "The quick brown fox jumps over the lazy dog, 1234567890.",
+            ),
+            (
+                "cjk",
+                "敏捷的棕色狐狸跳過了那隻懶惰的狗，一二三四五六七八九十。",
+            ),
+        ] {
+            let page = vec![line; 60];
+            let bytes = fixtures::pdf(&vec![page.as_slice(); MAX_PAGES], true);
+            let mut took: Vec<_> = (0..15)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+                    let found = search_text(&bytes[..], &mut || false, &mut |_| None::<()>);
+                    assert!(found.is_none());
+                    started.elapsed()
+                })
+                .collect();
+            took.sort();
+            eprintln!("{what}: median {:?}, best {:?}", took[7], took[0]);
+        }
     }
 }

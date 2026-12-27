@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Empties and removes a folder with everything in it, on several threads.
 //!
 //! On a drive without a seek penalty whole folders are emptied side by side: a `node_modules` has
@@ -264,6 +268,9 @@ impl Walk<'_> {
             }
         };
         let count = children.len();
+        // Each child is one more item to remove: the total grows as folders are listed, so the
+        // progress moves all the way through a big item.
+        self.progress.grow_work_total(count as u64, false);
         let (folders, files): (Vec<Child>, Vec<Child>) =
             children.into_iter().partition(|c| c.kind == Kind::Dir);
         let mut failed = false;

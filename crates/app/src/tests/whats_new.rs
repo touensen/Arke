@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for What's new (`workspace/whats_new_page.rs`) and the update notice: when the page
 //! opens by itself, what it lists, and the notice's buttons.
 
@@ -6,16 +10,16 @@ use gpui::Modifiers;
 use super::*;
 use crate::build_info::Channel;
 use crate::settings::SettingsStore;
-use crate::update::{Release, UpdateState};
+use crate::update::{Release, Stopped, UpdateState};
 
-fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut crate::settings::Settings)) {
+pub(super) fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut crate::settings::Settings)) {
     cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx)));
     cx.run_until_parked();
 }
 
 /// Starts over as a release build of `version` (what a restart after an update does), with the
 /// settings the previous version left.
-fn restart_as(
+pub(super) fn restart_as(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
     version: &str,
@@ -61,7 +65,7 @@ fn page_versions(cx: &mut VisualTestContext) -> Option<Vec<(String, bool)>> {
 }
 
 /// Clicks what `id` names, in the window or in a menu's own window (a dropdown's list).
-fn click(cx: &mut VisualTestContext, id: &'static str) {
+pub(super) fn click(cx: &mut VisualTestContext, id: &'static str) {
     if let Some(bounds) = cx.debug_bounds(id) {
         cx.simulate_click(bounds.center(), Modifiers::none());
         cx.run_until_parked();
@@ -339,6 +343,156 @@ fn cards_lead_and_the_other_changes_are_folded(cx: &mut TestAppContext) {
     assert_eq!(lines, ["Another feature", "Fix one", "Fix two"]);
 }
 
+/// A changelog as versions since 0.15 have it: 0.16.0 with highlights, its areas folded on the
+/// release page, 0.15.1 without, and 0.14.0 in the older form.
+const BY_AREA: &str = "# Changelog
+
+## 0.16.0 (2027-01-10)
+
+### Highlights
+
+- **Tags**: Tag files <!-- media: tags -->
+
+### What works differently now
+
+- `Changed` Swipes select <!-- issues: 2409, 2452 -->
+
+### Find the problem you had
+
+Open a part below, or press Ctrl+F and search for a word.
+
+<details><summary><b>Context menu</b> 1 fixed</summary>
+
+- `Fixed` Keys stay in the menu <!-- issues: 2428 -->
+
+</details>
+
+<details><summary><b>Views, icons and appearance</b> 2 new</summary>
+
+- `New` Tag files <!-- issues: 312 -->
+- `New` Pure black <!-- issues: 2402 -->
+
+</details>
+
+## 0.15.1 (2026-12-30)
+
+### Context menu
+
+- `New` Paste shortcut
+- `Fixed` No more stops <!-- issues: 2436 -->
+
+### Search
+
+- `Fixed` Finds everything
+
+## 0.14.0 (2026-12-20)
+
+### Fixes
+
+- An old fix (#1, #2)
+";
+
+/// Every line of text on the page, as a screen reader reads it.
+fn lines(cx: &mut VisualTestContext) -> Vec<String> {
+    screen::Screen::read(cx)
+        .with_role("Label")
+        .map(|n| n.value().to_owned())
+        .collect()
+}
+
+/// A feature release by area: its cards, what works differently now in view, then its areas, each
+/// closed with its counts and opened on its own, what is new before what was fixed; no issue
+/// numbers and no comments.
+#[gpui::test]
+fn a_feature_releases_areas_start_closed(cx: &mut TestAppContext) {
+    crate::whats_new::set_changelog_for_test(Some(BY_AREA));
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_whats_new(crate::workspace::whats_new_page::Mode::Browse, window, cx);
+    });
+    cx.run_until_parked();
+    screen::connect(cx);
+    assert!(cx.debug_bounds("whats-new-highlight-0").is_some(), "cards");
+    assert!(cx.debug_bounds("whats-new-behavior-0").is_some());
+    let count = |heading: &str, count: &str| {
+        t!("whats_new.group_count", heading = heading, count = count).into_owned()
+    };
+    let menu = format!("Context menu, {}", count("Fixed", "1"));
+    // The tag's line is on its card already.
+    let views = format!("Views, icons and appearance, {}", count("New", "1"));
+    let screen = screen::Screen::read(cx);
+    for area in [&menu, &views] {
+        let header = screen.named(area);
+        assert_eq!(header.role(), "Button");
+        assert_eq!(header.expanded(), Some(false), "{area} starts closed");
+    }
+    let shown = lines(cx);
+    assert!(shown.contains(&"Swipes select".to_owned()), "{shown:?}");
+    assert!(!shown.iter().any(|l| l.contains("Pure black")), "{shown:?}");
+
+    click(cx, "whats-new-area-0-1");
+    let screen = screen::Screen::read(cx);
+    assert_eq!(screen.named(&views).expanded(), Some(true));
+    assert_eq!(screen.named(&menu).expanded(), Some(false), "on its own");
+    let shown = lines(cx);
+    assert!(shown.contains(&"Pure black".to_owned()), "{shown:?}");
+    let screen = screen::Screen::read(cx);
+    let heading = |text: &str| screen.with_role("Heading").any(|n| n.label() == text);
+    assert!(heading("New") && !heading("Fixed"), "what it has only");
+    assert!(
+        !shown.iter().any(|l| l.contains('#')
+            || l.contains("<!--")
+            || l.contains("2402")
+            || l.contains("Ctrl+F")),
+        "{shown:?}"
+    );
+    click(cx, "whats-new-area-0-1");
+    assert!(cx.debug_bounds("whats-new-area-notes-0-1").is_none());
+    crate::whats_new::set_changelog_for_test(None);
+}
+
+/// A fix release by area is open, its areas too, each of which can be closed; a version in the
+/// older form keeps its one list, without the issue numbers.
+#[gpui::test]
+fn a_fix_releases_areas_start_open(cx: &mut TestAppContext) {
+    let (_, fixes) = BY_AREA.split_once("## 0.15.1").expect("0.15.1");
+    crate::whats_new::set_changelog_for_test(Some(&format!("# Changelog\n\n## 0.15.1{fixes}")));
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_whats_new(crate::workspace::whats_new_page::Mode::Browse, window, cx);
+    });
+    cx.run_until_parked();
+    screen::connect(cx);
+    assert_eq!(
+        page_versions(cx),
+        Some(vec![
+            ("0.15.1".to_owned(), true),
+            ("0.14.0".to_owned(), false)
+        ])
+    );
+    for notes in ["whats-new-area-notes-0-0", "whats-new-area-notes-0-1"] {
+        assert!(cx.debug_bounds(notes).is_some(), "{notes} is open");
+    }
+    let shown = lines(cx);
+    for line in ["Paste shortcut", "No more stops", "Finds everything"] {
+        assert!(shown.contains(&line.to_owned()), "{line}: {shown:?}");
+    }
+    click(cx, "whats-new-area-0-0");
+    assert!(cx.debug_bounds("whats-new-area-notes-0-0").is_none());
+    assert!(cx.debug_bounds("whats-new-area-notes-0-1").is_some());
+
+    click(cx, "whats-new-section-1");
+    let shown = lines(cx);
+    assert!(shown.contains(&"An old fix".to_owned()), "{shown:?}");
+    crate::whats_new::set_changelog_for_test(None);
+}
+
 /// An update to a version without highlights (a fix release) opens nothing: a notice in the
 /// corner says so, and its button opens the page.
 #[gpui::test]
@@ -496,7 +650,7 @@ fn turned_off_shows_neither_the_page_nor_the_notice(cx: &mut TestAppContext) {
 }
 
 /// A small WebP for a card, all one color.
-fn picture() -> Vec<u8> {
+pub(super) fn picture() -> Vec<u8> {
     let image = image::RgbaImage::from_pixel(32, 18, image::Rgba([40, 80, 120, 255]));
     let mut out = std::io::Cursor::new(Vec::new());
     image.write_to(&mut out, image::ImageFormat::WebP).unwrap();
@@ -618,8 +772,8 @@ fn stays_closed_for_a_new_install_nightly_or_when_off(cx: &mut TestAppContext) {
     assert_eq!(settings(cx).whats_new_seen.as_deref(), Some("0.3.0"));
 }
 
-/// Settings › About: "Show" opens every version, folded, but for the newest when it has
-/// highlights: its cards are on top. The switch turns the automatic page off.
+/// Settings › About: "Show" opens every version, folded, but for the newest: its cards are on top
+/// when it has highlights, and a fix release's areas are open. The switch turns the automatic page off.
 #[gpui::test]
 fn settings_about_shows_it_and_turns_it_off(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -643,17 +797,21 @@ fn settings_about_shows_it_and_turns_it_off(cx: &mut TestAppContext) {
     // (not a fixed list, so a release doesn't break this test).
     let releases = crate::whats_new::releases("en");
     let on_top = usize::from(releases.first().is_some_and(crate::whats_new::highlighted));
-    let folded: Vec<String> = releases
+    // A newest version by area without highlights is open: a fix release.
+    let open = releases.first().is_some_and(|r| {
+        !crate::whats_new::highlighted(r) && crate::whats_new::by_area(&r.blocks).is_some()
+    });
+    let listed: Vec<String> = releases
         .into_iter()
         .skip(on_top)
         .map(|r| r.version)
         .collect();
-    assert_eq!(names, folded);
+    assert_eq!(names, listed);
     assert_eq!(names.last(), Some(&"0.1.0"));
     assert!(names.len() >= 4, "{names:?}");
     assert!(
-        versions.iter().all(|(_, open)| !open),
-        "all folded: {versions:?}"
+        versions.iter().skip(usize::from(open)).all(|(_, o)| !o),
+        "all others folded: {versions:?}"
     );
 }
 
@@ -783,6 +941,14 @@ fn update_notice_shows_the_notes_and_can_be_closed(cx: &mut TestAppContext) {
         cx.debug_bounds("update-notice").is_some(),
         "a newer version shows it again"
     );
+
+    // Where the update card says the same, it makes way.
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("update-notice").is_some());
+    settings_category(cx, &t!("settings.about"));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("update-notice").is_none());
 }
 
 /// The lines of the first notes the page shows, as a screen reader reads them: `(role, text)`,
@@ -1042,8 +1208,9 @@ fn a_declined_installer_keeps_the_notice_with_a_retry(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
     match cx.update(|_, cx| UpdateState::get(cx)) {
-        UpdateState::Canceled(r, exe) => {
+        UpdateState::Canceled(r, exe, why) => {
             assert_eq!((r.version.as_str(), exe), ("0.4.0", installer));
+            assert_eq!(why, Stopped::Declined, "the code of a declined prompt");
         }
         other => panic!("{other:?}"),
     }

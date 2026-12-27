@@ -60,10 +60,10 @@ index 7db1e37c34a8ca98d6a7ad47ca2c2e77ec291843..a9c60a2ddc070dca41264aa7d85606e3
      fn set_exclusive_zone(&self, _zone: Pixels) {}
      #[cfg(all(target_os = "linux", feature = "wayland"))]
 diff --git a/src/window.rs b/src/window.rs
-index 7ef045a6124b7641db0964e13c58aca4b8eaf9b5..204a28f0db1c90339281133bc7cbb33cbcb6c261 100644
+index f2bf16a5fd12aaddd0de4931da5e7b953ae27574..499f2518f8b6330c7dd1697029a5c7bae3a9e6b5 100644
 --- a/src/window.rs
 +++ b/src/window.rs
-@@ -3464,6 +3464,31 @@ impl Window {
+@@ -3476,6 +3476,31 @@ impl Window {
          self.platform_window.start_window_move()
      }
  

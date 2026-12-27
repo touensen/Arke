@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! arke-core: platform-independent directory model, sorting, filtering, search,
 //! thumbnail decoding and the background directory service.
 //! No UI framework and no direct Windows API calls (only std and notify), with two exceptions:
@@ -5,8 +9,9 @@
 //!   compressed tars, so RAR support comes from the copy Windows ships instead of a decoder linked
 //!   into Arke.
 //! - `winfs`, behind `RealFs`: the folder watcher (`ReadDirectoryChangesW`, see there for why not
-//!   notify), folder listings and the folder size walk (`FindFirstFileExW` with large fetches), and
-//!   telling network drives apart (`GetDriveTypeW`).
+//!   notify), folder listings (`GetFileInformationByHandleEx`) and the folder size walk
+//!   (`FindFirstFileExW` with large fetches, also for listings of file servers), and telling
+//!   network drives apart (`GetDriveTypeW`).
 
 // Tests may unwrap / panic.
 #![cfg_attr(
@@ -97,10 +102,14 @@ pub use arke_formats::{
 };
 
 pub mod archive;
+pub mod archive_fs;
+pub mod archive_path;
+pub mod archive_service;
 pub mod collate;
 pub mod compare;
 pub mod content;
 pub mod dirsize;
+pub mod droppable;
 pub mod entry;
 pub mod failure;
 #[cfg(any(test, feature = "test-support"))]
@@ -127,6 +136,9 @@ pub mod media_info;
 pub mod media_meta_cache;
 pub mod media_meta_text;
 pub mod model;
+#[cfg(unix)]
+pub mod mounts;
+pub mod name_words;
 pub mod net;
 pub mod once;
 pub mod path;
@@ -139,7 +151,9 @@ pub mod scrub;
 pub mod search;
 pub mod selection;
 pub mod service;
+pub mod site;
 pub mod sort;
+pub mod tags;
 pub mod takeover;
 pub mod thumb_cache;
 pub mod thumbs;
@@ -150,6 +164,7 @@ pub mod tree;
 mod tree_watch;
 pub mod typeahead;
 pub mod url_shortcut;
+pub mod vcs;
 pub mod verify;
 pub mod watches;
 #[cfg(windows)]
@@ -164,7 +179,7 @@ pub use history::{History, Location, NavKind, NavPage};
 pub use model::{Delta, DeltaOutcome, DirModel};
 pub use search::{RootListing, SearchHit, SearchResults, SearchService};
 pub use selection::Selection;
-pub use service::{DirService, Gen, IoEvent, ListOptions, ListTiming};
+pub use service::{DirService, Gen, IoEvent, ListAhead, ListOptions, ListTiming};
 pub use sort::{
     DateSection, DayBuckets, GroupKey, SearchColumn, SearchSort, SortColumn, SortKey, SortSpec,
     name_bucket, size_bucket, sort_search_hits,
@@ -172,3 +187,5 @@ pub use sort::{
 pub use typeahead::TypeAhead;
 #[cfg(windows)]
 pub use wide::wide;
+#[cfg(windows)]
+pub use winfs::check as listing_check;

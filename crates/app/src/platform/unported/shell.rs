@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! [`Shell`] where Arke isn't ported: no places, system menus, icons or clipboard, and every
 //! action the user asks for fails as unsupported. What the trait answers by default (most of
 //! it: nothing found, or unsupported) stays as it is.

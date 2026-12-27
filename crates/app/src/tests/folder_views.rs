@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for remembering the view per folder (`folder_views.rs`, `explorer/folder_view.rs`).
 
 use gpui::AppContext;
@@ -5,7 +9,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::explorer::ViewMode;
-use crate::folder_views::{FolderView, FolderViewStore, MAX_FOLDERS, Picked};
+use crate::folder_views::{FolderView, FolderViewStore, Picked};
 use crate::settings::SettingsStore;
 
 fn view_mode(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> ViewMode {
@@ -112,7 +116,18 @@ fn remembered_view_follows_the_folder_into_new_tabs(cx: &mut TestAppContext) {
     wait_until(cx, &second, "new tab", loaded(r"C:\t"));
     assert_eq!(view_mode(&second, cx), ViewMode::Icons);
 
-    // A folder inside it in a new tab: nothing of its own, so the view of the folder above (#905)
+    // A folder inside it in a new tab: the defaults, unless the one above applies to it (#2116).
+    first.update(cx, |_, cx| {
+        cx.emit(ExplorerEvent::OpenInNewTab {
+            path: PathBuf::from(r"C:\t\one"),
+            activate: true,
+        });
+    });
+    cx.run_until_parked();
+    let one = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &one, "one in a new tab", loaded(r"C:\t\one"));
+    assert_eq!(view_mode(&one, cx), ViewMode::Details);
+    first.update(cx, Explorer::toggle_for_subfolders);
     first.update(cx, |_, cx| {
         cx.emit(ExplorerEvent::OpenInNewTab {
             path: PathBuf::from(r"C:\t\two"),
@@ -240,6 +255,98 @@ fn the_default_icon_size_reaches_folders_without_a_remembered_view(cx: &mut Test
     assert_eq!(size(&view, cx), IconSize::MEDIUM, "A has none of its own");
 }
 
+/// #1287, #1737: a new default size reaches a folder shown in icons for its pictures (#916),
+/// which has no size of its own; with the memory off, pictures sized by hand on the photo wall keep
+/// their size, as icons sized by hand do.
+#[gpui::test]
+fn the_default_size_reaches_picture_folders_and_leaves_sizes_picked(cx: &mut TestAppContext) {
+    use crate::explorer::IconSize;
+    let pictures: Vec<Entry> = (0..6)
+        .map(|i| file(&format!("IMG_{i:04}.jpg"), 10))
+        .collect();
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\photos", pictures);
+    fs.insert_dir(r"C:\docs", vec![file("a.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\photos");
+    wait_until(cx, &view, "icons for pictures", |v| {
+        v.view_mode == ViewMode::Icons
+    });
+    let size =
+        |view: &Entity<Explorer>, cx: &mut VisualTestContext| view.update(cx, |v, _| v.icons.size);
+    assert_eq!(size(&view, cx), IconSize::LARGE);
+    change_settings(cx, |s| s.default_icon_size = IconSize::SMALL);
+    assert_eq!(
+        view_mode(&view, cx),
+        ViewMode::Icons,
+        "still for its pictures"
+    );
+    assert_eq!(size(&view, cx), IconSize::SMALL, "at the new default size");
+
+    // With the memory off, a tab follows the defaults until changed by hand.
+    go(&view, cx, r"C:\docs");
+    change_settings(cx, |s| {
+        s.remember_folder_views = false;
+        s.default_view = ViewMode::Details;
+    });
+    change_settings(cx, |s| s.default_view = ViewMode::Photos);
+    assert_eq!(view_mode(&view, cx), ViewMode::Photos);
+    view.update(cx, |v, cx| v.pick_photo_size(IconSize::EXTRA_LARGE, cx));
+    change_settings(cx, |s| s.default_icon_size = IconSize::MEDIUM);
+    assert_eq!(
+        size(&view, cx),
+        IconSize::EXTRA_LARGE,
+        "the pictures sized here keep it"
+    );
+}
+
+/// #1737: a folder remembered in a view without a size (sorted by hand in Details here, or a folder
+/// above it so) shows its pictures at the default size in Settings when switched to them, not at
+/// the size the tab happened to have when it was remembered (176 px, the old default).
+#[gpui::test]
+fn a_folder_remembered_without_a_size_shows_pictures_at_the_default_size(cx: &mut TestAppContext) {
+    use crate::explorer::IconSize;
+    let fs = two_folders();
+    // Not pictures: those would open in icons by themselves (#916).
+    fs.insert_dir(r"C:\a\inner", vec![file("notes.txt", 10)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\a");
+    wait_until(cx, &view, "load a", loaded(r"C:\a"));
+    view.update(cx, |v, cx| v.set_sort(by_size_descending(), cx));
+    assert_eq!(
+        remembered(cx, r"C:\a").map(|r| (r.view, r.icons)),
+        Some((ViewMode::Details, IconSize::LARGE)),
+        "remembered with the size the tab had"
+    );
+    go(&view, cx, r"C:\b");
+    change_settings(cx, |s| s.default_icon_size = IconSize::EXTRA_LARGE);
+    let size =
+        |view: &Entity<Explorer>, cx: &mut VisualTestContext| view.update(cx, |v, _| v.icons.size);
+    for folder in [r"C:\a", r"C:\a\inner"] {
+        go(&view, cx, folder);
+        assert_eq!(view_mode(&view, cx), ViewMode::Details, "{folder}");
+        view.update(cx, |v, cx| v.pick_view_mode(ViewMode::Photos, cx));
+        assert_eq!(size(&view, cx), IconSize::EXTRA_LARGE, "{folder}");
+        view.update(cx, |v, cx| v.pick_view_mode(ViewMode::Details, cx));
+    }
+    view.update(cx, |v, cx| v.pick_photo_size(IconSize::MEDIUM, cx));
+    go(&view, cx, r"C:\b");
+    go(&view, cx, r"C:\a\inner");
+    view.update(cx, |v, cx| v.pick_view_mode(ViewMode::Photos, cx));
+    assert_eq!(
+        size(&view, cx),
+        IconSize::EXTRA_LARGE,
+        "a size picked in Details isn't the folder's own either"
+    );
+    view.update(cx, |v, cx| v.pick_photo_size(IconSize::MEDIUM, cx));
+    go(&view, cx, r"C:\b");
+    go(&view, cx, r"C:\a\inner");
+    assert_eq!(view_mode(&view, cx), ViewMode::Photos);
+    assert_eq!(
+        size(&view, cx),
+        IconSize::MEDIUM,
+        "one picked on its pictures is"
+    );
+}
+
 /// "Reset folder views": everything is forgotten and a tab showing a remembered view goes back to
 /// the defaults right away.
 #[gpui::test]
@@ -261,9 +368,10 @@ fn reset_forgets_every_folder(cx: &mut TestAppContext) {
     assert_eq!(view_mode(&view, cx), ViewMode::Details);
 }
 
-/// Past the cap the least recently used folder is forgotten and opens with the defaults again.
+/// #2879: a folder opens as it was left, however many others got a view of their own since.
 #[gpui::test]
-fn oldest_folder_is_forgotten_past_the_cap(cx: &mut TestAppContext) {
+fn a_folder_is_remembered_after_thousands_of_others(cx: &mut TestAppContext) {
+    const OTHERS: usize = 3000;
     let (view, cx) = setup(cx, two_folders(), Arc::default(), r"C:\a");
     wait_until(cx, &view, "load a", loaded(r"C:\a"));
     cx.simulate_keystrokes("ctrl-shift-2");
@@ -278,15 +386,14 @@ fn oldest_folder_is_forgotten_past_the_cap(cx: &mut TestAppContext) {
     };
     cx.update(|_, cx| {
         FolderViewStore::global(cx).update(cx, |s, cx| {
-            for n in 0..MAX_FOLDERS {
+            for n in 0..OTHERS {
                 s.record(Path::new(&format!(r"D:\other{n}")), icons, cx);
             }
         });
     });
-    assert_eq!(remembered_count(cx), MAX_FOLDERS);
-    assert_eq!(remembered(cx, r"C:\a"), None);
+    assert_eq!(remembered_count(cx), OTHERS + 1);
     go(&view, cx, r"C:\a");
-    assert_eq!(view_mode(&view, cx), ViewMode::Details);
+    assert_eq!(view_mode(&view, cx), ViewMode::Icons);
 }
 
 /// The same folder written with another case or a trailing separator is one entry.
@@ -427,7 +534,7 @@ fn remembered_views_survive_a_restart(cx: &mut TestAppContext) {
     // Past the save delay; the writer thread then writes the file
     cx.executor().advance_clock(Duration::from_secs(1));
     let deadline = Instant::now() + Duration::from_secs(20);
-    while crate::folder_views::load(&file).map_or(true, |v| v.is_empty()) {
+    while crate::folder_views::peek_file(&file).is_empty() {
         assert!(Instant::now() < deadline, "folder views were not saved");
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
@@ -539,12 +646,8 @@ fn grouped(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> bool {
     view.update(cx, |v, _| v.group_choice().on)
 }
 
-/// #905, #478: a folder never set takes the view and sort of the nearest folder above it that
-/// was, and the grouping of the nearest one that picked it; nothing is recorded for it. Once it
-/// picks a view of its own, the folders inside it follow that one.
-#[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn folders_inside_take_the_view_of_the_folder_above(cx: &mut TestAppContext) {
+/// A folder with one in it, and one in that; and one elsewhere.
+fn nested_folders() -> Arc<FakeFs> {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\top", vec![dir("mid"), file("t.txt", 1)]);
     fs.insert_dir(
@@ -553,36 +656,199 @@ fn folders_inside_take_the_view_of_the_folder_above(cx: &mut TestAppContext) {
     );
     fs.insert_dir(r"C:\top\mid\deep", vec![file("x.txt", 1)]);
     fs.insert_dir(r"C:\elsewhere", vec![file("y.txt", 1)]);
-    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\top");
+    fs
+}
+
+/// How the folder shown looks: view, sort, whether folders are mixed in, and grouped.
+fn look(
+    view: &Entity<Explorer>,
+    cx: &mut VisualTestContext,
+) -> (ViewMode, (SortColumn, bool), bool, bool) {
+    (
+        view_mode(view, cx),
+        sort_of(view, cx),
+        view.update(cx, |v, _| v.sort.mixed),
+        grouped(view, cx),
+    )
+}
+
+/// The defaults in Settings, in [`look`].
+const DEFAULT_LOOK: (ViewMode, (SortColumn, bool), bool, bool) =
+    (ViewMode::Details, (SortColumn::Name, true), false, false);
+
+/// Clicks `id`.
+fn click(cx: &mut VisualTestContext, id: &'static str) {
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let at = cx
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("{id} should be drawn"))
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// Clicks `id` in the Sort flyout, opened for it and closed again.
+fn in_sort_flyout(view: &Entity<Explorer>, cx: &mut VisualTestContext, id: &'static str) {
+    click(cx, "sort-options");
+    click(cx, id);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!view.update(cx, |v, _| v.sort_options.is_open()));
+}
+
+/// #2116, #1913: what is picked in a folder is for that folder alone; the ones inside open with
+/// the defaults in Settings. #2078: "Also apply to subfolders" checked, every folder inside
+/// without a view of its own takes all of it, and records nothing. One that picks something is
+/// on its own from then on, with the rest as it was; the ones inside it go on following the
+/// folder above, until its own box is checked.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_folders_view_reaches_its_subfolders_only_when_checked(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, nested_folders(), Arc::default(), r"C:\top");
     wait_until(cx, &view, "top", loaded(r"C:\top"));
     cx.simulate_keystrokes("ctrl-shift-2");
     view.update(cx, |v, cx| v.set_sort(by_size_descending(), cx));
-    right_click(&view, cx, None);
-    run_command(&view, cx, MenuCommand::GroupBy(None));
-    assert!(grouped(&view, cx));
-
+    in_sort_flyout(&view, cx, "group-by-sort");
+    in_sort_flyout(&view, cx, "folder-order-mixed");
+    let top = (ViewMode::Icons, (SortColumn::Size, false), true, true);
+    assert_eq!(look(&view, cx), top);
     go(&view, cx, r"C:\top\mid");
-    assert_eq!(view_mode(&view, cx), ViewMode::Icons, "the view from above");
-    assert_eq!(sort_of(&view, cx), (SortColumn::Size, false));
-    assert!(grouped(&view, cx), "the grouping from above");
-    assert_eq!(remembered(cx, r"C:\top\mid"), None, "nothing recorded");
+    assert_eq!(look(&view, cx), DEFAULT_LOOK, "unchecked: the defaults");
 
-    // Mid picks Details: deep takes mid's view and sort, and still top's grouping.
+    go(&view, cx, r"C:\top");
+    in_sort_flyout(&view, cx, "for-subfolders");
+    for dir in [r"C:\top\mid", r"C:\top\mid\deep"] {
+        go(&view, cx, dir);
+        assert_eq!(look(&view, cx), top, "{dir} takes all of it");
+        assert_eq!(remembered(cx, dir), None, "nothing recorded for {dir}");
+        assert_eq!(
+            view.update(cx, |v, cx| v.for_subfolders(cx)),
+            Some(false),
+            "the box is the folder's own"
+        );
+    }
+
+    // Mid picks Details: the rest stays as it was there, and deep still follows top.
+    go(&view, cx, r"C:\top\mid");
     cx.simulate_keystrokes("ctrl-shift-6");
-    assert_eq!(
-        remembered(cx, r"C:\top\mid").and_then(|v| v.picked.group),
-        None,
-        "the grouping stays top's"
-    );
+    let mid = (ViewMode::Details, top.1, true, true);
+    assert_eq!(look(&view, cx), mid);
     go(&view, cx, r"C:\top\mid\deep");
-    assert_eq!(view_mode(&view, cx), ViewMode::Details);
-    assert_eq!(sort_of(&view, cx), (SortColumn::Size, false));
-    assert!(grouped(&view, cx));
+    assert_eq!(look(&view, cx), top);
+    go(&view, cx, r"C:\top\mid");
+    assert_eq!(look(&view, cx), mid, "as it was left");
+    in_sort_flyout(&view, cx, "for-subfolders");
+    go(&view, cx, r"C:\top\mid\deep");
+    assert_eq!(look(&view, cx), mid, "now it follows mid");
+
+    // Unchecked again: the folder keeps its view, the ones inside don't get it.
+    go(&view, cx, r"C:\top");
+    in_sort_flyout(&view, cx, "for-subfolders");
+    assert_eq!(look(&view, cx), top);
+    go(&view, cx, r"C:\top\mid");
+    in_sort_flyout(&view, cx, "for-subfolders");
+    go(&view, cx, r"C:\top\mid\deep");
+    assert_eq!(look(&view, cx), DEFAULT_LOOK);
 
     go(&view, cx, r"C:\elsewhere");
-    assert_eq!(view_mode(&view, cx), ViewMode::Details);
-    assert_eq!(sort_of(&view, cx), (SortColumn::Name, true));
-    assert!(!grouped(&view, cx), "the setting's default elsewhere");
+    assert_eq!(look(&view, cx), DEFAULT_LOOK);
+}
+
+/// A folder never set is remembered as it is shown when its box is checked. The box stays checked
+/// when the folder is sorted another way, in another tab too, and "Reset folder views" unchecks it.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_box_for_subfolders_stays_as_the_view_changes(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, nested_folders(), Arc::default(), r"C:\top");
+    wait_until(cx, &view, "top", loaded(r"C:\top"));
+    let checked = |view: &Entity<Explorer>, cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| v.for_subfolders(cx))
+    };
+    assert_eq!(checked(&view, cx), Some(false));
+    in_sort_flyout(&view, cx, "for-subfolders");
+    assert_eq!(checked(&view, cx), Some(true));
+    assert_eq!(
+        remembered(cx, r"C:\top").map(|v| (v.view, v.column)),
+        Some((ViewMode::Details, SortColumn::Name))
+    );
+    change_settings(cx, |s| s.default_view = ViewMode::Icons);
+    go(&view, cx, r"C:\top\mid");
+    assert_eq!(view_mode(&view, cx), ViewMode::Details, "as top was shown");
+
+    go(&view, cx, r"C:\top");
+    view.update(cx, |v, cx| v.set_sort(by_size_descending(), cx));
+    assert_eq!(checked(&view, cx), Some(true));
+    go(&view, cx, r"C:\top\mid");
+    assert_eq!(sort_of(&view, cx), (SortColumn::Size, false));
+
+    cx.update(|_, cx| FolderViewStore::global(cx).update(cx, FolderViewStore::clear));
+    cx.run_until_parked();
+    assert_eq!(
+        view_mode(&view, cx),
+        ViewMode::Icons,
+        "back on the defaults"
+    );
+    go(&view, cx, r"C:\top");
+    assert_eq!(checked(&view, cx), Some(false));
+}
+
+/// With nothing remembered per folder there is nothing to pass on: no box in the flyout.
+#[gpui::test]
+fn no_box_for_subfolders_without_the_memory(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, two_folders(), Arc::default(), r"C:\a");
+    wait_until(cx, &view, "load a", loaded(r"C:\a"));
+    let shown = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("for-subfolders").is_some()
+    };
+    click(cx, "sort-options");
+    assert!(shown(cx));
+    change_settings(cx, |s| s.remember_folder_views = false);
+    assert!(!shown(cx));
+}
+
+/// Downloads and folders of pictures have their own ways of opening, but not under a folder
+/// whose view applies to its subfolders: that was picked for them.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_checked_folder_wins_over_downloads_and_picture_folders(cx: &mut TestAppContext) {
+    let fs = downloads_fs();
+    fs.insert_dir(
+        r"C:\Users\me",
+        vec![dir("Downloads"), dir("Photos"), file("a.txt", 1)],
+    );
+    fs.insert_dir(
+        r"C:\Users\me\Photos",
+        (0..6)
+            .map(|i| file(&format!("IMG_{i:04}.jpg"), 10))
+            .collect(),
+    );
+    let (view, cx) = setup(cx, fs, downloads_shell(), r"C:\Users\me");
+    wait_until(cx, &view, "load", loaded(r"C:\Users\me"));
+    wait_until(cx, &view, "places", places_loaded);
+    view.update(cx, |v, cx| v.set_sort(by_size_descending(), cx));
+    let visit = |cx: &mut VisualTestContext| {
+        [r"C:\Users\me\Downloads", r"C:\Users\me\Photos"].map(|dir| {
+            go(&view, cx, dir);
+            cx.run_until_parked();
+            (view_mode(&view, cx), sort_of(&view, cx))
+        })
+    };
+    assert_eq!(
+        visit(cx),
+        [
+            (ViewMode::Details, (SortColumn::Modified, false)),
+            (ViewMode::Icons, (SortColumn::Name, true)),
+        ]
+    );
+    go(&view, cx, r"C:\Users\me");
+    view.update(cx, Explorer::toggle_for_subfolders);
+    assert_eq!(
+        visit(cx),
+        [(ViewMode::Details, (SortColumn::Size, false)); 2]
+    );
 }
 
 /// #916: a folder that is mostly pictures and videos opens in Icons when nothing of its own is
@@ -704,7 +970,7 @@ fn every_group_collapses_and_expands_at_once(cx: &mut TestAppContext) {
     };
     cx.dispatch_action(crate::explorer::CollapseAllGroups);
     cx.run_until_parked();
-    assert_eq!(collapsed(&view, cx), 3, "the folder, A and B");
+    assert_eq!(collapsed(&view, cx), 3, "A, B and the folder's D");
 
     cx.update(|window, cx| {
         view.update(cx, |v, cx| {

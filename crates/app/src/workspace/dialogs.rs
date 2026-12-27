@@ -1,6 +1,10 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The dialogs the window opens over its tabs: Arke's own network sign-in and connect dialog, and
-//! the password of an archive being extracted (#346), asked for one archive after another when
-//! several want one (#407).
+//! the password of an archive being extracted (#346) or looked into (#515), asked for one archive
+//! after another when several want one (#407).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -9,7 +13,9 @@ use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 
 use super::Workspace;
 use super::events::reopen_path_after_sign_in;
-use crate::archive_password::{ArchivePasswordDialog, ArchivePasswordEvent, PasswordAsk};
+use crate::archive_password::{
+    ArchivePasswordDialog, ArchivePasswordEvent, PasswordAsk, PasswordQuestion,
+};
 use crate::explorer::Explorer;
 use crate::motion::Leaving;
 use crate::net_dialog::{NetDialog, NetDialogEvent, NetDialogKind};
@@ -26,7 +32,7 @@ pub(super) struct Dialogs {
     archive_password: Option<ArchivePasswordSlot>,
     /// Further archives asking for their password while that dialog is open (several extracted
     /// at once, #407): asked one after another.
-    password_waiting: Vec<(Entity<Explorer>, PasswordAsk)>,
+    password_waiting: Vec<Wanted>,
     /// A cancelled network dialog fading out (it draws itself leaving).
     net_closing: Option<Leaving<Entity<NetDialog>>>,
     /// A cancelled archive password dialog fading out.
@@ -55,13 +61,35 @@ impl Dialogs {
     }
 }
 
-/// Open archive password dialog, and the pane and archive it extracts.
+/// Open archive password dialog, and what wants the password.
 struct ArchivePasswordSlot {
     dialog: Entity<ArchivePasswordDialog>,
-    view: Entity<Explorer>,
-    archive: PathBuf,
-    here: bool,
+    wanted: Wanted,
     _events: Subscription,
+}
+
+/// What wants an archive's password.
+enum Wanted {
+    /// A pane, to extract the archive with it.
+    Extract(Entity<Explorer>, PasswordAsk),
+    /// Something in the background, which waits for it.
+    Answer(PasswordQuestion),
+}
+
+impl Wanted {
+    /// The archive's name, and whether the last password was wrong.
+    fn asks(&self) -> (String, bool) {
+        match self {
+            Self::Extract(_, ask) => {
+                let name = ask.archive.file_name().map_or_else(
+                    || ask.archive.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
+                (name, ask.wrong)
+            }
+            Self::Answer(question) => (question.name.clone(), question.wrong),
+        }
+    }
 }
 
 /// Open network dialog, plus the tab and path to reopen after a successful login.
@@ -100,23 +128,53 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (view, ask) = (view.clone(), ask.clone());
+        self.want_password(Wanted::Extract(view.clone(), ask.clone()), window, cx);
+    }
+
+    /// Asks for the password something in the background waits for. The dialog goes by itself when
+    /// that stops waiting.
+    pub(crate) fn answer_password(
+        &mut self,
+        question: PasswordQuestion,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.want_password(Wanted::Answer(question), window, cx);
+    }
+
+    fn want_password(&mut self, wanted: Wanted, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialogs.archive_password.is_some() {
-            self.dialogs.password_waiting.push((view, ask));
+            self.dialogs.password_waiting.push(wanted);
             return;
         }
-        let name = ask.archive.file_name().map_or_else(
-            || ask.archive.display().to_string(),
-            |n| n.to_string_lossy().into_owned(),
-        );
-        let wrong = ask.wrong;
-        let dialog = cx.new(|cx| ArchivePasswordDialog::new(name, wrong, window, cx));
+        let (name, wrong) = wanted.asks();
+        let extracts = matches!(wanted, Wanted::Extract(..));
+        let dialog = cx.new(|cx| {
+            let dialog = ArchivePasswordDialog::new(name, wrong, window, cx);
+            if extracts {
+                dialog
+            } else {
+                dialog.for_opening()
+            }
+        });
+        if let Wanted::Answer(question) = &wanted {
+            let (waiting, asked) = (question.waiting.clone(), dialog.clone());
+            cx.spawn_in(window, async move |this, cx| {
+                // Nothing is ever sent: it ends when the other side is gone.
+                let _ = waiting.recv_async().await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    let open = this.dialogs.archive_password.as_ref();
+                    if open.is_some_and(|slot| slot.dialog == asked) {
+                        this.end_password(None, window, cx);
+                    }
+                });
+            })
+            .detach();
+        }
         let events = cx.subscribe_in(&dialog, window, Self::on_archive_password);
         self.dialogs.archive_password = Some(ArchivePasswordSlot {
             dialog,
-            view,
-            archive: ask.archive,
-            here: ask.here,
+            wanted,
             _events: events,
         });
         cx.notify();
@@ -129,29 +187,50 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let password = match event {
+            ArchivePasswordEvent::Submit(password) => Some(password.clone()),
+            ArchivePasswordEvent::Closed => None,
+        };
+        self.end_password(password, window, cx);
+    }
+
+    /// The question on screen is over, with this password or without one: the next one is asked.
+    fn end_password(
+        &mut self,
+        password: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(slot) = self.dialogs.archive_password.take() else {
             return;
         };
         self.focus_active(window, cx);
-        match event {
-            ArchivePasswordEvent::Submit(password) => {
-                let password = password.clone();
-                slot.view.update(cx, |v, cx| {
-                    v.extract_archive(slot.archive, slot.here, Some(password), cx);
-                });
+        if password.is_none() {
+            Leaving::start(
+                self,
+                slot.dialog,
+                |this| &mut this.dialogs.password_closing,
+                cx,
+            );
+        }
+        match slot.wanted {
+            Wanted::Extract(view, ask) => {
+                if password.is_some() {
+                    view.update(cx, |v, cx| v.extract_with(ask, password, cx));
+                }
             }
-            ArchivePasswordEvent::Closed => {
-                Leaving::start(
-                    self,
-                    slot.dialog,
-                    |this| &mut this.dialogs.password_closing,
-                    cx,
-                );
+            Wanted::Answer(question) => {
+                let _ = question.reply.send(password);
             }
         }
+        // Not for somebody who has stopped waiting meanwhile.
+        self.dialogs.password_waiting.retain(|wanted| match wanted {
+            Wanted::Extract(..) => true,
+            Wanted::Answer(question) => !question.waiting.is_disconnected(),
+        });
         if !self.dialogs.password_waiting.is_empty() {
-            let (view, ask) = self.dialogs.password_waiting.remove(0);
-            self.ask_password(&view, &ask, window, cx);
+            let next = self.dialogs.password_waiting.remove(0);
+            self.want_password(next, window, cx);
         }
         cx.notify();
     }
@@ -166,9 +245,13 @@ impl Workspace {
     ) {
         let view = self.active_view().clone();
         let ask = PasswordAsk {
+            parent: archive
+                .parent()
+                .map_or_default(std::path::Path::to_path_buf),
             archive,
             here: false,
             wrong: false,
+            as_admin: false,
         };
         self.ask_password(&view, &ask, window, cx);
     }
@@ -210,6 +293,13 @@ impl Workspace {
                     .as_ref()
                     .map_or_else(|| self.active_view().clone(), |(view, _)| view.clone());
                 if let Some((view, path)) = slot.after {
+                    // Where shares are mounted as folders (Linux), the address opens in the one
+                    // the share has now.
+                    let shell = &self.services.shell;
+                    let path = match path.to_str().filter(|_| shell.mounts_smb()) {
+                        Some(address) => shell.smb_folder(address).unwrap_or(path),
+                        None => path,
+                    };
                     view.update(cx, |v, cx| {
                         v.navigate(path, arke_core::NavKind::New, cx);
                     });

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Compressed thumbnails, kept in memory and on disk so a folder seen before fills at once.
 //!
 //! - A decoded thumbnail (RGBA, about 150 KB at 192 px) is stored compressed: JPEG when opaque
@@ -123,7 +127,7 @@ pub fn encode(thumb: &Thumbnail) -> Option<Vec<u8>> {
 
 /// Decodes what [`encode`] made.
 pub fn decode(bytes: &[u8]) -> Option<Thumbnail> {
-    let rgba = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let rgba = crate::thumbs::load_any_image(bytes).ok()?.to_rgba8();
     Some(Thumbnail {
         width: rgba.width(),
         height: rgba.height(),
@@ -969,6 +973,27 @@ impl ThumbCache {
         self.memory.lock().get(key)
     }
 
+    /// Whether the thumbnail of `key` is kept, in memory or in the cache folder, as far as can be
+    /// told without touching the disk or waiting (the UI thread may ask): the folder's index once
+    /// it was opened, and not while a write holds it. A record found damaged when it is read is a
+    /// miss then; a key whose hash another one's matches reads as kept, and is then made.
+    pub fn holds(&self, key: &ThumbKey) -> bool {
+        if self.memory.lock().map.contains_key(key) {
+            return true;
+        }
+        let Some(disk) = &self.disk else {
+            return false;
+        };
+        if disk.opened.get().is_none() {
+            return false;
+        }
+        let hash = crate::hash::fnv1a(&key.bytes());
+        disk.pack.try_read().is_some_and(|pack| {
+            pack.as_ref()
+                .is_some_and(|pack| pack.slots.contains_key(&hash))
+        })
+    }
+
     /// Bytes of compressed thumbnails held in memory.
     pub fn memory_bytes(&self) -> usize {
         self.memory.lock().bytes
@@ -1223,6 +1248,29 @@ mod tests {
         let from_disk = fresh.load(&k, || panic!("decoded again")).unwrap();
         assert_eq!((from_disk.width, from_disk.height), (192, 128));
         assert!(fresh.in_memory(&k).is_some());
+    }
+
+    /// What is kept is told without reading the disk: in memory, or in the folder's index once it
+    /// was opened; another size or an edited file isn't.
+    #[test]
+    fn what_is_kept_is_told_without_reading_the_disk() {
+        let tmp = TempDir::new("holds");
+        let cache = ThumbCache::new(1 << 20, Some((tmp.0.clone(), 1 << 20)));
+        let k = key("a.jpg", 192);
+        assert!(!cache.holds(&k), "nothing kept yet");
+        cache.load(&k, || Some(photo(192, 128, 255))).unwrap();
+        assert!(cache.holds(&k), "in memory");
+        assert!(!cache.holds(&key("a.jpg", 256)), "another size");
+        // A new process: the folder isn't opened until a thumbnail is read or made.
+        drop(cache);
+        let fresh = ThumbCache::new(1 << 20, Some((tmp.0, 1 << 20)));
+        assert!(!fresh.holds(&k), "the folder isn't opened to tell");
+        assert!(fresh.load(&key("b.jpg", 192), || None).is_none());
+        assert!(fresh.holds(&k), "in the folder's index");
+        assert!(fresh.in_memory(&k).is_none(), "and not read for it");
+        let mut edited = k;
+        edited.size += 1;
+        assert!(!fresh.holds(&edited), "an edited file");
     }
 
     #[test]

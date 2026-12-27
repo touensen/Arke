@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! File drag and drop.
 //!
 //! Drag sources are list rows and grid cells; dragging an unselected item drags only that item.
@@ -12,6 +16,10 @@
 //! drop itself ([`apply`]). The transfer itself runs through IFileOperation on a background
 //! thread. For files dragged in from another program, the keys come from the drag (that program
 //! has the keyboard meanwhile), and what the program allows is kept to (#609).
+//!
+//! A shortcut is the folder it leads to (#1786), which only reading it tells: `dnd/shortcut.rs`
+//! finds that out while the drag is over it, and a drop that comes first waits for the answer
+//! ([`wait_for_shortcut`]).
 //!
 //! Dragging with the right button works like Explorer's: the drop asks whether to move, copy or
 //! create shortcuts. GPUI only starts drags for the left button, so once the right button has moved
@@ -33,7 +41,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use arke_core::archive_path::in_archive;
+use arke_core::archive_service::fixed_by_name;
 use arke_core::filetype::{FileKind, MAX_THUMBNAIL_SOURCE, can_thumbnail, wants_system_icon};
+use arke_core::site::{Site, off_disk, site_of};
 use arke_core::thumbs::{THUMBNAIL_SIZE, Thumbnail, decode_thumbnail};
 use gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, DragMoveEvent, Entity, ExternalPaths,
@@ -51,12 +62,14 @@ use super::drop_policy::{
 use super::{Explorer, spawn_thread, typed_icon};
 
 mod hold;
+mod shortcut;
 mod writable;
-use crate::media::MediaKey;
 use crate::recycle_bin::RecycleBin;
 use crate::shell::{DragImage, DragImageRequest, RecycledItem};
 use crate::theme::{self, UiFont as _};
-pub(crate) use hold::{hold_temp_drop, in_temp_folder, new_drop_folder, settle};
+pub(crate) use hold::{hold_temp_drop, in_drop_folder, in_temp_folder, new_drop_folder, settle};
+pub(crate) use shortcut::forget as forget_shortcuts;
+use shortcut::{Lead, is_shortcut};
 pub(crate) use writable::Writable;
 
 /// Longest edge when decoding the drag image ourselves.
@@ -72,9 +85,10 @@ pub(crate) struct DraggedFiles {
     pub(crate) ix: usize,
     /// Dragged from the shelf: these paths, with `source` (the active tab) running the drop.
     pub(crate) shelf: Option<ShelfDrag>,
-    /// Dragged from the column view's parent column (#525): `ix` is its row there, and the drag
-    /// carries that one item.
-    pub(crate) parent_column: bool,
+    /// Dragged from a column left of the current folder's in the column view (#525): the level of
+    /// the path it shows, counted from the topmost. `ix` is its row there, and the drag carries
+    /// that one item.
+    pub(crate) level: Option<usize>,
     /// Dragged out of the Recycle Bin page (#739): `ix` is its row there. `source` (the tab the
     /// page is in) runs nothing for it; the page restores the items where they are let go.
     pub(crate) recycled: Option<RecycledDrag>,
@@ -120,18 +134,18 @@ impl DraggedFiles {
             source,
             ix,
             shelf: None,
-            parent_column: false,
+            level: None,
             recycled: None,
         }
     }
 
-    /// A drag from row `ix` of the column view's parent column in `source` (#525).
-    pub(crate) const fn from_parent_column(source: WeakEntity<Explorer>, ix: usize) -> Self {
+    /// A drag from row `ix` of `level`'s column in the column view of `source` (#525).
+    pub(crate) const fn from_level(source: WeakEntity<Explorer>, level: usize, ix: usize) -> Self {
         Self {
             source,
             ix,
             shelf: None,
-            parent_column: true,
+            level: Some(level),
             recycled: None,
         }
     }
@@ -142,7 +156,7 @@ impl DraggedFiles {
             source,
             ix: 0,
             shelf: Some(items),
-            parent_column: false,
+            level: None,
             recycled: None,
         }
     }
@@ -153,7 +167,7 @@ impl DraggedFiles {
             source,
             ix: drag.ix,
             shelf: None,
-            parent_column: false,
+            level: None,
             recycled: Some(drag),
         }
     }
@@ -194,19 +208,7 @@ impl DraggedFiles {
         }
         self.source
             .upgrade()
-            .map_or_default(|e| e.read(cx).dragged(self.ix, self.parent_column).paths)
-    }
-
-    /// The dragged paths if they are all folders (they can go on the sidebar), else `None`.
-    pub(crate) fn folders(&self, cx: &App) -> Option<Vec<PathBuf>> {
-        if self.shelf.is_some() || self.recycled.is_some() {
-            return None;
-        }
-        if let Some(start) = self.start(cx) {
-            return start.folders.clone();
-        }
-        let list = self.source.upgrade()?;
-        list.read(cx).dragged(self.ix, self.parent_column).folders
+            .map_or_default(|e| e.read(cx).dragged(self.ix, self.level).paths)
     }
 
     /// The dragged paths, each with whether it is a folder (for the shelf).
@@ -224,7 +226,7 @@ impl DraggedFiles {
         }
         self.source
             .upgrade()
-            .map_or_default(|e| e.read(cx).dragged(self.ix, self.parent_column).items)
+            .map_or_default(|e| e.read(cx).dragged(self.ix, self.level).items)
     }
 
     /// What this list drag carried when it started, if it is the drag in progress.
@@ -235,7 +237,7 @@ impl DraggedFiles {
         cx.try_global::<ListDragStart>().filter(|start| {
             start.source == self.source.entity_id()
                 && start.ix == self.ix
-                && start.parent_column == self.parent_column
+                && start.level == self.level
         })
     }
 }
@@ -244,10 +246,30 @@ impl DraggedFiles {
 #[derive(Default)]
 pub(crate) struct Dragged {
     pub(crate) paths: Vec<PathBuf>,
-    /// The paths if they are all folders.
-    pub(crate) folders: Option<Vec<PathBuf>>,
     /// The paths with whether each is a folder.
     pub(crate) items: Vec<(PathBuf, bool)>,
+}
+
+/// What the drop policy hears of a drag's `items` (each with whether it is a folder), and the
+/// programs and shortcuts among them if the rest are folders: what the favorites can add. Not one
+/// in an archive, which has to be taken out of it to run.
+fn folders_or_programs(items: &[(PathBuf, bool)]) -> (Folders, Arc<Vec<PathBuf>>) {
+    let mut programs = Vec::new();
+    for (path, _) in items.iter().filter(|(_, is_dir)| !is_dir) {
+        let runs = path
+            .file_name()
+            .is_some_and(|name| runs_dropped_files(&name.to_string_lossy()));
+        if !runs || in_archive(path) {
+            return (Folders::NotAll, Arc::default());
+        }
+        programs.push(path.clone());
+    }
+    let folders = match (items.is_empty(), programs.is_empty()) {
+        (true, _) => Folders::NotAll,
+        (false, true) => Folders::All,
+        (false, false) => Folders::OrPrograms,
+    };
+    (folders, Arc::new(programs))
 }
 
 /// Files in the current drag, kept so they can be handed to Windows if the cursor leaves the
@@ -256,6 +278,9 @@ pub(crate) struct PendingDragOut {
     pub(crate) paths: Vec<PathBuf>,
     /// Remote items, handed over as virtual files (#529), listed already.
     pub(crate) remote: Option<Arc<crate::remote_shell::RemoteItems>>,
+    /// One of them whose archive needs its password first: another program couldn't ask for it,
+    /// so the drag stays in Arke.
+    pub(crate) locked: Option<PathBuf>,
     /// Image that follows the cursor, once the background job finishes.
     pub(crate) image: Option<DragImage>,
     /// Dragged from the shelf, which only holds its items: they go out as copies or shortcuts,
@@ -294,8 +319,10 @@ impl PendingDragOut {
         let decision = policy::decide(&DropInput {
             source,
             payload: Payload {
+                count: self.paths.len(),
                 folders: Folders::NotAll,
                 in_temp: false,
+                gives_icon: false,
                 volume: None,
             },
             allowed: Allowed::ALL,
@@ -324,15 +351,17 @@ pub(crate) struct ListDragStart {
     source: gpui::EntityId,
     /// The item it started on.
     ix: usize,
-    /// It started in the column view's parent column ([`DraggedFiles::parent_column`]).
-    parent_column: bool,
+    /// The column view's level it started in, if in one ([`DraggedFiles::level`]).
+    level: Option<usize>,
     paths: Arc<Vec<PathBuf>>,
     /// The volume they are all on, if one ([`common_volume`]).
     volume: Option<String>,
-    /// The paths if they are all folders.
-    folders: Option<Vec<PathBuf>>,
+    /// What they are, and the programs among them ([`folders_or_programs`]).
+    kinds: (Folders, Arc<Vec<PathBuf>>),
     /// The paths with whether each is a folder.
     items: Vec<(PathBuf, bool)>,
+    /// The list is the shelf's: the drag is one from the shelf, as from its card.
+    shelf: bool,
 }
 
 impl gpui::Global for ListDragStart {}
@@ -343,19 +372,16 @@ impl ListDragStart {
         let Some(list) = dragged.source.upgrade() else {
             return;
         };
-        let Dragged {
-            paths,
-            folders,
-            items,
-        } = list.read(cx).dragged(dragged.ix, dragged.parent_column);
+        let Dragged { paths, items } = list.read(cx).dragged(dragged.ix, dragged.level);
         let start = Self {
             source: dragged.source.entity_id(),
             ix: dragged.ix,
-            parent_column: dragged.parent_column,
+            level: dragged.level,
             volume: common_volume(&paths),
             paths: Arc::new(paths),
-            folders,
+            kinds: folders_or_programs(&items),
             items,
+            shelf: list.read(cx).shows_shelf(),
         };
         cx.set_global(start);
     }
@@ -392,6 +418,39 @@ pub(crate) struct RightDrag;
 // Not observed: read by the drag card and the drop, while a drag is active, and GPUI refreshes
 // the window on every mouse move then.
 impl gpui::Global for RightDrag {}
+
+/// Ctrl, Shift or Alt went down or up during a drag (#1474). The places under the pointer hear it
+/// as a move to where the pointer is, so each asks the drop policy again with the keys held now,
+/// and the drag card says at once what letting go would do, as File Explorer's cursor does, rather
+/// than after the next move. The drop asks once more as it is let go, so it never went by stale
+/// keys; only the card did. A drag from another program changes nothing by it: Windows reports
+/// the drag again with its new keys right after, and that answer is the one the cursor shows. One
+/// handed to Windows is Windows' to show. Only a change of the keys does this work.
+pub(crate) fn keys_changed_mid_drag(window: &Window, cx: &mut App) {
+    if !cx.has_active_drag() || cx.has_global::<DraggingOutside>() {
+        return;
+    }
+    // The button a move reports during the drag: a right drag goes on with the right one held.
+    let button = if cx.has_global::<RightDrag>() {
+        MouseButton::Right
+    } else {
+        MouseButton::Left
+    };
+    window.defer(cx, move |window, cx| {
+        if !cx.has_active_drag() || cx.has_global::<DraggingOutside>() {
+            return;
+        }
+        let (position, modifiers) = (window.mouse_position(), window.modifiers());
+        let _ = window.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button: Some(button),
+                modifiers,
+            }),
+            cx,
+        );
+    });
+}
 
 /// Right button pressed on an item at `at`, not yet moved far enough to count as a drag.
 /// Released in place, it opens the context menu (on release, like Explorer, so it can still
@@ -463,8 +522,8 @@ impl DragPreview {
         let id = DRAG_ID.fetch_add(1, Ordering::Relaxed) + 1;
         let count = paths.len();
         let first = paths.first().cloned();
-        let shelf = dragged.shelf.is_some();
-        if paths.iter().any(|p| arke_core::remote::is_remote(p)) {
+        let shelf = dragged.shelf.is_some() || dragged.start(cx).is_some_and(|start| start.shelf);
+        if paths.iter().any(|p| off_disk(p)) {
             if let Some(source) = dragged.source.upgrade() {
                 Self::stage_remote(paths, id, shelf, &source.read(cx).services.clone(), cx);
             }
@@ -472,14 +531,15 @@ impl DragPreview {
             cx.set_global(PendingDragOut {
                 paths,
                 remote: None,
+                locked: None,
                 image: None,
                 shelf,
                 recycled: None,
                 id,
             });
         }
-        if dragged.shelf.is_some() || dragged.parent_column {
-            // Shelf items and a parent column's row: Windows' own icon for the first one, nothing
+        if dragged.shelf.is_some() || dragged.level.is_some() {
+            // Shelf items and a row of a level above: Windows' own icon for the first one, nothing
             // read from disk here.
             if let (Some(path), Some(source)) = (first, dragged.source.upgrade()) {
                 let is_dir = preview.kind == FileKind::Folder;
@@ -524,6 +584,7 @@ impl DragPreview {
         cx.set_global(PendingDragOut {
             paths: Vec::new(),
             remote: None,
+            locked: None,
             image: None,
             shelf: false,
             recycled: Some(RecycledOut {
@@ -591,27 +652,28 @@ impl DragPreview {
         services: &super::Services,
         cx: &mut App,
     ) {
-        if !paths.iter().all(|p| arke_core::remote::is_remote(p)) {
-            // Local and remote items in one drag: only Arke takes them.
+        let items = if paths.iter().all(|p| arke_core::remote::is_remote(p)) {
+            let remotes = Arc::clone(&services.remotes);
+            crate::remote_shell::RemoteItems::new(remotes, paths.clone(), false)
+        } else if let Some(items) = services.shell.archive_items(&paths) {
+            items
+        } else {
+            // Items on the disk and others in one drag: only Arke takes them.
             return;
-        }
+        };
         let (tx, rx) = flume::bounded(1);
-        let items = crate::remote_shell::RemoteItems::new(
-            Arc::clone(&services.remotes),
-            paths.clone(),
-            false,
-        );
         let listed = Arc::clone(&items);
         spawn_thread("drag-list", move || {
-            let _ = tx.send(listed.listing().map(|_| ()));
+            let _ = tx.send(listed.listing().map(|_| listed.locked().cloned()));
         });
         cx.spawn(async move |cx| {
             let listed = rx.recv_async().await;
             cx.update(|cx| match listed {
-                Ok(Ok(())) if cx.has_active_drag() && DRAG_ID.load(Ordering::Relaxed) == id => {
+                Ok(Ok(locked)) if cx.has_active_drag() && DRAG_ID.load(Ordering::Relaxed) == id => {
                     cx.set_global(PendingDragOut {
                         paths,
                         remote: Some(items),
+                        locked,
                         image: None,
                         shelf,
                         recycled: None,
@@ -675,9 +737,9 @@ impl DragPreview {
                 || (Vec::new(), FileKind::Other),
                 |e| {
                     let e = e.read(cx);
-                    if dragged.parent_column {
-                        let kind = e.parent_column_kind(dragged.ix);
-                        (e.dragged(dragged.ix, true).paths, kind)
+                    if let Some(level) = dragged.level {
+                        let kind = e.level_kind(level, dragged.ix);
+                        (e.dragged(dragged.ix, dragged.level).paths, kind)
                     } else {
                         (e.drag_paths(dragged.ix), e.drag_kind(dragged.ix))
                     }
@@ -738,10 +800,7 @@ impl DragPreview {
                 if label == Label::OpenWith {
                     return program_name(dest);
                 }
-                dest.file_name().map_or_else(
-                    || dest.display().to_string(),
-                    |n| n.to_string_lossy().into_owned(),
-                )
+                arke_core::path::shown_name(dest)
             });
             t!(key, dest = name).into_owned()
         } else {
@@ -786,9 +845,16 @@ const fn op_icon(op: Op) -> Icon {
         Op::Ask { .. } => Icon::Menu,
         Op::Recycle | Op::DeletePermanently => Icon::Trash,
         Op::AddToShelf => Icon::Shelf,
+        Op::AddTag => Icon::Tag,
+        Op::SetIcon => Icon::Image,
+        Op::OpenBeside => Icon::Split,
         Op::OpenWith => Icon::OpenWith,
         Op::AddFavorite | Op::MoveFavorite => Icon::Pin,
-        Op::Nothing | Op::KeepFavorite | Op::RemoveFavorite | Op::HandOut { .. } => Icon::Folder,
+        Op::Nothing
+        | Op::WaitForShortcut
+        | Op::KeepFavorite
+        | Op::RemoveFavorite
+        | Op::HandOut { .. } => Icon::Folder,
     }
 }
 
@@ -810,7 +876,7 @@ pub(crate) struct HoveredPlace {
     /// The place's [`DropPlace::item`].
     pub(crate) item: Option<(u32, usize)>,
     pub(crate) zone: Zone,
-    /// The folder it shows.
+    /// The folder it shows, or that its shortcut leads to; the program it is.
     pub(crate) dest: Option<PathBuf>,
     pub(crate) decision: DropDecision,
 }
@@ -835,6 +901,82 @@ pub(crate) fn hovered_at(at: Point<Pixels>, cx: &App) -> Option<&HoveredPlace> {
         .and_then(|h| h.place.as_ref())
 }
 
+/// Whether a drag that the place named `key` ([`DropPlace::key`]) takes is over it.
+pub(crate) fn drop_over(key: &str, cx: &App) -> bool {
+    cx.has_active_drag()
+        && cx
+            .try_global::<DropHover>()
+            .and_then(|hover| hover.place.as_ref())
+            .is_some_and(|place| place.key.as_ref() == key && place.decision.accepts)
+}
+
+/// What was let go last on a place that took it: the first item's icon shrinks into the place's
+/// while the cue plays.
+struct Landing {
+    window: gpui::WindowId,
+    /// The place's [`DropPlace::key`].
+    key: SharedString,
+    kind: FileKind,
+    ext: String,
+    /// Where the icon was on the drag's card.
+    from: Point<Pixels>,
+    cue: crate::motion::Cue,
+}
+
+impl gpui::Global for Landing {}
+
+impl Landing {
+    /// `key` took the item of this look just now.
+    fn start(key: SharedString, (kind, ext): (FileKind, String), window: &Window, cx: &mut App) {
+        let mut cue = crate::motion::Cue::default();
+        cue.fire();
+        // In the card's corner, which is just below-right of the pointer ([`DragPreview`]).
+        let half = theme::icon() / 2.;
+        let in_card = gpui::point(
+            theme::s_12() + theme::s_12() + half,
+            theme::s_12() + theme::s_6() + half,
+        );
+        cx.set_global(Self {
+            window: window.window_handle().window_id(),
+            key,
+            kind,
+            ext,
+            from: window.mouse_position() + in_card,
+            cue,
+        });
+    }
+
+    /// The one on its way into the place `key`, and how far it is.
+    fn of<'a>(key: &str, cx: &'a App) -> Option<(&'a Self, f32)> {
+        let landing = cx.try_global::<Self>().filter(|l| l.key.as_ref() == key)?;
+        Some((landing, landing.cue.progress()?))
+    }
+}
+
+/// Tests: the place that last took something with its icon shrinking into it, forgotten again.
+#[cfg(test)]
+pub(crate) fn landed_for_test(cx: &mut App) -> Option<String> {
+    let key = cx.try_global::<Landing>().map(|l| l.key.to_string())?;
+    cx.remove_global::<Landing>();
+    Some(key)
+}
+
+/// Whether something let go on the place `key` is on its way into its icon, which stays grown
+/// until it is there.
+pub(crate) fn landing_on(key: &str, cx: &App) -> bool {
+    Landing::of(key, cx).is_some()
+}
+
+/// What was let go on the place `key`, on its way into its icon: a child of the icon's box.
+pub(crate) fn landing(key: &str, cx: &App) -> Option<AnyElement> {
+    let (landing, t) = Landing::of(key, cx)?;
+    let size = theme::scaled_px(28.);
+    let from = (landing.window, landing.from);
+    Some(crate::motion::shrink_into(t, from, size, |size| {
+        typed_icon(landing.kind, &landing.ext, size)
+    }))
+}
+
 fn near(a: Point<Pixels>, b: Point<Pixels>) -> bool {
     (a.x - b.x).abs() < gpui::px(2.) && (a.y - b.y).abs() < gpui::px(2.)
 }
@@ -852,12 +994,16 @@ pub(crate) fn drop_hover_for_test(cx: &App) -> bool {
     cx.has_global::<DropHover>()
 }
 
+/// What a place answers a drag over it: the part of it the pointer is in, the policy's answer, and
+/// the folder (or program) that is about.
+type Answer<'a> = (Zone, DropDecision, Option<&'a Path>);
+
 /// Records `place`'s answer for the move of `e`, if the pointer is in it and it is the smallest
 /// place so far. For a drag from another program, the cursor shows what the smallest place under
 /// the pointer answered (none: nothing takes the drop there).
 fn report<T: 'static>(
     place: &DropPlace,
-    answer: Option<(Zone, DropDecision)>,
+    answer: Option<Answer<'_>>,
     e: &DragMoveEvent<T>,
     cx: &mut App,
 ) {
@@ -873,7 +1019,7 @@ fn report<T: 'static>(
             place: None,
         };
     }
-    if let Some((zone, decision)) = answer
+    if let Some((zone, decision, dest)) = answer
         && e.bounds.contains(&pos)
     {
         let area = f32::from(e.bounds.size.width) * f32::from(e.bounds.size.height);
@@ -890,7 +1036,7 @@ fn report<T: 'static>(
                 key: place.key.clone(),
                 item: place.item,
                 zone,
-                dest: place.dest.as_deref().map(Path::to_path_buf),
+                dest: dest.map(Path::to_path_buf),
                 decision,
             });
         }
@@ -955,10 +1101,14 @@ impl Render for DragPreview {
 }
 
 /// Volume or share root: the first path component, lowercased. Each server and each phone is a
-/// volume of its own (its origin). Without drive letters, the mount point the path is on.
+/// volume of its own (its origin), and so is each archive: what is dragged out of one is copied
+/// unless asked otherwise. Without drive letters, the mount point the path is on.
 pub(crate) fn volume(path: &Path) -> Option<String> {
-    if let Some(url) = arke_core::remote::RemoteUrl::from_path(path) {
-        return Some(url.origin());
+    match site_of(path) {
+        Site::Server(url) => return Some(url.origin()),
+        Site::Archive(place) => return Some(arke_core::path::key(&place.archive())),
+        Site::Unknown => return None,
+        Site::Disk => {}
     }
     match path.components().next()? {
         Component::Prefix(p) => Some(p.as_os_str().to_string_lossy().to_ascii_lowercase()),
@@ -978,14 +1128,28 @@ pub(crate) fn common_volume(paths: &[PathBuf]) -> Option<String> {
         .then_some(shared)
 }
 
-/// What kind of place the folder at `path` is, for the drop policy.
+/// What kind of place the folder at `path` is, for the drop policy. A device's folder where it
+/// said nothing can go (a read-only storage, its top) takes nothing (#737); one it wasn't asked
+/// about yet is taken at its word when the operation asks it.
 pub(crate) fn dest_kind(path: &Path) -> DestKind {
-    if let Some(url) = arke_core::remote::RemoteUrl::from_path(path) {
-        return if url.scheme.is_mtp() {
-            DestKind::Phone
-        } else {
-            DestKind::Remote
-        };
+    kind_of(path, crate::remote_shell::phone_access)
+}
+
+/// [`dest_kind`], with what a device allows where `path` is from `allows`.
+fn kind_of(path: &Path, allows: impl Fn(&Path) -> Option<arke_remote::mtp::Access>) -> DestKind {
+    match site_of(path) {
+        Site::Server(url) if url.scheme.is_mtp() => {
+            let fixed = allows(path).is_some_and(|access| !access.create);
+            return if fixed {
+                DestKind::FixedPhone
+            } else {
+                DestKind::Phone
+            };
+        }
+        Site::Server(_) => return DestKind::Remote,
+        Site::Archive(place) if fixed_by_name(&place).is_none() => return DestKind::Archive,
+        Site::Archive(_) | Site::Unknown => return DestKind::FixedArchive,
+        Site::Disk => {}
     }
     match path.components().next() {
         Some(Component::Prefix(p))
@@ -1009,14 +1173,19 @@ pub(crate) fn already_in(sources: &[PathBuf], dest: &Path) -> bool {
     !sources.is_empty() && sources.iter().all(|p| p.parent() == Some(dest))
 }
 
-/// Whether `dest` is one of `sources` or inside one: nothing can go there.
+/// Whether `dest` is one of `sources` or inside one (a folder in an archive is in the archive
+/// file, too): nothing can go there.
 fn into_itself(sources: &[PathBuf], dest: &Path) -> bool {
-    sources.iter().any(|p| dest.starts_with(p))
+    let inside = in_archive(dest);
+    sources
+        .iter()
+        .any(|p| dest.starts_with(p) || (inside && arke_core::path::is_within(dest, p)))
 }
 
 /// Whether an item named `name` (not a folder) opens files dropped on it, as File Explorer has
-/// a program, a batch script or a shortcut do (#458): the drop policy's [`Target::Program`]. Not
-/// a PowerShell script, which File Explorer doesn't run on a drop either.
+/// a program, a batch script or a shortcut do (#458): the drop policy's [`Target::Program`]
+/// (unless the shortcut leads to a folder, which only reading it tells). Known without asking the
+/// system; scripts that need a program of their own are in `type_facts::TAKES_FILES`.
 pub(crate) fn runs_dropped_files(name: &str) -> bool {
     Path::new(name)
         .extension()
@@ -1031,10 +1200,7 @@ pub(crate) fn runs_dropped_files(name: &str) -> bool {
 /// The name the drag card gives the program at `path`: a shortcut's without `.lnk`, as File
 /// Explorer shows it.
 fn program_name(path: &Path) -> String {
-    let shortcut = path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
-    let name = if shortcut {
+    let name = if is_shortcut(path) {
         path.file_stem()
     } else {
         path.file_name()
@@ -1074,15 +1240,50 @@ pub(crate) struct FileDrag {
     pub(crate) source: Source,
     pub(crate) paths: Arc<Vec<PathBuf>>,
     folders: Folders,
+    /// The programs and shortcuts among them, if they can join the favorites.
+    programs: Arc<Vec<PathBuf>>,
     in_temp: bool,
     volume: Option<String>,
     allowed: Allowed,
     /// The items, when they are dragged out of the Recycle Bin (`paths` are where they sit in
     /// it).
     recycled: Option<RecycledItems>,
+    /// It was let go already, and is carried out later than that.
+    waited: Option<Waited>,
+}
+
+/// How a drop was let go that waited for where a shortcut leads ([`wait_for_shortcut`]), and what
+/// had to be taken from its program before it returned.
+struct Waited {
+    modifiers: Modifiers,
+    button: Button,
+    at: Point<Pixels>,
+    /// The paths are Arke's own hold on files a program extracted for the drop
+    /// ([`hold_temp_drop`]).
+    held: bool,
+    virtual_files: Option<crate::platform::VirtualDrop>,
 }
 
 impl FileDrag {
+    /// The keys held with it: now, or as it was let go.
+    fn modifiers(&self, window: &Window) -> Modifiers {
+        self.waited
+            .as_ref()
+            .map_or_else(|| window.modifiers(), |w| w.modifiers)
+    }
+
+    /// What drags it, or dragged it until it was let go.
+    fn button(&self, cx: &App) -> Button {
+        self.waited
+            .as_ref()
+            .map_or_else(|| drag_button(self.source, cx), |w| w.button)
+    }
+
+    /// Whether `path` is one of the dragged items.
+    fn carries(&self, path: &Path) -> bool {
+        self.paths.iter().any(|p| p.as_path() == path)
+    }
+
     /// The file drag `value` is (files from a list or the shelf, or from another program), if it
     /// is one.
     pub(crate) fn of(value: &dyn Any, cx: &App) -> Option<Self> {
@@ -1109,36 +1310,59 @@ impl FileDrag {
                 paths: Arc::new(paths),
                 volume: None,
                 folders: Folders::NotAll,
+                programs: Arc::default(),
                 in_temp: false,
                 allowed: Allowed::ALL,
                 recycled: Some(recycled),
+                waited: None,
             });
         }
-        let folders = |all: bool| if all { Folders::All } else { Folders::NotAll };
-        let (source, paths, volume, folders) = if let Some(shelf) = &dragged.shelf {
+        let (source, paths, volume, (folders, programs)) = if let Some(shelf) = &dragged.shelf {
             // The shelf doesn't say which of its items are folders: they aren't added to the
             // favorites from it.
             let paths = Arc::clone(&shelf.paths);
             let volume = common_volume(&paths);
-            (Source::Shelf, paths, volume, Folders::NotAll)
+            (
+                Source::Shelf,
+                paths,
+                volume,
+                (Folders::NotAll, Arc::default()),
+            )
         } else if let Some(start) = dragged.start(cx) {
-            let all = start.folders.is_some();
             let paths = Arc::clone(&start.paths);
-            (Source::Files, paths, start.volume.clone(), folders(all))
+            let source = if start.shelf {
+                Source::Shelf
+            } else {
+                Source::Files
+            };
+            (source, paths, start.volume.clone(), start.kinds.clone())
         } else {
             let paths = Arc::new(dragged.paths(cx));
             let volume = common_volume(&paths);
-            let all = dragged.folders(cx).is_some();
-            (Source::Files, paths, volume, folders(all))
+            let kinds = folders_or_programs(&dragged.items(cx));
+            (Source::Files, paths, volume, kinds)
+        };
+        // Out of an archive that can't be changed, or a device that keeps its items, items are
+        // only copied. (They come from one folder; on the shelf others may be among them, which
+        // the move then says.)
+        let fixed = |path: &PathBuf| {
+            super::facts::fixed_by_path(path).is_some()
+                || crate::remote_shell::phone_access(path).is_some_and(|access| !access.delete)
+        };
+        let allowed = Allowed {
+            moves: !paths.first().is_some_and(fixed),
+            ..Allowed::ALL
         };
         Some(Self {
             source,
             paths,
             volume,
             folders,
+            programs,
             in_temp: false,
-            allowed: Allowed::ALL,
+            allowed,
             recycled: None,
+            waited: None,
         })
     }
 
@@ -1155,13 +1379,16 @@ impl FileDrag {
             Source::External
         };
         let on_disk = source == Source::External;
+        let (folders, programs) = if on_disk {
+            crate::workspace::pindrop::external_items(list, cx)
+                .map_or_else(|| (Folders::Unknown, Arc::default()), folders_or_programs)
+        } else {
+            (Folders::NotAll, Arc::default())
+        };
         Self {
             source,
-            folders: if on_disk {
-                crate::workspace::pindrop::external_folders(list, cx)
-            } else {
-                Folders::NotAll
-            },
+            folders,
+            programs,
             in_temp: on_disk && in_temp_folder(list),
             volume: if on_disk { common_volume(list) } else { None },
             allowed: Allowed {
@@ -1171,6 +1398,7 @@ impl FileDrag {
             },
             paths: Arc::new(list.to_vec()),
             recycled: None,
+            waited: None,
         }
     }
 
@@ -1194,19 +1422,23 @@ impl FileDrag {
                 here,
             }
         });
+        let gives_icon = target == Target::Workspace
+            && matches!(&**self.paths, [one] if crate::workspace_icon::may_give_icon(one));
         policy::decide(&DropInput {
             source: self.source,
             payload: Payload {
+                count: self.paths.len(),
                 folders: self.folders,
                 in_temp: self.in_temp,
+                gives_icon,
                 volume: self.volume.as_deref(),
             },
             allowed: self.allowed,
             target,
             zone,
             dest,
-            keys: Keys::from(window.modifiers()),
-            button: drag_button(self.source, cx),
+            keys: Keys::from(self.modifiers(window)),
+            button: self.button(cx),
             drag_default: drag_default(cx),
         })
     }
@@ -1217,8 +1449,10 @@ impl FileDrag {
         let decision = policy::decide(&DropInput {
             source: self.source,
             payload: Payload {
+                count: self.paths.len(),
                 folders: self.folders,
                 in_temp: self.in_temp,
+                gives_icon: false,
                 volume: self.volume.as_deref(),
             },
             allowed: self.allowed,
@@ -1236,9 +1470,12 @@ impl FileDrag {
     /// whether the dragged items are all in `dest` already ([`Dest::here`]).
     fn useful(&self, target: Target, dest: &Path) -> (bool, bool) {
         if target == Target::Program {
-            // A program opens files on disk, and not itself.
+            // A program opens files on disk, or copies of ones in an archive, and not itself. One
+            // in an archive isn't started.
+            let opens = |p: &PathBuf| !off_disk(p) || in_archive(p);
             let useful = !self.paths.is_empty()
-                && !self.paths.iter().any(|p| arke_core::remote::is_remote(p))
+                && self.paths.iter().all(opens)
+                && !in_archive(dest)
                 && !into_itself(&self.paths, dest);
             return (useful, false);
         }
@@ -1259,9 +1496,11 @@ pub(crate) fn decide_other(source: Source, target: Target, zone: Zone) -> DropDe
     policy::decide(&DropInput {
         source,
         payload: Payload {
+            count: 1,
             folders: Folders::NotAll,
             in_temp: false,
             volume: None,
+            gives_icon: false,
         },
         allowed: Allowed::ALL,
         target,
@@ -1296,13 +1535,22 @@ pub(crate) enum Edges {
 /// How thick the bands at a favorite's edges are that add to the favorites, in unscaled pixels.
 const EDGE_BAND: f32 = 6.;
 
-/// What a place adds to a collection it owns, which only it can do: dropped files to the shelf,
-/// dragged folders to the favorites.
+/// What a place takes into something it owns, which only it can do: dropped files to the shelf,
+/// dragged folders and programs to the favorites, folders to open side by side, items to tag.
 pub(crate) enum Added {
+    /// The items to tag.
+    Tagged(Vec<PathBuf>),
+    /// The file to make an icon of.
+    Icon(PathBuf),
+    /// The folders, in the order of the list they came from.
+    Beside(Vec<PathBuf>),
     /// The paths, each with whether it is a folder (when known).
     Shelf(Vec<(PathBuf, bool)>),
-    /// Where the insertion mark shows.
-    Favorites { folders: Vec<PathBuf>, at: Insert },
+    /// The paths, each with whether it is a folder, and where the insertion mark shows.
+    Favorites {
+        items: Vec<(PathBuf, bool)>,
+        at: Insert,
+    },
 }
 
 type AddFn = Rc<dyn Fn(Added, &mut Window, &mut App)>;
@@ -1332,6 +1580,9 @@ pub(crate) struct DropPlace {
     /// stays a favorite). Not over a list's blank space: see [`Self::not_for_favorites`].
     for_favorites: bool,
     on_add: Option<AddFn>,
+    /// It is this shortcut: the folder it leads to, if it does, and `target` and `dest` only if
+    /// not ([`Self::seen`]).
+    shortcut: Option<Rc<Path>>,
 }
 
 impl DropPlace {
@@ -1352,15 +1603,41 @@ impl DropPlace {
     }
 
     /// A program, batch script or shortcut at `program` in a list, which opens files dropped on
-    /// it ([`Target::Program`], #458); the drops run in `tab`.
+    /// it ([`Target::Program`], #458), or the folder the shortcut leads to; the drops run in `tab`.
     pub(crate) fn program(program: impl Into<Rc<Path>>, tab: crate::spring::Target) -> Self {
         let program: Rc<Path> = program.into();
         let key = format!("Program:{}", program.display()).into();
         Self {
+            shortcut: shortcut::is_readable(&program).then(|| Rc::clone(&program)),
             dest: Some(program),
             key,
             ..Self::new(Target::Program, tab)
         }
+    }
+
+    /// The item at `path` where programs take no drops (search results, the columns left of the
+    /// current one), if it is a shortcut: the folder it leads to, and otherwise `behind`, the
+    /// folder of the list it is in (nothing, if `None`).
+    pub(crate) fn shortcut(
+        path: &Path,
+        behind: Option<&Path>,
+        tab: crate::spring::Target,
+    ) -> Option<Self> {
+        if !shortcut::is_readable(path) {
+            return None;
+        }
+        let target = if behind.is_some() {
+            Target::Folder(policy::Role::ListBackground)
+        } else {
+            Target::Nothing
+        };
+        Some(Self {
+            dest: behind.map(Rc::from),
+            key: format!("Shortcut:{}", path.display()).into(),
+            for_favorites: false,
+            shortcut: Some(Rc::from(path)),
+            ..Self::new(target, tab)
+        })
     }
 
     /// A place that is `target` (not a folder), acting in `tab`.
@@ -1378,6 +1655,7 @@ impl DropPlace {
             favorites_tree: false,
             for_favorites: true,
             on_add: None,
+            shortcut: None,
         }
     }
 
@@ -1396,6 +1674,7 @@ impl DropPlace {
             favorites_tree: false,
             for_favorites: false,
             on_add: None,
+            shortcut: None,
         }
     }
 
@@ -1415,6 +1694,11 @@ impl DropPlace {
     pub(crate) fn key(mut self, key: impl Into<SharedString>) -> Self {
         self.key = key.into();
         self
+    }
+
+    /// Its [`Self::key`].
+    pub(crate) const fn name(&self) -> &SharedString {
+        &self.key
     }
 
     /// It is item `ix` of its owner's list `list` (for the owner's insertion marks).
@@ -1447,7 +1731,8 @@ impl DropPlace {
         self
     }
 
-    /// Adds to the shelf or the favorites, when the policy says the drop does.
+    /// Adds to the shelf or the favorites, or opens side by side, when the policy says the drop
+    /// does.
     pub(crate) fn on_add(mut self, add: impl Fn(Added, &mut Window, &mut App) + 'static) -> Self {
         self.on_add = Some(Rc::new(add));
         self
@@ -1485,15 +1770,43 @@ impl DropPlace {
             .map_or(Zone::Middle, |p| p.zone)
     }
 
+    /// The part of it at `pos` for `drag`: a tile has no edges for programs, which go in the list
+    /// and not beside it (a file has no tile, #348).
+    fn zone_for(&self, drag: &FileDrag, bounds: Bounds<Pixels>, pos: Point<Pixels>) -> Zone {
+        if self.edges == Some(Edges::LeftRight) && drag.folders == Folders::OrPrograms {
+            return Zone::Middle;
+        }
+        self.zone_at(bounds, pos)
+    }
+
+    /// What it is to `drag` now, and the folder or program that is: itself, or for a shortcut
+    /// where it leads, as far as that is known.
+    fn seen(&self, drag: &FileDrag, cx: &App) -> (Target, Option<Rc<Path>>) {
+        match &self.shortcut {
+            // Let go on itself, or with others on one of them, a shortcut would go into the folder
+            // it leads to: it stays, and isn't read.
+            Some(link) if !drag.carries(link) => self.led(shortcut::known(link, cx)),
+            _ => (self.target, self.dest.clone()),
+        }
+    }
+
+    /// What its shortcut makes it, leading to `lead` (`None`: not known yet).
+    fn led(&self, lead: Option<&Lead>) -> (Target, Option<Rc<Path>>) {
+        match lead {
+            None => (Target::UnreadShortcut, None),
+            Some(Lead::Folder(folder)) => (
+                Target::Folder(policy::Role::ListRow),
+                Some(Rc::from(folder.as_path())),
+            ),
+            Some(Lead::Elsewhere) => (self.target, self.dest.clone()),
+            Some(Lead::Gone) => (Target::BrokenShortcut, None),
+        }
+    }
+
     /// The policy's answer for `drag` over this place, now.
     fn decide(&self, drag: &FileDrag, window: &Window, cx: &App) -> DropDecision {
-        drag.decide(
-            self.target,
-            self.zone(window, cx),
-            self.dest.as_deref(),
-            window,
-            cx,
-        )
+        let (target, dest) = self.seen(drag, cx);
+        drag.decide(target, self.zone(window, cx), dest.as_deref(), window, cx)
     }
 
     /// What its countdown does when the policy's `action` ends it.
@@ -1510,10 +1823,10 @@ impl DropPlace {
         })
     }
 
-    /// Whether it may add the dragged folders to the favorites, which needs to know which of
-    /// another program's paths are folders.
-    fn adds_favorites(&self) -> bool {
-        self.edges.is_some() || self.target == Target::FavoritesGap
+    /// Whether it may add the dragged folders to the favorites or open them, which needs to know
+    /// which of another program's paths are folders.
+    fn asks_for_folders(&self) -> bool {
+        self.edges.is_some() || matches!(self.target, Target::FavoritesGap | Target::Split)
     }
 }
 
@@ -1553,9 +1866,12 @@ pub(crate) fn told_highlight<E: InteractiveElement>(
     group: SharedString,
     told: Rc<std::cell::Cell<bool>>,
 ) -> E {
-    d.can_drop(move |_, _, _| told.get())
-        .group_drag_over::<DraggedFiles>(group.clone(), into_style)
-        .group_drag_over::<ExternalPaths>(group, into_style)
+    // What isn't files (a tag) is for the row's own highlight.
+    d.can_drop(move |value, _, _| {
+        !(value.is::<DraggedFiles>() || value.is::<ExternalPaths>()) || told.get()
+    })
+    .group_drag_over::<DraggedFiles>(group.clone(), into_style)
+    .group_drag_over::<ExternalPaths>(group, into_style)
 }
 
 /// Every place that takes file drags takes them through this, so every one does what the drop
@@ -1573,7 +1889,10 @@ pub(crate) trait TakesDrops: InteractiveElement + Sized {
         let d = self.can_drop(move |value, window, cx| {
             let decision = FileDrag::of(value, cx).map(|drag| asked.decide(&drag, window, cx));
             if let Look::Told(told) = &asked.look {
-                told.set(decision.is_some_and(|d| d.highlight == Highlight::Into));
+                told.set(
+                    decision
+                        .is_some_and(|d| matches!(d.highlight, Highlight::Into | Highlight::AddTo)),
+                );
             }
             decision.is_none_or(|d| d.accepts)
         });
@@ -1605,7 +1924,7 @@ pub(crate) trait TakesDrops: InteractiveElement + Sized {
                 return;
             }
             let drag = FileDrag::external(e.drag(cx), cx);
-            if external.adds_favorites()
+            if external.asks_for_folders()
                 && drag.source == Source::External
                 && let Some(view) = external.tab.as_ref().and_then(|t| t.view(cx))
             {
@@ -1621,7 +1940,7 @@ pub(crate) trait TakesDrops: InteractiveElement + Sized {
                 }
                 let zone = pin.zone_at(e.bounds, e.event.position);
                 let decision = decide_other(Source::Favorite, pin.target, zone);
-                report(&pin, Some((zone, decision)), e, cx);
+                report(&pin, Some((zone, decision, pin.dest.as_deref())), e, cx);
             },
         )
         .on_drop(move |dragged: &DraggedFiles, window, cx| {
@@ -1629,10 +1948,11 @@ pub(crate) trait TakesDrops: InteractiveElement + Sized {
                 return;
             };
             let runner = dragged.source.upgrade();
+            let card = DragPreview::new(dragged, cx);
             let items = dragged.clone();
             dropped(
                 &dropped_files,
-                drag,
+                (drag, (card.kind, card.ext)),
                 runner,
                 Box::new(move |cx: &App| items.items(cx)),
                 window,
@@ -1643,9 +1963,10 @@ pub(crate) trait TakesDrops: InteractiveElement + Sized {
             let drag = FileDrag::external(paths, cx);
             let runner = dropped_external.tab.as_ref().and_then(|t| t.view(cx));
             let list = paths.paths().to_vec();
+            let look = look_of(paths.paths());
             dropped(
                 &dropped_external,
-                drag,
+                (drag, look),
                 runner,
                 Box::new(move |_: &App| {
                     // Windows doesn't say which are folders; the shelf finds out. Files a
@@ -1701,9 +2022,9 @@ fn passed<T: 'static>(
 }
 
 /// A file drag moved over the window: `place` answers for it, and its countdown runs while the
-/// policy says the place springs.
+/// policy says the place springs. Over a shortcut for the first time, it is read.
 fn moved<T: 'static>(
-    place: &DropPlace,
+    place: &Rc<DropPlace>,
     drag: Option<FileDrag>,
     e: &DragMoveEvent<T>,
     window: &mut Window,
@@ -1713,12 +2034,29 @@ fn moved<T: 'static>(
         return;
     };
     let pos = e.event.position;
-    let zone = place.zone_at(e.bounds, pos);
-    let decision = drag.decide(place.target, zone, place.dest.as_deref(), window, cx);
-    report(place, Some((zone, decision)), e, cx);
+    let zone = place.zone_for(&drag, e.bounds, pos);
+    let (target, dest) = place.seen(&drag, cx);
+    let decision = drag.decide(target, zone, dest.as_deref(), window, cx);
+    report(place, Some((zone, decision, dest.as_deref())), e, cx);
+    if drag.source == Source::External
+        && hovered_at(pos, cx).is_some_and(|answers| answers.key == place.key)
+    {
+        let may = place.tab.is_some() && drag.in_temp && can_wait(decision.op);
+        crate::platform::sys::let_drop_wait(may);
+    }
     let Some(tab) = &place.tab else {
         return;
     };
+    if target == Target::UnreadShortcut
+        && let Some(link) = &place.shortcut
+        && let Some(view) = tab.view(cx)
+    {
+        let services = view.read(cx).services.clone();
+        let over = Rc::clone(place);
+        shortcut::find(link, &services, window, cx, move |window, cx| {
+            shortcut_read(&over, &drag, window, cx);
+        });
+    }
     if let Some(spring) = decision.spring {
         debug_assert_eq!(spring.delay, crate::spring::SPRING_DELAY, "one delay");
     }
@@ -1736,23 +2074,262 @@ fn moved<T: 'static>(
     }
 }
 
-/// A file drag let go on `place`: asks the policy once more, with the keys held now, and does
-/// what it says. `runner` is the tab whose list carries out file operations; `shelf_items` what
-/// joins the shelf, read only if the drop adds to it.
-fn dropped(
+/// It is known where the shortcut `place` leads: if `drag` still rests on it, the card says so
+/// without waiting for the next move. (The cursor of another program's drag follows as Windows
+/// asks again, which it does while the pointer rests.)
+fn shortcut_read(place: &DropPlace, drag: &FileDrag, window: &mut Window, cx: &mut App) {
+    let rests = cx.has_active_drag()
+        && hovered_at(window.mouse_position(), cx).is_some_and(|p| p.key == place.key);
+    if rests {
+        let (target, dest) = place.seen(drag, cx);
+        let decision = drag.decide(target, Zone::Middle, dest.as_deref(), window, cx);
+        if let Some(hovered) = &mut cx.default_global::<DropHover>().place {
+            hovered.decision = decision;
+            hovered.dest = dest.as_deref().map(Path::to_path_buf);
+        }
+    }
+    window.refresh();
+}
+
+/// `drag` let go on the shortcut `place` before it is known where that leads: what its program
+/// gives only while the drop is handled is taken now, and the rest of the drop follows once the
+/// shortcut is read ([`let_go_on_read`]). Nothing else waits for it.
+fn wait_for_shortcut(
+    place: &Rc<DropPlace>,
+    mut drag: FileDrag,
+    runner: Entity<Explorer>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(link) = &place.shortcut else {
+        return;
+    };
+    let mut waited = Waited {
+        modifiers: window.modifiers(),
+        button: drag_button(drag.source, cx),
+        at: window.mouse_position(),
+        held: false,
+        virtual_files: None,
+    };
+    log::info!(
+        "drop {} items ({:?}) on {}, not read yet",
+        drag.paths.len(),
+        drag.source,
+        link.display(),
+    );
+    finish_drop(cx);
+    match drag.source {
+        Source::Virtual => match crate::platform::sys::take_virtual_drop() {
+            Some(Ok(files)) => waited.virtual_files = Some(files),
+            Some(Err(error)) => {
+                say_error(&runner, error.to_string(), cx);
+                return;
+            }
+            None => return,
+        },
+        Source::External => {
+            let (paths, held) = hold_temp_drop(drag.paths.as_ref().clone());
+            drag.paths = Arc::new(paths);
+            waited.held = held;
+        }
+        Source::Files
+        | Source::Shelf
+        | Source::Shell
+        | Source::Recycled
+        | Source::Favorite
+        | Source::Tab { .. } => {}
+    }
+    drag.waited = Some(waited);
+    let services = runner.read(cx).services.clone();
+    let answers = shortcut::read(link, &services);
+    let place = Rc::clone(place);
+    window
+        .spawn(cx, async move |cx| {
+            let Ok(lead) = answers.recv_async().await else {
+                return;
+            };
+            let _ = cx.update(|window, cx| {
+                let_go_on_read(&place, drag, &lead, &runner, window, cx);
+            });
+        })
+        .detach();
+}
+
+/// Carries out `drag`, which waited for where the shortcut `place` leads ([`wait_for_shortcut`]),
+/// now that it is `lead`. Nothing shows any more that a shortcut takes no drop, so that is said.
+fn let_go_on_read(
     place: &DropPlace,
     drag: FileDrag,
+    lead: &Lead,
+    runner: &Entity<Explorer>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (target, dest) = place.led(Some(lead));
+    let decision = drag.decide(target, Zone::Middle, dest.as_deref(), window, cx);
+    if decision.accepts {
+        let dest = dest.as_deref().map(Path::to_path_buf);
+        let shown = place.tab.as_ref().and_then(|tab| tab.shown(cx));
+        apply(drag, decision, dest, runner, shown.as_ref(), window, cx);
+        return;
+    }
+    log::info!("the drop did nothing: {target:?}");
+    // A folder the items are in already, or one of them, takes none without a word, as ever.
+    if !matches!(target, Target::Folder(_))
+        && let Some(label) = decision.label
+    {
+        let key = label.key();
+        say_error(runner, t!(key).into_owned(), cx);
+    }
+}
+
+/// Whether a drop doing `op` can start before its program has made the files ([`wait_for_files`]).
+const fn can_wait(op: Op) -> bool {
+    matches!(op, Op::Transfer(_) | Op::Ask { .. })
+}
+
+/// `drag` let go on `dest` with files its program only makes now, as an archive manager extracts
+/// them (#2596): `coming` brings them, held, with whether they are ([`hold_temp_drop`]). What the
+/// drop does was settled as it was let go, by `decision`, wherever the tab went meanwhile.
+fn wait_for_files(
+    mut drag: FileDrag,
+    (decision, dest): (DropDecision, Option<PathBuf>),
+    coming: flume::Receiver<(Vec<PathBuf>, bool)>,
+    (runner, shown): (Entity<Explorer>, Option<Entity<Explorer>>),
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut waited = Waited {
+        modifiers: window.modifiers(),
+        button: drag_button(drag.source, cx),
+        at: window.mouse_position(),
+        held: false,
+        virtual_files: None,
+    };
+    log::info!("drop {} items, not made yet", drag.paths.len());
+    finish_drop(cx);
+    window
+        .spawn(cx, async move |cx| {
+            let Ok((paths, held)) = coming.recv_async().await else {
+                log::info!("the dropped files weren't made");
+                return;
+            };
+            if paths.is_empty() {
+                return;
+            }
+            drag.paths = Arc::new(paths);
+            waited.held = held;
+            drag.waited = Some(waited);
+            let _ = cx.update(|window, cx| {
+                apply(drag, decision, dest, &runner, shown.as_ref(), window, cx);
+            });
+        })
+        .detach();
+}
+
+/// Shows `error` in the tab `runner`.
+fn say_error(runner: &Entity<Explorer>, error: String, cx: &mut App) {
+    runner.update(cx, |e, cx| {
+        e.error = Some(error);
+        cx.notify();
+    });
+}
+
+/// The look of the first of `paths`, dragged from another program: Windows doesn't say which are
+/// folders, and one without an extension mostly is.
+fn look_of(paths: &[PathBuf]) -> (FileKind, String) {
+    let ext = paths
+        .first()
+        .and_then(|path| path.extension())
+        .map_or_default(|ext| ext.to_string_lossy().to_lowercase());
+    let kind = if ext.is_empty() {
+        FileKind::Folder
+    } else {
+        arke_core::filetype::kind_for_extension(&ext)
+    };
+    (kind, ext)
+}
+
+/// A file drag let go on `place`: asks the policy once more, with the keys held now, and does
+/// what it says. `look` is the first item's; `runner` the tab whose list carries out file
+/// operations; `shelf_items` what joins the shelf, read only if the drop adds to it.
+fn dropped(
+    place: &Rc<DropPlace>,
+    (drag, look): (FileDrag, (FileKind, String)),
     runner: Option<Entity<Explorer>>,
     shelf_items: ShelfItems,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let decision = place.decide(&drag, window, cx);
+    if carry_out(place, drag, runner, shelf_items, window, cx) {
+        Landing::start(place.key.clone(), look, window, cx);
+    }
+}
+
+/// Does what [`dropped`] says. Whether the items went into the place, with nothing asked first.
+fn carry_out(
+    place: &Rc<DropPlace>,
+    drag: FileDrag,
+    runner: Option<Entity<Explorer>>,
+    shelf_items: ShelfItems,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let (target, dest) = place.seen(&drag, cx);
+    let decision = drag.decide(target, place.zone(window, cx), dest.as_deref(), window, cx);
+    if drag.source == Source::External
+        && can_wait(decision.op)
+        && let Some(runner) = &runner
+        && let Some(coming) = crate::platform::sys::files_after_drop(hold_temp_drop)
+    {
+        let dest = dest.as_deref().map(Path::to_path_buf);
+        let shown = place.tab.as_ref().and_then(|tab| tab.shown(cx));
+        let tabs = (runner.clone(), shown);
+        wait_for_files(drag, (decision, dest), coming, tabs, window, cx);
+        return false;
+    }
+    let mut went_in = false;
     match (decision.op, place.on_add.as_ref()) {
+        (Op::WaitForShortcut, _) => {
+            if let Some(runner) = runner {
+                wait_for_shortcut(place, drag, runner, window, cx);
+            }
+        }
         (Op::AddToShelf, Some(add)) => {
             finish_drop(cx);
             let items = shelf_items(cx);
+            let held = |cx: &App| {
+                crate::shelf::ShelfStore::global_ref(cx).map_or(0, |store| store.shelf().len())
+            };
+            let before = held(cx);
             add.as_ref()(Added::Shelf(items), window, cx);
+            // Not when they were all on it.
+            went_in = held(cx) != before;
+        }
+        (Op::AddTag, Some(add)) => {
+            finish_drop(cx);
+            let items = Arc::unwrap_or_clone(drag.paths);
+            add.as_ref()(Added::Tagged(items), window, cx);
+        }
+        (Op::SetIcon, Some(add)) => {
+            finish_drop(cx);
+            let items = Arc::unwrap_or_clone(drag.paths);
+            // Files a program extracted to the temp folder for this drop are gone once it returns:
+            // Arke holds them.
+            let items = if drag.source == Source::External {
+                hold_temp_drop(items).0
+            } else {
+                items
+            };
+            if let Some(item) = items.into_iter().next() {
+                add.as_ref()(Added::Icon(item), window, cx);
+                went_in = true;
+            }
+        }
+        (Op::OpenBeside, Some(add)) => {
+            finish_drop(cx);
+            let folders = Arc::unwrap_or_clone(drag.paths);
+            add.as_ref()(Added::Beside(folders), window, cx);
         }
         (Op::AddFavorite, Some(add)) => {
             finish_drop(cx);
@@ -1760,24 +2337,26 @@ fn dropped(
                 Highlight::Insert(at) => at,
                 Highlight::Off | Highlight::Into | Highlight::AddTo => Insert::Here,
             };
-            add.as_ref()(
-                Added::Favorites {
-                    folders: Arc::unwrap_or_clone(drag.paths),
-                    at,
-                },
-                window,
-                cx,
-            );
+            let programs = drag.programs;
+            let items = Arc::unwrap_or_clone(drag.paths)
+                .into_iter()
+                .map(|path| {
+                    let folder = !programs.contains(&path);
+                    (path, folder)
+                })
+                .collect();
+            add.as_ref()(Added::Favorites { items, at }, window, cx);
         }
-        (Op::AddToShelf | Op::AddFavorite, None) => {}
+        (Op::AddToShelf | Op::AddTag | Op::SetIcon | Op::AddFavorite | Op::OpenBeside, None) => {}
         _ => {
             if let Some(runner) = runner {
-                let dest = place.dest.as_deref().map(Path::to_path_buf);
+                let dest = dest.as_deref().map(Path::to_path_buf);
                 let shown = place.tab.as_ref().and_then(|tab| tab.shown(cx));
-                apply(drag, decision, dest, &runner, shown.as_ref(), window, cx);
+                went_in = apply(drag, decision, dest, &runner, shown.as_ref(), window, cx);
             }
         }
     }
+    went_in
 }
 
 /// A drop is done: the spring-loaded folders stay open, and a right drag is over.
@@ -1811,10 +2390,25 @@ impl gpui::Global for EdgeScrolling {}
 /// While anything is dragged (files, a favorite, a tab), an area scrolled by `scroll` scrolls
 /// when the pointer rests in the band along its start or end edge, faster nearer the edge, as
 /// File Explorer and Total Commander do: places out of view can be reached without letting go.
-/// Placed in the area's element (it draws nothing).
+/// Placed in the area's element (it draws nothing). Not under an open layout editor, whose
+/// buttons are dragged over the window without going into it.
 pub(crate) fn edge_scroller(
     scroll: gpui::ScrollHandle,
     axis: ScrollAxis,
+    cx: &App,
+) -> Option<AnyElement> {
+    scroller(scroll, axis, false, cx)
+}
+
+/// [`edge_scroller`] for the sidebar's places, which the layout editor arranges where they are.
+pub(crate) fn places_edge_scroller(scroll: gpui::ScrollHandle, cx: &App) -> Option<AnyElement> {
+    scroller(scroll, ScrollAxis::Vertical, true, cx)
+}
+
+fn scroller(
+    scroll: gpui::ScrollHandle,
+    axis: ScrollAxis,
+    arranged: bool,
     cx: &App,
 ) -> Option<AnyElement> {
     if !cx.has_active_drag() {
@@ -1828,6 +2422,7 @@ pub(crate) fn edge_scroller(
                     if phase != DispatchPhase::Bubble
                         || !cx.has_active_drag()
                         || edge_step(&scroll, axis, e.position) == 0.
+                        || (!arranged && crate::layout::marks::on_in(window))
                     {
                         return;
                     }
@@ -2128,7 +2723,8 @@ impl PendingDrop {
 /// with `runner` the tab whose list carries it out. A menu that asks first opens in `shown`, the
 /// tab showing the place it was let go on, when known: the drag may have come from a tab hidden
 /// behind it, or from another window, where the menu wouldn't be seen (#667). What a place adds
-/// to the shelf or the favorites is that place's own business ([`DropPlace::on_add`]).
+/// to the shelf or the favorites is that place's own business ([`DropPlace::on_add`]). Whether it
+/// went ahead: not when it asks first, or there was nothing to do.
 pub(crate) fn apply(
     drag: FileDrag,
     decision: DropDecision,
@@ -2137,25 +2733,31 @@ pub(crate) fn apply(
     shown: Option<&Entity<Explorer>>,
     window: &mut Window,
     cx: &mut App,
-) {
-    let modifiers = window.modifiers();
+) -> bool {
+    let modifiers = drag.modifiers(window);
     log::info!(
-        "drop {} items ({:?}) on {} (right {}, Alt {}, Ctrl {}, Shift {}): {:?}",
+        "drop {} items ({:?}) on {} (right {}, Alt {}, Ctrl {}, Shift {}; {:?}): {:?}",
         drag.paths.len(),
         drag.source,
         dest.as_deref()
             .map_or_else(|| "the Recycle Bin".to_owned(), |d| d.display().to_string()),
-        drag_button(drag.source, cx) == Button::Right,
+        drag.button(cx) == Button::Right,
         modifiers.alt,
         modifiers.control,
         modifiers.shift,
+        drag.allowed,
         decision.op,
     );
-    finish_drop(cx);
+    // One that waited was done with as it was let go; a drag since then is none of its business.
+    if drag.waited.is_none() {
+        finish_drop(cx);
+    }
     let FileDrag {
         source,
         paths,
         recycled,
+        allowed,
+        waited,
         ..
     } = drag;
     if source == Source::Recycled {
@@ -2165,28 +2767,50 @@ pub(crate) fn apply(
             let _ = recycled
                 .page
                 .update(cx, |page, cx| page.restore_to(items, dest, cx));
+            return true;
         }
-        return;
+        return false;
     }
     let paths = Arc::unwrap_or_clone(paths);
+    // A program's placeholder folders go through the shell's copy, at once (#699). Files that were
+    // waited for are none.
+    if source == Source::External
+        && waited.is_none()
+        && let Some(dest) = dest.as_deref()
+        && may_be_placeholders(decision.op, allowed, dest)
+        && let Some(result) = crate::platform::sys::copy_placeholders(&paths, dest)
+    {
+        let Err(error) = result else {
+            return true;
+        };
+        log::warn!("placeholder drop into {}: {error}", dest.display());
+        runner.update(cx, |e, cx| {
+            e.error = Some(error.to_string());
+            cx.notify();
+        });
+        return false;
+    }
     match decision.op {
         Op::Transfer(transfer) => {
             if let Some(dest) = dest {
-                transfer_into(source, paths, dest, transfer, runner, cx);
+                transfer_into((source, waited), paths, dest, transfer, runner, cx);
+                return true;
             }
         }
         Op::Shell(transfer) => {
             if let Some(dest) = dest {
                 drop_for_shell_into(&dest, transfer, runner, cx);
+                return true;
             }
         }
         Op::Ask { default, offers } => {
             let asker = shown.unwrap_or(runner);
-            ask(source, paths, dest, (default, offers), asker, window, cx);
+            let from = (source, waited);
+            ask(from, paths, dest, (default, offers), asker, window, cx);
         }
         Op::Recycle | Op::DeletePermanently => {
             let recycle = decision.op == Op::Recycle;
-            runner.update(cx, |e, cx| e.delete_dropped(paths, recycle, window, cx));
+            return runner.update(cx, |e, cx| e.delete_dropped(paths, recycle, window, cx));
         }
         Op::OpenWith => {
             if let Some(program) = dest {
@@ -2198,21 +2822,39 @@ pub(crate) fn apply(
                     paths
                 };
                 runner.update(cx, |e, cx| e.run_with_dropped(program, paths, cx));
+                return true;
             }
         }
         Op::Nothing
+        | Op::WaitForShortcut
         | Op::AddToShelf
+        | Op::AddTag
+        | Op::SetIcon
+        | Op::OpenBeside
         | Op::AddFavorite
         | Op::MoveFavorite
         | Op::KeepFavorite
         | Op::RemoveFavorite
         | Op::HandOut { .. } => {}
     }
+    false
 }
 
-/// Moves, copies or makes shortcuts to `paths` in `dest`.
+/// Whether a drop from another program doing `op` on `dest` may be of that program's placeholder
+/// folders (#699, `platform/windows/placeholders.rs`), which only the files themselves can tell: a
+/// transfer, or one the menu would ask about (the program can't wait for an answer), into a folder
+/// the shell has, from a program that lets no shortcuts be made to what it drags. File Explorer and
+/// the desktop always do, so their drops are never looked at.
+fn may_be_placeholders(op: Op, allowed: Allowed, dest: &Path) -> bool {
+    matches!(op, Op::Transfer(_) | Op::Ask { .. })
+        && !allowed.links
+        && matches!(dest_kind(dest), DestKind::Local | DestKind::Unc)
+}
+
+/// Moves, copies or makes shortcuts to `paths` in `dest`. `source` comes with what a drop that
+/// waited took with it.
 fn transfer_into(
-    source: Source,
+    (source, waited): (Source, Option<Waited>),
     paths: Vec<PathBuf>,
     dest: PathBuf,
     transfer: Transfer,
@@ -2220,11 +2862,9 @@ fn transfer_into(
     cx: &mut App,
 ) {
     match source {
-        Source::Virtual => drop_virtual_into(dest, runner, cx),
+        Source::Virtual => drop_virtual_into(dest, waited, runner, cx),
         Source::External => {
-            // Files a program extracted to the temp folder for this drop are gone once it
-            // returns: Arke holds them, and moves its own copies in.
-            let (paths, held) = hold_temp_drop(paths);
+            let (paths, held) = hold_dropped(paths, waited.as_ref());
             if transfer == Transfer::Link && !held {
                 runner.update(cx, |e, cx| e.create_shortcuts(paths, dest, cx));
             } else if held || transfer == Transfer::Move {
@@ -2257,10 +2897,32 @@ fn transfer_into(
     }
 }
 
+/// Files a program extracted to the temp folder for this drop are gone once it returns: Arke holds
+/// them, and moves its own copies in. Whether it does, with the paths to take them from. A drop
+/// that waited holds them already.
+fn hold_dropped(paths: Vec<PathBuf>, waited: Option<&Waited>) -> (Vec<PathBuf>, bool) {
+    if waited.is_some_and(|w| w.held) {
+        (paths, true)
+    } else {
+        hold_temp_drop(paths)
+    }
+}
+
+/// The virtual files of a drop: read from their program now, while the drop is handled, or as it
+/// was let go by one that waited.
+fn dropped_virtual_files(
+    waited: Option<Waited>,
+) -> Option<Result<crate::platform::VirtualDrop, crate::shell::ShellError>> {
+    match waited {
+        Some(waited) => waited.virtual_files.map(Ok),
+        None => crate::platform::sys::take_virtual_drop(),
+    }
+}
+
 /// Asks with the drop menu what to do, offering what the policy said. The menu opens in `runner`,
-/// which then carries out the answer.
+/// which then carries out the answer. `source` comes with what a drop that waited took with it.
 fn ask(
-    source: Source,
+    (source, waited): (Source, Option<Waited>),
     paths: Vec<PathBuf>,
     dest: Option<PathBuf>,
     (default, offers): (Choice, Offers),
@@ -2268,12 +2930,13 @@ fn ask(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let at = window.mouse_position();
+    let at = waited
+        .as_ref()
+        .map_or_else(|| window.mouse_position(), |w| w.at);
     let pending = match source {
         Source::Virtual => {
-            // Read now, while the drop is handled; written out once the menu has its answer.
-            let (Some(dest), Some(taken)) = (dest, crate::platform::sys::take_virtual_drop())
-            else {
+            // Written out once the menu has its answer.
+            let (Some(dest), Some(taken)) = (dest, dropped_virtual_files(waited)) else {
                 return;
             };
             match taken {
@@ -2282,10 +2945,7 @@ fn ask(
                     ..PendingDrop::paths(Vec::new(), Some(dest))
                 },
                 Err(error) => {
-                    runner.update(cx, |e, cx| {
-                        e.error = Some(error.to_string());
-                        cx.notify();
-                    });
+                    say_error(runner, error.to_string(), cx);
                     return;
                 }
             }
@@ -2300,7 +2960,7 @@ fn ask(
             return;
         }
         Source::External => {
-            let (sources, held) = hold_temp_drop(paths);
+            let (sources, held) = hold_dropped(paths, waited.as_ref());
             PendingDrop {
                 held,
                 ..PendingDrop::paths(sources, dest)
@@ -2317,18 +2977,18 @@ fn ask(
     });
 }
 
-/// Virtual files (#206): read from the source now, while the drop is handled, then copied in
-/// the background.
-fn drop_virtual_into(dest: PathBuf, target: &Entity<Explorer>, cx: &mut App) {
-    let Some(taken) = crate::platform::sys::take_virtual_drop() else {
-        return;
-    };
-    match taken {
-        Ok(drop) => target.update(cx, |e, cx| e.drop_virtual_files(drop, dest, cx)),
-        Err(error) => target.update(cx, |e, cx| {
-            e.error = Some(error.to_string());
-            cx.notify();
-        }),
+/// Virtual files (#206): read from the source while the drop is handled, then copied in the
+/// background.
+fn drop_virtual_into(
+    dest: PathBuf,
+    waited: Option<Waited>,
+    target: &Entity<Explorer>,
+    cx: &mut App,
+) {
+    match dropped_virtual_files(waited) {
+        Some(Ok(drop)) => target.update(cx, |e, cx| e.drop_virtual_files(drop, dest, cx)),
+        Some(Err(error)) => say_error(target, error.to_string(), cx),
+        None => {}
     }
 }
 
@@ -2357,21 +3017,19 @@ fn drop_for_shell_into(dest: &Path, transfer: Transfer, target: &Entity<Explorer
 
 impl Explorer {
     /// What a drag starting on item `ix` carries: from the list ([`Self::drag_paths`]), or for a
-    /// drag from the column view's parent column (`parent_column`, #525), that row's item.
-    pub(crate) fn dragged(&self, ix: usize, parent_column: bool) -> Dragged {
-        if parent_column {
-            let Some((path, is_dir)) = self.parent_column_item(ix) else {
+    /// drag from one of the column view's levels above the folder (`level`, #525), that row's item.
+    pub(crate) fn dragged(&self, ix: usize, level: Option<usize>) -> Dragged {
+        if let Some(level) = level {
+            let Some((path, is_dir)) = self.level_item(level, ix) else {
                 return Dragged::default();
             };
             return Dragged {
                 paths: vec![path.clone()],
-                folders: is_dir.then(|| vec![path.clone()]),
                 items: vec![(path, is_dir)],
             };
         }
         Dragged {
             paths: self.drag_paths(ix),
-            folders: self.drag_folders(ix),
             items: self.drag_items(ix),
         }
     }
@@ -2398,28 +3056,6 @@ impl Explorer {
         } else {
             self.path_at(ix).map(|(p, _)| p).into_iter().collect()
         }
-    }
-
-    /// [`Self::drag_paths`] if every one is a folder.
-    pub(crate) fn drag_folders(&self, ix: usize) -> Option<Vec<PathBuf>> {
-        if self.search.mode {
-            let dragged = self.search_drag_items(ix);
-            return (!dragged.is_empty() && dragged.iter().all(|(_, is_dir)| *is_dir))
-                .then(|| dragged.into_iter().map(|(p, _)| p).collect());
-        }
-        let (model, view) = (self.model.as_ref()?, self.view()?);
-        let at = view.get(ix)?;
-        let dragged: Vec<&arke_core::Entry> = if self.selection.contains(&at.name) {
-            view.iter()
-                .filter(|e| self.selection.contains(&e.name))
-                .collect()
-        } else {
-            vec![at]
-        };
-        dragged
-            .iter()
-            .all(|e| e.is_dir_like())
-            .then(|| dragged.iter().map(|e| model.path.join(&*e.name)).collect())
     }
 
     /// What to build the drag image from for item `ix`, the one under the cursor.
@@ -2454,7 +3090,12 @@ impl Explorer {
         {
             job.request.own_icon = wants_system_icon(&entry);
             // The row's name may be a nested tree path: key on the dragged file itself.
-            job.ready = MediaKey::at(job.request.path.clone(), &entry, Some(THUMBNAIL_SIZE))
+            let path = job.request.path.clone();
+            job.ready = self
+                .media
+                .update(cx, |media, cx| {
+                    media.shown_key(path, &entry, Some(THUMBNAIL_SIZE), cx)
+                })
                 .and_then(|key| self.media.read(cx).get_or_nearby(&key))
                 .and_then(|image| thumbnail_of(&image));
             job.decode = job.ready.is_none() && can_thumbnail(&entry);
@@ -2486,6 +3127,9 @@ impl Explorer {
         let tx = self.events_tx.clone();
         spawn_thread("drop-on-program", move || {
             if let Err(error) = shell.run_with_files(&program, &files) {
+                if error.is_cancelled() {
+                    return;
+                }
                 log::warn!("starting {} with dropped files: {error}", program.display());
                 let name = program_name(&program);
                 let _ = tx.send(super::AppEvent::Notice(Err(t!(
@@ -2595,6 +3239,11 @@ mod tests {
             volume(Path::new("sftp://u@h/a")),
             volume(Path::new("sftp://u@other/a"))
         );
+        // An archive is one too, apart from the drive it is on.
+        let inside = volume(Path::new("archive://C:/t/pack.zip!/a"));
+        assert_eq!(volume(Path::new("archive://c:/t/pack.zip!/b/c")), inside);
+        assert_ne!(volume(Path::new("archive://C:/t/other.zip!/a")), inside);
+        assert_ne!(volume(Path::new(r"C:\t")), inside);
     }
 
     #[test]
@@ -2627,6 +3276,24 @@ mod tests {
         );
     }
 
+    /// A device's folder takes what the device said it takes there (#737): nothing on a
+    /// read-only storage or at its top, and what it wasn't asked about yet is offered, to be
+    /// asked as the drop runs.
+    #[test]
+    fn a_device_folder_takes_what_the_device_said() {
+        use arke_remote::mtp::Access;
+        let folder = Path::new("mtp://camera/Card/DCIM");
+        let said = |access: Option<Access>| kind_of(folder, move |_| access);
+        assert_eq!(said(None), DestKind::Phone);
+        assert_eq!(said(Some(Access::ALL)), DestKind::Phone);
+        assert_eq!(said(Some(Access::default())), DestKind::FixedPhone);
+        let deletes_only = Access {
+            delete: true,
+            ..Access::default()
+        };
+        assert_eq!(said(Some(deletes_only)), DestKind::FixedPhone);
+    }
+
     #[test]
     #[cfg_attr(not(windows), ignore = "UNC paths")]
     fn the_kind_of_a_folder_comes_from_its_path() {
@@ -2637,6 +3304,17 @@ mod tests {
             dest_kind(Path::new("mtp://phone/Internal")),
             DestKind::Phone
         );
+        assert_eq!(
+            dest_kind(Path::new("archive://C:/t/pack.zip!/photos")),
+            DestKind::Archive
+        );
+        for fixed in [
+            "archive://C:/t/pack.7z!/photos",
+            "archive://C:/t/pack.zip.001!",
+            "archive://archive://C:/t/pack.zip!/in.zip!",
+        ] {
+            assert_eq!(dest_kind(Path::new(fixed)), DestKind::FixedArchive);
+        }
     }
 
     #[test]
@@ -2705,6 +3383,7 @@ mod tests {
             PendingDragOut {
                 paths: Vec::new(),
                 remote: None,
+                locked: None,
                 image: None,
                 shelf,
                 recycled: None,

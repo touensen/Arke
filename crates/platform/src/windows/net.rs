@@ -1,9 +1,14 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Windows side of network (SMB) locations: mapped drive targets, server reachability, sign-in.
 //!
 //! - Credentials come from Arke's own dialog (`net_dialog.rs`) and go to `WNetAddConnection2W`.
 //!   The password is used for that one call, then zeroed; never logged or stored. Only
-//!   "Remember" hands it to Windows Credential Manager. No `CONNECT_UPDATE_PROFILE`, which
-//!   would persist the connection in the registry.
+//!   "Remember" hands it to Windows Credential Manager. Connecting never asks for
+//!   `CONNECT_UPDATE_PROFILE`, which would persist the connection in the registry; disconnecting
+//!   does, so that a drive Windows remembered is forgotten.
 //! - The network is touched only when a network folder is opened or sign-in is requested.
 
 use crate::error::NetError;
@@ -18,12 +23,20 @@ use arke_core::net::{NetProbe, Reach, Share};
 use arke_core::wide;
 use windows::Win32::Foundation::{HWND, WIN32_ERROR};
 use windows::Win32::NetworkManagement::WNet::{
-    NETRESOURCEW, RESOURCETYPE_DISK, WNetConnectionDialog, WNetDisconnectDialog, WNetGetConnectionW,
+    NETRESOURCEW, RESOURCETYPE_DISK, WNetConnectionDialog, WNetDisconnectDialog,
+    WNetGetConnectionW, WNetGetProviderNameW, WNetGetResourceInformationW,
 };
 use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::core::{PCWSTR, PWSTR};
 
+/// Under `HKEY_CURRENT_USER`: the mapped drives Windows remembers for this account, a subkey per
+/// letter.
+pub(crate) const REMEMBERED_DRIVES: &str = "Network";
+
 const DRIVE_REMOTE: u32 = 4;
+
+/// Windows remembers the connection, but it isn't there now.
+const ERROR_CONNECTION_UNAVAIL: u32 = 1201;
 
 /// Maps a WNet result code to an error.
 fn net_error(code: WIN32_ERROR) -> NetError {
@@ -131,8 +144,90 @@ impl NetProbe for WinNetProbe {
     }
 
     fn shares(&self, server: &str) -> std::io::Result<Vec<Share>> {
-        server_shares(server)
+        server_shares(server).or_else(|err| {
+            if has_no_share_list(&err)
+                && let Some(shares) = shares_from_shell(server)
+            {
+                log::info!("{server}: {} shares from the shell", shares.len());
+                return Ok(shares);
+            }
+            Err(err)
+        })
     }
+}
+
+/// Whether [`server_shares`] failed because no Windows server is behind the name to ask for its
+/// shares. `\\tsclient`, the drives redirected over Remote Desktop, is a network provider of its
+/// own: there is nothing to connect the question to, and it fails as an invalid network address
+/// (#1804).
+fn has_no_share_list(err: &std::io::Error) -> bool {
+    const ERROR_NOT_SUPPORTED: i32 = 50;
+    const RPC_S_INVALID_NET_ADDR: i32 = 1707;
+    matches!(
+        err.raw_os_error(),
+        Some(ERROR_NOT_SUPPORTED | RPC_S_INVALID_NET_ADDR)
+    )
+}
+
+/// The shared folders of `server` as File Explorer lists them, which asks the network provider
+/// the name belongs to. `None` when the shell can't list it. Touches the network; call from a
+/// background thread.
+fn shares_from_shell(server: &str) -> Option<Vec<Share>> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::System::SystemServices::SFGAO_FOLDER;
+    use windows::Win32::UI::Shell::{
+        BHID_EnumItems, IEnumShellItems, IShellItem, SHCreateItemFromParsingName,
+        SIGDN_DESKTOPABSOLUTEPARSING,
+    };
+    use windows::core::HSTRING;
+
+    let _com = super::fileops::Com::init().ok()?;
+    let name = HSTRING::from(format!(r"\\{server}"));
+    // Every call below runs on this thread, where COM is initialized, on interfaces freshly
+    // obtained here.
+    // SAFETY: as above; the name is NUL-terminated and outlives the call.
+    let place: IShellItem = unsafe { SHCreateItemFromParsingName(&name, None) }.ok()?;
+    // SAFETY: as above.
+    let items = unsafe { place.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) }.ok()?;
+    let mut shares = Vec::new();
+    loop {
+        let mut slot = [None];
+        // Ignored: at the end nothing is returned, whatever the answer.
+        // SAFETY: as above; slot has room for the one item asked for.
+        let _ = unsafe { items.Next(&mut slot, None) };
+        let [Some(item)] = slot else {
+            return Some(shares);
+        };
+        // Printers are listed among the shares too.
+        // SAFETY: as above.
+        let folder = unsafe { item.GetAttributes(SFGAO_FOLDER) }
+            .is_ok_and(|attributes| attributes.0 & SFGAO_FOLDER.0 != 0);
+        if !folder {
+            continue;
+        }
+        // SAFETY: as above.
+        let Ok(text) = (unsafe { item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING) }) else {
+            continue;
+        };
+        // SAFETY: a NUL-terminated string the call allocated.
+        let path = unsafe { text.to_string() }.unwrap_or_default();
+        // SAFETY: allocated with CoTaskMemAlloc for this caller; copied above and not used after
+        // this.
+        unsafe { CoTaskMemFree(Some(text.0.cast_const().cast())) };
+        if let Some(name) = share_name(&path) {
+            shares.push(Share {
+                name: name.to_owned(),
+                kind: arke_core::net::STYPE_DISKTREE,
+            });
+        }
+    }
+}
+
+/// `share` of `\\server\share`; `None` for anything else.
+fn share_name(path: &str) -> Option<&str> {
+    let (server, share) = path.strip_prefix(r"\\")?.split_once('\\')?;
+    let share = share.trim_end_matches('\\');
+    (!server.is_empty() && !share.is_empty() && !share.contains('\\')).then_some(share)
 }
 
 /// The shares `server` offers (`NetShareEnum`, level 1: name and type). Runs as the current user,
@@ -235,7 +330,7 @@ fn drive_letter(path: &Path) -> Option<(char, &str)> {
 fn drive_target(letter: char) -> Option<(PathBuf, bool)> {
     /// No such drive: an unconnected remembered drive has no root yet.
     const DRIVE_NO_ROOT_DIR: u32 = 1;
-    const ERROR_CONNECTION_UNAVAIL: u32 = 1201;
+    const DRIVE_UNKNOWN: u32 = 0;
     if !mpr() {
         return None;
     }
@@ -243,9 +338,25 @@ fn drive_target(letter: char) -> Option<(PathBuf, bool)> {
     // SAFETY: root is NUL-terminated and outlives the call; only queries the drive type.
     let connected = match unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } {
         DRIVE_REMOTE => true,
-        DRIVE_NO_ROOT_DIR => false,
+        // Some providers' unconnected drives answer "unknown" instead.
+        DRIVE_UNKNOWN | DRIVE_NO_ROOT_DIR => false,
         _ => return None,
     };
+    let (result, target) = connection_of(letter);
+    let expected = if connected {
+        0
+    } else {
+        ERROR_CONNECTION_UNAVAIL
+    };
+    if result != WIN32_ERROR(expected) {
+        return None;
+    }
+    Some((target, connected))
+}
+
+/// What Windows' stored mapping says of drive `letter`: the result of `WNetGetConnectionW` and the
+/// remote name it gave. Whatever network provider made the connection. No network access.
+fn connection_of(letter: char) -> (WIN32_ERROR, PathBuf) {
     let local = wide(format!("{letter}:"));
     let mut buf = vec![0u16; 1024];
     let mut len = buf.len() as u32;
@@ -257,16 +368,103 @@ fn drive_target(letter: char) -> Option<(PathBuf, bool)> {
             &raw mut len,
         )
     };
-    let expected = if connected {
-        0
-    } else {
-        ERROR_CONNECTION_UNAVAIL
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    (result, PathBuf::from(OsString::from_wide(&buf[..end])))
+}
+
+/// Whether the share `root` (`\\server\share`, or a mapped drive `Z:`) is connected to by Windows'
+/// own file sharing (SMB), and not by another network client. False when nothing tells. Asks the
+/// network clients, which may ask the server: background threads only.
+pub fn is_windows_share(root: &Path) -> bool {
+    /// `WNNC_NET_SMB`: the type of Windows' own network client.
+    const SMB: u32 = 0x0002_0000;
+    if !mpr() {
+        return false;
+    }
+    let share = match drive_letter(root) {
+        Some((letter, _)) => match connection_of(letter) {
+            (WIN32_ERROR(0), share) => share,
+            _ => return false,
+        },
+        None => root.to_path_buf(),
     };
-    if result != WIN32_ERROR(expected) {
+    let client = client_of(&share);
+    log::info!(
+        "{}: connected to by {}",
+        root.display(),
+        client.as_deref().unwrap_or("an unknown network client")
+    );
+    client.is_some() && client == client_name(SMB)
+}
+
+/// The name of the network client that connects to `share` (`\\server\share`).
+fn client_of(share: &Path) -> Option<String> {
+    /// The buffer is too small, and how large it has to be was written.
+    const ERROR_MORE_DATA: u32 = 234;
+    let mut name = wide(share);
+    let asked = NETRESOURCEW {
+        dwType: RESOURCETYPE_DISK,
+        lpRemoteName: PWSTR(name.as_mut_ptr()),
+        ..Default::default()
+    };
+    // u64s: the answer starts with a structure of pointers.
+    let mut buf = vec![0u64; 256];
+    loop {
+        let mut bytes = u32::try_from(size_of_val(buf.as_slice())).ok()?;
+        let mut rest = PWSTR::null();
+        // SAFETY: `asked` and the name it points to outlive the call; `buf` is `bytes` long, and
+        // the out pointers are valid.
+        let result = unsafe {
+            WNetGetResourceInformationW(
+                &raw const asked,
+                buf.as_mut_ptr().cast(),
+                &raw mut bytes,
+                &raw mut rest,
+            )
+        };
+        let needed = (bytes as usize).div_ceil(size_of::<u64>());
+        if result.0 == ERROR_MORE_DATA && needed > buf.len() {
+            buf.resize(needed, 0);
+            continue;
+        }
+        if result.0 != 0 {
+            log::debug!("{}: {}", share.display(), net_error(result));
+            return None;
+        }
+        break;
+    }
+    // SAFETY: the call succeeded, so the buffer starts with a NETRESOURCEW, whose strings are in
+    // the buffer and NUL-terminated.
+    let client = unsafe { (*buf.as_ptr().cast::<NETRESOURCEW>()).lpProvider };
+    if client.is_null() {
         return None;
     }
-    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    Some((PathBuf::from(OsString::from_wide(&buf[..end])), connected))
+    // SAFETY: as above.
+    unsafe { client.to_string() }.ok()
+}
+
+/// The name of the network client of this type (`WNNC_NET_*`), in Windows' language.
+fn client_name(kind: u32) -> Option<String> {
+    let mut buf = [0u16; 256];
+    let mut len = buf.len() as u32;
+    // SAFETY: `buf` is `len` u16s long; both outlive the call.
+    let result = unsafe { WNetGetProviderNameW(kind, PWSTR(buf.as_mut_ptr()), &raw mut len) };
+    let end = buf.iter().position(|&c| c == 0)?;
+    (result.0 == 0).then(|| String::from_utf16_lossy(&buf[..end]))
+}
+
+/// Whether drive `letter` is a mapped drive Windows remembers (reconnect at sign-in) that isn't
+/// connected now: File Explorer lists it with a red cross. Any network provider counts, not
+/// only SMB shares. The drive type of such a letter says nothing (no root), so the stored mapping
+/// is asked instead. No network access.
+pub fn remembered_unconnected(letter: char) -> bool {
+    mpr() && connection_of(letter).0 == WIN32_ERROR(ERROR_CONNECTION_UNAVAIL)
+}
+
+/// Whether `root` (`Z:\`) is a mapped drive Windows remembers that isn't connected and whose letter
+/// nothing else uses: opening it reconnects it. No network access.
+pub fn is_unconnected(root: &Path) -> bool {
+    unavailable_drive(root).is_some()
 }
 
 /// The drive letter of `path` if it's on a mapped drive Windows remembers but hasn't connected:
@@ -280,7 +478,8 @@ fn unavailable_drive(path: &Path) -> Option<char> {
 
 /// Reconnects a remembered mapped drive the way File Explorer does, with the credentials Windows
 /// has for it. No prompt: a sign-in failure comes back as an error, and Arke's own sign-in
-/// applies. Touches the network; call from a background thread.
+/// applies. What lists drives is told, since it is no longer unconnected. Touches the network;
+/// call from a background thread.
 fn reconnect_drive(letter: char) -> std::io::Result<()> {
     // winnetwk.h; not in the windows crate.
     windows_core::link!("mpr.dll" "system" fn WNetRestoreSingleConnectionW(
@@ -296,15 +495,41 @@ fn reconnect_drive(letter: char) -> std::io::Result<()> {
     let result = unsafe {
         WNetRestoreSingleConnectionW(HWND::default(), PCWSTR(device.as_ptr()), false.into())
     };
+    let mapping = connection_of(letter).0;
+    reconnect_ended(letter, result, mapping, super::devnotify::tell_changed)
+}
+
+/// Windows answered `result` to reconnecting drive `letter`, whose mapping it now gives as
+/// `mapping` ([`connection_of`]). `tell` has what lists drives read them again.
+///
+/// The letter is in use for as long as Windows tries, which for a server that is away takes many
+/// seconds. A drive disconnected during that is forgotten at once, but its letter only goes when
+/// the try ends, with no notice from Windows: until told, the lists kept it, as a drive without a
+/// name.
+fn reconnect_ended(
+    letter: char,
+    result: u32,
+    mapping: WIN32_ERROR,
+    tell: impl FnOnce(),
+) -> std::io::Result<()> {
     if result == 0 {
         log::info!("reconnected mapped drive {letter}:");
-        Ok(())
-    } else {
-        log::info!("reconnecting mapped drive {letter}: failed: error {result}");
-        Err(std::io::Error::from_raw_os_error(
-            i32::try_from(result).unwrap_or(i32::MAX),
-        ))
+        tell();
+        return Ok(());
     }
+    if mapping == WIN32_ERROR(0) {
+        // Asked for twice at once (the tree and the list), or another program was faster.
+        log::info!("mapped drive {letter}: was connected meanwhile");
+        return Ok(());
+    }
+    log::info!("reconnecting mapped drive {letter}: failed: error {result}");
+    if mapping != WIN32_ERROR(ERROR_CONNECTION_UNAVAIL) {
+        log::info!("mapped drive {letter}: was disconnected meanwhile");
+        tell();
+    }
+    Err(std::io::Error::from_raw_os_error(
+        i32::try_from(result).unwrap_or(i32::MAX),
+    ))
 }
 
 /// Name of a mapped network drive as File Explorer shows it (without the trailing `(X:)`):
@@ -562,20 +787,27 @@ fn remember(share: &Path, user: &str, password: &str) -> Option<u32> {
     Some(u32::try_from(err.code().0 & 0xFFFF).unwrap_or(0))
 }
 
-/// Disconnects a mapped drive (`Z:\`). Windows refuses while files are open; not forced.
-/// Call from a background thread.
+/// Disconnects a mapped drive (`Z:\`) for good: Windows forgets it too, or it would stay listed as
+/// one to reconnect. One that isn't connected is only forgotten. Windows refuses while files are
+/// open; not forced. Call from a background thread.
 pub fn disconnect(drive: &Path) -> Result<(), NetError> {
-    use windows::Win32::NetworkManagement::WNet::{NET_CONNECT_FLAGS, WNetCancelConnection2W};
+    use windows::Win32::NetworkManagement::WNet::{CONNECT_UPDATE_PROFILE, WNetCancelConnection2W};
+    /// Nothing was connected; what Windows remembered of it is forgotten all the same.
+    const ERROR_NOT_CONNECTED: u32 = 2250;
     if !mpr() {
         return Err(no_mpr());
     }
     let text = drive.to_string_lossy();
     let name = wide(text.trim_end_matches('\\'));
-    // SAFETY: name is a NUL-terminated wide string. Flags 0 leave the reconnect-at-logon
-    // setting alone; force is false.
+    // SAFETY: name is a NUL-terminated wide string; force is false.
     let result =
-        unsafe { WNetCancelConnection2W(PCWSTR(name.as_ptr()), NET_CONNECT_FLAGS(0), false) };
-    if result == WIN32_ERROR(0) {
+        unsafe { WNetCancelConnection2W(PCWSTR(name.as_ptr()), CONNECT_UPDATE_PROFILE, false) };
+    let forgotten = result == WIN32_ERROR(ERROR_NOT_CONNECTED) && !is_unconnected(drive);
+    if forgotten {
+        // Its letter may still be in use, while it is being reconnected ([`reconnect_ended`]).
+        log::info!("{}: wasn't connected, forgotten", drive.display());
+    }
+    if result == WIN32_ERROR(0) || forgotten {
         Ok(())
     } else {
         Err(NetError::Os(
@@ -681,6 +913,27 @@ mod tests {
         assert_eq!(probe.unc(Path::new("relative")), None);
     }
 
+    /// #1804: the shell is asked only where no server is there to give its shares. One that is
+    /// down or wants a sign-in is told as before.
+    #[test]
+    fn only_a_place_without_a_server_is_listed_by_the_shell() {
+        let asks = |code: i32| has_no_share_list(&std::io::Error::from_raw_os_error(code));
+        assert!(asks(1707), "Remote Desktop's redirected drives");
+        assert!(asks(50));
+        for code in [5, 53, 67, 1219, 1326, 1702, 1722] {
+            assert!(!asks(code), "{code}");
+        }
+    }
+
+    #[test]
+    fn a_share_is_named_by_its_path() {
+        assert_eq!(share_name(r"\\tsclient\C"), Some("C"));
+        assert_eq!(share_name(r"\\tsclient\My files\"), Some("My files"));
+        assert_eq!(share_name(r"\\tsclient"), None);
+        assert_eq!(share_name(r"\\tsclient\C\sub"), None);
+        assert_eq!(share_name("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"), None);
+    }
+
     #[test]
     fn mapped_label_matches_file_explorer() {
         assert_eq!(
@@ -718,12 +971,31 @@ mod tests {
         assert!(matches!(drive_dialog(None, true), Err(NetError::Os(_))));
         assert!(drive_target('Z').is_none());
         assert!(mapped_drive_label('Z').is_none());
+        assert!(!is_windows_share(Path::new(r"\\arke-test-server\share")));
         assert!(reconnect_drive('Z').is_err());
         assert!(server_shares("arke-test-server").is_err());
         crate::windows::dll::assert_not_loaded(
             &["mpr.dll", "netapi32.dll"],
             "after the gated calls",
         );
+    }
+
+    /// A drive disconnected while Windows still tried to reach its server keeps its letter until
+    /// the try ends: what lists drives is told then, or its row would stay. One that only
+    /// couldn't be reached is still there, unconnected.
+    #[test]
+    fn a_drive_disconnected_while_it_was_reconnected_leaves_the_lists() {
+        const BAD_NET_PATH: u32 = 53;
+        const NOT_CONNECTED: u32 = 2250;
+        let end = |result: u32, mapping: u32| {
+            let told = std::cell::Cell::new(false);
+            let answer = reconnect_ended('V', result, WIN32_ERROR(mapping), || told.set(true));
+            (answer.is_ok(), told.get())
+        };
+        assert_eq!(end(BAD_NET_PATH, NOT_CONNECTED), (false, true), "gone");
+        assert_eq!(end(BAD_NET_PATH, ERROR_CONNECTION_UNAVAIL), (false, false));
+        assert_eq!(end(BAD_NET_PATH, 0), (true, false), "connected meanwhile");
+        assert_eq!(end(0, 0), (true, true));
     }
 
     #[test]

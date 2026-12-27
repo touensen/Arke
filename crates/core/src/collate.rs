@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Name order as File Explorer has it (#331): Windows' sort keys for the user's language, with
 //! numbers compared as numbers and case ignored. Arke's own order (`sort::natural_cmp`) compared
 //! everything that isn't ASCII by code point, so names in Japanese, Chinese and other scripts came
@@ -93,31 +97,50 @@ mod imp {
         key_in(PCWSTR(locale.as_ptr()), name)
     }
 
+    /// Longest name, in bytes, whose key is made on the stack. Its UTF-16 has no more units.
+    const SHORT_NAME: usize = 256;
+    /// Longest key, in bytes, made there. A name of usual length has one of about 90.
+    const SHORT_KEY: usize = 512;
+
+    /// A name of usual length takes one call and no allocation but the key.
     fn key_in(locale: PCWSTR, name: &str) -> Option<std::sync::Arc<[u8]>> {
-        let wide: Vec<u16> = name.encode_utf16().collect();
-        if wide.is_empty() {
+        if name.is_empty() {
             return Some(std::sync::Arc::from(&[][..]));
         }
+        if name.len() <= SHORT_NAME {
+            let mut wide = [0u16; SHORT_NAME];
+            let len = wide
+                .iter_mut()
+                .zip(name.encode_utf16())
+                .fold(0, |len, (slot, unit)| {
+                    *slot = unit;
+                    len + 1
+                });
+            if let Some(key) = mapped(locale, &wide[..len], &mut [0u16; SHORT_KEY]) {
+                return Some(key);
+            }
+        }
+        key_of_any_length(locale, name)
+    }
+
+    /// The key of a name whatever its length and its key's: Windows is asked for the size first.
+    pub(super) fn key_of_any_length(locale: PCWSTR, name: &str) -> Option<std::sync::Arc<[u8]>> {
+        let wide: Vec<u16> = name.encode_utf16().collect();
         // With LCMAP_SORTKEY the destination is bytes and its size is counted in bytes. A null
         // locale name is the user's locale (LOCALE_NAME_USER_DEFAULT).
         // SAFETY: size query only; no buffer.
         let need = unsafe { LCMapStringEx(locale, FLAGS, &wide, None, None, None, LPARAM(0)) };
         let need = usize::try_from(need).ok().filter(|&n| n > 0)?;
-        // The wrapper passes the slice's length as the size, which the call reads as bytes: `need`
-        // units are twice the room it is told about.
-        let mut buf = vec![0u16; need];
-        // SAFETY: the call writes at most `need` bytes into `buf`, which holds twice that.
-        let got = unsafe {
-            LCMapStringEx(
-                locale,
-                FLAGS,
-                &wide,
-                Some(&mut buf[..]),
-                None,
-                None,
-                LPARAM(0),
-            )
-        };
+        mapped(locale, &wide, &mut vec![0u16; need])
+    }
+
+    /// The key of `name`, made in `buf`. `None` if it takes more bytes than `buf` has units.
+    fn mapped(locale: PCWSTR, name: &[u16], buf: &mut [u16]) -> Option<std::sync::Arc<[u8]>> {
+        // The wrapper passes the slice's length as the size, which the call reads as bytes: `buf`
+        // has twice the room it is told about.
+        // SAFETY: the call writes at most `buf.len()` bytes into `buf`, which holds twice that.
+        let got =
+            unsafe { LCMapStringEx(locale, FLAGS, name, Some(&mut *buf), None, None, LPARAM(0)) };
         let got = usize::try_from(got).ok().filter(|&n| n > 0)?;
         // SAFETY: the call wrote `got` bytes at the start of `buf`.
         let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), got) };
@@ -205,6 +228,34 @@ mod tests {
         });
         assert!(available());
         assert_eq!(sorted(&names), expected);
+    }
+
+    /// A key made on the stack is the one Windows gives when it is asked for the size first, and
+    /// so is the key of a name, or with a key, too long for that.
+    #[cfg(windows)]
+    #[test]
+    fn keys_are_the_same_however_they_are_made() {
+        use windows::core::PCWSTR;
+        let names = [
+            "a".to_owned(),
+            "Report 12 final.txt".to_owned(),
+            "写真10 ファイル ﾌｧｲﾙ.jpg".to_owned(),
+            "\u{1F389} Über Ωmega кириллица 한국어".to_owned(),
+            "0123456789".repeat(25),
+            "é".repeat(128),
+            "長".repeat(85),
+            "長".repeat(255),
+            "x".repeat(256),
+            "x".repeat(257),
+        ];
+        for name in names {
+            assert_eq!(
+                imp::key(&name),
+                imp::key_of_any_length(PCWSTR::null(), &name),
+                "{name}"
+            );
+        }
+        assert_eq!(imp::key("").as_deref(), Some(&[][..]));
     }
 
     #[test]

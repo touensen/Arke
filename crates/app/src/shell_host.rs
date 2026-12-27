@@ -1,10 +1,14 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The Windows context menu ("More options") is read and invoked in a separate
 //! process, `arke.exe --shell-host`.
 //!
 //! Arke never loads third-party shell extensions in its own process, so a crashing or
 //! hung extension can't take it down. Reading the menu always loads them, hence:
 //!
-//! - A standby host starts in the background and reads one menu up front, so slow
+//! - A standby host starts in the background and warms up as a spare does (below), so slow
 //!   first-time parts like "Send to" are already warm.
 //! - The host is asked to read as soon as the context menu opens (`platform/src/windows/menu.rs`
 //!   runs inside it), so the menu is usually ready by the time "More options" is reached.
@@ -17,15 +21,18 @@
 //! - A whole menu that took [`SLOW_READ`] or more is described in the log: how long it waited for
 //!   the host, how long the extensions took to add their items, and which submenus took a while
 //!   to fill. Those submenus are left, from then on, to fill right after the menu is in
-//!   ([`Learned::slow`]), as File Explorer fills a submenu only when it opens (#726).
+//!   (`learned.rs`), as File Explorer fills a submenu only when it opens (#726).
 //! - An invoked item runs in the host that read it (some commands open dialogs or keep
 //!   working in the background). That host then retires: it takes no new requests and
 //!   exits once its windows have been closed for a while. A spare takes its place at once.
 //! - The spare starts a moment after the first menu read and warms up at low priority (EcoQoS, low
-//!   memory priority) with the menus of the kinds of items last right-clicked ([`Learned`]), so
-//!   their extensions are loaded before it takes over: warmed with arke.exe's menu only, its first
-//!   menu took 2.5 to 9.4 s on a developer's PC (#726). It then gives its memory back to Windows
-//!   until it takes over:
+//!   memory priority) with the menus of the kinds of items last right-clicked (`learned.rs`, which
+//!   keeps them for the next start), so their extensions are loaded before it takes over: warmed
+//!   with arke.exe's menu only, its first menu took 2.5 to 9.4 s on a developer's PC (#726). Where
+//!   fewer kinds were right-clicked, a folder, its empty space and a file of no type stand in for
+//!   the rest, and what their menus had is kept, so the first right-click has them too
+//!   (`warm_up.rs`, #2394). A kind it hangs or ends on is left out from then on. It then gives its
+//!   memory back to Windows until it takes over:
 //!   about 0 MB in use instead of about 10 MB, and its first read is only a few ms slower than a
 //!   warm host's, against about 1.2 s for a host started then (#278).
 //! - A host that only read menus exits as soon as Arke closes it (Arke quitting, the installer
@@ -34,6 +41,11 @@
 //!   behind every time they are loaded (Work Folders, `WorkfoldersShell.dll`, on a PC where it
 //!   isn't set up), so a host kept for days would collect hundreds. The spare takes over when the
 //!   next menu opens; the old one stays a minute for menus it still holds.
+//!
+//! - With no window open and nothing needing one, while the user is away (the session locked, the
+//!   display off, the computer asleep: the detector the GPU devices follow), the standby host, the
+//!   spare and the retired host are ended, and started again ahead as the user comes back or a
+//!   window is asked for (`away.rs`, #2157).
 //!
 //! - Single extensions (`platform/src/windows/menu_parts.rs`) are found and read as soon as they
 //!   are asked for, each on a thread of its own, and answer as each one is ready, even while a
@@ -50,10 +62,9 @@
 //! dedicated threads; the UI thread never waits on the host.
 
 use std::collections::HashMap;
-use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -62,12 +73,23 @@ use parking_lot::Mutex;
 use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
-use crate::platform::context_menu::ReadTiming;
+use crate::host_pipe::{self, Out, start_writer, wait_written};
+use crate::platform::context_menu::{self as platform_menu, ReadTiming};
 use crate::shell::MenuHandler;
 use crate::shell::WindowRef;
 use crate::shell::{AssocApp, ShellError, ShellMenu, ShellMenuEntry};
 
 mod again;
+mod away;
+mod learned;
+mod warm_up;
+
+// The hosts follow the user being away while Arke waits with no window (see `away.rs`).
+#[cfg(test)]
+pub(crate) use away::steps_for_test as away_steps_for_test;
+pub(crate) use away::{no_window_needed, user_presence, window_wanted};
+
+use learned::{StandIn, Warmer};
 
 /// Starts arke.exe as a menu host only: no window, no tray, no settings.
 pub(crate) const HOST_ARG: &str = "--shell-host";
@@ -83,6 +105,13 @@ const WARM_REPLY: u64 = 0;
 const STUCK_REPLY: u64 = u64::MAX;
 /// Id of the line a host sends, unasked, right before it runs a menu item ([`Reply::Begun`]).
 const BEGUN_REPLY: u64 = u64::MAX - 1;
+/// Id of the line a host sends, unasked, before each menu it warms up with ([`Reply::Warming`]).
+const WARMING_REPLY: u64 = u64::MAX - 2;
+/// Id of the line a host sends, unasked, with a line of its log ([`Reply::Note`]), which Arke
+/// writes to its own (#1877).
+const NOTE_REPLY: u64 = u64::MAX - 3;
+/// Id of the line a host sends, unasked, with a menu it warmed up with ([`Reply::Warmed`]).
+const WARMED_REPLY: u64 = u64::MAX - 4;
 /// A whole menu read this long is described while it goes on, before it is given up on at
 /// [`QUERY_TIMEOUT`]: where it is and the modules on its stack, for the log (#726).
 const STUCK_AFTER: Duration = Duration::from_secs(5);
@@ -90,6 +119,10 @@ const STUCK_AFTER: Duration = Duration::from_secs(5);
 /// spare as it starts) or to be asked for a menu (a host started for one), before it warms up with
 /// arke.exe's menu.
 const WARM_WAIT: Duration = Duration::from_millis(300);
+/// A host that has been on one menu of its warm-up this long hangs on it, and isn't waited for when
+/// a menu is asked. Longer than [`QUERY_TIMEOUT`]: it warms up at low priority, the first time with
+/// nothing loaded, and only loses what it learned if it is given up on too early.
+const WARM_HUNG: Duration = Duration::from_secs(30);
 /// A retired host exits after its windows have been closed this long; some extensions
 /// keep working after the command returns.
 const LINGER: Duration = Duration::from_secs(20);
@@ -107,14 +140,14 @@ enum HostRequest {
         /// Shift was held: commands that show only then too.
         #[serde(default)]
         extended: bool,
-        /// Labels of submenus left to fill right after the menu is in ([`Learned::slow`]).
+        /// Labels of submenus left to fill right after the menu is in (`learned.rs`).
         #[serde(default)]
         defer: Vec<String>,
     },
-    /// What a spare reads to warm up (paths, empty space of the folder): sent as it starts, before
-    /// anything else. Not a request: the spare stays one.
+    /// What a spare reads to warm up: sent as it starts, before anything else. Not a request: the
+    /// spare stays one.
     Warm {
-        menus: Vec<(PathBuf, bool)>,
+        menus: Vec<Warmer>,
     },
     Invoke {
         id: u64,
@@ -189,6 +222,12 @@ enum HostRequest {
         root: PathBuf,
         verb: String,
     },
+    /// A disc drive's default command, run unless it is opening the drive (#2316: the program an
+    /// `autorun.inf` names). The host retires after it, as after a command.
+    DiscDefault {
+        id: u64,
+        root: PathBuf,
+    },
     /// The apps Windows offers for `path`'s type, for a file's "Open with" submenu (#821;
     /// answered when ready, beside a whole menu being read).
     OpenWithApps {
@@ -202,6 +241,10 @@ enum HostRequest {
         id: u64,
         path: PathBuf,
         app: String,
+        /// The sort of the folder view it is opened from (`SortSpec::keys`), `None` outside one
+        /// (#2172).
+        #[serde(default)]
+        view: Option<Vec<arke_core::SortKey>>,
     },
 }
 
@@ -225,6 +268,9 @@ enum Reply {
     Dropped,
     /// The verb was run on the drive.
     DriveVerbRan,
+    /// Whether the disc drive's default command was run ([`HostRequest::DiscDefault`]): `false`
+    /// when it is opening the drive.
+    DiscDefaultRan(bool),
     /// Where the files a virtual machine's tools brought over are ([`HostRequest::BringOver`]);
     /// `None` when the shell copied them itself.
     BroughtOver(Option<Vec<PathBuf>>),
@@ -235,6 +281,19 @@ enum Reply {
     OpenedWith(bool),
     /// The host has warmed up (sent as [`WARM_REPLY`], unasked).
     Warm,
+    /// The host is about to read the menu at this place in [`HostRequest::Warm`] (sent as
+    /// [`WARMING_REPLY`], unasked): the one to blame if nothing more comes.
+    Warming(usize),
+    /// The menu at this place in [`HostRequest::Warm`] was read, of `item` (sent as
+    /// [`WARMED_REPLY`], unasked). Nothing in it can be picked: only what it had counts.
+    Warmed {
+        at: usize,
+        item: PathBuf,
+        menu: ShellMenu,
+    },
+    /// The menu at this place in [`HostRequest::Warm`] is still not read after [`WARM_HUNG`], while
+    /// the rest went on without it (sent as [`WARMING_REPLY`], unasked).
+    WarmHung(usize),
     /// A menu item is about to run (sent as [`BEGUN_REPLY`], unasked). A host gone without it
     /// never ran the item, so it can be run in another one (#949).
     Begun,
@@ -245,6 +304,9 @@ enum Reply {
         phase: String,
         modules: Vec<String>,
     },
+    /// A line of the host's log (sent as [`NOTE_REPLY`], unasked): the host has no log file of
+    /// its own (#1877).
+    Note(String),
 }
 
 /// One reply on the wire. Errors cross the process boundary as their display text and come
@@ -264,6 +326,7 @@ pub(crate) fn run() {
         spare::begin();
     }
     idle::watch();
+    host_pipe::notes::install();
     serve(
         BufReader::new(std::io::stdin()),
         std::io::stdout(),
@@ -291,13 +354,16 @@ where
     R: BufRead + Send + 'static,
     W: Write + Send + 'static,
 {
-    let (out_tx, writer) = start_writer(output);
+    let (out_tx, writer) = start_writer(output, "shell-host-out");
     let send_reply = reply_sender(out_tx.clone());
+    send_notes_with(send_reply.clone());
     let (tx, rx) = flume::unbounded::<HostRequest>();
     start_reader(input, tx, send_reply.clone());
     let watch = watch_whole_reads(send_reply.clone());
     // A request that came before warming up was done: served first.
-    let mut first = warm.then(|| warm_and_say_so(&rx, &send_reply)).flatten();
+    let mut first = warm
+        .then(|| warm_up::warm_and_say_so(&rx, &send_reply))
+        .flatten();
     let mut invoked = false;
     while let Some(head) = first.take().or_else(|| rx.recv().ok()) {
         // Of queued queries only the last is read; earlier menus were already closed.
@@ -373,9 +439,20 @@ where
                     let ran = crate::platform::sys::run_shell_verb(root, verb);
                     host_reply(id, ran.map(|()| Reply::DriveVerbRan))
                 }
-                HostRequest::OpenWithInvoke { id, path, app } => {
+                HostRequest::DiscDefault { id, root } => {
                     invoked = true;
-                    let opened = crate::platform::context_menu::open_with_app(&path, &app);
+                    let ran = crate::platform::sys::run_drive_default(root);
+                    host_reply(id, ran.map(Reply::DiscDefaultRan))
+                }
+                HostRequest::OpenWithInvoke {
+                    id,
+                    path,
+                    app,
+                    view,
+                } => {
+                    invoked = true;
+                    let opened =
+                        crate::platform::context_menu::open_with_app(&path, &app, view.as_deref());
                     host_reply(id, opened.map(Reply::OpenedWith))
                 }
                 // Told what to warm up with after warming up already: too late to matter.
@@ -391,6 +468,7 @@ where
         }
     }
     // Write what is queued, then stop the writer (extension threads still running are dropped).
+    host_pipe::notes::stop();
     let _ = out_tx.send(Out::End);
     if let Some(writer) = writer {
         let _ = writer.join();
@@ -446,53 +524,6 @@ fn watch_whole_reads(send_reply: impl Fn(&HostReply) + Send + 'static) -> flume:
     tx
 }
 
-/// What the thread that owns the output is sent.
-enum Out {
-    /// A line to write.
-    Line(String),
-    /// Answered once everything sent before is written.
-    Written(flume::Sender<()>),
-    /// Ends the thread once everything sent before is written.
-    End,
-}
-
-/// The thread that owns the output: replies come from the request loop and from extension
-/// threads.
-fn start_writer<W: Write + Send + 'static>(
-    output: W,
-) -> (flume::Sender<Out>, Option<std::thread::JoinHandle<()>>) {
-    let (out_tx, out_rx) = flume::unbounded::<Out>();
-    let writer = std::thread::Builder::new()
-        .name("shell-host-out".into())
-        .spawn(move || {
-            let mut output = output;
-            for out in out_rx {
-                match out {
-                    Out::Line(line) => {
-                        let _ = output
-                            .write_all(line.as_bytes())
-                            .and_then(|()| output.flush());
-                    }
-                    Out::Written(done) => {
-                        let _ = done.send(());
-                    }
-                    Out::End => break,
-                }
-            }
-        })
-        .ok();
-    (out_tx, writer)
-}
-
-/// Waits until everything sent so far is written, so Arke gets it even if this process ends now.
-fn wait_written(out_tx: &flume::Sender<Out>) {
-    let (done, written) = flume::bounded(1);
-    if out_tx.send(Out::Written(done)).is_ok() {
-        // An error means the writer is gone, and Arke with it.
-        let _ = written.recv();
-    }
-}
-
 fn reply_sender(out_tx: flume::Sender<Out>) -> impl Fn(&HostReply) + Clone + Send + 'static {
     move |reply: &HostReply| {
         if let Ok(mut line) = serde_json::to_string(reply) {
@@ -500,6 +531,18 @@ fn reply_sender(out_tx: flume::Sender<Out>) -> impl Fn(&HostReply) + Clone + Sen
             let _ = out_tx.send(Out::Line(line));
         }
     }
+}
+
+/// While it serves Arke ([`serve`]), the host's log lines go to Arke as [`Reply::Note`]
+/// (`host_pipe::notes`), and Arke writes them to its log: what a menu command did in the host
+/// shows there (#1877).
+fn send_notes_with(send_reply: impl Fn(&HostReply) + Send + 'static) {
+    host_pipe::notes::send_with(move |text| {
+        send_reply(&HostReply {
+            id: NOTE_REPLY,
+            result: Ok(Reply::Note(text)),
+        });
+    });
 }
 
 /// Reads requests. Extension requests are answered on their own threads, so they don't wait
@@ -627,8 +670,32 @@ fn read_menu(
     defer: &[String],
 ) -> Result<Reply, String> {
     crate::platform::context_menu::query_timed(paths, background, extended, defer)
-        .map(|(menu, timing)| Reply::Menu { menu, timing })
+        .map(|(menu, timing)| {
+            note_slow_add(&timing);
+            Reply::Menu { menu, timing }
+        })
         .map_err(|e| e.to_string())
+}
+
+/// A whole menu whose extensions took [`SLOW_EXTENSIONS`] or more to add their items is described
+/// with what the host was doing before it (#1925): Windows loads the extensions inside that one
+/// call, so the extension that was slow is named by the single-extension reads
+/// (`platform/src/windows/menu/timing.rs`) when Arke asks for those. A warning from [`SLOW_READ`].
+fn note_slow_add(timing: &ReadTiming) {
+    let added = Duration::from_millis(timing.add_ms);
+    if added < SLOW_EXTENSIONS {
+        return;
+    }
+    let line = format!(
+        "menu host: the extensions took {} ms to add their items to the whole menu; {}",
+        timing.add_ms,
+        crate::platform::context_menu::open_context().describe()
+    );
+    if added >= SLOW_READ {
+        log::warn!("{line}");
+    } else {
+        log::info!("{line}");
+    }
 }
 
 /// [`read_menu`], with the watch told ([`watch_whole_reads`]).
@@ -645,55 +712,6 @@ fn read_watched(
     read
 }
 
-/// A spare warms up ([`warm_up`]), says it has ([`WARM_REPLY`]) and gives its memory back;
-/// returns a request that came meanwhile, to serve first.
-fn warm_and_say_so(
-    rx: &flume::Receiver<HostRequest>,
-    send_reply: &impl Fn(&HostReply),
-) -> Option<HostRequest> {
-    let first = warm_up(rx);
-    send_reply(&HostReply {
-        id: WARM_REPLY,
-        result: Ok(Reply::Warm),
-    });
-    spare::give_memory_back();
-    first
-}
-
-/// Warms a new host up before it is asked anything, at the priority it was started with: reads
-/// menus once so their extensions are loaded, and "Send to" builds its list. A spare is told
-/// which menus ([`HostRequest::Warm`]: the kinds of items last right-clicked, #726); otherwise,
-/// and when it is told none, it reads arke.exe's. A host started for a menu is asked for it at
-/// once and doesn't warm up: that menu loads what it needs. A request that comes in meanwhile
-/// stops the warm-up between two reads; the one that came first is returned, to serve first.
-fn warm_up(rx: &flume::Receiver<HostRequest>) -> Option<HostRequest> {
-    let mut menus = match rx.recv_timeout(WARM_WAIT) {
-        Ok(HostRequest::Warm { menus }) => menus,
-        Ok(asked) => return Some(asked),
-        Err(flume::RecvTimeoutError::Timeout) => Vec::new(),
-        Err(flume::RecvTimeoutError::Disconnected) => return None,
-    };
-    let exe = std::env::current_exe().ok()?;
-    if menus.is_empty() {
-        menus.push((exe.clone(), false));
-    }
-    for (path, background) in &menus {
-        if !rx.is_empty() {
-            return None;
-        }
-        if let Ok(menu) =
-            crate::platform::context_menu::query(std::slice::from_ref(path), *background, false)
-        {
-            crate::platform::context_menu::release(menu.session);
-        }
-    }
-    if rx.is_empty() {
-        // Send To, which Arke lists itself (#278).
-        crate::platform::context_menu::warm_send_to(&exe);
-    }
-    None
-}
-
 /// A host asked nothing for [`idle::AFTER`] lowers its memory priority, so Windows takes its
 /// pages first when memory runs short, and then hands its working set back (`EmptyWorkingSet`)
 /// once no window of its own shows: about 14 MB in use to about 0. The next request puts the
@@ -705,14 +723,62 @@ fn warm_up(rx: &flume::Receiver<HostRequest>) -> Option<HostRequest> {
 mod idle {
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
+
+    use parking_lot::Mutex;
+
+    use crate::platform::context_menu::OpenContext;
 
     /// How long without requests counts as idle.
     pub(super) const AFTER: Duration = Duration::from_secs(30);
+    /// Requests this close together are of one menu being opened (a whole menu and each of its
+    /// extensions are asked at once).
+    const SAME_MENU: Duration = Duration::from_secs(2);
     /// Each request, for the watcher (only in a real host: tests serve in their own process).
     static ASKED: OnceLock<flume::Sender<()>> = OnceLock::new();
     /// Memory priority is low now.
     static LOW: AtomicBool = AtomicBool::new(false);
+    /// The working set was handed back since the last request.
+    static TRIMMED: AtomicBool = AtomicBool::new(false);
+    /// This host started as a spare, which waits at low priority with its memory handed back.
+    static WAS_SPARE: AtomicBool = AtomicBool::new(false);
+    /// When the watcher started, which is when the host did.
+    static STARTED: OnceLock<Instant> = OnceLock::new();
+    /// What the log says of the menu being opened (#1925).
+    static MENU: Mutex<Menu> = Mutex::new(Menu {
+        last_request: None,
+        context: OpenContext {
+            idle_ms: 0,
+            after_idle: false,
+            lowered: false,
+            trimmed: false,
+        },
+    });
+
+    /// The requests of the menu being opened, as far as they are told apart.
+    struct Menu {
+        last_request: Option<Instant>,
+        context: OpenContext,
+    }
+
+    /// A request comes in at `now`, `quiet_for` after the one before it (since the host started,
+    /// for the first), when the host's priority had been lowered (`lowered`) and its memory handed
+    /// back (`trimmed`): what the log says of the menu it is for. Requests close to the one before
+    /// are of the same menu and get its account, as the first of them is the one that found the host
+    /// idle.
+    fn account(menu: &mut Menu, quiet_for: Duration, now: Instant, lowered: bool, trimmed: bool) {
+        let same_menu = menu.last_request.is_some() && quiet_for < SAME_MENU;
+        menu.last_request = Some(now);
+        if same_menu {
+            return;
+        }
+        menu.context = OpenContext {
+            idle_ms: u64::try_from(quiet_for.as_millis()).unwrap_or(u64::MAX),
+            after_idle: quiet_for >= AFTER || lowered,
+            lowered,
+            trimmed,
+        };
+    }
 
     /// What the watcher does once the host is idle.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -725,6 +791,7 @@ mod idle {
 
     /// Starts the watcher thread.
     pub(super) fn watch() {
+        let _ = STARTED.set(Instant::now());
         let (tx, rx) = flume::unbounded::<()>();
         if ASKED.set(tx).is_err() {
             return;
@@ -784,9 +851,16 @@ mod idle {
     /// Moves this process's pages out of its working set; they stay in memory as standby pages
     /// until Windows needs the memory.
     fn trim() {
-        if !crate::platform::sys::trim_working_set() {
+        if crate::platform::sys::trim_working_set() {
+            TRIMMED.store(true, Ordering::Release);
+        } else {
             log::debug!("menu host: working set not trimmed");
         }
+    }
+
+    /// This host is a spare: it waits at low priority with its memory handed back until asked.
+    pub(super) fn started_as_spare() {
+        WAS_SPARE.store(true, Ordering::Release);
     }
 
     /// [`AFTER`]; `ARKE_MENU_HOST_IDLE` (seconds) overrides it in debug builds, for measuring.
@@ -806,8 +880,31 @@ mod idle {
         let Some(tx) = ASKED.get() else {
             return;
         };
-        if LOW.swap(false, Ordering::AcqRel) {
+        let mut lowered = LOW.swap(false, Ordering::AcqRel);
+        let mut trimmed = TRIMMED.swap(false, Ordering::AcqRel);
+        if lowered {
             crate::platform::sys::set_memory_priority_low(false);
+        }
+        let now = Instant::now();
+        {
+            let mut menu = MENU.lock();
+            // The first request of a spare finds it as it waited: at low priority, memory handed back.
+            if menu.last_request.is_none() && WAS_SPARE.load(Ordering::Acquire) {
+                lowered = true;
+                trimmed = true;
+            }
+            let since = menu
+                .last_request
+                .or_else(|| STARTED.get().copied())
+                .unwrap_or(now);
+            account(
+                &mut menu,
+                now.saturating_duration_since(since),
+                now,
+                lowered,
+                trimmed,
+            );
+            crate::platform::context_menu::set_open_context(menu.context);
         }
         let _ = tx.send(());
     }
@@ -818,7 +915,9 @@ mod idle {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         use std::time::Duration;
 
-        use super::{Step, run};
+        use std::time::Instant;
+
+        use super::{Menu, OpenContext, Step, account, run};
 
         /// Long enough that a test waiting on a step never gives up on a loaded machine.
         const PATIENCE: Duration = Duration::from_secs(20);
@@ -924,6 +1023,36 @@ mod idle {
             w.stop();
         }
 
+        /// #1925: the first request after a long quiet is the one that found the host idle; the
+        /// requests right behind it, of the same menu, share its account.
+        #[test]
+        fn a_menu_is_accounted_for_by_its_first_request() {
+            let start = Instant::now();
+            let mut menu = Menu {
+                last_request: None,
+                context: OpenContext::default(),
+            };
+            let at = |secs: u64| start + Duration::from_secs(secs);
+            account(&mut menu, Duration::from_secs(45), at(45), true, true);
+            assert!(menu.context.after_idle);
+            assert_eq!(menu.context.idle_ms, 45_000);
+            assert!(menu.context.lowered && menu.context.trimmed);
+            // 50 ms later, same menu: unchanged.
+            account(
+                &mut menu,
+                Duration::from_millis(50),
+                at(45) + Duration::from_millis(50),
+                false,
+                false,
+            );
+            assert_eq!(menu.context.idle_ms, 45_000);
+            assert!(menu.context.lowered);
+            // A menu ten seconds on: not after idle.
+            account(&mut menu, Duration::from_secs(10), at(56), false, false);
+            assert!(!menu.context.after_idle);
+            assert_eq!(menu.context.idle_ms, 10_000);
+        }
+
         #[test]
         fn the_watcher_ends_with_the_requests() {
             let w = Watcher::start(false);
@@ -960,6 +1089,7 @@ mod spare {
 
     pub(super) fn begin() {
         *STATE.lock() = State::Idle { before_cap: None };
+        super::idle::started_as_spare();
         crate::platform::sys::set_background_priority(true);
     }
 
@@ -1036,10 +1166,15 @@ struct Host {
     warm: Arc<AtomicBool>,
     /// A menu item began to run in it (said so with [`BEGUN_REPLY`]).
     begun: Arc<AtomicBool>,
-    /// What has been learned of this PC's menus, handed on to the host that takes its place.
-    learned: Learned,
-    /// What a spare was told to warm up with.
-    warming: Vec<(PathBuf, bool)>,
+    /// What a host nothing was asked of yet was told to warm up with.
+    warming: Vec<Warmer>,
+    /// Where in `warming` it is, and since when (said so with [`WARMING_REPLY`]).
+    warming_at: Arc<Mutex<Option<(usize, Instant)>>>,
+    /// Arke ended it: what it was warming up with isn't to blame.
+    ended: Arc<AtomicBool>,
+    /// Where the whole menu it is reading is held up and the modules on its stack, as it last said
+    /// ([`Reply::Stuck`]): what a host replaced for a timeout was waiting on (#1925).
+    stuck: Arc<Mutex<Option<String>>>,
 }
 
 impl Host {
@@ -1048,35 +1183,61 @@ impl Host {
     fn alive(&mut self) -> bool {
         self.pending.lock().is_some() && matches!(self.child.try_wait(), Ok(None))
     }
-}
 
-/// What the menu hosts learn of this PC's menus as they read them (#726). Each host keeps it and
-/// hands it on: a spare starts with what the host serving menus then knew and warms up with it,
-/// and a host taking another's place goes on from what that one knew.
-#[derive(Clone, Debug, Default)]
-struct Learned {
-    /// One item of each of the kinds of items last right-clicked (path, the folder's empty
-    /// space), latest first: what a spare warms up with, so their extensions are loaded before it
-    /// takes over.
-    recent: Vec<(PathBuf, bool)>,
-    /// Labels of submenus that took [`DEFER_AFTER`] or more to fill when asked while a whole
-    /// menu was read: from then on they are left to fill right after the menu is in, so it
-    /// doesn't wait on them.
-    slow: Vec<String>,
-    /// Kinds of items ([`kind_of`]) whose menu a host was given up on for: a spare doesn't warm
-    /// up with them, or it could be stuck on the same extension when it is needed (#726).
-    stuck: Vec<(bool, Option<OsString>)>,
-}
-
-impl Learned {
-    /// What a spare warms up with: the kinds last right-clicked, but for those given up on.
-    fn warm_menus(&self) -> Vec<(PathBuf, bool)> {
-        self.recent
-            .iter()
-            .filter(|(path, background)| !self.stuck.contains(&kind_of(path, *background)))
-            .cloned()
-            .collect()
+    /// The kind of item it is warming up with now, and for how long; `None` once it is warm.
+    fn warming_now(&self) -> Option<(&str, Duration)> {
+        if self.warm.load(Ordering::Acquire) {
+            return None;
+        }
+        let (at, since) = (*self.warming_at.lock())?;
+        Some((self.warming.get(at)?.kind.as_str(), since.elapsed()))
     }
+
+    /// Ends it, whatever it is doing.
+    fn kill(&mut self) {
+        self.ended.store(true, Ordering::Release);
+        let _ = self.child.kill();
+    }
+
+    /// What the log says of it as a menu is asked for.
+    fn describe(&self) -> String {
+        format!(
+            "{} with {}, {} menus read before",
+            if self.warm.load(Ordering::Acquire) {
+                "warm"
+            } else {
+                "not warm yet"
+            },
+            kinds_text(&self.warming),
+            self.reads
+        )
+    }
+}
+
+/// `host`, if a menu can be asked of it: not one that ended (an extension it warmed up with
+/// crashed), nor one that hangs on an item of its warm-up, which is ended and that kind left out
+/// from then on.
+fn usable(mut host: Host) -> Option<Host> {
+    let hung = host
+        .warming_now()
+        .filter(|(_, took)| *took >= WARM_HUNG)
+        .map(|(kind, took)| (kind.to_owned(), took));
+    if let Some((kind, took)) = hung {
+        log::warn!(
+            "menu host: still warming up with {kind} after {} s; stopped",
+            took.as_secs()
+        );
+        learned::gave_up_on(&kind);
+        host.kill();
+        return None;
+    }
+    host.alive().then_some(host)
+}
+
+/// What the next menu is read with and the next spare warms up with.
+#[cfg(test)]
+fn learned_now() -> learned::Learned {
+    learned::now()
 }
 
 /// The whole menus a host was asked for and hasn't answered yet. It reads them one at a time, in
@@ -1140,15 +1301,12 @@ const RETIRED_LINGER: Duration = Duration::from_secs(60);
 /// A menu asked while the host has been reading an earlier one this long goes to the spare, when
 /// it is warm, instead of waiting behind it (#726).
 const HAND_OVER_AFTER: Duration = Duration::from_secs(1);
-/// How many kinds of items a spare warms up with ([`Learned::recent`]).
-const RECENT_KINDS: usize = 3;
-/// A submenu this slow to fill is left to fill right after the menu from then on
-/// ([`Learned::slow`]).
+/// A submenu this slow to fill is left to fill right after the menu from then on (`learned.rs`).
 const DEFER_AFTER: Duration = Duration::from_millis(200);
-/// Most submenus remembered as slow.
-const SLOW_SUBMENUS_KEPT: usize = 16;
 /// A whole menu that took this long in all is described in the log (#726).
 const SLOW_READ: Duration = Duration::from_secs(1);
+/// The extensions adding their items to a whole menu took this long: the host says so (#1925).
+const SLOW_EXTENSIONS: Duration = Duration::from_millis(500);
 /// When the host last failed to start (antivirus or group policy blocking child
 /// processes). Retries are suppressed for a while and [`ShellError::HostBlocked`] is reported.
 ///
@@ -1204,43 +1362,36 @@ impl SpawnError {
 /// The reply on a line of the host's output. What an extension printed without ending its line
 /// comes before it; a line with only such output has none.
 fn parse_reply(line: &[u8]) -> Option<HostReply> {
-    const START: &[u8] = b"{\"id\":";
-    let at = line.windows(START.len()).position(|w| w == START)?;
-    serde_json::from_slice(&line[at..]).ok()
+    host_pipe::parse_reply(line)
 }
 
 /// The command that starts a host: this exe with [`HOST_ARG`]; in tests the test binary running
 /// only `again::tests::host_child`, a stand-in.
 fn host_command(spare: bool) -> std::io::Result<Command> {
-    let mut command = Command::new(std::env::current_exe()?);
-    if cfg!(test) {
-        command
-            .args([
-                "shell_host::again::tests::host_child",
-                "--exact",
-                "--ignored",
-                "--nocapture",
-                "--test-threads",
-                "1",
-            ])
-            .env("ARKE_SHELL_HOST_CHILD", "1");
+    const STAND_IN: host_pipe::StandIn = host_pipe::StandIn {
+        test: "shell_host::again::tests::host_child",
+        env: "ARKE_SHELL_HOST_CHILD",
+    };
+    let args: &[&str] = if spare {
+        &[HOST_ARG, SPARE_ARG]
     } else {
-        command.arg(HOST_ARG).args(spare.then_some(SPARE_ARG));
-    }
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    Ok(command)
+        &[HOST_ARG]
+    };
+    host_pipe::host_command(args, &STAND_IN)
 }
 
-/// Starts a host. A `spare` warms up with the kinds of items in `learned`.
-fn spawn_host(spare: bool, learned: Learned) -> Result<Host, SpawnError> {
+/// Starts a host. One on `standby`, not started for a menu, warms up with the kinds of items
+/// right-clicked last, at low priority.
+#[expect(
+    clippy::too_many_lines,
+    reason = "what the thread that reads a host's output does with each line reads best in order"
+)]
+fn spawn_host(standby: bool) -> Result<Host, SpawnError> {
     // ARKE_TEST_HOST_BLOCKED simulates a machine that blocks child processes.
     if std::env::var_os("ARKE_TEST_HOST_BLOCKED").is_some() {
         return Err(SpawnError::TestBlocked);
     }
-    let mut command = host_command(spare).map_err(SpawnError::Exe)?;
+    let mut command = host_command(standby).map_err(SpawnError::Exe)?;
     let mut child = crate::platform::sys::without_console(&mut command)
         .spawn()
         .map_err(SpawnError::Spawn)?;
@@ -1253,6 +1404,15 @@ fn spawn_host(spare: bool, learned: Learned) -> Result<Host, SpawnError> {
     let whole = Arc::new(Mutex::new(WholeReads::default()));
     let warm = Arc::new(AtomicBool::new(false));
     let begun = Arc::new(AtomicBool::new(false));
+    let ended = Arc::new(AtomicBool::new(false));
+    let stuck: Arc<Mutex<Option<String>>> = Arc::default();
+    let warming = if standby {
+        learned::to_warm_up_with()
+    } else {
+        Vec::new()
+    };
+    let warming_at: Arc<Mutex<Option<(usize, Instant)>>> = Arc::default();
+    let started = Instant::now();
     let spawned = std::thread::Builder::new()
         .name("shell-host-write".into())
         .spawn(move || {
@@ -1271,6 +1431,10 @@ fn spawn_host(spare: bool, learned: Learned) -> Result<Host, SpawnError> {
             let whole = Arc::clone(&whole);
             let warm = Arc::clone(&warm);
             let begun = Arc::clone(&begun);
+            let ended = Arc::clone(&ended);
+            let stuck = Arc::clone(&stuck);
+            let warming = warming.clone();
+            let warming_at = Arc::clone(&warming_at);
             std::thread::Builder::new()
                 .name("shell-host-read".into())
                 .spawn(move || {
@@ -1281,12 +1445,43 @@ fn spawn_host(spare: bool, learned: Learned) -> Result<Host, SpawnError> {
                         let Some(reply) = parse_reply(&line) else {
                             continue;
                         };
+                        if reply.id == WARMING_REPLY {
+                            match reply.result {
+                                Ok(Reply::Warming(at)) => {
+                                    *warming_at.lock() = Some((at, Instant::now()));
+                                }
+                                Ok(Reply::WarmHung(at)) => warm_up_hung(warming.get(at)),
+                                _ => {}
+                            }
+                            continue;
+                        }
+                        if reply.id == WARMED_REPLY {
+                            if let Ok(Reply::Warmed { at, item, menu }) = reply.result
+                                && let Some(warmer) = warming.get(at)
+                            {
+                                let blocked = platform_menu::blocked_extensions();
+                                let kind = &warmer.kind;
+                                crate::explorer::learn_warmed_menu(kind, &item, menu, &blocked);
+                            }
+                            continue;
+                        }
                         if reply.id == WARM_REPLY {
                             warm.store(true, Ordering::Release);
+                            log::debug!(
+                                "menu host: warm {} ms after it started, with {}",
+                                started.elapsed().as_millis(),
+                                kinds_text(&warming)
+                            );
                             continue;
                         }
                         if reply.id == BEGUN_REPLY {
                             begun.store(true, Ordering::Release);
+                            continue;
+                        }
+                        if reply.id == NOTE_REPLY {
+                            if let Ok(Reply::Note(text)) = reply.result {
+                                log::info!("menu host: {text}");
+                            }
                             continue;
                         }
                         if reply.id == STUCK_REPLY {
@@ -1297,6 +1492,7 @@ fn spawn_host(spare: bool, learned: Learned) -> Result<Host, SpawnError> {
                             }) = reply.result
                             {
                                 log::info!("{}", describe_stuck(secs, &phase, &modules));
+                                *stuck.lock() = Some(held_up_by(&phase, &modules));
                             }
                             continue;
                         }
@@ -1307,6 +1503,16 @@ fn spawn_host(spare: bool, learned: Learned) -> Result<Host, SpawnError> {
                             let _ = waiter.send(reply.result.map_err(ShellError::Host));
                         }
                     }
+                    // Ended by itself while it warmed up: an extension of the item it was on
+                    // crashes, and would crash the next one.
+                    let on = (*warming_at.lock()).and_then(|(at, _)| warming.get(at));
+                    if let Some(on) = on
+                        && !warm.load(Ordering::Acquire)
+                        && !ended.load(Ordering::Acquire)
+                    {
+                        log::warn!("menu host: ended while it warmed up with {}", on.kind);
+                        learned::gave_up_on(&on.kind);
+                    }
                     // Host exited: fail everything still waiting.
                     pending.lock().take();
                 })
@@ -1315,12 +1521,7 @@ fn spawn_host(spare: bool, learned: Learned) -> Result<Host, SpawnError> {
         let _ = child.kill();
         return Err(SpawnError::Thread(e));
     }
-    let warming = if spare {
-        learned.warm_menus()
-    } else {
-        Vec::new()
-    };
-    if spare {
+    if standby {
         // What to warm up with, before anything else.
         let menus = warming.clone();
         if let Ok(mut line) = serde_json::to_string(&HostRequest::Warm { menus }) {
@@ -1337,28 +1538,40 @@ fn spawn_host(spare: bool, learned: Learned) -> Result<Host, SpawnError> {
         whole,
         warm,
         begun,
-        learned,
         warming,
+        warming_at,
+        ended,
+        stuck,
     })
 }
 
-/// The kind of item a menu is for, as far as which extensions it loads goes: the folder's empty
-/// space, or an item by its file extension (a folder has none).
-fn kind_of(path: &Path, background: bool) -> (bool, Option<OsString>) {
-    if background {
-        (true, None)
-    } else {
-        (false, path.extension().map(OsStr::to_ascii_lowercase))
-    }
+/// A host is still on the menu of `warmer` after [`WARM_HUNG`], beside whatever else it does: no
+/// host warms up with that kind from then on.
+fn warm_up_hung(warmer: Option<&Warmer>) {
+    let Some(warmer) = warmer else { return };
+    log::warn!(
+        "menu host: still warming up with {} after {} s; left out from now on",
+        warmer.kind,
+        WARM_HUNG.as_secs()
+    );
+    learned::gave_up_on(&warmer.kind);
 }
 
-/// Puts the menu for `path` (`background`: the folder's empty space) first in `recent`, in place
-/// of the one of its kind, keeping [`RECENT_KINDS`].
-fn remember(recent: &mut Vec<(PathBuf, bool)>, path: &Path, background: bool) {
-    let kind = kind_of(path, background);
-    recent.retain(|(p, b)| kind_of(p, *b) != kind);
-    recent.insert(0, (path.to_path_buf(), background));
-    recent.truncate(RECENT_KINDS);
+/// The kind of item a menu is for, which says which extensions it loads: that of `path`, or of the
+/// folder's empty space. Looks at whether it is a folder: background thread.
+fn kind_of(path: &Path, background: bool) -> Option<String> {
+    let item = (path.to_path_buf(), !background && path.is_dir());
+    crate::shell::item_kind_known(Some(&item), background)
+}
+
+/// The kinds of `menus`, for the log: never their paths. Arke's own program where there are none,
+/// as that is what a host warms up with then.
+fn kinds_text(menus: &[Warmer]) -> String {
+    if menus.is_empty() {
+        return "arke.exe".to_owned();
+    }
+    let kinds: Vec<&str> = menus.iter().map(|w| w.kind.as_str()).collect();
+    kinds.join(", ")
 }
 
 /// Menus a host reads before it is replaced; `ARKE_MENU_HOST_RECYCLE` overrides it in debug
@@ -1381,12 +1594,10 @@ fn recycle_if_due() {
     if slot.as_ref().is_none_or(|h| h.reads < recycle_after()) {
         return;
     }
-    let Some(mut next) = NEXT.lock().take() else {
+    let next = NEXT.lock().take();
+    let Some(next) = next.and_then(usable) else {
         return;
     };
-    if let Some(old) = slot.as_ref() {
-        next.learned.clone_from(&old.learned);
-    }
     if let Some(old) = slot.replace(next) {
         log::info!("menu host replaced after {} menus", old.reads);
         retire(old);
@@ -1395,20 +1606,21 @@ fn recycle_if_due() {
 
 /// Starts a spare in the background, [`SPARE_AFTER`] from now, unless one is there or on its way.
 fn ensure_spare() {
-    if NEXT.lock().is_some() || SPARE_STARTING.swap(true, Ordering::AcqRel) {
+    if away::closed() || NEXT.lock().is_some() || SPARE_STARTING.swap(true, Ordering::AcqRel) {
         return;
     }
     let started = std::thread::Builder::new()
         .name("shell-host-spare".into())
         .spawn(|| {
             std::thread::sleep(SPARE_AFTER);
-            // What the host serving menus now has learned: the kinds of items to warm up with.
-            let learned = HOST
-                .lock()
-                .as_ref()
-                .map_or_else(Learned::default, |h| h.learned.clone());
-            match spawn_host(true, learned) {
-                Ok(host) => {
+            match spawn_host(true) {
+                Ok(mut host) => {
+                    // The user went away while it started: it ends with the others.
+                    if away::closed() {
+                        host.kill();
+                        SPARE_STARTING.store(false, Ordering::Release);
+                        return;
+                    }
                     let mut next = NEXT.lock();
                     if next.is_none() {
                         *next = Some(host);
@@ -1441,23 +1653,23 @@ fn retire(host: Host) {
 
 /// Runs `f` on the current host, starting one if none is alive.
 fn with_host<T>(f: impl FnOnce(&mut Host) -> Result<T, ShellError>) -> Result<T, ShellError> {
+    with_host_or_start(false, f)
+}
+
+/// [`with_host`]; on `standby`, nothing is asked of the host yet, and one started now warms up.
+fn with_host_or_start<T>(
+    standby: bool,
+    f: impl FnOnce(&mut Host) -> Result<T, ShellError>,
+) -> Result<T, ShellError> {
     let mut slot = HOST.lock();
-    // What a host that stopped had learned goes on with the one taking its place.
-    let mut learned = None;
-    if slot.as_mut().is_some_and(|h| !h.alive()) {
-        learned = slot.take().map(|h| h.learned);
-    }
+    let current = slot.take();
+    *slot = current.and_then(usable);
     if slot.is_none() {
         // A spare that died meanwhile (an extension it warmed up with crashed) is replaced.
-        *slot = NEXT
-            .lock()
-            .take()
-            .and_then(|mut spare| spare.alive().then_some(spare));
-        if let Some(spare) = slot.as_mut() {
+        let spare = NEXT.lock().take();
+        *slot = spare.and_then(usable);
+        if slot.is_some() {
             log::info!("menu host: the spare took over");
-            if let Some(learned) = learned.take() {
-                spare.learned = learned;
-            }
         }
     }
     if slot.is_none() {
@@ -1468,7 +1680,7 @@ fn with_host<T>(f: impl FnOnce(&mut Host) -> Result<T, ShellError>) -> Result<T,
         {
             return Err(ShellError::HostBlocked);
         }
-        match spawn_host(false, learned.unwrap_or_default()) {
+        match spawn_host(standby) {
             Ok(host) => {
                 *SPAWN_FAILED.lock() = None;
                 *slot = Some(host);
@@ -1543,12 +1755,9 @@ fn hand_over_if_busy() {
         }
         next.take()
     };
-    let Some(mut spare) = spare else {
+    let Some(spare) = spare else {
         return;
     };
-    if let Some(old) = slot.as_ref() {
-        spare.learned.clone_from(&old.learned);
-    }
     if let Some(old) = slot.replace(spare) {
         log::info!(
             "menu host: busy with an earlier menu for {} ms, the spare took over",
@@ -1562,16 +1771,13 @@ fn hand_over_if_busy() {
 /// up on, it is most likely stuck on the same extension, and taking over it would make the next
 /// menu wait on that too (#726, about 4.4 s in the report). It is stopped instead, so the next
 /// menu starts a host of its own, and a new spare warms up without those kinds.
-fn replace_stuck_spare(learned: &Learned) {
+fn replace_stuck_spare() {
     let stuck_spare = NEXT.lock().take_if(|spare| {
         !spare.warm.load(Ordering::Acquire)
-            && spare
-                .warming
-                .iter()
-                .any(|(path, background)| learned.stuck.contains(&kind_of(path, *background)))
+            && spare.warming.iter().any(|w| learned::is_stuck(&w.kind))
     });
     if let Some(mut spare) = stuck_spare {
-        let _ = spare.child.kill();
+        spare.kill();
         log::info!("menu host: the spare was warming up with the same kind of item; replaced");
     }
 }
@@ -1595,6 +1801,21 @@ fn wait_for_whole(
     }
 }
 
+/// What a host's whole menu is held up by: where it is, and the modules on its stack (#1925).
+fn held_up_by(phase: &str, modules: &[String]) -> String {
+    if modules.is_empty() {
+        phase.to_owned()
+    } else {
+        format!("{phase}, libraries on its stack: {}", modules.join(", "))
+    }
+}
+
+/// What the log says of a single extension's read that got no answer: the extension by name and COM
+/// class (#1925).
+fn describe_pending(handler: &MenuHandler) -> String {
+    format!("{} {}", handler.name, handler.clsid)
+}
+
 /// A host's account of a whole menu it has been reading `secs`, at `phase`, with `modules` on its
 /// stack. A problem report counts these lines and the libraries on their stacks
 /// (`report_page/diagnostics.rs`, `menu_trouble_line`): keep their wording.
@@ -1607,17 +1828,13 @@ fn describe_stuck(secs: u64, phase: &str, modules: &[String]) -> String {
     format!("menu host: a menu still not read after {secs} s, at {phase}{on_stack}")
 }
 
-/// A whole menu took `total` in all, read as `timing` says: a slow one is described in the log,
-/// and submenus slow to fill are left to fill after the menu from then on.
-fn note_read(total: Duration, timing: &ReadTiming) {
+/// A whole menu for `paths` took `total` in all, read as `timing` says: a slow one is described in
+/// the log, and submenus slow to fill are left to fill after the menu from then on.
+fn note_read(total: Duration, timing: &ReadTiming, paths: &[PathBuf]) {
     if total >= SLOW_READ {
         log::info!("{}", describe_read(total, timing));
     }
-    // Learned by the host serving menus now, and handed on to the ones after it.
-    let added = HOST.lock().as_mut().map_or_else(Vec::new, |h| {
-        learn_slow_submenus(&mut h.learned.slow, timing)
-    });
-    for label in added {
+    for label in learned::slow_to_fill(timing, paths) {
         log::info!("menu host: \"{label}\" is filled right after the menu from now on");
     }
 }
@@ -1644,15 +1861,16 @@ fn describe_read(total: Duration, timing: &ReadTiming) -> String {
     )
 }
 
-/// Adds the submenus in `timing` that took [`DEFER_AFTER`] or more to fill to `known`, up to
-/// [`SLOW_SUBMENUS_KEPT`]; returns the ones added.
+/// Adds the submenus in `timing` that took [`DEFER_AFTER`] or more to fill to `known`; returns the
+/// ones added. Past [`SLOW_SUBMENUS_KEPT`](learned::SLOW_SUBMENUS_KEPT) the oldest goes: they are
+/// kept for good, also of programs that are gone.
 fn learn_slow_submenus(known: &mut Vec<String>, timing: &ReadTiming) -> Vec<String> {
     let mut added = Vec::new();
     for (label, ms) in &timing.submenus {
-        if u128::from(*ms) >= DEFER_AFTER.as_millis()
-            && known.len() < SLOW_SUBMENUS_KEPT
-            && !known.contains(label)
-        {
+        if u128::from(*ms) >= DEFER_AFTER.as_millis() && !known.contains(label) {
+            if known.len() >= learned::SLOW_SUBMENUS_KEPT {
+                known.remove(0);
+            }
             known.push(label.clone());
             added.push(label.clone());
         }
@@ -1660,14 +1878,24 @@ fn learn_slow_submenus(known: &mut Vec<String>, timing: &ReadTiming) -> Vec<Stri
     added
 }
 
-/// Starts the standby host, which warms itself up. Call from a background thread.
+/// Starts the standby host, which warms up with what was learned of this PC's menus, also before
+/// Arke was started. Call from a background thread.
 pub(crate) fn prewarm() {
-    if !isolated() {
+    // Not while the user is away with no window: it starts again as they come back.
+    if !isolated() || away::closed() {
         return;
     }
-    if let Err(e) = with_host(|_| Ok(())) {
+    learned::load();
+    // Before a host tells what it read: what the menus had for the user goes before that.
+    crate::menu_rows::load();
+    if let Err(e) = with_host_or_start(true, |_| Ok(())) {
         log::warn!("menu host did not start: {e}");
     }
+}
+
+/// Whether the kinds of items right-clicked last may be kept for the next start.
+pub(crate) fn keep_kinds(keep: bool) {
+    learned::keep_kinds(keep);
 }
 
 /// Reads the Windows context menu for `paths`. Call from a background thread; waits at
@@ -1694,19 +1922,13 @@ fn query_host(
     extended: bool,
     retry: bool,
 ) -> Result<ShellMenu, ShellError> {
-    // A spare warms up with this kind of item. Not one on the network: a share gone meanwhile
-    // would hold the spare's warm-up up.
-    let kind = paths
-        .first()
-        .filter(|first| !crate::platform::sys::is_network_path(first));
+    away::asked();
     recycle_if_due();
     hand_over_if_busy();
     let asked = Instant::now();
-    let (generation, wait, whole, served) = with_host(|h| {
-        if let Some(first) = kind {
-            remember(&mut h.learned.recent, first, background);
-        }
-        let defer = h.learned.slow.clone();
+    let defer = learned::slow();
+    let (generation, wait, whole, served, host) = with_host(|h| {
+        let host = log::log_enabled!(log::Level::Debug).then(|| h.describe());
         let wait = submit_as(h, true, |id| HostRequest::Query {
             id,
             paths: paths.to_vec(),
@@ -1715,12 +1937,29 @@ fn query_host(
             defer,
         })?;
         h.reads += 1;
-        Ok((h.generation, wait, Arc::clone(&h.whole), h.reads > 1))
+        let served = h.reads > 1;
+        Ok((h.generation, wait, Arc::clone(&h.whole), served, host))
     })?;
+    // A spare warms up with this kind of item. Not one on the network: a share gone meanwhile
+    // would hold the spare's warm-up up. Looked up while the host reads, which doesn't wait for it.
+    let first = paths
+        .first()
+        .filter(|first| !crate::platform::sys::is_network_path(first));
+    let kind = first.and_then(|first| kind_of(first, background));
+    if let (Some(first), Some(kind)) = (first, &kind) {
+        learned::right_clicked(kind, first);
+    }
+    if let Some(host) = host {
+        let kind = kind.as_deref().unwrap_or("an item on the network");
+        log::debug!("menu host: a menu of {kind} asked for; host {host}");
+    }
     ensure_spare();
     match wait_for_whole(&wait, &whole, asked) {
         Ok(Ok(Reply::Menu { mut menu, timing })) => {
-            note_read(asked.elapsed(), &timing);
+            note_read(asked.elapsed(), &timing, paths);
+            if let Some(kind) = &kind {
+                learned::read_well(kind);
+            }
             menu.session = (generation << 32) | (menu.session & 0xFFFF_FFFF);
             let source = again::Source::Whole {
                 background,
@@ -1744,19 +1983,27 @@ fn query_host(
                 .take_if(|h| h.generation == generation)
                 .or_else(|| RETIRED.lock().take_if(|h| h.generation == generation));
             if let Some(mut host) = stuck {
-                let _ = host.child.kill();
-                // Not warmed up with again (#726).
-                if let Some(first) = paths.first() {
-                    let kind = kind_of(first, background);
-                    if !host.learned.stuck.contains(&kind) {
-                        host.learned.stuck.push(kind);
-                    }
+                // What it was waiting on, as it last said (#1925): the whole menu loads its
+                // extensions in one call, so the libraries on its stack are the closest to a name.
+                let pending = host
+                    .stuck
+                    .lock()
+                    .clone()
+                    .unwrap_or_else(|| "nothing said of where".to_owned());
+                log::warn!(
+                    "menu host: replaced after a timeout, {} ms since the menu was asked; it was \
+                     waiting on: {pending}; {}",
+                    asked.elapsed().as_millis(),
+                    host.describe()
+                );
+                // Not warmed up with again (#726). A host still warming up never got to this menu:
+                // what hangs is the item it is on.
+                let warming = host.warming_now().map(|(kind, _)| kind.to_owned());
+                if let Some(kind) = warming.or(kind) {
+                    learned::gave_up_on(&kind);
                 }
-                replace_stuck_spare(&host.learned);
-                // The spare, which takes its place, goes on from what it learned.
-                if let Some(next) = NEXT.lock().as_mut() {
-                    next.learned.clone_from(&host.learned);
-                }
+                host.kill();
+                replace_stuck_spare();
             }
             // Counted by a problem report (see `describe_stuck`): keep its wording.
             log::warn!(
@@ -1769,6 +2016,15 @@ fn query_host(
             log::warn!("menu host: gone before the menu was read");
             if retry && served {
                 return query_host(paths, background, extended, false);
+            }
+            // Reading this menu is what ends a host: no other is to end on it as it warms up. One
+            // that ended while still warming up never got to it.
+            let warming = HOST
+                .lock()
+                .as_ref()
+                .is_some_and(|h| h.generation == generation && h.warming_now().is_some());
+            if let Some(kind) = kind.as_ref().filter(|_| !warming) {
+                learned::gave_up_on(kind);
             }
             Err(ShellError::HostGone)
         }
@@ -1850,7 +2106,17 @@ fn read_part(
                 Ok((menu, Duration::from_millis(ms)))
             }
             Ok(Err(e)) => Err(e),
-            Err(flume::RecvTimeoutError::Timeout) => Err(ShellError::HostTimeout),
+            Err(flume::RecvTimeoutError::Timeout) => {
+                // Not killed (see `query_handler`), but named: the extension that didn't answer.
+                if let Some(handler) = source.handler() {
+                    log::warn!(
+                        "menu host: no answer from the extension {} in {} s",
+                        describe_pending(handler),
+                        QUERY_TIMEOUT.as_secs()
+                    );
+                }
+                Err(ShellError::HostTimeout)
+            }
             Err(flume::RecvTimeoutError::Disconnected) if retry && served => {
                 retry = false;
                 continue;
@@ -1985,13 +2251,13 @@ fn invoke_once(
     owner: Option<WindowRef>,
 ) -> Result<(), NotRun> {
     let generation = session >> 32;
-    let current = HOST.lock().take_if(|h| h.generation == generation);
-    let was_current = current.is_some();
-    let mut host = current
+    let mut host = HOST
+        .lock()
+        .take_if(|h| h.generation == generation)
         .or_else(|| RETIRED.lock().take_if(|h| h.generation == generation))
         .ok_or(NotRun::NeverBegan(ShellError::MenuExpired))?;
-    // Arke owns the foreground; let the host bring any dialog the command opens to the front.
-    crate::platform::sys::allow_foreground(host.child.id());
+    // Arke owns the foreground; let the program or dialog the command opens come to the front.
+    crate::platform::sys::allow_foreground();
     let wait = submit(&host, |id| HostRequest::Invoke {
         id,
         session: session & 0xFFFF_FFFF,
@@ -1999,14 +2265,7 @@ fn invoke_once(
         client_point,
         owner,
     });
-    // The host taking its place goes on from what this one learned.
-    let learned = was_current.then(|| host.learned.clone());
-    if let Err(e) = with_host(|next| {
-        if let Some(learned) = learned {
-            next.learned = learned;
-        }
-        Ok(())
-    }) {
+    if let Err(e) = with_host_or_start(true, |_| Ok(())) {
         log::warn!("menu host did not start: {e}");
     }
     ensure_spare();
@@ -2062,7 +2321,7 @@ pub(crate) fn drop_on_folder(
     }
     let (generation, wait) = with_host(|h| {
         // A handler may show a window of its own; let it come to the front.
-        crate::platform::sys::allow_foreground(h.child.id());
+        crate::platform::sys::allow_foreground();
         let wait = submit(h, |id| HostRequest::DropOn {
             id,
             folder: folder.to_path_buf(),
@@ -2103,7 +2362,7 @@ pub(crate) fn bring_over_clipboard(folder: &Path) -> Result<Option<Vec<PathBuf>>
     let (generation, wait) = with_host(|h| {
         // Should the shell copy after all, its errors are in a window of its own; let it come to
         // the front.
-        crate::platform::sys::allow_foreground(h.child.id());
+        crate::platform::sys::allow_foreground();
         let wait = submit(h, |id| HostRequest::BringOver {
             id,
             folder: folder.to_path_buf(),
@@ -2140,28 +2399,46 @@ pub(crate) fn eject_with_verb(root: &std::path::Path) -> Option<Result<(), Strin
 /// the verb was started, not once the dialog it opens is closed. `None` when there is no host to
 /// run it in. Background thread.
 pub(crate) fn run_drive_verb(root: &std::path::Path, verb: &str) -> Option<Result<(), String>> {
+    let ran = on_drive(|id| HostRequest::DriveVerb {
+        id,
+        root: root.to_path_buf(),
+        verb: verb.to_owned(),
+    })?;
+    Some(ran.map(|_| ()))
+}
+
+/// Runs the disc drive at `root`'s default command in the host unless it is opening the drive
+/// (#2316), as [`run_drive_verb`] runs a verb: `Ok(false)` when the drive is to be opened. `None`
+/// when there is no host to ask. Background thread.
+pub(crate) fn run_drive_default(root: &std::path::Path) -> Option<Result<bool, String>> {
+    let ran = on_drive(|id| HostRequest::DiscDefault {
+        id,
+        root: root.to_path_buf(),
+    })?;
+    Some(ran.map(|reply| matches!(reply, Reply::DiscDefaultRan(true))))
+}
+
+/// Sends a request about a drive that runs the drive's own shell code, [`run_drive_verb`]'s or
+/// [`run_drive_default`]'s, and waits for the reply. The host then retires, as after a command.
+fn on_drive(request: impl FnOnce(u64) -> HostRequest) -> Option<Result<Reply, String>> {
     if !isolated() {
         return None;
     }
     let started = with_host(|h| {
-        // The verb may show a window of its own; let it come to the front.
-        crate::platform::sys::allow_foreground(h.child.id());
-        let wait = submit(h, |id| HostRequest::DriveVerb {
-            id,
-            root: root.to_path_buf(),
-            verb: verb.to_owned(),
-        })?;
+        // What it runs may show a window of its own; let it come to the front.
+        crate::platform::sys::allow_foreground();
+        let wait = submit(h, request)?;
         Ok((h.generation, wait))
     });
     let (generation, wait) = match started {
         Ok(started) => started,
         Err(e) => {
-            log::warn!("menu host unavailable for eject: {e}");
+            log::warn!("menu host unavailable for a drive's command: {e}");
             return None;
         }
     };
     let result = match wait.recv_timeout(QUERY_TIMEOUT) {
-        Ok(Ok(_)) => Ok(()),
+        Ok(Ok(reply)) => Ok(reply),
         Ok(Err(e)) => Err(e.to_string()),
         Err(flume::RecvTimeoutError::Timeout) => Err(ShellError::HostTimeout.to_string()),
         Err(flume::RecvTimeoutError::Disconnected) => Err(ShellError::HostGone.to_string()),
@@ -2200,20 +2477,29 @@ pub(crate) fn open_with_apps(path: &Path) -> Result<Vec<AssocApp>, ShellError> {
 }
 
 /// Opens `path` with the app Windows names `app` (from [`open_with_apps`]) in the host, as File
-/// Explorer's "Open with" submenu does. `Ok(false)` when Windows no longer offers it for the
-/// type. That host then retires, as after a command (the app may have been started through
-/// objects of its own in it), and the spare takes its place. Background thread.
-pub(crate) fn open_with_invoke(path: &Path, app: &str) -> Result<bool, ShellError> {
+/// Explorer's "Open with" submenu does, from a folder view sorted by `sort` (`None` outside
+/// one), which a packaged app such as Photos steps through (#2172). `Ok(false)` when Windows no
+/// longer offers it for the type. That host then retires, as after a command (the app may have
+/// been started through objects of its own in it), and the spare takes its place. Background
+/// thread.
+pub(crate) fn open_with_invoke(
+    path: &Path,
+    app: &str,
+    sort: Option<arke_core::SortSpec>,
+) -> Result<bool, ShellError> {
+    let view: Option<Vec<arke_core::SortKey>> = sort.map(|sort| sort.keys().collect());
     if !isolated() {
-        return crate::platform::context_menu::open_with_app(path, app).map_err(ShellError::from);
+        return crate::platform::context_menu::open_with_app(path, app, view.as_deref())
+            .map_err(ShellError::from);
     }
     let (generation, wait) = with_host(|h| {
         // The app starts from the host; let it come to the front.
-        crate::platform::sys::allow_foreground(h.child.id());
+        crate::platform::sys::allow_foreground();
         let wait = submit(h, |id| HostRequest::OpenWithInvoke {
             id,
             path: path.to_path_buf(),
             app: app.to_owned(),
+            view: view.clone(),
         })?;
         Ok((h.generation, wait))
     })?;
@@ -2516,6 +2802,11 @@ mod tests {
                 id: 3,
                 path,
                 app: "no such app".into(),
+                view: Some(
+                    arke_core::SortSpec::by(arke_core::SortColumn::Modified, false, false)
+                        .keys()
+                        .collect(),
+                ),
             },
             3,
         );
@@ -2620,42 +2911,18 @@ mod tests {
         assert_eq!(reads.busy_for(at(21_000)), Some(Duration::from_secs(1)));
     }
 
-    /// #726: the spare warms up with one item of each of the kinds last right-clicked, latest
-    /// first: another item of a kind takes its place, and only a few are kept.
+    /// What a menu is for is told by its kind, whatever the case of its extension; a folder isn't
+    /// told by what follows a dot in its name.
     #[test]
-    fn a_spare_warms_up_with_the_kinds_of_items_last_right_clicked() {
-        let mut recent = Vec::new();
-        remember(&mut recent, Path::new(r"C:\work\a.zip"), false);
-        remember(&mut recent, Path::new(r"C:\work\src"), false);
-        remember(&mut recent, Path::new(r"C:\work"), true);
-        remember(&mut recent, Path::new(r"C:\work\b.ZIP"), false);
-        assert_eq!(
-            recent,
-            [
-                (PathBuf::from(r"C:\work\b.ZIP"), false),
-                (PathBuf::from(r"C:\work"), true),
-                (PathBuf::from(r"C:\work\src"), false),
-            ]
-        );
-        remember(&mut recent, Path::new(r"C:\work\c.rs"), false);
-        assert_eq!(recent.len(), RECENT_KINDS);
-        assert_eq!(recent[0], (PathBuf::from(r"C:\work\c.rs"), false));
-        assert!(!recent.contains(&(PathBuf::from(r"C:\work\src"), false)));
-    }
-
-    /// #726: a kind of item a host was given up on is not warmed up with again, whichever item
-    /// of that kind was right-clicked last.
-    #[test]
-    fn a_spare_skips_the_kinds_given_up_on() {
-        let mut learned = Learned::default();
-        remember(&mut learned.recent, Path::new(r"C:\work\a.psd"), false);
-        remember(&mut learned.recent, Path::new(r"C:\work"), true);
-        learned
-            .stuck
-            .push(kind_of(Path::new(r"D:\other\b.PSD"), false));
-        assert_eq!(learned.warm_menus(), [(PathBuf::from(r"C:\work"), true)]);
-        learned.stuck.push(kind_of(Path::new(r"C:\x"), true));
-        assert!(learned.warm_menus().is_empty());
+    fn items_are_told_apart_by_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("some.zip");
+        std::fs::create_dir(&folder).unwrap();
+        let kind = |path: &Path, background| kind_of(path, background).unwrap();
+        assert_eq!(kind(&folder, false), "Directory");
+        assert_eq!(kind(&folder, true), r"Directory\Background");
+        assert_eq!(kind(&dir.path().join("a.ZIP"), false), ".zip");
+        assert_eq!(kind(&dir.path().join("README"), false), "*");
     }
 
     /// #726: a host's account of a menu it is stuck on, as the log has it.
@@ -2672,8 +2939,29 @@ mod tests {
         );
     }
 
+    /// #1925: a host replaced for a timeout names what it was waiting on.
+    #[test]
+    fn what_a_hung_host_waited_on_is_named() {
+        assert_eq!(
+            held_up_by(
+                "the extensions adding their items",
+                &["slowext.dll".into(), "other.dll".into()]
+            ),
+            "the extensions adding their items, libraries on its stack: slowext.dll, other.dll"
+        );
+        assert_eq!(held_up_by("reading the items", &[]), "reading the items");
+        let handler = MenuHandler {
+            key: "*".into(),
+            clsid: "{1234}".into(),
+            name: "Slow".into(),
+            kind: crate::shell::HandlerKind::Extension,
+            parent: None,
+        };
+        assert_eq!(describe_pending(&handler), "Slow {1234}");
+    }
+
     /// #726: submenus that took a while to fill are remembered once each, only the slow ones,
-    /// and only a few of them.
+    /// and only a few of them, the latest.
     #[test]
     fn slow_submenus_are_learned_once() {
         let timing = |submenus: &[(&str, u64)]| ReadTiming {
@@ -2690,11 +2978,13 @@ mod tests {
         let added = learn_slow_submenus(&mut known, &timing(&[("Open with", 1_200)]));
         assert!(added.is_empty());
         assert_eq!(known, ["Open with"]);
-        for n in 0..SLOW_SUBMENUS_KEPT + 4 {
+        let last = learned::SLOW_SUBMENUS_KEPT + 3;
+        for n in 0..=last {
             let label = format!("Slow {n}");
             learn_slow_submenus(&mut known, &timing(&[(label.as_str(), 300)]));
         }
-        assert_eq!(known.len(), SLOW_SUBMENUS_KEPT);
+        assert_eq!(known.len(), learned::SLOW_SUBMENUS_KEPT);
+        assert_eq!(known.last(), Some(&format!("Slow {last}")));
     }
 
     /// #726: a slow menu says in the log where its time went.
@@ -2725,6 +3015,66 @@ mod tests {
 
     /// #726: a host warms up with the menus it is told to read (a spare is told the kinds of items
     /// last right-clicked) before it says it is warm, and then serves menus as usual.
+    /// #2394: an extension that holds a menu of the warm-up up keeps neither the menus after it nor
+    /// one Arke asks for waiting.
+    #[test]
+    fn a_held_up_warm_up_holds_up_nothing_else() {
+        // SAFETY: nextest runs each test in its own process, and no other thread is running yet.
+        unsafe { std::env::set_var("ARKE_TEST_MENU_STALL", "stall:600") };
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        let output = Shared::default();
+        let out = output.clone();
+        let host = std::thread::spawn(move || {
+            serve(BufReader::new(reader), out, true, Duration::ZERO);
+        });
+        let told = |kind: &str| Warmer {
+            kind: kind.into(),
+            path: None,
+        };
+        let menus = vec![told(".stall"), told(".txt"), told(".stall")];
+        let warm = serde_json::to_string(&HostRequest::Warm { menus }).unwrap();
+        writeln!(writer, "{warm}").unwrap();
+        let mut replies: Vec<HostReply> = Vec::new();
+        let mut wait = |what: &str, came: &dyn Fn(&HostReply) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(40);
+            loop {
+                let text = String::from_utf8(output.take()).unwrap();
+                replies.extend(text.lines().map(|l| serde_json::from_str(l).unwrap()));
+                if replies.iter().any(came) {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "no {what}: {replies:?}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait("menu after the one held up", &|reply| {
+            matches!(&reply.result, Ok(Reply::Warmed { at: 1, menu, .. })
+                if count(&menu.entries) > 3)
+        });
+        wait("third menu begun", &|reply| {
+            matches!(reply.result, Ok(Reply::Warming(2)))
+        });
+        // The third is held up, too, when Arke asks for one.
+        let dir = tempfile::tempdir().unwrap();
+        let item = dir.path().join("a.txt");
+        std::fs::write(&item, b"").unwrap();
+        let asked = Instant::now();
+        let query = serde_json::to_string(&HostRequest::Query {
+            id: 1,
+            paths: vec![item],
+            background: false,
+            extended: false,
+            defer: Vec::new(),
+        });
+        writeln!(writer, "{}", query.unwrap()).unwrap();
+        wait("menu asked for", &|reply| {
+            reply.id == 1 && matches!(reply.result, Ok(Reply::Menu { .. }))
+        });
+        assert!(asked.elapsed() < STUCK_AFTER, "{:?}", asked.elapsed());
+        drop(writer);
+        host.join().unwrap();
+    }
+
     #[test]
     fn a_host_warms_up_with_what_it_is_told_then_serves() {
         let notepad = PathBuf::from(r"C:\Windows\notepad.exe");
@@ -2732,7 +3082,10 @@ mod tests {
             return;
         }
         let mut input = serde_json::to_string(&HostRequest::Warm {
-            menus: vec![(notepad.clone(), false)],
+            menus: vec![Warmer {
+                kind: ".exe".into(),
+                path: Some(notepad.clone()),
+            }],
         })
         .unwrap();
         input.push('\n');
@@ -2752,10 +3105,12 @@ mod tests {
             true,
             Duration::ZERO,
         );
+        // What it warms up with is said first, unless the request was there already by then.
         let replies: Vec<HostReply> = String::from_utf8(output.take())
             .unwrap()
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
+            .filter(|r: &HostReply| ![WARMING_REPLY, WARMED_REPLY].contains(&r.id))
             .collect();
         assert_eq!(replies.len(), 2, "{replies:?}");
         assert_eq!(replies[0].id, WARM_REPLY);

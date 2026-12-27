@@ -1,9 +1,14 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Signing in with an RSA key file (#1030).
 //!
-//! russh signs with RSA keys through the `rsa` crate, which Arke leaves out (RUSTSEC-2023-0071, a
-//! timing leak). ring, which russh already uses for everything else, signs with RSA safely, so the
-//! key is handed to it here. SHA-2 signatures only, with keys of 2048 bits or more: what OpenSSH
-//! servers have taken since 7.2, and all they take by default since 8.8.
+//! russh signs with RSA keys through the `rsa` crate, which had a timing leak until 0.10.0
+//! (RUSTSEC-2023-0071). Arke has it check servers' signatures only, where there is no secret to
+//! leak (#2465). ring, which russh already uses for everything else, signs with RSA safely, so the
+//! user's key is handed to it here. SHA-2 signatures only, with keys of 2048 bits or more: what
+//! OpenSSH servers have taken since 7.2, and all they take by default since 8.8.
 
 use base64::Engine as _;
 use num_bigint::BigUint;
@@ -232,6 +237,18 @@ mod tests {
             let text = std::fs::read_to_string(&file).unwrap();
             check(&RsaKey::from_pem(&text).unwrap().unwrap(), &file);
         }
+        // With a passphrase russh reads the first, and the key is still ring's to sign with. (The
+        // second it can't: ssh-keygen locks it with HMAC-SHA1, which its reader doesn't take.)
+        let file = make(
+            dir.path(),
+            "locked-pem",
+            &["-N", "open sesame", "-m", "PEM"],
+        );
+        let file = file.unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(RsaKey::from_pem(&text).is_none(), "it is encrypted");
+        let key = russh::keys::load_secret_key(&file, Some("open sesame")).unwrap();
+        check(&RsaKey::from_openssh(&key).unwrap().unwrap(), &file);
         let other = ["-N", "", "-m", "PKCS8", "-t", "ecdsa"];
         let other = make(dir.path(), "ecdsa", &other).unwrap();
         let text = std::fs::read_to_string(other).unwrap();

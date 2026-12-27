@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What other file managers add to their menus, for Arke's "More options" on Linux: KDE's
 //! service menus (Dolphin's), Nemo's actions (Cinnamon's), Thunar's custom actions (`thunar.rs`),
 //! Caja's FileManager-Actions (`caja.rs`) and the scripts of GNOME Files, Nemo and Caja. Each

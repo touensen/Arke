@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Office Open XML previews: the text of `.docx` documents, the cells of `.xlsx` sheets and the
 //! slides of `.pptx` presentations, read straight from the package (a zip of XML parts).
 //!

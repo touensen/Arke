@@ -29,3 +29,28 @@ runs:
         $iscc = Join-Path $dir 'ISCC.exe'
         if (-not (Test-Path $iscc)) { throw "$iscc not found" }
         "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+    # Chinese and Vietnamese are unofficial translations that Inno Setup's own installer leaves
+    # out, so installer/arke.iss would drop them without a word (#2301). They come from the
+    # source tag that matches the installed version, each checked against its SHA-256. Update
+    # the tag and the hashes together with the version above.
+    - name: add unofficial Inno Setup translations
+      shell: pwsh
+      env:
+        ISL_BASE: https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_4/Files/Languages/Unofficial
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $langs = @{
+          'ChineseSimplified.isl'  = '7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278'
+          'ChineseTraditional.isl' = 'ab22b0ebf82969d1c9a7208e0e9f60e5119c0c95b9dacc00eb8e5582c7d3c604'
+          'Vietnamese.isl'         = '826bc509b612d96ccfec89b81956640a3b56b547d194404e5ff95ae1a85babf0'
+        }
+        $dir = Join-Path (Split-Path $env:ISCC -Parent) 'Languages'
+        foreach ($name in $langs.Keys) {
+          $out = Join-Path $dir $name
+          Invoke-WebRequest -Uri "$env:ISL_BASE/$name" -OutFile $out -UseBasicParsing
+          $hash = (Get-FileHash -Path $out -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $langs[$name]) { Remove-Item $out -Force; throw "$name SHA-256 mismatch: $hash" }
+        }
+        # From here on arke.iss fails the build when any language file it lists is missing.
+        "ARKE_REQUIRE_ALL_LANGUAGES=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8

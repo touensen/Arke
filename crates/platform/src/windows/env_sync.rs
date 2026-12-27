@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Keeps Arke's own environment in step with the system's (#1568). Windows tells every top-level
 //! window when the system or user variables change (`WM_SETTINGCHANGE`, "Environment"), and File
 //! Explorer starts what it starts with the new ones. Arke stays running, so what it starts (a

@@ -1,17 +1,23 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Queries: the first pass over the distinct names, the scan over the items on the scan threads,
 //! and ranking and highlighting the winners.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use nucleo::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo::{Matcher, Utf32Str};
 
 use super::storage::{NAME_CHUNK, PoolEntry, name_entry, node_entry, pool_entry};
-use super::{FLAG_DIR, FLAG_HIDDEN, Index, IndexHit, NO_PARENT, is_cloud_file, to_system_time};
-use crate::index_query::{NameMatch, Query, exact_text, fuzzy_text};
+use super::{
+    Delta, FLAG_DIR, FLAG_HIDDEN, Index, IndexHit, NO_PARENT, is_cloud_file, to_system_time,
+};
+use crate::index_query::{BestBy, NameMatch, Query, exact_text, fuzzy_text};
 
 /// Items taken per chunk when querying.
 const CHUNK: usize = 16 * 1024;
@@ -52,6 +58,9 @@ pub struct SearchResult {
     pub hits: Vec<IndexHit>,
     /// All matching ids, ascending; only with `collect_matched`.
     pub matched: Option<Vec<u32>>,
+    /// How many items match, also past `limit`. `None` with a folder condition, which only the
+    /// best candidates are held to.
+    pub count: Option<usize>,
     /// Stopped early through [`Search::cancel`]: `hits` and `matched` are incomplete.
     pub cancelled: bool,
 }
@@ -109,9 +118,18 @@ impl Index {
     /// name, the last segment matches the name and the rest the containing folder. Filters only,
     /// no name: newest first.
     pub fn search(&self, s: &Search) -> SearchResult {
+        self.search_with(s, None)
+    }
+
+    /// [`Self::search`] with the paths as `delta` (this index's, or the one this is the items
+    /// of) says they are now: a folder renamed or moved since takes what is below it along
+    /// ([`Delta::path_of`]). Only the hits' paths and the folder part of a query are made so,
+    /// never the scan.
+    pub fn search_with(&self, s: &Search, delta: Option<&Delta>) -> SearchResult {
         let empty = SearchResult {
             hits: Vec::new(),
             matched: None,
+            count: Some(0),
             cancelled: false,
         };
         let query = s.query;
@@ -171,7 +189,9 @@ impl Index {
         }
         let mut candidates = Vec::new();
         let mut matched = s.collect_matched.then(Vec::new);
+        let mut count = 0;
         for chunk in results {
+            count += chunk.count;
             candidates.extend(chunk.top);
             if let Some(m) = matched.as_mut() {
                 m.extend(chunk.ids);
@@ -188,10 +208,12 @@ impl Index {
             dir_part.map(|d| (d, query.names)),
             exact.as_ref().filter(|e| e.dir.is_some()),
             s.limit,
+            delta.filter(|d| d.has_moves()),
         );
         SearchResult {
             hits,
             matched,
+            count: dir_part.is_none().then_some(count),
             cancelled: false,
         }
     }
@@ -255,6 +277,9 @@ impl Index {
         // Each column (owned or mapped) resolved to a plain slice once per chunk, not per item.
         let (nodes, mtimes, sizes) = (&*self.nodes, &*self.mtimes, self.sizes());
         let names: &str = &self.names;
+        // Items taken out since the build are skipped here, so they don't take the places of
+        // others among the results; one bit test each, and none when nothing was taken out.
+        let gone = self.any_gone();
         for k in range {
             let id = match s.within {
                 Some(within) => within[k],
@@ -266,6 +291,9 @@ impl Index {
             let Some(node) = nodes.get(id as usize) else {
                 continue;
             };
+            if gone && self.is_gone(id) {
+                continue;
+            }
             if !s.show_hidden && node.flags() & FLAG_HIDDEN != 0 {
                 continue;
             }
@@ -318,6 +346,12 @@ impl Index {
             if excluded {
                 continue;
             }
+            out.count += 1;
+            // Listed by date or size: that is what the places go by, not how well the name matches.
+            let score = match query.best {
+                BestBy::Match => score,
+                best => best.place(mtime, sizes.get(id as usize)).unwrap_or(score),
+            };
             let rank = Rank::new(score, len, id);
             // Heap full and worse than the last: leave the heap alone (most matches stop here).
             if work.top.len() >= m.keep {
@@ -441,8 +475,29 @@ impl Index {
         Some(NameMatches::new(bits, found))
     }
 
+    /// Path of item `id` of this index (of a delta's items, a local id) as `moved` says it is now
+    /// (a delta with folders moved), else as built.
+    fn path_now(&self, id: u32, moved: Option<&Delta>) -> PathBuf {
+        match moved {
+            Some(delta) if self.base.is_some() => delta.path_of(delta.global(id)),
+            Some(delta) => delta.path_of(id),
+            None => self.path_of(id),
+        }
+    }
+
+    /// Path of folder `parent`, a node's parent, as [`Self::path_now`].
+    fn parent_path_now(&self, parent: u32, moved: Option<&Delta>) -> PathBuf {
+        match moved {
+            // A node's parent is a global id in a delta's items, and a main id in the main index:
+            // what the delta's paths go by either way.
+            Some(delta) => delta.path_of(parent),
+            None => self.parent_path(parent),
+        }
+    }
+
     /// Builds paths for the selected candidates, applies the folder condition (`dir`: the folder
-    /// part and how it matches), leaves out `exact` matches, computes highlights.
+    /// part and how it matches), leaves out `exact` matches, computes highlights. `moved`: the
+    /// delta when folders moved since the build, whose paths count.
     fn finish(
         &self,
         candidates: Vec<Rank>,
@@ -450,6 +505,7 @@ impl Index {
         dir: Option<(&str, NameMatch)>,
         exact: Option<&ExactMatch>,
         limit: usize,
+        moved: Option<&Delta>,
     ) -> Vec<IndexHit> {
         let dir_pattern = dir.map(|(d, names)| dir_pattern(d, names));
         let mut matcher = Matcher::new(nucleo::Config::DEFAULT.match_paths());
@@ -469,7 +525,10 @@ impl Index {
                 let parent = node.parent();
                 let ok = *dir_ok.entry(parent).or_insert_with(|| {
                     parent != NO_PARENT && {
-                        let dir = self.path_of(parent).to_string_lossy().into_owned();
+                        let dir = self
+                            .parent_path_now(parent, moved)
+                            .to_string_lossy()
+                            .into_owned();
                         dp.score(Utf32Str::new(&dir, &mut buf), &mut matcher)
                             .is_some()
                     }
@@ -483,7 +542,10 @@ impl Index {
                 let is_exact = exact.name_matches(self.name(node), &mut matcher, &mut buf)
                     && *dir_exact.entry(parent).or_insert_with(|| {
                         parent != NO_PARENT && {
-                            let dir = self.path_of(parent).to_string_lossy().into_owned();
+                            let dir = self
+                                .parent_path_now(parent, moved)
+                                .to_string_lossy()
+                                .into_owned();
                             exact.dir_matches(&dir, &mut matcher, &mut buf)
                         }
                     });
@@ -491,7 +553,7 @@ impl Index {
                     continue;
                 }
             }
-            let path = self.path_of(id);
+            let path = self.path_now(id, moved);
             let name = self.name(node);
             indices.clear();
             if let Some(pattern) = pattern {
@@ -705,6 +767,8 @@ impl Work {
 struct Chunk {
     top: Vec<Rank>,
     ids: Vec<u32>,
+    /// Items that matched ([`SearchResult::count`]).
+    count: usize,
 }
 
 const MASK_DIGIT: u32 = 1 << 26;

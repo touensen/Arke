@@ -1,5 +1,5 @@
 diff --git a/src/window.rs b/src/window.rs
-index 2e4c13f6149dedde441280460376acb0d22d1b5b..95f44ce62d090ae6ded64e282fb9c27463b70aa1 100644
+index 65cb0fe4ede2b0e183a89a6948e5c3522cd10980..b27ddd0f0d9110313c53a2576410aa3f3af21c2a 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -708,7 +708,11 @@ impl WindowsWindow {

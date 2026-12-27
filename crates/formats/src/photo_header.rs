@@ -1,9 +1,14 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! A picture's shape and the day it was taken, from its first bytes (#289): what the photo wall
 //! lays its pictures out with before any of them is decoded.
 //!
 //! Only headers are read, a few small reads per file whatever its size: a JPEG's segments up to
 //! its frame header (its EXIF block among them), a PNG's header and chunks before the image data,
-//! a WebP's chunks, a GIF's or BMP's fixed header, the start of a TIFF or a camera's raw file.
+//! a WebP's chunks, a GIF's or BMP's fixed header, a JPEG XL's codestream header (#1661), the
+//! start of a TIFF or a camera's raw file.
 //! The orientation EXIF gives is applied, so the size is the one the picture is shown at.
 //! Formats it doesn't know, and damaged headers, give `None`; nothing panics.
 
@@ -79,6 +84,15 @@ pub fn read<R: Read + Seek + ?Sized>(r: &mut R) -> Option<PhotoHeader> {
         [0x89, b'P', b'N', b'G', ..] => png(r, &first, len),
         [b'G', b'I', b'F', b'8', ..] => gif(&first),
         [b'B', b'M', ..] => bmp(&first),
+        // JPEG XL: a bare codestream, or the container around one.
+        [0xFF, 0x0A, ..] | [0, 0, 0, 0x0C, b'J', b'X', b'L', b' ', ..] => {
+            let (width, height) = crate::jxl::size(r, &first, len)?;
+            Some(PhotoHeader {
+                width,
+                height,
+                taken: None,
+            })
+        }
         [
             b'R',
             b'I',
@@ -508,6 +522,21 @@ mod tests {
         webp.extend_from_slice(&bits.to_le_bytes());
         webp.push(0);
         assert_eq!(header(webp).map(|h| (h.width, h.height)), Some((800, 600)));
+    }
+
+    /// JPEG XL, bare or in its container, gives the size as shown: a sideways orientation in its
+    /// metadata swaps the sides (#1661).
+    #[test]
+    fn a_jpeg_xl_file_gives_its_size() {
+        use crate::jxl::fixtures::{codestream, container};
+        let upright = codestream(4000, 3000, 1);
+        let got = header(upright).unwrap();
+        assert_eq!((got.width, got.height, got.taken), (4000, 3000, None));
+        let sideways = codestream(4000, 3000, 6);
+        assert_eq!(
+            header(container(&sideways)).map(|h| (h.width, h.height)),
+            Some((3000, 4000))
+        );
     }
 
     /// A raw file's start is a TIFF: the size is EXIF's or the largest directory's, the day

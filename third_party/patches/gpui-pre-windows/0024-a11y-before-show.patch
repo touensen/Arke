@@ -25,7 +25,7 @@ index 9d220a9913a20c0dcd7c88176430d2a321b13318..f9f1723282bb6607e9074fe56f50bef7
              events.raise();
          }
 diff --git a/src/window.rs b/src/window.rs
-index 54ce7a066b40f98d235b8790ebe1bc4091864979..9075251422410756d1b5e73207af5a585f4fffe6 100644
+index b9a1039fad99593b2c864bfc15d76676559ce840..b014cbaf88432f9e385746979c820f9d7a7e04ea 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -107,6 +107,9 @@ pub struct WindowsWindowState {

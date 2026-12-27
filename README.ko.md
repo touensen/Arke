@@ -34,7 +34,7 @@ GPU 렌더링, Rust로 작성, 작은 exe 하나.</p>
 | **설치 프로그램** | [arke-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe) | [arke-arm64-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64-setup.exe) |
 | **휴대용** | [arke.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke.exe) | [arke-arm64.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64.exe) |
 
-어느 것인지 모르겠다면, 대부분의 PC는 x64입니다.
+어느 것인지 모르겠다면, 대부분의 PC는 x64입니다. Windows 10 버전 1809, Windows Server 2019 이상이 필요합니다.
 
 [모든 릴리스](https://github.com/Koimsurai/Arke/releases) · [Scoop](#설치) · [Linux 미리 보기](#linux-미리-보기)
 
@@ -45,9 +45,9 @@ GPU 렌더링, Rust로 작성, 작은 exe 하나.</p>
 
 <table align="center">
   <tr>
-    <td align="center" width="25%"><h3>0.2초</h3>파일 20,000개를 휴지통으로<br><sub>파일 탐색기: 47초</sub></td>
-    <td align="center" width="25%"><h3>0.7초</h3>파일 100,000개가 든 폴더 열기<br><sub>파일 탐색기: 2~3초</sub></td>
-    <td align="center" width="25%"><h3>10초</h3>파일 400만 개가 든 디스크 인덱싱<br><sub>Everything: 21초</sub></td>
+    <td align="center" width="25%"><h3>22초</h3>작은 파일 20,000개 복사<br><sub>파일 탐색기: 3분 30초</sub></td>
+    <td align="center" width="25%"><h3>0.2초</h3>파일 20,000개가 든 폴더를 휴지통으로<br><sub>파일 탐색기: 22초</sub></td>
+    <td align="center" width="25%"><h3>3초</h3>C: 어디에 있든 파일 하나 찾기<br><sub>파일 탐색기: 90초 후에도 결과 없음</sub></td>
     <td align="center" width="25%"><h3>0</h3>원격 분석, 계정, 광고<br>없음<br><sub>무료 오픈 소스</sub></td>
   </tr>
 </table>
@@ -57,6 +57,8 @@ GPU 렌더링, Rust로 작성, 작은 exe 하나.</p>
 - **항상 빠르게 반응합니다.** 목록 표시, 정렬, 미리 보기 그림, 검색, 파일 작업이 모두 UI 스레드
   밖에서 실행됩니다. 응답 없는 네트워크 공유나 파일이 100,000개인 폴더가 있어도 스크롤, 입력,
   탭 전환이 멈추지 않습니다.
+- **파일 작업도 빠릅니다.** 복사는 여러 파일을 동시에 처리하고, 폴더 전체를 파일이 몇 개든 한 번에
+  휴지통으로 보냅니다.
 - **무엇이든 즉시 찾습니다.** Arke는 로컬 드라이브의 파일 이름 인덱스를 유지하며, 열자마자
   최신 상태입니다.
 - **여러 폴더를 동시에 다루는 작업에 맞게 만들었습니다.** 세로 사이드바의 탭, 작업 영역, 그리고
@@ -101,24 +103,37 @@ Arke가 도움이 되었다면 GitHub에서 ⭐를 눌러 다른 사람들이 �
 
 ## 성능
 
-<p align="center"><img src=".github/assets/responsive.gif" alt="Arke가 파일 100,000개가 있는 폴더를 열고 스크롤, 정렬, 필터링을 동시에 수행한 뒤, 탐색을 계속하면서 오프라인 서버를 1초 안에 알리는 모습(실시간)"></p>
+<p align="center"><img src=".github/assets/responsive.gif" alt="파일 100,000개가 있는 폴더에서의 Arke: 목록을 불러오는 동안 스크롤하고, 정렬을 뒤집고, 검색을 연 뒤, 탐색을 계속하면서 오프라인 서버를 알리는 모습(실시간)"></p>
 
-<table>
-  <tr>
-    <td width="50%" valign="top"><img src=".github/assets/search-compare.gif" alt="C: 전체에서 파일 하나를 파일 탐색기, Files, Arke로 검색하는 모습(3배속. 타이머는 실제 초)"><br>파일 탐색기, Files, Arke로 C:에서 파일 하나 찾기</td>
-    <td width="50%" valign="top"><img src=".github/assets/delete-compare.gif" alt="파일 20,000개(2.48 GB)가 있는 같은 폴더를 휴지통으로 보내기: Arke는 0.2초, 파일 탐색기는 47.3초. 이후 휴지통에서 복원(5배속. 타이머는 실제 초)"><br>Arke와 파일 탐색기에서 파일 20,000개를 휴지통으로 보내기</td>
-  </tr>
-</table>
+같은 PC, 같은 파일로 나란히 비교했으며, 모두 키를 누른 순간부터 쟀습니다(타이머는 실제 초).
 
-| | Arke | 비교 대상 |
+<p align="center"><img src=".github/assets/copy-compare.gif" alt="파일 20,011개(154 MB)가 든 폴더를 다른 폴더로 복사하기: Arke는 22.2초, 파일 탐색기는 208.1초(8배속. 타이머는 실제 초)"><br><sub>파일 20,011개(154 MB)를 다른 폴더로 복사 · 8배속</sub></p>
+
+<p align="center"><img src=".github/assets/delete-compare.gif" alt="파일 20,011개가 든 폴더를 휴지통으로 보내기: Arke는 0.2초, 파일 탐색기는 22.0초(2배속. 타이머는 실제 초)"><br><sub>그 폴더를 휴지통으로 보내기 · 2배속</sub></p>
+
+<p align="center"><img src=".github/assets/search-compare.gif" alt="Windows Search가 인덱싱하는 폴더 밖에 있는 mintty.exe를 C: 전체에서 검색하기: Arke는 3.4초 만에 찾았고, 파일 탐색기는 90초 후에도 결과가 없음(6배속. 타이머는 실제 초)"><br><sub>C:의 어딘가에 있는 파일 하나 찾기 · 6배속</sub></p>
+
+| | Arke 0.14 | 비교 대상 |
 | --- | --- | --- |
-| 디스크 전체 인덱스를 처음부터 생성(파일 약 400만 개) | 약 10초, 완료 후 메모리 약 130 MB | Everything 1.4.1: 21초, 약 400 MB |
-| C:의 어딘가에 있는 파일 하나 찾기 | 입력하는 대로 결과 표시 | Files 4.3: 약 26초 · 파일 탐색기: 30초 후에도 결과 없음* |
-| 파일 100,000개가 있는 폴더 열기 | 약 0.7초, 128 MB | File Pilot 0.8.5: 1.0~1.4초, 563 MB · 파일 탐색기: 2~3초 |
-| 파일 20,000개(2.48 GB)를 휴지통으로 보내기 | 0.2초 | 파일 탐색기: 47.3초 |
+| 파일 20,011개(154 MB)를 다른 폴더로 복사 | 22.2초 | 파일 탐색기: 208.1초 |
+| 파일 20,011개가 든 폴더를 휴지통으로 보내기 | 0.2초 | 파일 탐색기: 22.0초 |
+| 파일 20,011개가 든 폴더를 완전히 삭제(Shift+Delete) | 9.1초 | 파일 탐색기: 35.3초 |
+| 파일 20,000개를 같은 드라이브의 다른 폴더로 이동 | 33.6초 | 파일 탐색기: 82.1초 |
+| ZIP에서 파일 10,019개 압축 풀기 | 7.7초 | 파일 탐색기: 120.2초 |
+| 작은 파일 2,050개를 네트워크 공유로 복사‡ | 21.8초 | 파일 탐색기: 85.5초 |
+| 1 GB 텍스트 로그를 네트워크 공유로 복사‡ | 15.8초 | 파일 탐색기: 46.0초 |
+| C:의 어딘가에 있는 파일 하나 찾기\* | 3.4초 | 파일 탐색기: 90초 후에도 결과 없음 |
+| 파일 1,000,000개가 있는 폴더 열기† | 2.5초, 319 MB | File Pilot 0.8.5: 3.1초, 667 MB · 파일 탐색기: 5.7초 |
+| ReFS 드라이브(항목 130만 개) 인덱스를 처음부터 생성 | 10.2초 | Everything 1.4.1: 118초 |
 
+모두 회사에서 관리하는 백신이 설치된 PC 한 대에서 쟀으며, 이 백신은 모든 프로그램을 느리게 만듭니다.
+Microsoft Defender만 있으면 차이가 더 작습니다: [다른 PC의 결과](docs/benchmarks.md#with-microsoft-defender-alone)(영어).<br>
 \* Windows Search가 인덱싱하는 폴더 밖의 경우입니다. 인덱싱 대상 안에서는 파일 탐색기가 훨씬
-빠릅니다.
+빠릅니다.<br>
+† Arke 창은 백신이 검사하는 동안 실행할 때마다 나타나기까지 2~4초가 걸렸습니다. 창이 나타난
+시점부터 전체 목록이 표시될 때까지는 Arke 0.3초, File Pilot 2.7초, 파일 탐색기 5.3초였습니다.<br>
+‡ Wi-Fi로 연결된 노트북의 Windows 공유(약 20 MB/s)입니다. Arke는 여러 파일을 동시에 복사하고 SMB
+압축을 요청하므로 텍스트에서 효과가 가장 크고, 이미 압축된 파일은 이득이 적습니다.<br>
 [측정 방법](docs/benchmarks.md)(영어)
 
 ## 설치
@@ -218,7 +233,7 @@ Linux는 [미리 보기](#linux-미리-보기) 버전이 있습니다. macOS는 
 사용량, Windows 보안에 표시되는 바이러스 백신 제품과 켜짐 여부, 바이러스 백신 파일 시스템 필터,
 드라이브마다 종류, 파일 시스템, Dev Drive 여부, BitLocker 잠금, 남은 공간(레이블은 가림)도
 포함됩니다. 보내기 전에 정확한 내용을 볼 수 있습니다. Arke가 시작되지 않으면 로그는
-`%LOCALAPPDATA%\Arke\arke.log`에 있습니다. 아이디어와 표현 수정도
+`%LOCALAPPDATA%\Arke\arke.log`(Linux에서는 `~/.local/state/arke/arke.log`)에 있습니다. 아이디어와 표현 수정도
 [issue](https://github.com/Koimsurai/Arke/issues)로 환영합니다.
 
 ## Arke 후원하기
@@ -291,5 +306,8 @@ Iris라고 부르려고 했습니다. 빠르고 아름다우며, 늘 무언가�
 
 [AGPL-3.0](LICENSE). 서드파티 고지는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에, 의존성의
 라이선스 전문은 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)에 있습니다.
+
+Arke를 포크해서 수정할 수 있습니다. 수정한 버전을 공개할 때는 저작권 표시를 유지하고, 수정한 버전임을
+밝히고, 고유한 이름과 로고를 사용하세요. [NOTICE](NOTICE)와 [TRADEMARK.md](TRADEMARK.md)를 참고하세요.
 
 Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

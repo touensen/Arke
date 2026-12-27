@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Image thumbnails, decoded with the `image` crate on a background thread. Windows
 //! thumbnail providers are not used since they are third-party shell extensions.
 //! Local disks only; the caller decides.
@@ -80,6 +84,48 @@ impl Thumbnail {
         self.width > 0
             && self.height > 0
             && self.rgba.len() as u64 == u64::from(self.width) * u64::from(self.height) * 4
+    }
+
+    /// The box (x, y, width, height) around the visible pixels, if any.
+    #[must_use]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "inside a picture whose sides are u32"
+    )]
+    pub fn content_box(&self) -> Option<(u32, u32, u32, u32)> {
+        if !self.is_whole() {
+            return None;
+        }
+        let width = self.width as usize;
+        let mut bounds: Option<(usize, usize, usize, usize)> = None;
+        for (i, p) in self.rgba.as_chunks::<4>().0.iter().enumerate() {
+            if p[3] == 0 {
+                continue;
+            }
+            let (x, y) = (i % width, i / width);
+            bounds = Some(match bounds {
+                None => (x, y, x, y),
+                Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
+            });
+        }
+        let (x0, y0, x1, y1) = bounds?;
+        Some((
+            x0 as u32,
+            y0 as u32,
+            (x1 - x0 + 1) as u32,
+            (y1 - y0 + 1) as u32,
+        ))
+    }
+
+    /// Whether an icon's picture covers most of its bitmap. One that exists only at small sizes
+    /// comes placed in a corner or the middle of a bigger bitmap, and is not to be drawn as if it
+    /// were that big.
+    #[must_use]
+    pub fn fills_canvas(&self) -> bool {
+        const PERCENT: u64 = 60;
+        self.content_box().is_some_and(|(_, _, w, h)| {
+            u64::from(w.max(h)) * 100 >= u64::from(self.width.max(self.height)) * PERCENT
+        })
     }
 
     /// Draws `overlay` (RGBA, straight alpha) over the bottom-left square of this picture, `side`
@@ -170,9 +216,24 @@ pub fn decode_thumbnail(bytes: &[u8], max_side: u32) -> Result<Thumbnail, Decode
 ///
 /// The other crates call this rather than the `image` crate: each crate that decodes a picture
 /// gets its own copy of every decoder in the exe, and the linker can't tell they are the same.
+/// `clippy.toml` holds them to it.
 #[inline(never)]
+#[expect(clippy::disallowed_methods, reason = "the one copy the others share")]
 pub fn load_image(bytes: &[u8], format: ImageFormat) -> image::ImageResult<DynamicImage> {
     image::load_from_memory_with_format(bytes, format)
+}
+
+/// [`load_image`] for a picture whose format is read from its first bytes.
+pub fn load_any_image(bytes: &[u8]) -> image::ImageResult<DynamicImage> {
+    load_image(bytes, image::guess_format(bytes)?)
+}
+
+/// `image` as the bytes of a PNG file. Not `write_to`, which builds the encoder of every format
+/// into the exe, once more for each crate that calls it.
+pub fn to_png(image: &image::RgbaImage) -> image::ImageResult<Vec<u8>> {
+    let mut png = Vec::new();
+    image.write_with_encoder(image::codecs::png::PngEncoder::new(&mut png))?;
+    Ok(png)
 }
 
 /// A cursor file (`.cur`) has the layout of an icon file (`.ico`); only the type field in the
@@ -203,6 +264,34 @@ pub fn decode_photo(bytes: &[u8], max_side: u32) -> Result<Photo, DecodeError> {
 pub fn decode_photo_with(
     bytes: &[u8],
     max_side: u32,
+    fallback: Option<u16>,
+) -> Result<Photo, DecodeError> {
+    decode_sized(bytes, &|_, _| max_side, fallback)
+}
+
+/// A picture that is to cover `area` (width and height in pixels), cut off where it is longer:
+/// upright, the first frame of an animation, and no larger than that takes. Never enlarged.
+pub fn decode_cover(bytes: &[u8], area: (u32, u32)) -> Result<Thumbnail, DecodeError> {
+    decode_sized(bytes, &|w, h| cover_side((w, h), area), None).map(|photo| photo.image)
+}
+
+/// The longest side of a picture of `size` made just large enough to cover `area`.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "at most the picture's own side"
+)]
+fn cover_side(size: (u32, u32), area: (u32, u32)) -> u32 {
+    let share = |of: u32, side: u32| f64::from(of) / f64::from(side.max(1));
+    let scale = share(area.0, size.0).max(share(area.1, size.1)).min(1.);
+    (f64::from(size.0.max(size.1)) * scale).ceil().max(1.) as u32
+}
+
+/// [`decode_photo_with`], its longest side at most what `side` makes of the upright picture's width
+/// and height.
+fn decode_sized(
+    bytes: &[u8],
+    side: &dyn Fn(u32, u32) -> u32,
     fallback: Option<u16>,
 ) -> Result<Photo, DecodeError> {
     let patched = cur_as_ico(bytes);
@@ -237,6 +326,7 @@ pub fn decode_photo_with(
     } else {
         (raw_width, raw_height)
     };
+    let max_side = side(width, height);
     let scaled = (format == Some(ImageFormat::Jpeg)
         && (raw_width > max_side || raw_height > max_side))
         .then(|| jpeg_scaled(bytes, raw_width, raw_height, max_side))
@@ -286,26 +376,35 @@ const MAX_SEGMENTS: usize = 32;
 /// preview its EXIF block carries ([`exif_preview`]); the whole file only when that preview is no
 /// use. Both reads are made in one hold of `turn` when there is one, so reads of a spinning disk
 /// take turns without another file's read coming between a file's two (a seek away and back);
-/// decoding happens after it. `Err` when the file can't be read, `Ok(Err)` when it doesn't
-/// decode. Background thread.
+/// decoding happens after it. With `keep` (a file on the network) the rest after the head is read
+/// in growing pieces, and stops with [`std::io::ErrorKind::Interrupted`] once `keep` says the
+/// thumbnail is no longer wanted ([`crate::fs::read_rest`]): a big photo on a slow network isn't
+/// read to the end after its row scrolled away. Without it (a local disk) the whole file is read
+/// in one go, as fast as the disk gives it. `Err` when the file can't be read, `Ok(Err)` when it
+/// doesn't decode. Background thread.
 pub fn picture_thumbnail(
     fs: &dyn crate::Fs,
     path: &std::path::Path,
     max_side: u32,
     turn: Option<&parking_lot::Mutex<()>>,
+    keep: Option<&dyn Fn() -> bool>,
 ) -> std::io::Result<Result<Thumbnail, DecodeError>> {
-    let read_whole = || fs.read(path, crate::filetype::MAX_THUMBNAIL_SOURCE);
+    let max = crate::filetype::MAX_THUMBNAIL_SOURCE;
+    let read_whole = |head: Vec<u8>| match keep {
+        Some(keep) => crate::fs::read_rest(fs, path, head, max, keep),
+        None => fs.read(path, max),
+    };
     // Shorter than asked for: the head is the whole file.
     let is_whole = |head: &[u8]| (head.len() as u64) < PICTURE_HEAD;
     let (head, whole) = {
         let _turn = turn.map(parking_lot::Mutex::lock);
         let head = fs.read_head(path, PICTURE_HEAD)?;
-        let whole = if is_whole(&head) || preview_of(&head, max_side).is_some() {
-            None
+        if is_whole(&head) || preview_of(&head, max_side).is_some() {
+            (head, None)
         } else {
-            Some(read_whole()?)
-        };
-        (head, whole)
+            // Over the network the head goes on as the file's start, not read again.
+            (Vec::new(), Some(read_whole(head)?))
+        }
     };
     let bytes = match whole {
         Some(bytes) => bytes,
@@ -317,7 +416,7 @@ pub fn picture_thumbnail(
             }
             // The preview didn't decode after all: the photo itself.
             let _turn = turn.map(parking_lot::Mutex::lock);
-            read_whole()?
+            read_whole(head)?
         }
     };
     Ok(decode_thumbnail(&bytes, max_side))
@@ -709,6 +808,26 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_that_covers_an_area_is_no_larger_than_that() {
+        // Wider and taller than the area, the same shape, one side already short, all smaller.
+        for (size, area, longest) in [
+            ((6000, 3000), (1920, 1080), 2160),
+            ((3000, 6000), (1920, 1080), 3840),
+            ((3840, 2160), (1920, 1080), 1920),
+            ((10_000, 900), (1920, 1080), 10_000),
+            ((40, 20), (1920, 1080), 40),
+        ] {
+            assert_eq!(cover_side(size, area), longest, "{size:?} over {area:?}");
+        }
+        let mut png = Cursor::new(Vec::new());
+        RgbaImage::from_pixel(400, 100, Rgba([9, 9, 9, 255]))
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        let picture = decode_cover(&png.into_inner(), (60, 50)).unwrap();
+        assert_eq!((picture.width, picture.height), (200, 50));
+    }
+
+    #[test]
     fn an_overlay_covers_only_its_own_corner_at_any_size() {
         // An 8 px overlay, opaque blue in its bottom-left quarter, over a 4 px red icon.
         let mut arrow = solid(8, [0; 4]);
@@ -813,8 +932,11 @@ mod tests {
         let (photo, peak) = crate::alloc_peak::during(|| decode_photo(&bytes, 512).unwrap());
         assert_eq!((photo.width, photo.height), (3000, 4000), "upright size");
         assert_eq!((photo.image.width, photo.image.height), (384, 512));
+        // Half the full image: a full-size decode holds all of it at least, while the counter,
+        // which counts the whole process, also takes in what the test harness's other threads
+        // allocate meanwhile (8 to 12 MB measured on CI's runners against a quarter, 8.5 MB).
         assert!(
-            peak < full / 4,
+            peak < full / 2,
             "peak {} MB while decoding a {} MB image",
             peak >> 20,
             full >> 20
@@ -1460,10 +1582,11 @@ mod tests {
         assert_eq!(exif_preview(b"", 96), None);
     }
 
-    /// An `Fs` counting the reads of whole files.
+    /// An `Fs` counting the reads of whole files, and the files opened to be read in pieces.
     struct CountingFs {
         inner: std::sync::Arc<crate::fake::FakeFs>,
         whole: std::sync::atomic::AtomicUsize,
+        opened: std::sync::atomic::AtomicUsize,
     }
 
     impl crate::Fs for CountingFs {
@@ -1486,6 +1609,11 @@ mod tests {
         }
         fn read_head(&self, path: &std::path::Path, len: u64) -> std::io::Result<Vec<u8>> {
             self.inner.read_head(path, len)
+        }
+        fn open(&self, path: &std::path::Path) -> std::io::Result<Box<dyn crate::fs::ReadSeek>> {
+            self.opened
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.open(path)
         }
     }
 
@@ -1519,26 +1647,31 @@ mod tests {
         let fs = CountingFs {
             inner,
             whole: std::sync::atomic::AtomicUsize::new(0),
+            opened: std::sync::atomic::AtomicUsize::new(0),
         };
         let turn = parking_lot::Mutex::new(());
         let big = Path::new(r"C:\shots\big.jpg");
 
-        let t = picture_thumbnail(&fs, big, 128, Some(&turn))
+        let t = picture_thumbnail(&fs, big, 128, Some(&turn), None)
             .unwrap()
             .unwrap();
         assert_eq!((t.width, t.height), (128, 96));
         assert!(first_pixel_is(&t, 0), "the preview");
         assert_eq!(fs.whole.load(Ordering::SeqCst), 0, "the head alone");
 
-        let t = picture_thumbnail(&fs, big, 192, Some(&turn))
+        // A local file: one read of the whole file after the head, as ever, nothing in pieces.
+        let t = picture_thumbnail(&fs, big, 192, Some(&turn), None)
             .unwrap()
             .unwrap();
         assert_eq!((t.width, t.height), (192, 144));
         assert!(first_pixel_is(&t, 2), "the photo");
         assert_eq!(fs.whole.load(Ordering::SeqCst), 1);
+        assert_eq!(fs.opened.load(Ordering::SeqCst), 0, "not read in pieces");
 
         let small = Path::new(r"C:\shots\small.png");
-        let t = picture_thumbnail(&fs, small, 96, None).unwrap().unwrap();
+        let t = picture_thumbnail(&fs, small, 96, None, None)
+            .unwrap()
+            .unwrap();
         assert_eq!((t.width, t.height), (40, 30));
         assert_eq!(
             fs.whole.load(Ordering::SeqCst),
@@ -1546,7 +1679,27 @@ mod tests {
             "a small file is all in its head"
         );
 
-        assert!(picture_thumbnail(&fs, Path::new(r"C:\shots\gone.jpg"), 96, Some(&turn)).is_err());
+        assert!(
+            picture_thumbnail(&fs, Path::new(r"C:\shots\gone.jpg"), 96, Some(&turn), None).is_err()
+        );
+        assert!(turn.try_lock().is_some(), "the turn is given back");
+
+        // A file on the network: the rest after the head is read in pieces (`fs::read_rest`),
+        // the same photo comes of it, and no whole read is made.
+        let keep = || true;
+        let t = picture_thumbnail(&fs, big, 192, Some(&turn), Some(&keep))
+            .unwrap()
+            .unwrap();
+        assert_eq!((t.width, t.height), (192, 144));
+        assert!(first_pixel_is(&t, 2), "the photo");
+        assert_eq!(fs.whole.load(Ordering::SeqCst), 1, "no whole read");
+        assert_eq!(fs.opened.load(Ordering::SeqCst), 1, "read in pieces");
+
+        // One no longer wanted by the time its head is read: the read of the rest stops, and
+        // says so: it isn't a file that can't be read.
+        let gone = || false;
+        let err = picture_thumbnail(&fs, big, 192, Some(&turn), Some(&gone)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
         assert!(turn.try_lock().is_some(), "the turn is given back");
     }
 

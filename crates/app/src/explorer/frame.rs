@@ -1,7 +1,11 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What each frame does besides drawing: the start timing logs (first frame, first listing)
 //! and the scroll benchmark's steps.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{App, ScrollStrategy, Window};
 
@@ -33,9 +37,13 @@ impl Explorer {
                 log::info!("cold start: first frame {:.1} ms", ms(at.elapsed()));
             }
         }
+        if self.metrics.first_listing.is_none() {
+            self.metrics.frames += 1;
+        }
         let listing_ready = self.metrics.listing_ready && self.metrics.first_listing.is_none();
         if listing_ready {
             self.metrics.first_listing = Some(since_start);
+            self.log_opening();
             match self.metrics.clock {
                 StartClock::Cold(at) => log::info!(
                     "cold start: first full listing {:.1} ms ({} items)",
@@ -81,6 +89,32 @@ media_loaded: {}",
             }
         }
         window.request_animation_frame();
+    }
+
+    /// One line for a window whose start is timed, as it draws its first full listing: where the
+    /// time since it was asked for went, to measure a change by (`RUST_LOG=arke::open=debug`).
+    /// Each time but the listing's own three counts from the start.
+    fn log_opening(&self) {
+        let (StartClock::Cold(start) | StartClock::Request(start)) = self.metrics.clock else {
+            return;
+        };
+        let ms = |d: Duration| d.as_secs_f64() * 1e3;
+        let at = |t: Option<Instant>| t.map_or(-1., |t| ms(t.saturating_duration_since(start)));
+        let timing = self.last_timing.unwrap_or_default();
+        log::debug!(
+            target: "arke::open",
+            "opening: window {:.1} ms, first frame {:.1}, listing in {:.1} (took {:.1}: enumerate \
+             {:.1}, sort {:.1}), drawn {:.1} in frame {}; {} items",
+            at(self.metrics.made),
+            self.metrics.clock_first_frame.map_or(-1., ms),
+            at(self.metrics.listed),
+            ms(timing.total),
+            ms(timing.enumerate),
+            ms(timing.sort),
+            ms(start.elapsed()),
+            self.metrics.frames,
+            self.entry_count()
+        );
     }
 
     fn bench_header(&self) -> String {

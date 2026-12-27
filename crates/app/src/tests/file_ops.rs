@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests: file operations: copy, move, delete, undo and redo.
 
 use super::*;
@@ -215,7 +219,7 @@ fn a_folders_menu_pastes_into_that_folder(cx: &mut TestAppContext) {
         menu_labels(&view, cx).unwrap().contains(&paste),
         "the folder offers Paste"
     );
-    run_command(&view, cx, MenuCommand::Paste);
+    run_command(&view, cx, MenuCommand::PasteInto);
     wait_until(cx, &view, "paste done", |v| {
         v.running.count() == 0 && !shell.ops().is_empty()
     });
@@ -226,6 +230,95 @@ fn a_folders_menu_pastes_into_that_folder(cx: &mut TestAppContext) {
             dest: PathBuf::from(r"C:\a\sub"),
         }]
     );
+}
+
+/// "Paste shortcut" is in the empty space's menu while files are on the clipboard, and only
+/// then; it makes a shortcut to each in the folder shown and copies nothing (#2462). Cut files
+/// stay cut and where they are.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn paste_shortcut_makes_shortcuts_to_the_files_on_the_clipboard(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\a", vec![file("a.txt", 1), file("b.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\a");
+    wait_until(cx, &view, "load", loaded(r"C:\a"));
+    let paste = t!("menu.paste_shortcut").into_owned();
+    let offered = |cx: &mut VisualTestContext| {
+        right_click(&view, cx, None);
+        let there = menu_labels(&view, cx).unwrap().contains(&paste);
+        cx.simulate_keystrokes("escape");
+        there
+    };
+    assert!(!offered(cx), "nothing on the clipboard");
+    // From the keyboard it does nothing then either.
+    cx.dispatch_action(crate::explorer::ops::PasteShortcut);
+    cx.run_until_parked();
+
+    *shell.data_clipboard.lock() = Some(crate::shell::ClipboardData::Text("text".into()));
+    assert!(!offered(cx), "text has nothing to lead to");
+
+    cx.simulate_keystrokes("ctrl-a ctrl-x");
+    wait_shell("put on clipboard", || shell.clipboard().is_some());
+    assert!(offered(cx), "files on the clipboard");
+    right_click(&view, cx, None);
+    run_command(&view, cx, MenuCommand::PasteShortcut);
+    wait_shell("shortcuts", || !shell.shortcuts_made.lock().is_empty());
+    assert_eq!(
+        *shell.shortcuts_made.lock(),
+        [(
+            vec![PathBuf::from(r"C:\a\a.txt"), PathBuf::from(r"C:\a\b.txt")],
+            PathBuf::from(r"C:\a")
+        )]
+    );
+    assert!(shell.ops().is_empty(), "nothing was copied or moved");
+    assert!(shell.clipboard().is_some(), "still cut");
+}
+
+/// Of two items cut, one can't be moved: it alone is still cut, so pasting again moves it instead
+/// of failing on the one that is gone (#2703).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn what_a_paste_could_not_move_stays_cut(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\a", vec![file("a.txt", 1), file("b.exe", 1)]);
+    fs.insert_dir(r"C:\b", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\a");
+    wait_until(cx, &view, "load", loaded(r"C:\a"));
+    cx.simulate_keystrokes("ctrl-a ctrl-x");
+    wait_shell_in(cx, "cut", || shell.clipboard().is_some());
+    cx.run_until_parked();
+    let marks = |cx: &mut VisualTestContext| {
+        let names = [Arc::from("a.txt"), Arc::from("b.exe")];
+        view.update(cx, |v, cx| v.cut_flags_in(Path::new(r"C:\a"), &names, cx))
+    };
+    assert_eq!(marks(cx), [true, true]);
+    let running = PathBuf::from(r"C:\a\b.exe");
+    shell.deny_settled.lock().push(running.clone());
+    let gate = {
+        let (open, gate) = flume::bounded(1);
+        *shell.op_gate.lock() = Some(gate);
+        open
+    };
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(r"C:\b"), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "there", loaded(r"C:\b"));
+    cx.simulate_keystrokes("ctrl-v");
+    wait_shell_in(cx, "under way", || !shell.settled.lock().is_empty());
+    fs.remove(Path::new(r"C:\a"), "a.txt");
+    gate.send(()).unwrap();
+    wait_until(cx, &view, "refused", |v| v.running.count() == 0);
+    cx.run_until_parked();
+    assert_eq!(
+        shell.clipboard(),
+        Some(ClipboardFiles {
+            paths: vec![running],
+            cut: true,
+        })
+    );
+    assert_eq!(marks(cx), [false, true], "drawn as cut still");
 }
 
 /// A folder isn't pasted into itself or a folder inside it, cut or copied, as a drop there isn't
@@ -1002,6 +1095,80 @@ fn extract_zip_from_context_menu(cx: &mut TestAppContext) {
     );
 }
 
+/// Extracting into the folder itself asks about the names taken there, as a copy does (#1818):
+/// what is free comes out, and only the files whose names are taken are asked about and moved in
+/// as the dialog was answered, from a folder of Arke's own that goes afterwards.
+#[gpui::test]
+fn extract_here_asks_about_names_taken(cx: &mut TestAppContext) {
+    use std::io::Write as _;
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let sandbox = tmp_dir.path().to_path_buf();
+    {
+        let file = std::fs::File::create(sandbox.join("notes.zip")).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in [("readme.txt", "new"), ("docs/other.txt", "other")] {
+            zip.start_file(name, opts).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    std::fs::write(sandbox.join("readme.txt"), "user").unwrap();
+    // Another computer's Arke may be at work in the same folder on the network.
+    let other_computers =
+        sandbox.join(format!(".arke-extract-00000000000000aa-{}-0", u32::MAX - 3));
+    std::fs::create_dir(&other_computers).unwrap();
+    std::fs::write(other_computers.join("readme.txt"), "half").unwrap();
+    let shell = Arc::new(FakeShell::default());
+    let services = Services {
+        fs: Arc::new(arke_core::RealFs),
+        shell: Arc::clone(&shell) as Arc<dyn Shell>,
+        remotes: crate::remote_shell::test_remotes(),
+    };
+    let shown = sandbox.to_string_lossy().into_owned();
+    let (ws, cx) = setup_workspace_services(cx, services, sandbox.clone());
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(&shown));
+
+    let zip_row = view.update(cx, |v, _| {
+        view_names(v).iter().position(|n| n == "notes.zip")
+    });
+    right_click(&view, cx, zip_row);
+    run_command(&view, cx, MenuCommand::ExtractHere);
+    wait_until(cx, &view, "asks about readme.txt alone", |v| {
+        v.conflict_rows()
+            .is_some_and(|rows| rows.len() == 1 && rows[0].0 == "readme.txt")
+    });
+    // What was free is out already.
+    assert_eq!(
+        std::fs::read_to_string(sandbox.join("docs").join("other.txt")).unwrap(),
+        "other"
+    );
+    // Replace.
+    cx.simulate_keystrokes("2 enter");
+    wait_until_ticking(cx, &view, "extracted", |v| v.archives.jobs.is_empty());
+    let settled = shell.settled.lock().clone();
+    let [moved] = settled.as_slice() else {
+        panic!("one move: {settled:?}");
+    };
+    let FileOp::Move { sources, dest } = &moved.op else {
+        panic!("a move: {moved:?}");
+    };
+    assert_eq!(dest, &sandbox);
+    assert_eq!(sources.len(), 1, "{sources:?}");
+    assert_eq!(sources[0].file_name().unwrap(), "readme.txt");
+    assert_eq!(moved.replaced.len(), 1, "the user chose to replace it");
+    // The folder it came from is gone, with what the fake shell didn't move; the other computer's
+    // isn't touched.
+    let left: Vec<PathBuf> = std::fs::read_dir(&sandbox)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|path| path.to_string_lossy().contains(".arke-extract"))
+        .collect();
+    assert_eq!(left, std::slice::from_ref(&other_computers));
+    assert!(other_computers.join("readme.txt").exists());
+}
+
 /// An archive that is one folder named like itself doesn't end up as `album\album\` (#450).
 #[gpui::test]
 fn extract_single_top_level_folder_is_not_wrapped_again(cx: &mut TestAppContext) {
@@ -1064,6 +1231,31 @@ fn shortcut_names_follow_windows_and_never_overwrite() {
             .starts_with("D "),
         "{drive:?}"
     );
+}
+
+/// File Explorer's settings name shortcuts (#2736): no suffix, or a template of one's own.
+#[test]
+fn shortcut_names_follow_explorers_settings() {
+    let usual = |name: &str| format!("{name} - Shortcut");
+    let label = |link: Option<&[u8]>, template: Option<&str>| {
+        crate::shell::shortcut_label("notes.txt", link, template, usual)
+    };
+    assert_eq!(label(None, None), "notes.txt - Shortcut");
+    // Explorer's own count of the shortcuts made, not the setting turned off.
+    assert_eq!(label(Some(&[0x1e, 0, 0, 0]), None), "notes.txt - Shortcut");
+    assert_eq!(label(Some(&[0, 0, 0, 0]), None), "notes.txt");
+    assert_eq!(label(None, Some("\"%s.lnk\"")), "notes.txt");
+    assert_eq!(
+        label(Some(&[0, 0, 0, 0]), Some("Link to %s.LNK")),
+        "Link to notes.txt"
+    );
+    for unusable in ["", "%s", "shortcut.lnk", r"a\%s.lnk", "%s %d.lnk"] {
+        assert_eq!(
+            label(None, Some(unusable)),
+            "notes.txt - Shortcut",
+            "{unusable:?}"
+        );
+    }
 }
 
 /// "Move to new folder": creates a uniquely named folder, moves the selection into it, then starts
@@ -1207,6 +1399,27 @@ fn redo_replays_what_the_operation_actually_did() {
             dest: PathBuf::from(r"D:\b"),
         })
     );
+    // Folder 2 was merged into a folder of its name: its items went into that one, so it is
+    // moved again as a folder, not its items one by one into D:\b.
+    let merged = Undo::PutBack(
+        [("x", r"C:\a\2"), ("y", r"C:\a\2\in")]
+            .map(|(name, parent)| PutBack {
+                now: Path::new(&parent.replace(r"C:\a", r"D:\b"))
+                    .join(name)
+                    .to_string_lossy()
+                    .into_owned(),
+                parent: PathBuf::from(parent),
+                name: name.into(),
+            })
+            .into(),
+    );
+    assert_eq!(
+        redo_of(&moved, &merged),
+        Some(FileOp::Move {
+            sources: vec![PathBuf::from(r"C:\a\2")],
+            dest: PathBuf::from(r"D:\b"),
+        })
+    );
     let purge = FileOp::Delete {
         paths: vec![PathBuf::from(r"C:\a\1")],
         recycle: false,
@@ -1229,6 +1442,63 @@ fn redo_replays_what_the_operation_actually_did() {
             dest: PathBuf::from(r"E:\"),
         })
     );
+}
+
+/// Recycling 20,000 files, then copying them: what redoes each is worked out at once when it ends,
+/// on the UI thread. It once compared every item with every other one, and held the UI thread for
+/// 8 s at the end of such a recycle (an ARM PC, 12-18).
+#[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn redoing_20000_items_is_worked_out_at_once() {
+    use crate::shell::{PutBack, Undo, redo_of};
+    const COUNT: usize = 20_000;
+    let name = |i: usize| format!("note {i:05}.txt");
+    let paths: Vec<PathBuf> = (0..COUNT)
+        .map(|i| PathBuf::from(r"C:\a").join(name(i)))
+        .collect();
+    let recycle = FileOp::Delete {
+        paths: paths.clone(),
+        recycle: true,
+    };
+    // The last one wasn't reached (cancelled).
+    let put_back = Undo::PutBack(
+        (0..COUNT - 1)
+            .map(|i| PutBack {
+                now: format!(r"C:\$Recycle.Bin\S-1\$R{i:06}.txt"),
+                parent: PathBuf::from(r"C:\a"),
+                name: name(i),
+            })
+            .collect(),
+    );
+    let copy = FileOp::Copy {
+        sources: paths.clone(),
+        dest: PathBuf::from(r"D:\b"),
+    };
+    let made = Undo::Remove(
+        (0..COUNT - 1)
+            .map(|i| PathBuf::from(r"D:\b").join(name(i)))
+            .collect(),
+    );
+    let started = Instant::now();
+    let redo_recycle = redo_of(&recycle, &put_back);
+    let redo_copy = redo_of(&copy, &made);
+    let took = started.elapsed();
+    let reached = paths[..COUNT - 1].to_vec();
+    assert_eq!(
+        redo_recycle,
+        Some(FileOp::Delete {
+            paths: reached.clone(),
+            recycle: true,
+        })
+    );
+    assert_eq!(
+        redo_copy,
+        Some(FileOp::Copy {
+            sources: reached,
+            dest: PathBuf::from(r"D:\b"),
+        })
+    );
+    assert!(took < Duration::from_secs(1), "took {took:?}");
 }
 
 /// A WSL folder sends no change notifications (#804): Arke's own delete, rename and new folder

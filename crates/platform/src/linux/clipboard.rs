@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The file clipboard in the formats Linux file managers read and write, as bytes under MIME
 //! types: `x-special/gnome-copied-files` (GNOME Files, Nemo, Caja, Thunar), `text/uri-list` with
 //! `application/x-kde-cutselection` (Dolphin), and the paths as plain text. Only the encoding is

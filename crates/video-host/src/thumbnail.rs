@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! `--thumbnail <file> <out.png> <size>`: a frame a tenth of the way into a video, no larger than
 //! `size` on its longer side, written as a PNG, as a desktop thumbnailer would (Arke runs it like
 //! one where the desktop has none for videos: `arke_platform`'s `linux/thumbnailer.rs`).

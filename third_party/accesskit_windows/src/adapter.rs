@@ -262,6 +262,15 @@ impl TreeChangeHandler for AdapterChangeHandler<'_> {
                 event_id: UIA_LiveRegionChangedEventId,
             });
         }
+        // Arke: read by a screen reader that is set to read tooltips, as Windows' own are.
+        if wrapper.name().is_some() && node.role() == Role::Tooltip {
+            let platform_node = self.context.get_or_create_platform_node(node.id());
+            let element: IRawElementProviderSimple = platform_node.into_interface();
+            self.queue.push(QueuedEvent::Simple {
+                element,
+                event_id: UIA_ToolTipOpenedEventId,
+            });
+        }
         if wrapper.is_selection_item_pattern_supported() && wrapper.is_selected() {
             self.handle_selection_state_change(node, true);
         }
@@ -643,27 +652,25 @@ impl QueuedEvents {
     /// it's strongly recommended.
     pub fn raise(self) {
         for event in self.0 {
-            match event {
-                QueuedEvent::Simple { element, event_id } => {
-                    unsafe { UiaRaiseAutomationEvent(&element, event_id) }.unwrap();
-                }
+            // Arke: an event that can't be raised (its window is gone, #1810) is dropped.
+            let _ = match event {
+                QueuedEvent::Simple { element, event_id } => unsafe {
+                    UiaRaiseAutomationEvent(&element, event_id)
+                },
                 QueuedEvent::PropertyChanged {
                     element,
                     property_id,
                     old_value,
                     new_value,
-                } => {
-                    unsafe {
-                        UiaRaiseAutomationPropertyChangedEvent(
-                            &element,
-                            property_id,
-                            &old_value,
-                            &new_value,
-                        )
-                    }
-                    .unwrap();
-                }
-            }
+                } => unsafe {
+                    UiaRaiseAutomationPropertyChangedEvent(
+                        &element,
+                        property_id,
+                        &old_value,
+                        &new_value,
+                    )
+                },
+            };
         }
     }
 }

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Fallback when archiveint.dll is missing (Windows 10, Server 2019/2022): `System32\tar.exe`.
 //!
 //! tar.exe is used only as a decoder: `tar.exe --format pax -cf - @-` reads the archive from stdin
@@ -20,17 +24,19 @@
 //!   ([`rar_sums`]), and a RAR whose stream fails is extracted by tar.exe itself instead
 //!   ([`extract_staged`]), under the same check.
 
-use super::rar_sums::{self, Sums};
+use super::contents::{Each, Found};
+use super::rar_sums::{self, Stated, Sums};
 use super::system::system_dir;
 use super::{
-    ArchiveError, ArchiveKind, ArchiveListing, ExtractOptions, ExtractProgress, ExtractSummary,
-    SystemReaderError,
+    ArchiveError, ArchiveKind, ArchiveListing, CountingReader, Dest, ExtractOptions,
+    ExtractProgress, ExtractSummary, Places, SystemReaderError, Wanted, Watch,
 };
 use std::fs::{self, File};
-use std::io::{self, Read, Seek};
+use std::io::{self, Read};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::atomic::Ordering;
 use std::thread::JoinHandle;
 
 /// No console window flashes up for the child.
@@ -103,6 +109,48 @@ impl<R: Read> Read for Marked<R> {
             self.trailing_zeros = got.iter().rev().take_while(|b| **b == 0).count();
         }
         Ok(n)
+    }
+}
+
+/// The stream from tar.exe ended between two entries: some may be missing, whatever its exit code
+/// says.
+fn cut_short() -> ArchiveError {
+    ArchiveError::CorruptTar {
+        source: io::Error::from(io::ErrorKind::UnexpectedEof),
+    }
+}
+
+/// The first lines of what tar.exe said on stderr, for a log line: it can say the same thing about
+/// every entry.
+fn first_lines(message: &str) -> String {
+    message.lines().take(3).collect::<Vec<_>>().join(" | ")
+}
+
+/// How far tar.exe has read `file`, a duplicate of its stdin, or 0 if that can't be told. Only
+/// asks: `Seek::stream_position` reads the position and then sets it to what it read, which moved
+/// tar.exe back when it had read on in between, and entries were lost without an error.
+fn position_of(file: &File) -> u64 {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Wdk::Storage::FileSystem::{FilePositionInformation, NtQueryInformationFile};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::IO::IO_STATUS_BLOCK;
+    let mut status = IO_STATUS_BLOCK::default();
+    // FILE_POSITION_INFORMATION: one 64-bit integer.
+    let mut at = 0i64;
+    // SAFETY: the handle is open for the call, and both out pointers are valid for their sizes.
+    let asked = unsafe {
+        NtQueryInformationFile(
+            HANDLE(file.as_raw_handle()),
+            &raw mut status,
+            (&raw mut at).cast(),
+            size_of::<i64>() as u32,
+            FilePositionInformation,
+        )
+    };
+    if asked.is_ok() {
+        u64::try_from(at).unwrap_or(0)
+    } else {
+        0
     }
 }
 
@@ -204,12 +252,7 @@ impl Decoder {
                 log::warn!(
                     "tar.exe exited {} after a complete stream; taken as warnings: {}",
                     source.code,
-                    source
-                        .message
-                        .lines()
-                        .take(3)
-                        .collect::<Vec<_>>()
-                        .join(" | ")
+                    first_lines(&source.message)
                 );
                 Ok(())
             }
@@ -231,12 +274,7 @@ impl Decoder {
                 log::warn!(
                     "the stream from tar.exe broke ({ours}); tar.exe exited {}: {}",
                     source.code,
-                    source
-                        .message
-                        .lines()
-                        .take(3)
-                        .collect::<Vec<_>>()
-                        .join(" | ")
+                    first_lines(&source.message)
                 );
                 ours
             }
@@ -270,7 +308,9 @@ fn status_error(kind: ArchiveKind, code: i32, message: String) -> Option<Archive
     // Its own extraction skips a name that doesn't fit the code page, and says so.
     let name = lower.contains("unreadable filename");
     Some(if lower.contains("encrypt") {
-        ArchiveError::Encrypted
+        ArchiveError::Locked {
+            format: kind.label(),
+        }
     } else if code.cast_unsigned() == STATUS_ACCESS_VIOLATION || name {
         ArchiveError::TarNames { source }
     } else if lower.contains("unrecognized archive format")
@@ -301,9 +341,50 @@ pub(super) fn list(
     let whole = stdout.whole();
     match listed {
         Ok(listing) if !listing.complete => Ok(listing),
-        Ok(listing) => decoder
-            .finish_whole(kind, decode_legacy, whole)
-            .map(|()| listing),
+        Ok(listing) => {
+            decoder.finish_whole(kind, decode_legacy, whole)?;
+            if whole { Ok(listing) } else { Err(cut_short()) }
+        }
+        Err(e) => Err(decoder.finish_broken(kind, decode_legacy, e)),
+    }
+}
+
+/// Goes through the entries as tar.exe streams them, and kills it when that is enough.
+pub(super) fn scan(
+    tar: &Path,
+    kind: ArchiveKind,
+    path: &Path,
+    watch: Watch<'_>,
+    decode_legacy: &dyn Fn(&[u8]) -> String,
+    each: Each<'_>,
+) -> Result<(), ArchiveError> {
+    let mut decoder = Decoder::spawn(tar, path)?;
+    let Decoder {
+        stdout, position, ..
+    } = &mut decoder;
+    let tick = |_: u64| (watch.tick)(position_of(position));
+    let mut stdout = Marked::new(stdout);
+    let mut enough = false;
+    let scanned = {
+        let watch = Watch {
+            cancel: watch.cancel,
+            tick: &tick,
+        };
+        let mut stream = tar::Archive::new(CountingReader::new(&mut stdout, watch));
+        super::scan_tar(stream.entries(), &mut |found: Found<'_>| {
+            let flow = each(found);
+            enough |= flow.is_break();
+            flow
+        })
+    };
+    let whole = stdout.whole();
+    match scanned {
+        // Dropping the decoder kills tar.exe.
+        _ if enough || watch.cancel.load(Ordering::Relaxed) => Ok(()),
+        Ok(()) => {
+            decoder.finish_whole(kind, decode_legacy, whole)?;
+            if whole { Ok(()) } else { Err(cut_short()) }
+        }
         Err(e) => Err(decoder.finish_broken(kind, decode_legacy, e)),
     }
 }
@@ -318,29 +399,75 @@ pub(super) fn extract(
     tar: &Path,
     kind: ArchiveKind,
     archive: &Path,
-    dest: &Path,
+    places: &Places<'_>,
     opts: &ExtractOptions<'_>,
 ) -> Result<ExtractSummary, ArchiveError> {
     if kind != ArchiveKind::Rar {
-        return extract_stream(tar, kind, archive, None, dest, opts);
+        return extract_stream(tar, kind, archive, None, places, opts);
     }
-    let Some(sums) = rar_sums::read(&super::rar_volumes(archive)) else {
-        return extract_staged(tar, kind, archive, None, dest, opts);
+    let sums = match rar_sums::read(&super::rar_volumes(archive)) {
+        Stated::Sums(sums) => sums,
+        Stated::Locked => {
+            return Err(ArchiveError::Locked {
+                format: kind.label(),
+            });
+        }
+        Stated::Unsure => return extract_staged(tar, kind, archive, None, places, opts),
     };
-    match extract_stream(tar, kind, archive, Some(&sums), dest, opts) {
+    match extract_stream(tar, kind, archive, Some(&sums), places, opts) {
         Err(first) if broke_stream(&first) => {
             log::warn!("the stream from tar.exe failed ({first}); extracting with tar.exe itself");
-            // Anything but the second try's own disk or write trouble is reported as the first
-            // failure was, as before.
-            extract_staged(tar, kind, archive, Some(&sums), dest, opts).map_err(|second| {
-                if matches!(second, ArchiveError::Write { .. }) {
-                    second
-                } else {
-                    first
+            match staged_try(tar, kind, archive, Some(&sums), places, opts) {
+                Ok(done) => Ok(done),
+                Err(second) => {
+                    // Always logged: only one of the two errors reaches the user.
+                    log::warn!(
+                        "tar.exe's own extraction failed too ({}); the stream's failure was: {first}",
+                        second.error()
+                    );
+                    Err(second.shown(first))
                 }
-            })
+            }
         }
         other => other,
+    }
+}
+
+/// Why the second try ([`staged_try`]) failed.
+enum Failure {
+    /// What the check of the files it extracted found: damaged ones, or not all of them. Closer to
+    /// the truth than the stream's failure, which may name a file this try got right.
+    Found(ArchiveError),
+    /// Anything else (tar.exe or the disk).
+    Other(ArchiveError),
+}
+
+impl From<ArchiveError> for Failure {
+    fn from(error: ArchiveError) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl Failure {
+    const fn error(&self) -> &ArchiveError {
+        match self {
+            Self::Found(error) | Self::Other(error) => error,
+        }
+    }
+
+    fn into_error(self) -> ArchiveError {
+        match self {
+            Self::Found(error) | Self::Other(error) => error,
+        }
+    }
+
+    /// The error to show, `first` being the stream's: what the check found, or the second try's own
+    /// disk or write trouble; otherwise the stream's, as before.
+    fn shown(self, first: ArchiveError) -> ArchiveError {
+        match self {
+            Self::Found(error) | Self::Other(error @ ArchiveError::Write { .. }) => error,
+            Self::Other(_) => first,
+        }
     }
 }
 
@@ -371,8 +498,24 @@ fn extract_command(tar: &Path, archive: File, dir: &Path) -> Command {
     cmd
 }
 
-/// A folder inside the destination where tar.exe extracts; deleted when dropped.
+/// A folder where tar.exe extracts; deleted when dropped.
 struct Staging(PathBuf);
+
+impl Staging {
+    /// Inside the destination, so that the result only has to be moved. A file that is only read
+    /// into memory has none, and goes through the system's folder for temporary files.
+    fn for_dest(dest: Dest<'_>) -> Self {
+        // Several may be taken out at a time, each through a place of its own.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!(".arke-tar-{}-{n}", std::process::id());
+        Self(match dest {
+            Dest::Folder(dest, _) => dest.join(name),
+            Dest::Placed(placing) => placing.beside.join(name),
+            Dest::Memory(_) | Dest::Stream(_) => std::env::temp_dir().join(name),
+        })
+    }
+}
 
 impl Drop for Staging {
     fn drop(&mut self) {
@@ -445,27 +588,134 @@ fn crc_of(path: &Path, opts: &ExtractOptions<'_>) -> io::Result<Option<u32>> {
     }
 }
 
-/// Whether the files below `root` are the archive's: all of them, each as its checksum says. This,
-/// not tar.exe's exit code, tells a run that only warned from one that left files out or damaged.
+/// How a file that is none of the archive's differs from them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Mismatch {
+    /// The archive has no file of this size: cut short or grown.
+    Size,
+    /// The archive has files of this size, none with this CRC-32.
+    Content,
+}
+
+/// A file below the staging folder that is none of the archive's.
+#[derive(Debug, PartialEq, Eq)]
+struct Damaged {
+    rel: PathBuf,
+    size: u64,
+    mismatch: Mismatch,
+}
+
+/// What [`check`] found: whether the files below the staging folder are the archive's.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Check {
+    /// Files on the disk.
+    files: usize,
+    /// Files the archive states.
+    expected: usize,
+    /// The files that are none of the archive's.
+    damaged: Vec<Damaged>,
+    /// Files not read, as one was damaged already: they may be damaged too, which only their
+    /// content tells.
+    unread: usize,
+}
+
+impl Check {
+    /// Every file there, and each as its checksum says.
+    fn is_whole(&self) -> bool {
+        self.damaged.is_empty() && self.files == self.expected
+    }
+
+    /// The error to show: the first damaged file, or else that some are missing.
+    fn error(&self) -> ArchiveError {
+        match self.damaged.first() {
+            Some(file) => ArchiveError::Read {
+                path: file.rel.clone(),
+                source: super::damaged(),
+            },
+            None => cut_short(),
+        }
+    }
+
+    /// For the log: the counts and the first few files that are damaged.
+    fn describe(&self) -> String {
+        // Enough to tell what happened; an archive of many files has no use for more lines.
+        const NAMED: usize = 5;
+        let missing = self.expected.saturating_sub(self.files);
+        let extra = self.files.saturating_sub(self.expected);
+        let named = self
+            .damaged
+            .iter()
+            .take(NAMED)
+            .map(|file| {
+                let how = match file.mismatch {
+                    Mismatch::Size => "size not in the archive",
+                    Mismatch::Content => "only the CRC-32 differs",
+                };
+                format!("{} ({} bytes, {how})", file.rel.display(), file.size)
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "{} files on the disk, the archive states {} ({missing} missing, {extra} extra); \
+             {} damaged (not counting {} not read): {named}",
+            self.files,
+            self.expected,
+            self.damaged.len(),
+            self.unread
+        )
+    }
+}
+
+/// Holds the files below `root` against the archive's `sums`. This, not tar.exe's exit code, tells a
+/// run that only warned from one that left files out or damaged. A file whose size no file of the
+/// archive has is damaged without being read; the first file of a known size that is none of the
+/// archive's ends the reading, and the files after it are only counted (a failing extraction is
+/// not made to read every file once more). A whole extraction reads each file once, as before.
 /// `None`: cancelled.
-fn all_whole(
+fn check(
     root: &Path,
     staged: &[Staged],
     sums: &Sums,
     opts: &ExtractOptions<'_>,
-) -> io::Result<Option<bool>> {
-    let mut files = 0;
+) -> io::Result<Option<Check>> {
+    let mut found = Check {
+        expected: sums.files,
+        ..Check::default()
+    };
     for item in staged.iter().filter(|s| !s.is_dir) {
-        let Some(crc) = crc_of(&root.join(&item.rel), opts)? else {
-            return Ok(None);
+        found.files += 1;
+        let mismatch = if !sums.has_size(item.size) {
+            Mismatch::Size
+        } else if found.damaged.is_empty() {
+            let Some(crc) = crc_of(&root.join(&item.rel), opts)? else {
+                return Ok(None);
+            };
+            if sums.has(item.size, crc) {
+                continue;
+            }
+            Mismatch::Content
+        } else {
+            found.unread += 1;
+            continue;
         };
-        if !sums.has(item.size, crc) {
-            log::warn!("{} came out of tar.exe damaged", item.rel.display());
-            return Ok(Some(false));
-        }
-        files += 1;
+        found.damaged.push(Damaged {
+            rel: item.rel.clone(),
+            size: item.size,
+            mismatch,
+        });
     }
-    Ok(Some(files == sums.files))
+    Ok(Some(found))
+}
+
+/// What tar.exe said when it ended, for a log line.
+fn said(outcome: &Result<(), ArchiveError>) -> String {
+    match outcome {
+        Ok(()) => "exit 0".to_owned(),
+        Err(ArchiveError::TarFailed { source }) => {
+            format!("exit {}: {}", source.code, first_lines(&source.message))
+        }
+        Err(other) => other.to_string(),
+    }
 }
 
 /// Moves a staged file to its place, on the same drive.
@@ -483,7 +733,8 @@ fn move_into_place(from: &Path, to: &Path) -> Result<(), ArchiveError> {
 /// tar.exe's exit code: unless every file is there and whole ([`all_whole`]) nothing is moved and
 /// an error is returned. Without checksums tar.exe has to have had nothing to say. tar.exe's own
 /// extraction keeps its defaults (no absolute or `..` paths, no links through links), links are
-/// left behind, and names go through the same checks as the stream's.
+/// left behind, and names go through the same checks as the stream's. tar.exe extracts everything,
+/// also when only some of it was asked for: it can't be told names outside the ANSI code page.
 ///
 /// Files already in `dest` stay: one of the archive's own, by its checksum, counts as extracted
 /// (the stream pass before this one wrote it), any other as skipped. The room left on the drive is watched
@@ -493,15 +744,27 @@ pub(super) fn extract_staged(
     kind: ArchiveKind,
     archive: &Path,
     sums: Option<&Sums>,
-    dest: &Path,
+    places: &Places<'_>,
     opts: &ExtractOptions<'_>,
 ) -> Result<ExtractSummary, ArchiveError> {
+    staged_try(tar, kind, archive, sums, places, opts).map_err(Failure::into_error)
+}
+
+/// [`extract_staged`], saying whether a failure is what the check of the files found.
+fn staged_try(
+    tar: &Path,
+    kind: ArchiveKind,
+    archive: &Path,
+    sums: Option<&Sums>,
+    places: &Places<'_>,
+    opts: &ExtractOptions<'_>,
+) -> Result<ExtractSummary, Failure> {
     /// How long between looks at the process, and how many of those between looks at the room.
     const TICK: std::time::Duration = std::time::Duration::from_millis(100);
     const ROOM_EVERY: u32 = 5;
 
     let total = fs::metadata(archive).map_or(0, |m| m.len());
-    let staging = Staging(dest.join(format!(".arke-tar-{}", std::process::id())));
+    let staging = Staging::for_dest(places.dest);
     fs::create_dir_all(&staging.0).map_err(|source| ArchiveError::Create {
         path: staging.0.clone(),
         source,
@@ -526,13 +789,13 @@ pub(super) fn extract_staged(
         if since_room >= ROOM_EVERY {
             since_room = 0;
             if !super::has_room(&staging.0, 0) {
-                return Err(ArchiveError::Write {
+                return Err(Failure::Other(ArchiveError::Write {
                     path: staging.0.clone(),
                     source: super::disk_full(),
-                });
+                }));
             }
         }
-        progress.done = (&decoder.position).stream_position().unwrap_or(0);
+        progress.done = position_of(&decoder.position);
         (opts.progress)(progress);
         std::thread::sleep(TICK);
     }
@@ -544,18 +807,29 @@ pub(super) fn extract_staged(
     let (staged, links) = staged_items(&staging.0).map_err(read_error)?;
     match sums {
         None => outcome?,
-        Some(sums) => match all_whole(&staging.0, &staged, sums, opts).map_err(read_error)? {
-            Some(true) => {
+        Some(sums) => match check(&staging.0, &staged, sums, opts).map_err(read_error)? {
+            Some(found) if found.is_whole() => {
                 if let Err(error) = outcome {
                     log::warn!(
                         "tar.exe exited with an error ({error}) but every file is whole; taken as warnings"
                     );
                 }
             }
-            Some(false) => {
-                return Err(outcome.err().unwrap_or_else(|| ArchiveError::Read {
-                    path: archive.to_path_buf(),
-                    source: super::damaged(),
+            Some(found) => {
+                log::warn!(
+                    "the files tar.exe extracted are not the archive's: {}; tar.exe: {}",
+                    found.describe(),
+                    said(&outcome)
+                );
+                // What tar.exe says about names or support tells why files are missing; otherwise
+                // the check is what is known.
+                return Err(Failure::Found(match outcome {
+                    Err(
+                        why @ (ArchiveError::Locked { .. }
+                        | ArchiveError::TarNames { .. }
+                        | ArchiveError::SystemUnsupported { .. }),
+                    ) => why,
+                    _ => found.error(),
                 }));
             }
             None => {
@@ -566,21 +840,24 @@ pub(super) fn extract_staged(
             }
         },
     }
-    let mut summary = place_staged(&staging.0, &staged, sums, dest, progress, opts)?;
-    summary.skipped_unsafe += links;
+    let mut summary = place_staged(&staging.0, &staged, sums, places, progress, opts)?;
+    if places.wanted.is_none() {
+        summary.skipped_unsafe += links;
+    }
     Ok(summary)
 }
 
-/// Moves what tar.exe left in `staging` to its place in `dest`.
+/// Moves what tar.exe left in `staging` to its place.
 fn place_staged(
     staging: &Path,
     staged: &[Staged],
     sums: Option<&Sums>,
-    dest: &Path,
+    places: &Places<'_>,
     mut progress: ExtractProgress,
     opts: &ExtractOptions<'_>,
 ) -> Result<ExtractSummary, ArchiveError> {
-    let places = super::Places::new(dest);
+    // Files on the disk have no numbers any more, only their paths.
+    let wanted = places.wanted.map(Wanted::by_path);
     let mut summary = ExtractSummary::default();
     for item in staged {
         if super::cancelled(opts) {
@@ -588,20 +865,35 @@ fn place_staged(
             break;
         }
         let name = item.rel.to_string_lossy();
-        let Some(rel) = places.relative(name.as_bytes(), opts.decode_legacy) else {
+        let mut rel = super::safe_relative_path(name.as_bytes(), opts.decode_legacy);
+        if let Some(wanted) = &wanted {
+            let Some(to) = rel.and_then(|rel| wanted.get(&rel).copied()) else {
+                continue;
+            };
+            rel = Some(to.to_path_buf());
+        }
+        let Some(rel) = rel.filter(|rel| places.clear(rel)) else {
             summary.skipped_unsafe += 1;
             continue;
         };
-        let target = dest.join(&rel);
         if item.is_dir {
-            fs::create_dir_all(&target).map_err(|source| ArchiveError::Create {
-                path: target.clone(),
-                source,
-            })?;
+            places.dest.make_folder(&rel)?;
             places.date_folder(rel, item.modified);
             summary.dirs += 1;
             continue;
         }
+        let from = staging.join(&item.rel);
+        let into = places.dest;
+        let Some(dest) = into.folder() else {
+            let file = File::open(&from).map_err(|source| ArchiveError::Read {
+                path: rel.clone(),
+                source,
+            })?;
+            let read = into.write(&rel, file, Some(item.size), None, &mut |_| {}, opts)?;
+            read.count(&mut summary);
+            continue;
+        };
+        let target = dest.join(&rel);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|source| ArchiveError::Create {
                 path: parent.to_path_buf(),
@@ -618,9 +910,17 @@ fn place_staged(
         };
         match fs::symlink_metadata(&target) {
             Ok(there) if written(&there) => summary.files += 1,
-            Ok(_) => summary.skipped_existing += 1,
+            Ok(_) => {
+                summary.skipped_existing += 1;
+                if let Some(taken) = opts.taken {
+                    taken(&target);
+                }
+            }
             Err(_) => {
-                move_into_place(&staging.join(&item.rel), &target)?;
+                // Before it moves, so it is never in the destination without its mark.
+                into.mark().put_keeping_date(&from);
+                move_into_place(&from, &target)?;
+                into.placed(&target);
                 summary.files += 1;
             }
         }
@@ -641,13 +941,14 @@ fn all_came(summary: &ExtractSummary, sums: &Sums) -> bool {
 }
 
 /// The stream path: tar.exe writes a pax stream, which is read and written out entry by entry,
-/// each file checked against `sums`. Without them any warning of tar.exe's is a failure.
+/// each file checked against `sums`. Without them any warning of tar.exe's is a failure, unless all
+/// that was asked for came before.
 fn extract_stream(
     tar: &Path,
     kind: ArchiveKind,
     archive: &Path,
     sums: Option<&Sums>,
-    dest: &Path,
+    places: &Places<'_>,
     opts: &ExtractOptions<'_>,
 ) -> Result<ExtractSummary, ArchiveError> {
     let total = fs::metadata(archive).map_or(0, |m| m.len());
@@ -655,22 +956,30 @@ fn extract_stream(
     let Decoder {
         stdout, position, ..
     } = &mut decoder;
-    let read = || (&*position).stream_position().unwrap_or(0);
+    let read = || position_of(position);
     let mut stdout = Marked::new(stdout);
     let known = sums.map(|sums| |size, crc| sums.has(size, crc));
     let known = known.as_ref().map(|known| known as super::KnownFile<'_>);
-    let extracted = super::extract_tar_with_counter(&mut stdout, &read, total, known, dest, opts);
-    let whole = stdout.whole();
+    let extracted = {
+        let watch = Watch {
+            cancel: opts.cancel,
+            tick: &|_| {},
+        };
+        let mut stream = tar::Archive::new(CountingReader::new(&mut stdout, watch));
+        super::extract_tar(stream.entries(), &read, total, known, places, opts)
+    };
+    let to_the_end = stdout.whole();
+    let whole = to_the_end && places.wanted.is_none();
+    let asked = places.wanted.map(Wanted::count);
     match extracted {
         // Dropping the decoder kills tar.exe.
         Ok(summary) if summary.cancelled => Ok(summary),
+        Ok(summary) if asked.is_some_and(|asked| summary.met() >= asked) => Ok(summary),
         Ok(summary) => {
             let whole = whole && sums.is_some_and(|sums| all_came(&summary, sums));
             decoder.finish_whole(kind, opts.decode_legacy, whole)?;
-            if sums.is_some() && !whole {
-                return Err(ArchiveError::CorruptTar {
-                    source: io::Error::from(io::ErrorKind::UnexpectedEof),
-                });
+            if !to_the_end || (sums.is_some() && !whole) {
+                return Err(cut_short());
             }
             Ok(summary)
         }
@@ -762,6 +1071,7 @@ mod tests {
             local_time: &|_| None,
             password: None,
             workers: 1,
+            taken: None,
         }
     }
 
@@ -823,7 +1133,7 @@ mod tests {
                 &self.tar,
                 ArchiveKind::Rar,
                 &self.archive,
-                &dest,
+                &Places::everything(&dest),
                 &opts(&cancel),
             );
             let mut left: Vec<_> = fs::read_dir(&dest)
@@ -877,6 +1187,123 @@ mod tests {
         assert_eq!(left, whole()[..1]);
     }
 
+    /// [`FIRST`] with its last byte changed: the size is right, the content isn't.
+    const BENT: &[u8] = b"MZ the first prograX";
+
+    /// What [`check`] finds in a folder holding `files`, against the archive of [`OldTar`].
+    fn checked(files: &[(&str, &[u8])]) -> Check {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("x.rar");
+        let file =
+            |name, data: &[u8]| rar_sums::build::file(name, data, Some(crc32fast::hash(data)));
+        fs::write(
+            &archive,
+            rar_sums::build::archive(false, &[file("a.exe", FIRST), file("b.exe", SECOND)]),
+        )
+        .unwrap();
+        let sums = rar_sums::read(&[&archive]).sums().unwrap();
+        let root = dir.path().join("staged");
+        fs::create_dir(&root).unwrap();
+        for (name, data) in files {
+            fs::write(root.join(name), data).unwrap();
+        }
+        let (staged, _) = staged_items(&root).unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        check(&root, &staged, &sums, &opts(&cancel))
+            .unwrap()
+            .unwrap()
+    }
+
+    fn damaged_names(found: &Check) -> Vec<(String, Mismatch)> {
+        let mut names: Vec<_> = found
+            .damaged
+            .iter()
+            .map(|d| (d.rel.display().to_string(), d.mismatch))
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The check says which files are damaged and how, and how the number of files compares with
+    /// the archive's.
+    #[test]
+    fn the_check_tells_damaged_missing_and_extra_files() {
+        let found = checked(&[("a.exe", FIRST), ("b.exe", SECOND)]);
+        assert!(found.is_whole(), "{found:?}");
+
+        // Same size, other content; and a size no file of the archive has.
+        let found = checked(&[("a.exe", BENT), ("b.exe", &b"short"[..])]);
+        assert!(!found.is_whole());
+        assert_eq!(
+            damaged_names(&found),
+            [
+                ("a.exe".to_owned(), Mismatch::Content),
+                ("b.exe".to_owned(), Mismatch::Size)
+            ]
+        );
+        assert_eq!((found.files, found.expected, found.unread), (2, 2, 0));
+        let said = found.describe();
+        assert!(
+            said.contains("a.exe (20 bytes, only the CRC-32 differs)"),
+            "{said}"
+        );
+        assert!(
+            said.contains("b.exe (5 bytes, size not in the archive)"),
+            "{said}"
+        );
+        assert!(said.contains("0 missing, 0 extra"), "{said}");
+
+        // Only the first file of a known size that is wrong is read; the next one is counted.
+        let found = checked(&[("a.exe", BENT), ("b.exe", CUT)]);
+        assert_eq!((found.damaged.len(), found.unread), (1, 1));
+
+        let found = checked(&[("a.exe", FIRST)]);
+        assert!(!found.is_whole());
+        assert!(found.damaged.is_empty());
+        assert!(found.describe().contains("1 missing, 0 extra"));
+        assert!(matches!(found.error(), ArchiveError::CorruptTar { .. }));
+
+        let found = checked(&[("a.exe", FIRST), ("b.exe", SECOND), ("c.exe", FIRST)]);
+        assert!(!found.is_whole());
+        assert!(found.describe().contains("0 missing, 1 extra"));
+    }
+
+    /// A damaged file is the error shown, by its own name.
+    #[test]
+    fn the_check_names_the_damaged_file() {
+        let found = checked(&[("a.exe", FIRST), ("b.exe", CUT)]);
+        assert!(
+            matches!(found.error(), ArchiveError::Read { path, .. } if path.ends_with("b.exe"))
+        );
+    }
+
+    /// The stream blames `a.exe`; tar.exe's own extraction got that one right and has `b.exe`
+    /// damaged. The user is told about `b.exe`.
+    #[test]
+    fn the_error_shown_is_what_the_second_try_found() {
+        let (result, _) = OldTar::new(
+            &[("a.exe", BENT), ("b.exe", SECOND)],
+            &[("a.exe", FIRST), ("b.exe", CUT)],
+        )
+        .extract();
+        assert!(
+            matches!(&result, Err(ArchiveError::Read { path, .. }) if path.ends_with("b.exe")),
+            "{result:?}"
+        );
+    }
+
+    /// The stream blames `a.exe`, which the second try got right; what it lacks is `b.exe`. The
+    /// error must not name `a.exe`.
+    #[test]
+    fn a_file_the_second_try_got_right_is_not_blamed() {
+        let (result, _) =
+            OldTar::new(&[("a.exe", BENT), ("b.exe", SECOND)], &[("a.exe", FIRST)]).extract();
+        assert!(
+            matches!(&result, Err(ArchiveError::CorruptTar { .. })),
+            "{result:?}"
+        );
+    }
+
     /// Warnings alone are no failure, as long as every file is whole; a file left out is one.
     #[test]
     fn warnings_pass_only_with_every_file_whole() {
@@ -905,7 +1332,12 @@ mod tests {
             fs::write(&archive, rar_sums::build::archive(false, &[file])).unwrap();
             let by_tar = tar_exe()
                 .map(|tar| (tar, dir.path().join(format!("tar{n}"))))
-                .map(|(tar, to)| (extract(&tar, ArchiveKind::Rar, &archive, &to, &opts), to));
+                .map(|(tar, to)| {
+                    let places = Places::everything(&to);
+                    let done = extract(&tar, ArchiveKind::Rar, &archive, &places, &opts);
+                    drop(places);
+                    (done, to)
+                });
             let by_dll = super::super::libarchive::api()
                 .map(|api| (api, dir.path().join(format!("dll{n}"))))
                 .map(|(api, to)| {
@@ -913,7 +1345,7 @@ mod tests {
                         api,
                         ArchiveKind::Rar,
                         &archive,
-                        &to,
+                        &Places::everything(&to),
                         &opts,
                     );
                     (done, to)
@@ -962,7 +1394,7 @@ mod tests {
         ));
         assert!(matches!(
             status_error(kind, 1, "tar.exe: Encrypted file is unsupported".into()),
-            Some(ArchiveError::Encrypted)
+            Some(ArchiveError::Locked { format: "RAR" })
         ));
         let other = status_error(kind, 2, "tar.exe: Truncated input file".into());
         assert!(

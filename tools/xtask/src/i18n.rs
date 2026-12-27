@@ -1,4 +1,8 @@
-//! Translation helper: `cargo xtask i18n <status|missing|merge>`.
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
+//! Translation helper: `cargo xtask i18n <status|report|check|missing|merge|add>`.
 //!
 //! The UI text lives in `crates/*/locales/*.yml` (rust-i18n, `_version: 2`): under each key, one
 //! line per language. Adding a language by hand means editing the same files key by key, so this
@@ -6,16 +10,31 @@
 //!
 //! ```text
 //! cargo xtask i18n status                      keys per language, per locale file
+//! cargo xtask i18n report                      per language: texts from Files, translated, missing
+//! cargo xtask i18n check                       the checks below over every language, and the
+//!                                              places that list the languages
 //! cargo xtask i18n missing <lang> [--out F] [--with zh-TW]
 //!                                              the keys that lack <lang>, one per line:
 //!                                              key TAB English [TAB --with text]
 //! cargo xtask i18n merge <lang> <file>         insert the translations (key TAB text) under
 //!                                              each key, after its last language line
+//! cargo xtask i18n add <code> --native <name> --system <names> --keys <in-word|after-text>
+//!                      --plural <one-other|single> [--files <dir>] ...
+//!                                              a new language: its entry in crates/lang, the
+//!                                              texts taken from another project's translations
+//!                                              (`resw.rs`), and the file of the rest to translate
+//!                                              (`add.rs`)
 //! ```
 //!
 //! Newlines inside a text are written as `⏎` in the flat files. Merging keeps the files'
 //! comments and key order, leaves other keys alone, replaces a language line that already
-//! exists, and refuses a translation whose `%{placeholders}` differ from the English text.
+//! exists, and writes nothing unless every text passes the checks (`checks.rs`): the same
+//! `%{variables}` as the English text, no empty text, the same line breaks, access keys that are
+//! one character. `check` makes them over every text there is; a test of this file does too, so a
+//! text that comes in some other way can't get past it either.
+//!
+//! Which texts another project's translations gave is in `tools/xtask/i18n/from_files.tsv`
+//! (`lang<TAB>key`); every other text of a language is its translator's. `report` counts them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -23,8 +42,35 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 
+use checks::{Rules, problems, warnings};
+
+mod add;
+mod checks;
+mod places;
+mod resw;
+
+/// The texts that came from another project's translations, as `lang<TAB>key` lines.
+const SOURCES: &str = "tools/xtask/i18n/from_files.tsv";
+
 /// Stands for a newline in the flat files.
 const NEWLINE: char = '⏎';
+
+/// Who wrote the texts `merge_with` takes in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Origin {
+    /// A person: what a translated file holds.
+    Translator,
+    /// Another project's translation of the same English text (`resw.rs`).
+    Files,
+}
+
+/// What `merge_with` did.
+struct Merged {
+    /// How many texts it wrote.
+    written: usize,
+    /// What isn't wrong but is worth a look.
+    warnings: Vec<String>,
+}
 
 /// One key of a locale file.
 #[derive(Debug)]
@@ -223,14 +269,209 @@ fn unflat(text: &str) -> String {
     text.replace(NEWLINE, "\n")
 }
 
+/// That `lang` can be a language of the locale files: a code, and not the English they start from.
 fn check_lang(lang: &str) -> Result<()> {
     ensure!(
         !lang.is_empty()
             && lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-            && lang != "en",
-        "`{lang}` is not a language to add (use a code like ja, de, pt-BR, ru, fr, ko, th)"
+            && lang != arke_lang::FALLBACK,
+        "`{lang}` is not a language to add (use a code like vi or pt-BR)"
     );
     Ok(())
+}
+
+/// How the texts of `lang`, a language of `crates/lang`, are written.
+fn listed(lang: &str) -> Result<Rules> {
+    check_lang(lang)?;
+    arke_lang::find(lang).map(Rules::from).ok_or_else(|| {
+        anyhow!(
+            "`{lang}` is not in crates/lang/src/lib.rs yet: `cargo xtask i18n add {lang} ...` \
+             adds it"
+        )
+    })
+}
+
+/// Every key of the locale files, with its texts.
+fn all_entries(root: &Path) -> Result<Vec<Entry>> {
+    let mut all = Vec::new();
+    for path in locale_files(root)? {
+        let (text, _) = read_lines(&path)?;
+        all.extend(parse(&text.lines().collect::<Vec<_>>())?);
+    }
+    Ok(all)
+}
+
+/// Every key and its English text.
+fn english_texts(root: &Path) -> Result<Vec<(String, String)>> {
+    let mut texts = Vec::new();
+    for entry in all_entries(root)? {
+        let en = entry
+            .text(arke_lang::FALLBACK)
+            .ok_or_else(|| anyhow!("{} has no English text", entry.key))?
+            .to_owned();
+        texts.push((entry.key, en));
+    }
+    Ok(texts)
+}
+
+/// `(lang, key)` of each text that came from another project's translations.
+fn read_sources(root: &Path) -> Result<BTreeSet<(String, String)>> {
+    let path = root.join(SOURCES);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(BTreeSet::new());
+    };
+    text.lines()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let (lang, key) = line
+                .split_once('\t')
+                .ok_or_else(|| anyhow!("{}: expected `lang<TAB>key`: {line}", path.display()))?;
+            Ok((lang.to_owned(), key.to_owned()))
+        })
+        .collect()
+}
+
+/// Records where the `keys` of `lang` came from: from another project's translations
+/// ([`Origin::Files`]), or from a translator, which takes them off the list.
+fn record_sources<'a>(
+    root: &Path,
+    lang: &str,
+    keys: impl IntoIterator<Item = &'a str>,
+    origin: Origin,
+) -> Result<()> {
+    let mut sources = read_sources(root)?;
+    let mut changed = false;
+    for key in keys {
+        let entry = (lang.to_owned(), key.to_owned());
+        changed |= match origin {
+            Origin::Files => sources.insert(entry),
+            Origin::Translator => sources.remove(&entry),
+        };
+    }
+    if !changed {
+        return Ok(());
+    }
+    let path = root.join(SOURCES);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
+    }
+    let mut text = String::new();
+    for (lang, key) in &sources {
+        let _ = writeln!(text, "{lang}\t{key}");
+    }
+    std::fs::write(&path, text).with_context(|| path.display().to_string())
+}
+
+/// How many texts a language has, and whose they are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Count {
+    /// From another project's translations, and not changed since.
+    from_files: usize,
+    /// A translator's.
+    translated: usize,
+    /// None yet.
+    missing: usize,
+}
+
+/// The count for `lang`, among `entries`.
+fn count(entries: &[Entry], sources: &BTreeSet<(String, String)>, lang: &str) -> Count {
+    let mut count = Count::default();
+    for entry in entries
+        .iter()
+        .filter(|e| e.text(arke_lang::FALLBACK).is_some())
+    {
+        if entry.text(lang).is_none() {
+            count.missing += 1;
+        } else if sources.contains(&(lang.to_owned(), entry.key.clone())) {
+            count.from_files += 1;
+        } else {
+            count.translated += 1;
+        }
+    }
+    count
+}
+
+/// The table of what `rows` count.
+fn format_counts(rows: &[(String, Count)]) -> String {
+    let mut out = String::from("language  from Files  translated  missing\n");
+    for (lang, count) in rows {
+        let _ = writeln!(
+            out,
+            "{lang:<8}  {:>10}  {:>10}  {:>7}",
+            count.from_files, count.translated, count.missing
+        );
+    }
+    out
+}
+
+/// What `report` prints: every language but English.
+fn report(root: &Path) -> Result<String> {
+    let entries = all_entries(root)?;
+    let sources = read_sources(root)?;
+    let rows: Vec<(String, Count)> = arke_lang::codes()
+        .filter(|code| *code != arke_lang::FALLBACK)
+        .map(|code| (code.to_owned(), count(&entries, &sources, code)))
+        .collect();
+    Ok(format_counts(&rows))
+}
+
+/// The same for one language.
+fn report_for(root: &Path, lang: &str) -> Result<String> {
+    let entries = all_entries(root)?;
+    let counts = count(&entries, &read_sources(root)?, lang);
+    Ok(format_counts(&[(lang.to_owned(), counts)]))
+}
+
+/// Everything wrong in the locale files and the places that list the languages, by name.
+fn check_all(root: &Path) -> Result<Vec<String>> {
+    let mut found = check_texts(root)?;
+    found.extend(places::problems(root)?);
+    Ok(found)
+}
+
+/// What is wrong with the texts: each against the English one, which languages have none, and
+/// which texts are said to be from Files and aren't there.
+fn check_texts(root: &Path) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    let entries = all_entries(root)?;
+    let mut has_text = BTreeSet::new();
+    for entry in &entries {
+        let Some(en) = entry.text(arke_lang::FALLBACK) else {
+            found.push(format!("{} has no English text", entry.key));
+            continue;
+        };
+        for (lang, text) in entry.langs.iter().filter(|(l, _)| l != arke_lang::FALLBACK) {
+            let Some(known) = arke_lang::find(lang) else {
+                found.push(format!(
+                    "{}: has a text in {lang}, which is not in crates/lang/src/lib.rs",
+                    entry.key
+                ));
+                continue;
+            };
+            has_text.insert((lang.as_str(), entry.key.as_str()));
+            let key = &entry.key;
+            for problem in problems(key, Rules::from(known), en, text) {
+                found.push(format!(
+                    "{lang} {key}: {problem}\n  en: {en}\n  {lang}: {text}"
+                ));
+            }
+        }
+    }
+    for code in arke_lang::codes().filter(|code| *code != arke_lang::FALLBACK) {
+        if !has_text.iter().any(|(lang, _)| *lang == code) {
+            found.push(format!(
+                "{code} is in crates/lang/src/lib.rs, but has no text yet"
+            ));
+        }
+    }
+    for (lang, key) in read_sources(root)? {
+        if !has_text.contains(&(lang.as_str(), key.as_str())) {
+            found.push(format!(
+                "{SOURCES}: {lang} {key} has no text to be from Files"
+            ));
+        }
+    }
+    Ok(found)
 }
 
 /// Per locale file, how many keys each language has.
@@ -251,8 +492,13 @@ fn status(root: &Path) -> Result<()> {
 
 /// The flat file of keys without `lang`: `key TAB English [TAB context]`.
 fn missing(root: &Path, lang: &str, context: Option<&str>) -> Result<String> {
+    missing_text(root, lang, context, "")
+}
+
+/// [`missing`], with `preface` (comment lines) before the first line.
+fn missing_text(root: &Path, lang: &str, context: Option<&str>, preface: &str) -> Result<String> {
     check_lang(lang)?;
-    let mut out = String::new();
+    let mut out = String::from(preface);
     let _ = writeln!(
         out,
         "# key<TAB>English{}. Translate into {lang}; `{NEWLINE}` is a newline.",
@@ -279,10 +525,29 @@ fn missing(root: &Path, lang: &str, context: Option<&str>) -> Result<String> {
 
 /// Inserts `translations` (key to text) as `lang` lines in the locale files. Returns how many
 /// were written.
+#[cfg(test)]
 fn merge(root: &Path, lang: &str, translations: &BTreeMap<String, String>) -> Result<usize> {
+    let merged = merge_with(root, lang, listed(lang)?, translations, Origin::Translator)?;
+    Ok(merged.written)
+}
+
+/// Inserts `translations` (key to text) as `lang` lines in the locale files, for a language
+/// written by `rules` (`add` has them before the language is in the list) and texts of `origin`.
+/// Every text is checked first (`checks.rs`): if one fails,
+/// nothing is written, and the error says what is wrong with each.
+fn merge_with(
+    root: &Path,
+    lang: &str,
+    rules: Rules,
+    translations: &BTreeMap<String, String>,
+    origin: Origin,
+) -> Result<Merged> {
     check_lang(lang)?;
     let mut left: BTreeSet<&str> = translations.keys().map(String::as_str).collect();
-    let mut written = 0;
+    let mut written: Vec<&str> = Vec::new();
+    let mut bad = Vec::new();
+    let mut warned = Vec::new();
+    let mut files = Vec::new();
     for path in locale_files(root)? {
         let (text, eol) = read_lines(&path)?;
         let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
@@ -290,18 +555,20 @@ fn merge(root: &Path, lang: &str, translations: &BTreeMap<String, String>) -> Re
         // Back to front, so earlier line numbers stay valid while lines are inserted.
         let mut changed = false;
         for entry in entries.iter().rev() {
-            let Some(new) = translations.get(&entry.key) else {
+            let Some((key, new)) = translations.get_key_value(&entry.key) else {
                 continue;
             };
-            left.remove(entry.key.as_str());
+            left.remove(key.as_str());
             let en = entry.text("en").unwrap_or_default();
-            ensure!(
-                placeholders(en) == placeholders(new),
-                "{}: placeholders {:?} should be {:?}\n  en: {en}\n  {lang}: {new}",
-                entry.key,
-                placeholders(new),
-                placeholders(en)
-            );
+            let wrong = problems(key, rules, en, new);
+            if !wrong.is_empty() {
+                let wrong = wrong.join("; ");
+                bad.push(format!("{key}: {wrong}\n  en: {en}\n  {lang}: {new}"));
+                continue;
+            }
+            for warning in warnings(en, new) {
+                warned.push(format!("{key}: {warning}\n  en: {en}\n  {lang}: {new}"));
+            }
             let line = format!("  {lang}: {}", encode(new));
             // Replace this language's line when it is there, else add after the last one.
             let existing = entry.langs.iter().position(|(l, _)| l == lang);
@@ -310,21 +577,35 @@ fn merge(root: &Path, lang: &str, translations: &BTreeMap<String, String>) -> Re
             } else {
                 lines.insert(entry.end, line);
             }
-            written += 1;
+            written.push(key.as_str());
             changed = true;
         }
         if changed {
-            let mut out = lines.join(&eol);
-            out.push_str(&eol);
-            std::fs::write(&path, out).with_context(|| path.display().to_string())?;
+            files.push((path, lines, eol));
         }
     }
+    ensure!(
+        bad.is_empty(),
+        "{} texts fail the checks; nothing was written:\n{}",
+        bad.len(),
+        bad.join("\n")
+    );
     ensure!(
         left.is_empty(),
         "keys not found in any locale file: {}",
         left.into_iter().collect::<Vec<_>>().join(", ")
     );
-    Ok(written)
+    for (path, lines, eol) in files {
+        let mut out = lines.join(&eol);
+        out.push_str(&eol);
+        std::fs::write(&path, out).with_context(|| path.display().to_string())?;
+    }
+    record_sources(root, lang, written.iter().copied(), origin)?;
+    warned.reverse();
+    Ok(Merged {
+        written: written.len(),
+        warnings: warned,
+    })
 }
 
 /// Reads `key TAB text` lines. Blank lines and `#` comments are skipped; extra columns after the
@@ -350,9 +631,31 @@ fn read_translations(text: &str) -> Result<BTreeMap<String, String>> {
 
 /// `cargo xtask i18n ...`
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
-    const USAGE: &str = "usage: cargo xtask i18n status | missing <lang> [--out <file>] [--with <lang>] | merge <lang> <file>";
+    const USAGE: &str = "usage: cargo xtask i18n status | report | check | missing <lang> [--out <file>] [--with <lang>] | merge <lang> <file> | add <code> ... (see tools/xtask/src/i18n/add.rs)";
     match args.first().map(String::as_str) {
         Some("status") => status(root),
+        Some("report") => {
+            print!("{}", report(root)?);
+            Ok(())
+        }
+        Some("check") => {
+            let found = check_all(root)?;
+            for problem in &found {
+                println!("{problem}");
+            }
+            // What this can't see: whether a menu row's letter is in its words, and whether two
+            // rows of a menu share one. That is the menus' table, in the app.
+            println!(
+                "also run the app's tests of the access keys: cargo nextest run -p arke-app \
+                 access_tests"
+            );
+            ensure!(found.is_empty(), "{} problems", found.len());
+            Ok(())
+        }
+        Some("add") => {
+            print!("{}", add::run(root, &args[1..])?);
+            Ok(())
+        }
         Some("missing") => {
             let lang = args.get(1).ok_or_else(|| anyhow!(USAGE))?;
             let mut out = None;
@@ -381,8 +684,13 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 bail!(USAGE);
             };
             let text = std::fs::read_to_string(file).with_context(|| file.clone())?;
-            let written = merge(root, lang, &read_translations(&text)?)?;
-            println!("{written} {lang} lines written");
+            let translations = read_translations(&text)?;
+            let merged = merge_with(root, lang, listed(lang)?, &translations, Origin::Translator)?;
+            println!("{} {lang} lines written", merged.written);
+            for warning in &merged.warnings {
+                println!("worth a look, {warning}");
+            }
+            print!("{}", report_for(root, lang)?);
             Ok(())
         }
         _ => bail!(USAGE),
@@ -539,5 +847,124 @@ a.one:
         assert!(merge(&root, "de", &unknown).is_err());
         assert!(missing(&root, "en", None).is_err());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// One text that fails the checks keeps the whole file from being merged, and the error says
+    /// what is wrong with each.
+    #[test]
+    fn writes_nothing_when_one_text_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("crates/x/locales/x.yml");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, FILE).unwrap();
+        let all = read_translations("a.one\t\na.two\tHallo\n").unwrap();
+        let err = merge(dir.path(), "de", &all).unwrap_err().to_string();
+        assert!(err.contains("a.one: is empty"), "{err}");
+        assert!(err.contains("a.two: lacks %{name}"), "{err}");
+        assert!(err.contains("has 0 line breaks"), "{err}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), FILE);
+        let good = read_translations("a.one\tEins\na.two\tHallo %{name}⏎\n").unwrap();
+        assert_eq!(merge(dir.path(), "de", &good).unwrap(), 2);
+    }
+
+    /// A text taken from another project's translations is counted as that until a translator
+    /// writes it again.
+    #[test]
+    fn counts_the_texts_by_who_wrote_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("crates/x/locales/x.yml");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, FILE).unwrap();
+        let rules = listed("ja").unwrap();
+        let theirs = read_translations("a.one\t一つ\n").unwrap();
+        let merged = merge_with(dir.path(), "ja", rules, &theirs, Origin::Files).unwrap();
+        assert_eq!(merged.written, 1);
+        let count_of = |lang: &str| {
+            let entries = all_entries(dir.path()).unwrap();
+            count(&entries, &read_sources(dir.path()).unwrap(), lang)
+        };
+        let want = Count {
+            from_files: 1,
+            translated: 0,
+            missing: 1,
+        };
+        assert_eq!(count_of("ja"), want);
+        let sources = std::fs::read_to_string(dir.path().join(SOURCES)).unwrap();
+        assert_eq!(sources, "ja\ta.one\n");
+        // zh-TW has both; nothing of it is from Files.
+        let tw = Count {
+            from_files: 0,
+            translated: 2,
+            missing: 0,
+        };
+        assert_eq!(count_of("zh-TW"), tw);
+        let written = read_translations("a.one\t壱\n").unwrap();
+        merge(dir.path(), "ja", &written).unwrap();
+        let now = Count {
+            from_files: 0,
+            translated: 1,
+            missing: 1,
+        };
+        assert_eq!(count_of("ja"), now);
+        let table = format_counts(&[("ja".to_owned(), now)]);
+        let row: Vec<&str> = table.lines().nth(1).unwrap().split_whitespace().collect();
+        assert_eq!(row, ["ja", "0", "1", "1"]);
+    }
+
+    /// What `merge` refuses is also found in a file written some other way.
+    #[test]
+    fn check_finds_what_merge_would_refuse_and_what_is_listed_but_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("crates/x/locales/x.yml");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let yml = "_version: 2
+a.one:
+  en: One
+  ja: \"\"
+  xx: Eins
+a.two:
+  en: \"Hi %{name}\"
+  ja: Hallo
+";
+        std::fs::write(&file, yml).unwrap();
+        let found = check_texts(dir.path()).unwrap().join("\n");
+        assert!(found.contains("ja a.one: is empty"), "{found}");
+        assert!(found.contains("ja a.two: lacks %{name}"), "{found}");
+        assert!(found.contains("a.one: has a text in xx"), "{found}");
+        // A language of the list that has no text at all.
+        let none = "de is in crates/lang/src/lib.rs, but has no text yet";
+        assert!(found.contains(none), "{found}");
+    }
+
+    /// The real files: every text of every language passes the checks, every language of the
+    /// list has texts, and the places that list the languages agree with the list. A language
+    /// added with a text the checks refuse, or without a line in one of those places, fails here
+    /// with its name.
+    #[test]
+    fn every_language_passes_the_checks() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
+        let found = check_all(root).unwrap();
+        assert!(
+            found.is_empty(),
+            "{} problems:\n{}",
+            found.len(),
+            found.join("\n")
+        );
+        // The report has a row for every language of the list but English, under its header.
+        let table = report(root).unwrap();
+        assert_eq!(table.lines().count(), arke_lang::LANGS.len());
+    }
+
+    /// The changelogs have their own three languages: a UI language doesn't need release notes
+    /// in it. Each of them is a language of the list.
+    #[test]
+    fn the_changelogs_languages_are_languages_of_the_list() {
+        assert_eq!(arke_notes::LANGS, ["en", "zh-TW", "zh-CN"]);
+        for code in arke_notes::LANGS {
+            assert!(arke_lang::find(code).is_some(), "{code}");
+        }
     }
 }

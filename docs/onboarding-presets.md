@@ -1,10 +1,10 @@
 # Welcome page presets
 
-The welcome page's first section ("Where are you coming from?") sets existing Arke settings to
-the out-of-the-box behavior of another file manager; on a first run File Explorer's is picked,
-and Get started applies it. The table for each preset lists every setting it
-sets, the value, and what the value is based on. The code is `crates/app/src/onboarding.rs`; a
-preset never sets anything Settings doesn't have.
+The welcome page's first step sets existing Arke settings to the out-of-the-box behavior of
+another file manager, once one is picked there; Get started applies it. Nothing is picked at
+first: Arke's own settings stay. The table for each preset lists every setting it sets, the
+value, and what the value is based on. The code is `crates/app/src/onboarding.rs`; a preset never
+sets anything Settings doesn't have.
 
 Most of these programs don't state their defaults in their documentation; their option pages list
 the option, and the default is what a fresh install does. The "Basis" column says which it is:
@@ -23,7 +23,7 @@ preset rather than guessed.
 | Arke setting | Value | Basis |
 | --- | --- | --- |
 | Open items with a single click | Off | Fresh-install behavior: Folder Options › "Double-click to open an item (single-click to select)" |
-| Folders | Before files | Fresh-install behavior: folders come before files going up and after them going down; Explorer has no option to mix them or to keep them first both ways |
+| Folders | Follow the sort direction | Fresh-install behavior: folders come before files going up and after them going down; Explorer has no option to mix them or to keep them first both ways |
 | Sort by | Name, ascending | Fresh-install behavior |
 | View | Details | Fresh-install behavior for general items folders (Documents, Downloads) |
 | Show hidden items | Off | Documented: hidden items are off until turned on under View › Show ([Microsoft](https://support.microsoft.com/en-us/windows/view-hidden-files-and-folders-in-windows-97fbc472-c603-9d90-91d0-1166d1d9f4b5)) |

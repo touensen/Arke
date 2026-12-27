@@ -1,5 +1,6 @@
-// Rewrites the pinned "Most requested features" issue. Run once a day by
-// .github/workflows/top-requests.yml.
+// Rewrites the pinned "Most requested features" issue. Run every two hours by
+// .github/workflows/top-requests.yml; the issue is left alone when the list hasn't changed, so its
+// edit history and date only move when the ranking does.
 //
 // An open issue's votes are its own 👍, plus one for every issue closed as its duplicate and that
 // duplicate's 👍: many people open a new issue rather than vote on the one that's there. Nothing
@@ -12,7 +13,7 @@ import { all, github } from './close-stale.mjs';
 
 /** The pinned issue this writes to. */
 const PINNED = 1716;
-export const MIN_VOTES = 5;
+export const MIN_VOTES = 3;
 export const MAX_LISTED = 20;
 const MAINTAINERS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 const PLANNED = 'Planned / 已排入计划';
@@ -76,6 +77,12 @@ Open/Save dialogs in other apps: see #1288. / 其他程序的「打开／保存�
 `;
 }
 
+/** Whether two texts of the pinned issue differ only in their "Updated" date (and line ends). */
+export function sameList(a, b) {
+  const plain = (text) => text.replace(/\r\n/g, '\n').replace(/^\*Updated .*\*$/m, '').trim();
+  return plain(a) === plain(b);
+}
+
 const ISSUES = `query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     issues(first: 100, after: $after) {
@@ -128,6 +135,11 @@ async function main() {
   const body = render(ranked, new Date().toISOString().slice(0, 10));
   console.log(body);
   if (process.env.DRY_RUN === 'true') return;
+  const { data: now } = await github('GET', `/repos/${repo}/issues/${PINNED}`);
+  if (sameList(now.body ?? '', body)) {
+    console.log('the list is the same as on the issue; nothing written');
+    return;
+  }
   await github('PATCH', `/repos/${repo}/issues/${PINNED}`, { body });
 }
 

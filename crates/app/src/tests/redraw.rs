@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Views redraw when the shared state they draw from changes, in every window and tab
 //! (`redraw.rs`). With view caching a view is drawn again only when it was notified, so each test
 //! checks both: that the view was notified, and that it was drawn again.

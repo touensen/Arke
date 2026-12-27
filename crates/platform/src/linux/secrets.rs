@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Remembered passwords: the desktop's keyring through the Secret Service D-Bus API (GNOME
 //! Keyring, KWallet, KeePassXC), Linux's counterpart of Windows' Credential Manager. Written only
 //! when the user ticks "Remember"; never in settings or any file of Arke's.

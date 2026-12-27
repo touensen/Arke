@@ -1,9 +1,14 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for windows and sessions: single window mode routing what other programs and a
 //! second `arke.exe` ask for (`open_request.rs`), and the last session saving and restoring
 //! every window (`session.rs`).
 
 use super::*;
 use crate::instance::OpenRequest;
+use crate::session_state::SessionState;
 use crate::settings::{
     Session, SessionTab, SessionWindow, SettingsStore, StartLocation, WindowPlace,
 };
@@ -18,6 +23,17 @@ fn services(fs: &Arc<FakeFs>) -> Services {
         shell: Arc::new(FakeShell::default()),
         remotes: crate::remote_shell::test_remotes(),
     }
+}
+
+/// A window whose size changes as it is shown is laid out for the size it has then (#1756): one
+/// that came back behind another had its contents too small until it was clicked.
+#[gpui::test]
+fn a_window_fills_the_size_it_is_shown_with(cx: &mut TestAppContext) {
+    let shown = gpui::size(gpui::px(900.), gpui::px(700.));
+    cx.resize_next_window_when_shown(shown);
+    let (_ws, cx) = setup_workspace(cx, fake_fs(), r"C:\a");
+    cx.run_until_parked();
+    assert_eq!(cx.update(|window, _| window.viewport_size()), shown);
 }
 
 fn fake_fs() -> Arc<FakeFs> {
@@ -38,11 +54,18 @@ fn settings(cx: &mut TestAppContext, f: impl FnOnce(&mut crate::settings::Settin
     });
 }
 
+/// The session state with `f` applied, as read with the settings: before [`settings`], which says
+/// they were read.
+fn last_session(cx: &mut TestAppContext, f: impl FnOnce(&mut SessionState)) {
+    cx.update(|cx| SettingsStore::global(cx).read(cx).state.change(f));
+}
+
 fn saved_windows(cx: &mut TestAppContext) -> Vec<SessionWindow> {
     cx.update(|cx| {
         SettingsStore::global(cx)
             .read(cx)
-            .settings
+            .state
+            .get()
             .session_windows
             .clone()
     })
@@ -100,6 +123,7 @@ fn tab(path: &str) -> SessionTab {
         home: false,
         page: None,
         expanded: Vec::new(),
+        searches: Vec::new(),
         other: serde_json::Map::new(),
     }
 }
@@ -142,13 +166,15 @@ fn last_active(cx: &mut TestAppContext) -> Option<gpui::AnyWindowHandle> {
 /// "Last tabs" and a last session of two windows: one on `C:\a` and `C:\b` (used last), one on
 /// `C:\c`.
 fn two_saved_windows(cx: &mut TestAppContext, single_window: bool) {
-    settings(cx, |s| {
-        s.start_location = StartLocation::LastSession;
-        s.single_window = single_window;
+    last_session(cx, |s| {
         s.session_windows = vec![
             saved_window(&[r"C:\a", r"C:\b"], None),
             saved_window(&[r"C:\c"], None),
         ];
+    });
+    settings(cx, |s| {
+        s.start_location = StartLocation::LastSession;
+        s.single_window = single_window;
     });
 }
 
@@ -166,11 +192,13 @@ fn saved_window(paths: &[&str], place: Option<WindowPlace>) -> SessionWindow {
     SessionWindow {
         session: Session {
             workspace: None,
+            split: None,
             tabs: paths.iter().map(|path| tab(path)).collect(),
             active: 0,
             other: serde_json::Map::new(),
         },
         place,
+        taskbar: None,
     }
 }
 
@@ -229,6 +257,24 @@ fn single_window_mode_opens_what_comes_from_outside_as_tabs(cx: &mut TestAppCont
         3,
         "the first window keeps its tabs"
     );
+
+    // The folder handler's `opennewwindow`, which Windows also runs for a plain open: the
+    // setting wins there (#2300).
+    let handled = cx.update(|cx| {
+        let from_handler = OpenRequest {
+            from_handler: true,
+            ..request(Some(r"C:\d"), true)
+        };
+        crate::open_request::handle_open(cx, &services, from_handler, Instant::now())
+    });
+    assert!(handled);
+    cx.run_until_parked();
+    assert_eq!(workspaces(cx).len(), 2, "no third window");
+    let shown: usize = workspaces(cx)
+        .into_iter()
+        .map(|w| tabs_of(w, cx).len())
+        .sum();
+    assert_eq!(shown, 5, "a tab in the window used last");
 }
 
 /// Single window mode off: as before, each folder from outside gets a window of its own.
@@ -549,8 +595,7 @@ fn every_open_window_is_saved_and_closing_one_drops_only_it(cx: &mut TestAppCont
     cx.run_until_parked();
     assert!(workspaces(cx).is_empty());
     assert_eq!(saved_firsts(cx), [p(r"C:\a")]);
-    let session = cx.update(|cx| SettingsStore::global(cx).read(cx).settings.session.clone());
-    assert_eq!(session.tabs.len(), 2, "what older versions read too");
+    assert_eq!(saved_windows(cx)[0].session.tabs.len(), 2);
 }
 
 /// "New windows open to: Last tabs" brings back every window of the last session, each with its
@@ -574,14 +619,14 @@ fn last_tabs_restores_every_window(cx: &mut TestAppContext) {
         maximized: false,
         other: serde_json::Map::new(),
     };
-    settings(cx, |s| {
-        s.start_location = StartLocation::LastSession;
+    last_session(cx, |s| {
         s.session_windows = vec![
             saved_window(&[r"C:\a", r"C:\b"], None),
             saved_window(&[r"C:\c"], Some(place)),
             saved_window(&[r"C:\d"], None),
         ];
     });
+    settings(cx, |s| s.start_location = StartLocation::LastSession);
     let services = services(&fs);
     let opened = cx
         .update(|cx| crate::app_windows::open_explorer(cx, &services, None, None, Instant::now()));
@@ -637,13 +682,13 @@ fn last_tabs_restores_every_window_when_settings_arrive_late(cx: &mut TestAppCon
         })
     };
     let cx = &mut vcx.cx;
-    settings(cx, |s| {
-        s.start_location = StartLocation::LastSession;
+    last_session(cx, |s| {
         s.session_windows = vec![
             saved_window(&[r"C:\b", r"C:\c"], None),
             saved_window(&[r"C:\d"], None),
         ];
     });
+    settings(cx, |s| s.start_location = StartLocation::LastSession);
     settle(cx);
     let windows = workspaces(cx);
     assert_eq!(windows.len(), 2);
@@ -689,15 +734,19 @@ fn a_window_opened_before_the_settings_goes_where_the_last_one_was(cx: &mut Test
     let late = open(cx);
     let goes = |cx: &mut TestAppContext, window: gpui::WindowHandle<Workspace>, asked, start| {
         let mut saved = crate::settings::Settings {
+            single_window: true,
+            ..Default::default()
+        };
+        let last = SessionState {
             window: Some(at(40.)),
             session_windows: vec![saved_window(&[r"C:\a"], Some(at(80.)))],
-            single_window: true,
             ..Default::default()
         };
         let place = |saved: &crate::settings::Settings, cx: &mut TestAppContext| {
             cx.update(|cx| {
                 let ws = window.read(cx).unwrap();
-                ws.place_on_reading(asked, start, saved, cx).map(|p| p.x)
+                ws.place_on_reading(asked, start, saved, &last, cx)
+                    .map(|p| p.x)
             })
         };
         let single = place(&saved, cx);
@@ -727,7 +776,7 @@ fn a_window_opened_before_the_settings_goes_where_the_last_one_was(cx: &mut Test
 fn each_later_window_opens_a_step_beside_the_one_in_use(cx: &mut TestAppContext) {
     let fs = fake_fs();
     no_window_yet(cx);
-    settings(cx, |s| {
+    last_session(cx, |s| {
         s.window = Some(WindowPlace {
             x: 40.,
             y: 50.,
@@ -737,6 +786,7 @@ fn each_later_window_opens_a_step_beside_the_one_in_use(cx: &mut TestAppContext)
             other: serde_json::Map::new(),
         });
     });
+    settings(cx, |_| {});
     let services = services(&fs);
     let mut places = Vec::new();
     for _ in 0..3 {
@@ -916,20 +966,57 @@ fn the_front_window_stays_in_front_when_windows_behind_activate(cx: &mut TestApp
         })
         .detach();
     });
-    settings(cx, |s| {
-        s.start_location = StartLocation::LastSession;
+    last_session(cx, |s| {
         s.session_windows = vec![
             saved_window(&[r"C:\a"], None),
             saved_window(&[r"C:\b"], None),
             saved_window(&[r"C:\c"], None),
         ];
     });
+    settings(cx, |s| s.start_location = StartLocation::LastSession);
     let services = services(&fs);
     cx.update(|cx| crate::app_windows::open_explorer(cx, &services, None, None, Instant::now()));
     settle(cx);
     let front = window_on(cx, r"C:\a");
     assert_eq!(last_active(cx), Some(front.into()));
     assert_eq!(saved_firsts(cx), [p(r"C:\a"), p(r"C:\b"), p(r"C:\c")]);
+}
+
+/// The last session's windows open in the order they had in the taskbar, the one used last ends up
+/// in front, and both orders are saved again as they were, so the next start is the same (#1730).
+/// They used to open by last use, which turned the taskbar around at every restart.
+#[gpui::test]
+fn restored_windows_keep_their_order_in_the_taskbar(cx: &mut TestAppContext) {
+    let fs = fake_fs();
+    no_window_yet(cx);
+    let at = |taskbar: u32, path: &str| SessionWindow {
+        taskbar: Some(taskbar),
+        ..saved_window(&[path], None)
+    };
+    last_session(cx, |s| {
+        // Used last first: c, a, b. In the taskbar: a, b, c.
+        s.session_windows = vec![at(2, r"C:\c"), at(0, r"C:\a"), at(1, r"C:\b")];
+    });
+    settings(cx, |s| s.start_location = StartLocation::LastSession);
+    let services = services(&fs);
+    cx.update(|cx| crate::app_windows::open_explorer(cx, &services, None, None, Instant::now()));
+    settle(cx);
+    let opened: Vec<Vec<Option<PathBuf>>> =
+        workspaces(cx).into_iter().map(|w| tabs_of(w, cx)).collect();
+    assert_eq!(
+        opened,
+        [
+            vec![Some(p(r"C:\a"))],
+            vec![Some(p(r"C:\b"))],
+            vec![Some(p(r"C:\c"))],
+        ],
+        "opened in the taskbar's order"
+    );
+    let front = window_on(cx, r"C:\c");
+    assert_eq!(last_active(cx), Some(front.into()), "the one used last");
+    assert_eq!(saved_firsts(cx), [p(r"C:\c"), p(r"C:\a"), p(r"C:\b")]);
+    let taskbar: Vec<Option<u32>> = saved_windows(cx).iter().map(|w| w.taskbar).collect();
+    assert_eq!(taskbar, [Some(2), Some(0), Some(1)]);
 }
 
 /// A second `arke.exe` waits for its answer for 2 s, then opens a window of its own: the request
@@ -939,12 +1026,12 @@ fn the_front_window_stays_in_front_when_windows_behind_activate(cx: &mut TestApp
 fn restoring_answers_after_the_front_window_and_opens_at_most_twenty(cx: &mut TestAppContext) {
     let fs = fake_fs();
     no_window_yet(cx);
-    settings(cx, |s| {
-        s.start_location = StartLocation::LastSession;
+    last_session(cx, |s| {
         s.session_windows = (0..25)
             .map(|i| saved_window(&[[r"C:\a", r"C:\b", r"C:\c"][i % 3]], None))
             .collect();
     });
+    settings(cx, |s| s.start_location = StartLocation::LastSession);
     let services = services(&fs);
     let handled = cx.update(|cx| {
         crate::open_request::handle_open(cx, &services, request(None, false), Instant::now())
@@ -969,56 +1056,163 @@ fn settings_file(name: &str, json: &str) -> (PathBuf, tempfile::TempDir) {
     (path, guard)
 }
 
+/// Waits until `done` holds, which a thread of its own makes so.
+fn wait_for_thread(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// The settings file read slowly (%APPDATA% on a network share): a folder visited and Arke
-/// quitting before it is read leave the file as it was, instead of the defaults.
+/// quitting before it is read leave the files as they were, instead of the defaults.
 #[gpui::test]
 fn nothing_is_written_before_the_settings_file_is_read(cx: &mut TestAppContext) {
     let saved = r#"{"show_hidden": true, "recent": ["C:\\old"]}"#;
     let (path, _guard) = settings_file("unread", saved);
     let store = cx.update(|cx| SettingsStore::reading_slowly(path.clone(), cx));
-    store.update(cx, |s, cx| {
-        s.update(|st| st.remember(Path::new(r"C:\new")), cx);
-    });
+    store.update(cx, |s, _| s.state.remember(Path::new(r"C:\new"), true));
     cx.executor().advance_clock(Duration::from_secs(2));
     cx.run_until_parked();
+    cx.update(crate::session_state::save_soon);
     // A write would run on a thread of its own.
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
     cx.quit();
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+    assert!(!crate::session_state::path_beside(&path).exists());
 }
 
-/// Folders visited before the file was read join it, and are written even when Arke quits right
-/// after (the write at quit is for a change newer than any written).
+/// An older version's settings file read late: its recent folders move to the session file with
+/// the folders visited before it was read in front, written even when Arke quits right after, and
+/// the settings file keeps its settings without them.
 #[gpui::test]
 fn folders_visited_before_the_file_is_read_are_written_with_it(cx: &mut TestAppContext) {
     let (path, _guard) = settings_file("late", r#"{"show_hidden": true, "recent": ["C:\\old"]}"#);
     let store = cx.update(|cx| SettingsStore::reading_slowly(path.clone(), cx));
-    store.update(cx, |s, cx| {
-        s.update(|st| st.remember(Path::new(r"C:\new")), cx);
-    });
+    store.update(cx, |s, _| s.state.remember(Path::new(r"C:\new"), true));
     cx.executor().advance_clock(Duration::from_secs(2));
     cx.run_until_parked();
     std::thread::sleep(Duration::from_millis(200));
     store.update(cx, |s, cx| s.finish_reading(&path, cx));
     cx.quit();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let written = loop {
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
-        if text.contains("new") {
-            break text;
-        }
-        assert!(Instant::now() < deadline, "not written: {text}");
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let written: serde_json::Value = serde_json::from_str(&written).unwrap();
-    assert_eq!(written["show_hidden"], true, "{written}");
+    let session = crate::session_state::path_beside(&path);
+    wait_for_thread("the session written at quit", || {
+        std::fs::read_to_string(&session).is_ok_and(|text| text.contains("new"))
+    });
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&session).unwrap()).unwrap();
     assert_eq!(
         written["recent"],
         serde_json::json!([r"C:\new", r"C:\old"]),
         "{written}"
     );
+    let settings: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(settings["show_hidden"], true, "{settings}");
+    assert!(settings.get("recent").is_none(), "{settings}");
+}
+
+/// The unsaved tabs opened again leave the workspaces' file for the session's, which has them by
+/// the time they are gone from the other.
+#[gpui::test]
+fn opened_unsaved_tabs_are_in_one_file_or_the_other(cx: &mut TestAppContext) {
+    use crate::saved_workspaces::WorkspaceStore;
+    let (path, guard) = settings_file("unsaved", "{}");
+    let workspaces = guard.path().join("workspaces.json");
+    std::fs::write(
+        &workspaces,
+        r#"{"version": 2, "workspaces": [], "unsaved": {"tabs": [{"panes": ["C:\\b"]}]}}"#,
+    )
+    .unwrap();
+    let session = crate::session_state::path_beside(&path);
+    let store = cx.update(|cx| SettingsStore::reading_slowly(path.clone(), cx));
+    store.update(cx, |s, cx| s.finish_reading(&path, cx));
+    let kept = cx.update(|cx| WorkspaceStore::init(Some(workspaces.clone()), cx));
+    let (ws, vcx) = setup_workspace(cx, fake_fs(), r"C:\a");
+    let view = ws.update(vcx, |ws, _| ws.active_view().clone());
+    wait_until(vcx, &view, "a", loaded(r"C:\a"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let wait = |vcx: &mut VisualTestContext| {
+        assert!(Instant::now() < deadline, "the files weren't used");
+        std::thread::sleep(Duration::from_millis(5));
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        vcx.run_until_parked();
+    };
+    while !kept.read_with(vcx, |s, _| s.loaded()) {
+        wait(vcx);
+    }
+    ws.update_in(vcx, Workspace::open_unsaved_tabs);
+    let text = |path: &Path| std::fs::read_to_string(path).unwrap_or_default();
+    while !text(&workspaces).contains("workspaces") || text(&workspaces).contains(r"C:\\b") {
+        wait(vcx);
+    }
+    assert!(text(&session).contains(r"C:\\b"), "{}", text(&session));
+}
+
+/// Opening folders writes no file (0.14.2): the recent folders and the tabs change in memory and
+/// are written once, when no Arke window is in front any more, and not again while nothing
+/// changed; a window closing writes what changed since. The settings file isn't written at all.
+#[gpui::test]
+fn opening_folders_writes_nothing_until_arke_is_left(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let session = crate::session_state::path_beside(&path);
+    let store = cx.update(|cx| SettingsStore::reading_slowly(path.clone(), cx));
+    store.update(cx, |s, cx| s.finish_reading(&path, cx));
+    let writes = move |cx: &mut TestAppContext| store.read_with(cx, |s, _| s.state.writes());
+    let (ws, vcx) = setup_workspace(cx, fake_fs(), r"C:\a");
+    let view = ws.update(vcx, |ws, _| ws.active_view().clone());
+    wait_until(vcx, &view, "a", loaded(r"C:\a"));
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    // 52 folders opened, the last one `C:\a`.
+    for round in 0..52 {
+        let to = [r"C:\b", r"C:\c", r"C:\d", r"C:\a"][round % 4];
+        view.update(vcx, |v, cx| v.navigate(p(to), arke_core::NavKind::New, cx));
+        wait_until(vcx, &view, to, loaded(to));
+    }
+    vcx.run_until_parked();
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(writes(&mut vcx.cx), 0, "nothing written while browsing");
+    assert!(!session.exists() && !path.exists());
+
+    // Another program comes in front: written once.
+    vcx.deactivate_window();
+    wait_for_thread("written on leaving Arke", || session.exists());
+    wait_for_thread("counted", || writes(&mut vcx.cx) == 1);
+    let text = std::fs::read_to_string(&session).unwrap();
+    let written: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(written["recent"][0], r"C:\a", "{text}");
+    assert_eq!(
+        written["session_windows"][0]["tabs"][0]["panes"][0], r"C:\a",
+        "{text}"
+    );
+
+    // Back and away again with nothing changed: not written again.
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    vcx.deactivate_window();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(writes(&mut vcx.cx), 1, "nothing changed");
+
+    // One more folder, then the window closes: written again.
+    vcx.update(|window, _| window.activate_window());
+    view.update(vcx, |v, cx| {
+        v.navigate(p(r"C:\c"), arke_core::NavKind::New, cx);
+    });
+    wait_until(vcx, &view, "c", loaded(r"C:\c"));
+    vcx.update(|window, _| window.remove_window());
+    vcx.run_until_parked();
+    wait_for_thread("written on closing", || writes(&mut vcx.cx) == 2);
+    assert!(
+        std::fs::read_to_string(&session)
+            .unwrap()
+            .contains(r"C:\\c")
+    );
+    assert!(!path.exists(), "the settings file is never written");
 }
 
 /// #1107: a tab pinned in the window, which is then closed, comes back in the next window with
@@ -1044,14 +1238,15 @@ fn a_tab_pinned_then_closed_with_the_window_comes_back(cx: &mut TestAppContext) 
         workspaces(cx)[0]
     };
     let window = open(cx, Some(r"C:\a"));
+    // The last folder is remembered once a folder lands, from a listing on a thread of its own
+    // that parking doesn't wait for: a's before b's, and b's before the window is closed.
+    loaded_view(cx, window, r"C:\a");
     window
         .update(cx, |ws, window, cx| {
             ws.open_tab(p(r"C:\b"), 1, true, window, cx);
         })
         .unwrap();
     settle(cx);
-    // The last folder is remembered once a folder lands, from a listing on a thread of its own
-    // that parking doesn't wait for: closed before then, it is still a's, or none at all.
     loaded_view(cx, window, r"C:\b");
     window.update(cx, |ws, _, cx| ws.toggle_pin(1, cx)).unwrap();
     settle(cx);
@@ -1072,7 +1267,7 @@ fn a_tab_pinned_then_closed_with_the_window_comes_back(cx: &mut TestAppContext) 
     }
     // The last folder is another one: it opens beside the pinned tab, which stays in front.
     window_close(cx);
-    settings(cx, |s| s.recent.insert(0, p(r"C:\c")));
+    last_session(cx, |s| s.recent.insert(0, p(r"C:\c")));
     let reopened = open(cx, None);
     assert_eq!(
         tabs_of(reopened, cx),
@@ -1096,6 +1291,7 @@ fn saved_window_with_pins(paths: &[&str], pinned: &[&str]) -> SessionWindow {
     SessionWindow {
         session: Session {
             workspace: None,
+            split: None,
             tabs: paths
                 .iter()
                 .map(|path| SessionTab {
@@ -1107,6 +1303,7 @@ fn saved_window_with_pins(paths: &[&str], pinned: &[&str]) -> SessionWindow {
             other: serde_json::Map::new(),
         },
         place: None,
+        taskbar: None,
     }
 }
 
@@ -1116,13 +1313,13 @@ fn saved_window_with_pins(paths: &[&str], pinned: &[&str]) -> SessionWindow {
 fn pinned_tabs_come_back_when_last_tabs_is_off(cx: &mut TestAppContext) {
     let fs = fake_fs();
     no_window_yet(cx);
-    settings(cx, |s| {
-        s.start_location = StartLocation::Home;
+    last_session(cx, |s| {
         s.session_windows = vec![saved_window_with_pins(
             &[r"C:\a", r"C:\b", r"C:\c"],
             &[r"C:\a", r"C:\c"],
         )];
     });
+    settings(cx, |s| s.start_location = StartLocation::Home);
     let services = services(&fs);
     assert!(cx.update(|cx| crate::app_windows::open_explorer(
         cx,
@@ -1153,13 +1350,13 @@ fn pinned_tabs_come_back_when_last_tabs_is_off(cx: &mut TestAppContext) {
 fn pinned_tabs_come_back_around_a_folder_asked_for(cx: &mut TestAppContext) {
     let fs = fake_fs();
     no_window_yet(cx);
-    settings(cx, |s| {
-        s.start_location = StartLocation::Home;
+    last_session(cx, |s| {
         s.session_windows = vec![saved_window_with_pins(
             &[r"C:\a", r"C:\b", r"C:\c"],
             &[r"C:\a", r"C:\c"],
         )];
     });
+    settings(cx, |s| s.start_location = StartLocation::Home);
     let services = services(&fs);
     let opened = cx.update(|cx| {
         crate::app_windows::open_explorer(cx, &services, Some(p(r"C:\d")), None, Instant::now())
@@ -1182,15 +1379,95 @@ fn pinned_tabs_come_back_around_a_folder_asked_for(cx: &mut TestAppContext) {
     });
 }
 
+/// #2604: a tab pinned on Home came back as the folder under Home, and one on the Recycle Bin as
+/// the folder under that. A pinned folder isn't the Home tab a window starts with either, though
+/// Home lies over that folder.
+#[gpui::test]
+fn a_pinned_page_comes_back_as_the_page(cx: &mut TestAppContext) {
+    use crate::settings::SessionPage;
+    let fs = fake_fs();
+    let home = crate::app_windows::home_folder();
+    fs.insert_many(&home, 1);
+    let pinned = |path: &Path| SessionTab {
+        pinned: true,
+        ..tab(&path.to_string_lossy())
+    };
+    let on_home = SessionTab {
+        home: true,
+        ..pinned(Path::new(r"C:\a"))
+    };
+    let bin = SessionTab {
+        page: Some(SessionPage::Recycle),
+        ..pinned(Path::new(r"C:\a"))
+    };
+    no_window_yet(cx);
+    let services = services(&fs);
+    let start = |cx: &mut TestAppContext, at, tabs: Vec<SessionTab>, asked: Option<PathBuf>| {
+        last_session(cx, |s| {
+            let session = Session {
+                tabs,
+                ..Session::default()
+            };
+            s.session_windows = vec![SessionWindow {
+                session,
+                ..saved_window(&[], None)
+            }];
+        });
+        settings(cx, |s| s.start_location = at);
+        assert!(cx.update(|cx| {
+            crate::app_windows::open_explorer(cx, &services, asked, None, Instant::now())
+        }));
+        settle(cx);
+        let window = workspaces(cx)[0];
+        let shown: Vec<_> = cx.update(|cx| {
+            let ws = window.read(cx).unwrap();
+            let tabs = ws.session_snapshot(cx).tabs;
+            tabs.into_iter()
+                .map(|t| (t.pinned, t.home, t.page, t.panes[0].clone()))
+                .collect()
+        });
+        window_close(cx);
+        shown
+    };
+    let a = p(r"C:\a");
+
+    let tabs = vec![on_home.clone(), bin, pinned(&a)];
+    let shown = start(cx, StartLocation::Home, tabs, None);
+    assert_eq!(
+        shown,
+        [
+            (true, true, None, a.clone()),
+            (true, false, Some(SessionPage::Recycle), a.clone()),
+            (true, false, None, a.clone()),
+            (false, false, None, home.clone()),
+        ]
+    );
+    // The folder under it asked for: not that tab.
+    let asked = Some(a.clone());
+    let shown = start(cx, StartLocation::Home, vec![on_home.clone()], asked);
+    assert_eq!(
+        shown,
+        [(true, true, None, a.clone()), (false, false, None, a)]
+    );
+    // Starting on Home: the pinned tab on Home is the one it starts with, one on a folder isn't.
+    let shown = start(cx, StartLocation::HomePage, vec![on_home], None);
+    assert_eq!(shown, [(true, true, None, home.clone())]);
+    let shown = start(cx, StartLocation::HomePage, vec![pinned(&home)], None);
+    assert_eq!(
+        shown,
+        [(true, false, None, home.clone()), (false, true, None, home)]
+    );
+}
+
 /// Without a pinned tab in the last session, the start location alone decides, as before.
 #[gpui::test]
 fn no_pinned_tabs_leaves_the_start_alone(cx: &mut TestAppContext) {
     let fs = fake_fs();
     no_window_yet(cx);
-    settings(cx, |s| {
-        s.start_location = StartLocation::Home;
+    last_session(cx, |s| {
         s.session_windows = vec![saved_window(&[r"C:\a", r"C:\b"], None)];
     });
+    settings(cx, |s| s.start_location = StartLocation::Home);
     let services = services(&fs);
     assert!(cx.update(|cx| crate::app_windows::open_explorer(
         cx,
@@ -1233,7 +1510,8 @@ fn a_pinned_tab_is_saved_when_last_tabs_is_off(cx: &mut TestAppContext) {
     let pinned = cx.update(|cx| {
         SettingsStore::global(cx)
             .read(cx)
-            .settings
+            .state
+            .get()
             .last_pinned_tabs()
     });
     assert_eq!(
@@ -1246,17 +1524,18 @@ fn a_pinned_tab_is_saved_when_last_tabs_is_off(cx: &mut TestAppContext) {
     );
 }
 
-/// The emailed log (#913's kind): `.7z` files set to open with Arke. Arke started with one shows it
-/// selected in its folder and says why it doesn't open it, instead of handing it back to Windows,
-/// which started Arke with it again every 130 ms, a window each time. A file of another type still
-/// opens with its program.
+/// The emailed log (#913's kind): files set to open with Arke, which has nothing to open them with.
+/// Arke started with one shows it selected in its folder and says why it doesn't open it, instead
+/// of handing it back to Windows, which started Arke with it again every 130 ms, a window each
+/// time. A file of another type still opens with its program. The `.7z` of that log is an archive
+/// Arke goes into by now (`archives::an_archive_opens_as_its_type_does`).
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_file_that_opens_with_arke_is_shown_not_handed_back(cx: &mut TestAppContext) {
     let fs = fake_fs();
-    fs.insert_dir(r"C:\dl", vec![file("w.7z", 1), file("n.txt", 1)]);
+    fs.insert_dir(r"C:\dl", vec![file("w.cab", 1), file("n.txt", 1)]);
     let shell = Arc::new(FakeShell::default());
-    shell.arke_types.lock().push("7z".to_owned());
+    shell.arke_types.lock().push("cab".to_owned());
     let (ws, vcx) = setup_workspace(cx, Arc::clone(&fs), r"C:\a");
     let first = ws.update(vcx, |ws, _| ws.active_view().clone());
     wait_until(vcx, &first, "a", loaded(r"C:\a"));
@@ -1273,12 +1552,12 @@ fn a_file_that_opens_with_arke_is_shown_not_handed_back(cx: &mut TestAppContext)
     };
 
     let before = window_ids(cx);
-    let window = opened_window(cx, &before, |cx| open(cx, r"C:\dl\w.7z"));
+    let window = opened_window(cx, &before, |cx| open(cx, r"C:\dl\w.cab"));
     let view = loaded_view(cx, window, r"C:\dl");
     until(cx, "the file selected, with a note", |cx| {
         cx.update(|cx| {
             let v = view.read(cx);
-            selected_names(v) == ["w.7z"] && v.error.is_some()
+            selected_names(v) == ["w.cab"] && v.error.is_some()
         })
     });
     assert!(shell.opened.lock().is_empty(), "not handed back to Windows");

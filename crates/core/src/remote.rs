@@ -1,7 +1,11 @@
-//! Remote locations (SFTP, WebDAV, phones and other portable devices over MTP) as paths.
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
+//! Remote locations (SFTP, WebDAV, FTP, phones and other portable devices over MTP) as paths.
 //!
 //! A remote folder travels through Arke as an ordinary `PathBuf` holding its URL, like
-//! `sftp://alice@nas:2222/home/alice`, `https://dav.example.com/files` or
+//! `sftp://alice@nas:2222/home/alice`, `https://dav.example.com/files`, `ftp://nas/pub` or
 //! `mtp://pixel-7-3fa2c1/Internal shared storage/DCIM` (a phone: the host is the device's key,
 //! see `arke-remote`'s `mtp.rs`). History, tabs, the
 //! sidebar and the directory service then work unchanged; only the few places that take paths
@@ -25,6 +29,8 @@ pub enum Scheme {
     Davs,
     /// A phone or other portable device on this PC, over Windows Portable Devices (`mtp://`).
     Mtp,
+    /// Plain FTP, without encryption (`ftp://`).
+    Ftp,
 }
 
 impl Scheme {
@@ -34,6 +40,7 @@ impl Scheme {
             Self::Sftp => 22,
             Self::Dav => 80,
             Self::Davs => 443,
+            Self::Ftp => 21,
             // No port: a device on this PC.
             Self::Mtp => 0,
         }
@@ -46,12 +53,23 @@ impl Scheme {
             Self::Dav => "http",
             Self::Davs => "https",
             Self::Mtp => "mtp",
+            Self::Ftp => "ftp",
         }
     }
 
     /// WebDAV (either transport).
     pub const fn is_dav(self) -> bool {
         matches!(self, Self::Dav | Self::Davs)
+    }
+
+    /// FTP.
+    pub const fn is_ftp(self) -> bool {
+        matches!(self, Self::Ftp)
+    }
+
+    /// Sends the password and the contents as they are, unencrypted: plain http and FTP.
+    pub const fn is_unencrypted(self) -> bool {
+        matches!(self, Self::Dav | Self::Ftp)
     }
 
     /// A portable device on this PC (a phone), not a server.
@@ -65,6 +83,7 @@ impl Scheme {
             "http" | "dav" | "webdav" => Some(Self::Dav),
             "https" | "davs" | "webdavs" => Some(Self::Davs),
             "mtp" => Some(Self::Mtp),
+            "ftp" => Some(Self::Ftp),
             _ => None,
         }
     }
@@ -85,9 +104,17 @@ pub struct RemoteUrl {
     pub path: String,
 }
 
-/// Whether the path is a remote location (cheap prefix check, no full parse).
+/// Whether the path is a remote location (cheap prefix check, no full parse): on a server or a
+/// phone. The answer "no" doesn't mean it is on this PC's disk: for that ask
+/// [`crate::site::off_disk`].
 pub fn is_remote(path: &Path) -> bool {
     path.to_str().is_some_and(|s| split_scheme(s).is_some())
+}
+
+/// Whether `text` starts as an address but names no server or device (`mtp://`, `https://`): there
+/// is nothing to open or list there, and it is no name in a folder either.
+pub fn names_no_target(text: &str) -> bool {
+    split_scheme(text).is_some() && RemoteUrl::parse(text, false).is_none()
 }
 
 /// `text` as an `http(s)://` address a browser could open, where it says nothing of being a WebDAV
@@ -105,8 +132,48 @@ pub fn web_address(text: &str) -> Option<RemoteUrl> {
     RemoteUrl::parse_input(text).filter(|url| url.user.is_none())
 }
 
+/// A path as the log shows it: a remote location without the user name in its address, since a log
+/// is shared (Report a problem) and `https://alice@host/dir` names who signed in where. Everything
+/// else prints as it is, so this costs a local path no more than `Path::display` does.
+pub struct Logged<'a>(pub &'a Path);
+
+impl fmt::Display for Logged<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(text) = self.0.to_str()
+            && split_scheme(text).is_some()
+            && let Some(url) = RemoteUrl::from_path(self.0)
+            && url.user.is_some()
+        {
+            return write!(f, "{}", RemoteUrl { user: None, ..url });
+        }
+        write!(f, "{}", self.0.display())
+    }
+}
+
 /// `scheme://rest` -> (scheme, rest). Also accepts `scheme:\\rest`, which is what a URL becomes
 /// after a round trip through Windows path normalization.
+/// What was typed or pasted as a remote address with a password in it, as File Explorer takes one
+/// (`ftp://user:password@host/dir`, #1169): the address without the password, and the password
+/// (`%XX` escapes decoded). `None` when it names no password. The password is for signing in
+/// this session alone: never part of a path, which shows in the path bar, tabs, history and the
+/// log.
+pub fn split_password(text: &str) -> Option<(String, String)> {
+    let text = text.trim().trim_matches('"').trim();
+    let (_, rest) = split_scheme(text)?;
+    let end = rest.find(['/', '\\']).unwrap_or(rest.len());
+    // The last `@` ends the user and password: one in the password needn't be escaped.
+    let at = rest[..end].rfind('@')?;
+    let (user, password) = rest[..at].split_once(':')?;
+    if user.is_empty() {
+        return None;
+    }
+    let scheme = &text[..text.len() - rest.len()];
+    Some((
+        format!("{scheme}{user}{}", &rest[at..]),
+        percent_decode(password),
+    ))
+}
+
 fn split_scheme(s: &str) -> Option<(Scheme, &str)> {
     let colon = s.find(':')?;
     let scheme = Scheme::parse(&s[..colon])?;
@@ -316,17 +383,10 @@ impl fmt::Display for RemoteUrl {
     }
 }
 
-/// Canonical form of a remote path; local paths come back unchanged.
-pub fn canonical(path: PathBuf) -> PathBuf {
-    match RemoteUrl::from_path(&path) {
-        Some(url) => url.to_path(),
-        None => path,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::site::canonical;
 
     fn url(s: &str) -> RemoteUrl {
         RemoteUrl::from_path(Path::new(s)).unwrap()
@@ -398,6 +458,71 @@ mod tests {
         assert_eq!(url("webdav://h/x").to_string(), "http://h/x");
     }
 
+    /// The log names a location without who signed in to it; other paths print as they are.
+    #[test]
+    fn the_log_leaves_the_user_out_of_an_address() {
+        let logged = |text: &str| Logged(Path::new(text)).to_string();
+        assert_eq!(
+            logged("http://admin@192.168.4.3/dav/a"),
+            "http://192.168.4.3/dav/a"
+        );
+        assert_eq!(logged("sftp://me@corp.com@host:2222"), "sftp://host:2222");
+        assert_eq!(logged("https://host/dav"), "https://host/dav");
+        for same in [r"C:\Users\me@work", "me@host", "sftp://", r"\\nas\share"] {
+            assert_eq!(logged(same), same);
+        }
+    }
+
+    #[test]
+    fn parses_ftp_urls() {
+        let u = url("ftp://bob@files.example.com:2121/pub/My Files/");
+        assert_eq!(u.scheme, Scheme::Ftp);
+        assert_eq!(u.user.as_deref(), Some("bob"));
+        assert_eq!(u.port, 2121);
+        assert_eq!(u.path, "/pub/My Files");
+        assert_eq!(
+            u.to_string(),
+            "ftp://bob@files.example.com:2121/pub/My Files"
+        );
+        let bare = url("FTP://NAS");
+        assert_eq!((bare.scheme, bare.port), (Scheme::Ftp, 21));
+        assert_eq!(bare.user, None);
+        assert_eq!(bare.to_string(), "ftp://nas", "default port left out");
+        assert!(is_remote(Path::new("ftp://nas/x")));
+        assert!(u.scheme.is_ftp() && !u.scheme.is_dav() && !u.scheme.is_mtp());
+        assert!(Scheme::Ftp.is_unencrypted() && Scheme::Dav.is_unencrypted());
+        assert!(!Scheme::Davs.is_unencrypted() && !Scheme::Sftp.is_unencrypted());
+    }
+
+    /// #1169: an address typed with a password, as File Explorer takes one, comes apart into the
+    /// address without it and the password; one with an `@` or escapes in it too.
+    #[test]
+    fn a_typed_password_comes_out_of_the_address() {
+        assert_eq!(
+            split_password(" \"ftp://bob:s3cret@nas:2121/pub/My Files\" "),
+            Some((
+                "ftp://bob@nas:2121/pub/My Files".to_owned(),
+                "s3cret".to_owned()
+            ))
+        );
+        assert_eq!(
+            split_password("ftp://bob:p@ss:w%2Ford@nas"),
+            Some(("ftp://bob@nas".to_owned(), "p@ss:w/ord".to_owned()))
+        );
+        let (address, _) = split_password("sftp://me:pw@h/srv").unwrap();
+        assert_eq!(url(&address).user.as_deref(), Some("me"));
+        for none in [
+            "ftp://bob@nas/pub",
+            "ftp://nas/pub",
+            "ftp://:pw@nas",
+            "ftp://nas/a:b@c",
+            r"C:\a:b@c",
+            "https://example.com/x",
+        ] {
+            assert_eq!(split_password(none), None, "{none}");
+        }
+    }
+
     #[test]
     fn handles_ipv6_and_users_with_at_signs() {
         let u = url("sftp://[::1]:2200/srv");
@@ -415,7 +540,7 @@ mod tests {
             r"C:\Users",
             r"\\nas\share",
             "sftp:/one-slash",
-            "ftp://h/x",
+            "gopher://h/x",
             "sftp://",
             "sftp://h:99999/x",
             "sftp://h:0/x",

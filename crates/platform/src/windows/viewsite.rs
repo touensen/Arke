@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Opening a file "from a folder view", so the program that opens it can step through the folder.
 //!
 //! File Explorer opens a file through its view's context menu with the view as the site. When the
@@ -11,6 +15,9 @@
 //! `ShellExecuteEx` with `SEE_MASK_FLAG_HINST_IS_SITE`. What the activation reads is real; the
 //! rest answers like a view whose only item, selected and focused, is the opened file.
 //!
+//! "Open with" › an app does the same ([`open_as_class`], #2172): File Explorer's submenu hands
+//! the app its view as well, so Photos opened from it steps through the folder too.
+//!
 //! A folder's empty-space menu gets a site too ([`background_site`]): a view standing for the
 //! folder. Windows' Sharing extension asks it for the selection when "Give access to" is filled,
 //! and leaves the submenu empty without an answer.
@@ -18,9 +25,10 @@
 use std::ffi::c_void;
 use std::path::Path;
 
-use arke_core::{SortColumn, SortSpec};
+use arke_core::{SortColumn, SortKey, wide};
 use windows::Win32::Foundation::{
-    E_FAIL, E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_POINTER, POINT, PROPERTYKEY, S_FALSE,
+    E_FAIL, E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_POINTER, HINSTANCE, POINT, PROPERTYKEY,
+    S_FALSE,
 };
 use windows::Win32::Storage::EnhancedStorage::{
     PKEY_DateCreated, PKEY_DateModified, PKEY_FileAttributes, PKEY_ItemNameDisplay,
@@ -30,16 +38,20 @@ use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{
     CoTaskMemFree, IPersist_Impl, IServiceProvider, IServiceProvider_Impl,
 };
+use windows::Win32::System::Registry::{HKEY, HKEY_CLASSES_ROOT, KEY_READ, RegOpenKeyExW};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     _SVGIO, BHID_SFObject, BHID_SFUIObject, CM_COLUMNINFO, CM_ENUM_FLAGS, FOLDERVIEWMODE,
     FVM_DETAILS, FVTEXTTYPE, IColumnManager, IColumnManager_Impl, IFolderView, IFolderView_Impl,
     IFolderView2, IFolderView2_Impl, ILClone, ILFindLastID, ILIsEqual, IPersistIDList,
-    IPersistIDList_Impl, IShellItem, IShellItemArray, SHCreateItemFromIDList,
-    SHCreateShellItemArrayFromShellItem, SHParseDisplayName, SORT_ASCENDING, SORT_DESCENDING,
-    SORTCOLUMN, SVGIO_BACKGROUND, SVGIO_SELECTION, SVGIO_TYPE_MASK, SVSI_FOCUSED, SVSI_SELECT,
+    IPersistIDList_Impl, IShellItem, IShellItemArray, SEE_MASK_CLASSKEY, SEE_MASK_CLASSNAME,
+    SEE_MASK_FLAG_HINST_IS_SITE, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHCreateItemFromIDList,
+    SHCreateShellItemArrayFromShellItem, SHELLEXECUTEINFOW, SHParseDisplayName, SORT_ASCENDING,
+    SORT_DESCENDING, SORTCOLUMN, SVGIO_BACKGROUND, SVGIO_SELECTION, SVGIO_TYPE_MASK, SVSI_FOCUSED,
+    SVSI_SELECT, ShellExecuteExW,
 };
-use windows::core::{BOOL, GUID, Interface, PCSTR, PCWSTR, implement};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::{BOOL, GUID, Interface, Owned, PCSTR, PCWSTR, implement};
 
 /// The shell property a column sorts by, as the neighboring files query understands it.
 /// `Extension` and `Type` both use the type text (Explorer's Type column): the query rejects
@@ -49,8 +61,11 @@ const fn property(column: SortColumn) -> PROPERTYKEY {
         SortColumn::Name => PKEY_ItemNameDisplay,
         SortColumn::Modified => PKEY_DateModified,
         SortColumn::Created => PKEY_DateCreated,
-        // Windows' neighbors query has no pixel count here: by size is the nearest order.
-        SortColumn::Size | SortColumn::Dimensions => PKEY_Size,
+        // Windows' neighbors query has no pixel count, length or bitrate here: by size is the
+        // nearest order.
+        SortColumn::Size | SortColumn::Dimensions | SortColumn::Length | SortColumn::Bitrate => {
+            PKEY_Size
+        }
         SortColumn::Type | SortColumn::Extension => PKEY_ItemTypeText,
         SortColumn::Attributes => PKEY_FileAttributes,
     }
@@ -60,12 +75,12 @@ fn same_key(a: &PROPERTYKEY, b: &PROPERTYKEY) -> bool {
     a.fmtid == b.fmtid && a.pid == b.pid
 }
 
-/// `spec` as the view's sort columns: its keys in order, each property once, ending with the name
-/// (Arke breaks ties by name).
-pub(crate) fn sort_columns(spec: &SortSpec) -> Vec<SORTCOLUMN> {
+/// A sort's `keys` (`SortSpec::keys`) as the view's sort columns: in order, each property once,
+/// ending with the name (Arke breaks ties by name).
+pub(crate) fn sort_columns(keys: impl IntoIterator<Item = SortKey>) -> Vec<SORTCOLUMN> {
     let mut out: Vec<SORTCOLUMN> = Vec::new();
-    let keys = spec
-        .keys()
+    let keys = keys
+        .into_iter()
         .map(|k| (property(k.column), k.ascending))
         .chain(std::iter::once((PKEY_ItemNameDisplay, true)));
     for (propkey, ascending) in keys {
@@ -104,12 +119,13 @@ impl Drop for Pidl {
     }
 }
 
-/// The site for opening `file` from a view sorted by `spec`: answers `SID_SFolderView` with a
-/// stand-in view of the file's folder. `None` when the file or its folder can't be parsed.
-pub fn site(file: &Path, spec: &SortSpec) -> Option<IServiceProvider> {
+/// The site for opening `file` from a view sorted by `keys` (`SortSpec::keys`): answers
+/// `SID_SFolderView` with a stand-in view of the file's folder. `None` when the file or its folder
+/// can't be parsed.
+pub fn site(file: &Path, keys: impl IntoIterator<Item = SortKey>) -> Option<IServiceProvider> {
     let folder = Pidl::parse(file.parent()?).ok()?;
     let file = Pidl::parse(file).ok()?;
-    let sort = sort_columns(spec);
+    let sort = sort_columns(keys);
     let mut columns: Vec<PROPERTYKEY> = vec![PKEY_ItemNameDisplay];
     for c in &sort {
         if !columns.iter().any(|k| same_key(k, &c.propkey)) {
@@ -140,6 +156,75 @@ pub fn handler_wants_site(progid: Option<&str>) -> bool {
     progid
         .and_then(|p| p.get(..4))
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("AppX"))
+}
+
+/// What says how a file is opened, in place of the file's own type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Class {
+    /// A file type's class (ProgID).
+    Type(String),
+    /// What Windows keeps for a program itself, by its file name (`HKCR\Applications`). Given by
+    /// its key: by name it would be taken for a file of type `.exe`.
+    Program(String),
+}
+
+/// Opens `file` with the `verb` (`None`: the default one) of `class`, not with the type's default
+/// program, handing over `site` ([`site`]) when there is one. No message box on a failure. The
+/// class must have a program of its own for the verb: for one that has none, the shell runs a
+/// script itself (`open_with.rs`). A background thread with COM initialized (STA).
+pub(crate) fn open_as_class(
+    file: &Path,
+    class: &Class,
+    verb: Option<&str>,
+    site: Option<&IServiceProvider>,
+) -> windows::core::Result<()> {
+    let (class, key) = match class {
+        Class::Type(name) => (Some(wide(name)), None),
+        Class::Program(name) => {
+            let path = wide(format!(r"Applications\{name}"));
+            let mut key = HKEY::default();
+            // SAFETY: path is NUL-terminated; key receives a key owned by the Owned below.
+            unsafe {
+                RegOpenKeyExW(
+                    HKEY_CLASSES_ROOT,
+                    PCWSTR(path.as_ptr()),
+                    None,
+                    KEY_READ,
+                    &raw mut key,
+                )
+            }
+            .ok()?;
+            // SAFETY: just opened, and closed only by this.
+            (None, Some(unsafe { Owned::new(key) }))
+        }
+    };
+    // Past `MAX_PATH`, by a form short enough (#645).
+    let shown = crate::windows::long_path::shell_form(file);
+    let name = wide(shown.as_os_str());
+    let dir = shown.parent().map(|p| wide(p.as_os_str()));
+    let verb = verb.map(wide);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: u32::try_from(size_of::<SHELLEXECUTEINFOW>()).unwrap_or_default(),
+        // NOASYNC: return only once the app has been handed the file, while the site still lives.
+        // CLASSNAME, CLASSKEY: that app's class, not the type's default program.
+        fMask: SEE_MASK_NOASYNC
+            | SEE_MASK_FLAG_NO_UI
+            | class.as_ref().map_or(0, |_| SEE_MASK_CLASSNAME)
+            | key.as_ref().map_or(0, |_| SEE_MASK_CLASSKEY)
+            | site.map_or(0, |_| SEE_MASK_FLAG_HINST_IS_SITE),
+        lpVerb: verb.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
+        lpClass: class
+            .as_ref()
+            .map_or(PCWSTR::null(), |c| PCWSTR(c.as_ptr())),
+        hkeyClass: key.as_ref().map_or_else(HKEY::default, |k| **k),
+        lpFile: PCWSTR(name.as_ptr()),
+        lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+        nShow: SW_SHOWNORMAL.0,
+        hInstApp: site.map_or_else(HINSTANCE::default, |s| HINSTANCE(s.as_raw())),
+        ..Default::default()
+    };
+    // SAFETY: the strings, the key and the site outlive the call; the shell only borrows them.
+    unsafe { ShellExecuteExW(&raw mut info) }
 }
 
 /// The site for `folder`'s empty-space context menu: answers `SID_SFolderView` with a view that
@@ -189,8 +274,15 @@ mod com {
             }
             // SAFETY: ppv is a valid out pointer supplied by the caller.
             unsafe { *ppv = std::ptr::null_mut() };
-            // SAFETY: checked non-null above. SID_SFolderView is IID_IFolderView.
-            if unsafe { *service } != IFolderView::IID {
+            // Logged: whether the program opened asked for the view, and for what, is what a
+            // report of its previous and next not following Arke's order needs (#2172).
+            // SAFETY: checked non-null above.
+            let asked = unsafe { *service };
+            // SAFETY: as above.
+            let as_what = unsafe { *riid };
+            log::debug!("view site asked for {asked:?} as {as_what:?}");
+            // SID_SFolderView is IID_IFolderView.
+            if asked != IFolderView::IID {
                 return Err(E_NOINTERFACE.into());
             }
             // SAFETY: riid and ppv are valid; QueryInterface fills ppv on success.
@@ -620,7 +712,7 @@ mod com {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use arke_core::SortKey;
+    use arke_core::SortSpec;
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
     use windows::Win32::UI::Shell::{GPFIDL_DEFAULT, SHGetPathFromIDListEx};
 
@@ -636,13 +728,19 @@ mod tests {
     fn sort_columns_follow_the_spec_and_end_with_the_name() {
         let by_date = SortSpec::by(SortColumn::Modified, false, false);
         assert_eq!(
-            sort_columns(&by_date).iter().map(key).collect::<Vec<_>>(),
+            sort_columns(by_date.keys())
+                .iter()
+                .map(key)
+                .collect::<Vec<_>>(),
             [(PKEY_DateModified.pid, -1), (PKEY_ItemNameDisplay.pid, 1)]
         );
         // A name sort keeps its own direction and doesn't repeat the name.
         let by_name = SortSpec::by(SortColumn::Name, false, false);
         assert_eq!(
-            sort_columns(&by_name).iter().map(key).collect::<Vec<_>>(),
+            sort_columns(by_name.keys())
+                .iter()
+                .map(key)
+                .collect::<Vec<_>>(),
             [(PKEY_ItemNameDisplay.pid, -1)]
         );
     }
@@ -660,7 +758,10 @@ mod tests {
         });
         // Type and Extension share the type text, so the second is dropped.
         assert_eq!(
-            sort_columns(&spec).iter().map(key).collect::<Vec<_>>(),
+            sort_columns(spec.keys())
+                .iter()
+                .map(key)
+                .collect::<Vec<_>>(),
             [
                 (PKEY_ItemTypeText.pid, 1),
                 (PKEY_Size.pid, -1),
@@ -716,7 +817,7 @@ mod tests {
         std::fs::write(&file, b"x").unwrap();
         {
             let spec = SortSpec::by(SortColumn::Size, true, false);
-            let site = site(&file, &spec).expect("site");
+            let site = site(&file, spec.keys()).expect("site");
             // SAFETY: valid service id.
             let view: IFolderView2 = unsafe { site.QueryService(&IFolderView::IID) }.unwrap();
             // Other services are not offered.

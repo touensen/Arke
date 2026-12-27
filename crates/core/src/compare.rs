@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Folder comparison for dual pane: which items exist on one side only, and which are on both
 //! sides but differ in size or modified time. Pure: works on the listings the panes already have,
 //! never touches the file system.

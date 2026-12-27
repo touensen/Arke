@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for the favorites at the top of the sidebar (`workspace/sidebar.rs`): a tile dragged
 //! like an app icon (lifted under the pointer, an empty slot the others slide around, settling
 //! back when dropped), removal by dragging one out of the sidebar (with Undo), long names kept on
@@ -10,36 +14,36 @@ use super::*;
 use crate::settings::{Settings, SettingsStore};
 
 /// Too long for a tile.
-const LONG: &str = "Quarterly reports for the board";
+pub(super) const LONG: &str = "Quarterly reports for the board";
 
-fn p(name: &str) -> PathBuf {
+pub(super) fn p(name: &str) -> PathBuf {
     PathBuf::from(r"C:\w").join(name)
 }
 
-fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut Settings) + 'static) {
+pub(super) fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut Settings) + 'static) {
     cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx)));
     cx.run_until_parked();
 }
 
-fn current(cx: &mut VisualTestContext) -> Settings {
+pub(super) fn current(cx: &mut VisualTestContext) -> Settings {
     cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.clone())
 }
 
-fn refresh(cx: &mut VisualTestContext) {
+pub(super) fn refresh(cx: &mut VisualTestContext) {
     for _ in 0..3 {
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
     }
 }
 
-fn drawn(cx: &mut VisualTestContext, selector: &str) -> bool {
+pub(super) fn drawn(cx: &mut VisualTestContext, selector: &str) -> bool {
     let id: &'static str = Box::leak(selector.to_owned().into_boxed_str());
     cx.debug_bounds(id).is_some()
 }
 
 /// A window on `C:\w`, whose folders `a` to `d` and [`LONG`] can be favorites, and the shell that
 /// would run any file operation.
-fn window_and_shell(
+pub(super) fn window_and_shell(
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, Arc<FakeShell>, &mut VisualTestContext) {
     let fs = FakeFs::new();
@@ -58,7 +62,7 @@ fn window_and_shell(
 }
 
 /// A window on `C:\w`, whose folders `a` to `d` and [`LONG`] can be favorites.
-fn window(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+pub(super) fn window(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     let (ws, _, cx) = window_and_shell(cx);
     (ws, cx)
 }
@@ -69,7 +73,7 @@ fn over_the_content() -> Point<Pixels> {
     point(px(700.), px(600.))
 }
 
-fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(super) fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
@@ -93,7 +97,7 @@ fn drop_outside(cx: &mut VisualTestContext) {
     cx.update(|_, cx| assert!(!cx.has_active_drag()));
 }
 
-fn bounds(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
+pub(super) fn bounds(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
     let id: &'static str = Box::leak(selector.to_owned().into_boxed_str());
     cx.debug_bounds(id)
         .unwrap_or_else(|| panic!("{selector} is drawn"))
@@ -111,7 +115,7 @@ fn near(a: Pixels, b: Pixels) -> bool {
 
 /// Takes hold of the tile drawn at `cell` and starts dragging it: a first move starts the drag
 /// (6, 4 from the center, where the tile is held), a second one has every tile report where it is.
-fn pick_up(cx: &mut VisualTestContext, cell: Bounds<Pixels>) {
+pub(super) fn pick_up(cx: &mut VisualTestContext, cell: Bounds<Pixels>) {
     cx.simulate_mouse_down(cell.center(), MouseButton::Left, Modifiers::none());
     for nudge in [6., 8.] {
         cx.simulate_mouse_move(
@@ -157,6 +161,90 @@ fn rename(
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     refresh(cx);
+}
+
+/// Drags `name` from the file list to `to`, rests there and lets go. Returns whether the sidebar
+/// showed it would go in the favorites.
+pub(super) fn drag_to(cx: &mut VisualTestContext, name: &str, to: Point<Pixels>) -> bool {
+    let at = bounds(cx, &format!("name:{name}")).center();
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    let near = to + point(px(1.), px(0.));
+    for over in [at + point(px(30.), px(4.)), near, to] {
+        cx.simulate_mouse_move(over, Some(MouseButton::Left), Modifiers::none());
+        refresh(cx);
+    }
+    cx.update(|_, cx| assert!(cx.has_active_drag(), "{name} is dragged"));
+    let adds = cx.update(|window, cx| {
+        crate::explorer::hovered_at(window.mouse_position(), cx).is_some_and(|p| {
+            p.decision.label == Some(crate::explorer::drop_policy::Label::AddFavorite)
+        })
+    });
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    refresh(cx);
+    adds
+}
+
+/// #1444: a program or a shortcut dragged to the edge of a favorite's row goes in the list there,
+/// and runs from its row; let go on the tiles it goes to the end of the list, never beside a
+/// tile. Another file still goes into the folder, at the row's edge too.
+#[gpui::test]
+fn a_program_is_dragged_into_the_favorites(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\w",
+        vec![
+            dir("a"),
+            dir("b"),
+            dir("c"),
+            file("notes.txt", 1),
+            file("paint.lnk", 1),
+            file("tool.exe", 1),
+        ],
+    );
+    for name in ["a", "b", "c"] {
+        fs.insert_dir(p(name), Vec::new());
+    }
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\w");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\w"));
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    change(cx, |st| {
+        st.favorites = Some(vec![p("a")]);
+        st.pinned = vec![p("b"), p("c")];
+    });
+    refresh(cx);
+
+    let row = bounds(cx, "pin-row-1");
+    let top = point(row.center().x, row.top() + px(2.));
+    assert!(drag_to(cx, "tool.exe", top), "between b and c");
+    let now = current(cx);
+    assert_eq!(now.pinned, [p("b"), p("tool.exe"), p("c")]);
+    assert_eq!(now.favorite_files, [p("tool.exe")]);
+    let row = bounds(cx, "pin-row-1").center();
+    click(cx, row);
+    wait_shell_in(cx, "the program", || !shell.opened.lock().is_empty());
+    assert_eq!(*shell.opened.lock(), [p("tool.exe")]);
+
+    // A tile's edge is part of it, so nothing says it would go in beside it.
+    let tile = bounds(cx, "tile-slot-0");
+    let edge = point(tile.left() + px(2.), tile.center().y);
+    assert!(!drag_to(cx, "paint.lnk", edge), "into the tile's folder");
+    let grid = bounds(cx, "pin-tiles");
+    let after = point(grid.right() - px(4.), tile.center().y);
+    assert!(drag_to(cx, "paint.lnk", after), "beside the tiles");
+    let now = current(cx);
+    assert_eq!(now.favorites, Some(vec![p("a")]));
+    assert_eq!(now.pinned, [p("b"), p("tool.exe"), p("c"), p("paint.lnk")]);
+    // A shortcut is called as in the list, without its extension.
+    assert!(cx.debug_bounds("sidebar paint").is_some());
+    assert!(cx.debug_bounds("sidebar tool.exe").is_some());
+
+    let row = bounds(cx, "pin-row-0");
+    let top = point(row.center().x, row.top() + px(2.));
+    assert!(!drag_to(cx, "notes.txt", top), "into b");
+    assert_eq!(current(cx).pinned, now.pinned);
 }
 
 /// Like an app dragged off the macOS Dock: a tile dragged out of the sidebar and let go there
@@ -356,6 +444,23 @@ fn a_default_folder_taken_off_comes_back_from_the_heading(cx: &mut TestAppContex
     side_menus::right_click(cx, "pin-list-label");
     let rows = side_menus::labels(cx).expect("the heading's menu");
     assert!(!rows.contains(&add_back), "nothing left to add: {rows:?}");
+}
+
+/// A favorite can be removed from its menu also with "Add to favorites" turned off in Settings,
+/// which is the same entry (#2785, #2761); a folder that is none has no row for it then.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_favorite_can_be_removed_with_the_entry_turned_off(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    change(cx, |st| {
+        st.favorites = Some(vec![p("a")]);
+        st.menu_hidden = vec!["pin".to_owned()];
+    });
+    refresh(cx);
+    side_menus::right_click(cx, "tile-slot-0");
+    side_menus::pick(cx, &t!("sidebar.remove_favorite"));
+    refresh(cx);
+    assert!(!current(cx).is_pinned(&p("a"), &[]), "removed");
 }
 
 /// Dragged out and back over the sidebar, a favorite stops showing it would go and stays.
@@ -770,7 +875,7 @@ fn escape_keeps_the_favorites_name(cx: &mut TestAppContext) {
 fn unpinning_the_recycle_bin_says_it_is_on_home(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     assert!(current(cx).recycle_pinned);
-    side_menus::right_click(cx, "recycle-drop");
+    side_menus::right_click(cx, "open-recycle");
     // A section of its own (#1026): hidden as the others are.
     side_menus::pick(cx, &t!("layout.hide_item", name = t!("recycle.title")));
     assert!(!current(cx).recycle_pinned);
@@ -1368,7 +1473,9 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
     let tile = with(&[
         "sidebar.remove_favorite",
         "sidebar.move_to_list",
+        "sidebar.move_to_group",
         "menu.rename",
+        "sidebar.change_icon",
     ]);
     assert_eq!(menu(cx, "tile-slot-0"), tile, "a tile");
     assert_eq!(
@@ -1376,7 +1483,9 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
         with(&[
             "sidebar.remove_favorite",
             "sidebar.move_to_tiles",
+            "sidebar.move_to_group",
             "menu.rename",
+            "sidebar.change_icon",
         ]),
         "a list row"
     );
@@ -1402,6 +1511,7 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
             "sidebar.remove_favorite",
             "home.move_to_sidebar_list",
             "menu.rename",
+            "sidebar.change_icon",
         ]),
         "a card on Home, which has no list below"
     );
@@ -1415,6 +1525,59 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
     assert_eq!(side_menus::drawn(cx), Some(tile));
+}
+
+/// A favorite whose folder is gone still has "Remove from favorites" in its menu, wherever it is
+/// shown: a tile, a list row, a card on Home and a button of the collapsed sidebar, whether or not
+/// the pane has tried to open it.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_favorite_with_its_folder_gone_can_be_removed_everywhere(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    // Neither folder is in the fake file system.
+    change(cx, |st| {
+        st.favorites = Some(vec![p("gone1")]);
+        st.pinned = vec![p("gone2")];
+    });
+    refresh(cx);
+    let remove = t!("sidebar.remove_favorite").into_owned();
+    let has_remove = |cx: &mut VisualTestContext, selector: &str| {
+        // The last menu closes first, as a click elsewhere closes it.
+        click(cx, over_the_content());
+        side_menus::right_click(cx, selector);
+        if side_menus::labels(cx).is_none() {
+            side_menus::right_click(cx, selector);
+        }
+        let labels = side_menus::labels(cx).unwrap_or_else(|| panic!("{selector}: no menu"));
+        labels.contains(&remove)
+    };
+    assert!(has_remove(cx, "tile-slot-0"), "a tile");
+    assert!(has_remove(cx, "pin-row-0"), "a list row");
+
+    // The pane failed to open the folder (its error page is up): the same.
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    view.update(cx, |v, cx| {
+        v.navigate(p("gone1"), NavKind::New, cx);
+    });
+    // With a folder already shown the failure is a notice; with none, the error page.
+    wait_until(cx, &view, "the failure", |v| {
+        v.failed.is_some() || v.error.is_some()
+    });
+    refresh(cx);
+    assert!(has_remove(cx, "tile-slot-0"), "a tile, after it failed");
+    assert!(has_remove(cx, "pin-row-0"), "a list row, after it failed");
+
+    open_home(cx, false);
+    refresh(cx);
+    assert!(has_remove(cx, "home-favorite gone1"), "a card on Home");
+
+    change(cx, |st| st.sidebar_collapsed = true);
+    refresh(cx);
+    assert!(
+        has_remove(cx, "rail gone1"),
+        "a button of the collapsed sidebar"
+    );
+    assert!(has_remove(cx, "rail gone2"), "a list button of it");
 }
 
 /// On Home, a favorite's menu has the items of "More options" in it as well when Settings ›
@@ -1539,6 +1702,72 @@ fn favorite_icons_are_asked_for_at_the_window_scale_on_a_page(cx: &mut TestAppCo
         cx.run_until_parked();
         assert_eq!(asked(cx), wanted, "on the page of {selector}");
     }
+}
+
+/// #1205: "Change icon…" of a favorite puts the picture chosen in the file dialog on it, tile, row
+/// or file alike, and nothing on its folder; a file that is no picture changes nothing and is
+/// said; "Restore default icon" is there once there is one to take off. Taken off the favorites
+/// and put back with Undo, it has its icon again.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_favorite_can_have_an_icon_of_its_own(cx: &mut TestAppContext) {
+    let (ws, shell, cx) = window_and_shell(cx);
+    change(cx, |st| {
+        st.favorites = Some(vec![p("a")]);
+        st.pinned = vec![p("c"), p("tool.exe")];
+        st.favorite_files = vec![p("tool.exe")];
+    });
+    refresh(cx);
+    let (change_icon, reset_icon) = (t!("sidebar.change_icon"), t!("sidebar.reset_icon"));
+    let choose = |cx: &mut VisualTestContext, at: &str, file: &str| {
+        shell.picks.lock().push(Some(p(file)));
+        side_menus::right_click(cx, at);
+        let labels = side_menus::labels(cx).expect("its menu opens");
+        let reset = labels.contains(&reset_icon.clone().into_owned());
+        side_menus::pick(cx, &change_icon);
+        wait_shell_in(cx, "the file dialog", || shell.picks.lock().is_empty());
+        reset
+    };
+    let asked = |file: &str| {
+        let file = p(file);
+        let all = shell.resource_icons.lock();
+        all.iter().filter(|(path, ..)| *path == file).count()
+    };
+    for (at, path) in [
+        ("tile-slot-0", "a"),
+        ("pin-row-0", "c"),
+        ("pin-row-1", "tool.exe"),
+    ] {
+        let ico = format!("{path}.ico");
+        assert!(!choose(cx, at, &ico), "nothing to restore on {path}");
+        wait_screen(cx, "the icon is kept and drawn", |cx| {
+            // Once to see that it can be drawn, then for the sidebar.
+            current(cx).favorite_icon(&p(path)) == Some(&*p(&ico)) && asked(&ico) >= 2
+        });
+    }
+    assert!(shell.pick_requests.lock()[0].patterns.contains("*.ico"));
+
+    // The shell draws only icon files here: a library gives none.
+    assert!(choose(cx, "tile-slot-0", "none.dll"), "one to restore");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    let unusable = t!("sidebar.icon_unusable").into_owned();
+    wait_until(cx, &view, "it is said", |v| {
+        v.notice.text.as_deref() == Some(&*unusable)
+    });
+    assert_eq!(current(cx).favorite_icon(&p("a")), Some(&*p("a.ico")));
+
+    side_menus::right_click(cx, "tile-slot-0");
+    side_menus::pick(cx, &t!("sidebar.remove_favorite"));
+    refresh(cx);
+    assert_eq!(current(cx).favorite_icon(&p("a")), None, "gone with it");
+    let undo = bounds(cx, "toast-notice-action-0").center();
+    click(cx, undo);
+    assert_eq!(current(cx).favorite_icon(&p("a")), Some(&*p("a.ico")));
+
+    refresh(cx);
+    side_menus::right_click(cx, "tile-slot-0");
+    side_menus::pick(cx, &reset_icon);
+    assert_eq!(current(cx).favorite_icon(&p("a")), None);
 }
 
 /// #1400: the collapsed sidebar draws a pinned Downloads, Documents, Pictures, Music or Videos

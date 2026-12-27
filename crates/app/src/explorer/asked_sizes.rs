@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Sizes of selected folders worked out when asked (#991).
 //!
 //! Where the list doesn't work out folder sizes ("Calculate folder sizes" off, or a network

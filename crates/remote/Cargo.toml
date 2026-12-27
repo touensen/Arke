@@ -1,6 +1,6 @@
 [package]
 name = "arke-remote"
-description = "Remote locations for Arke: SFTP, WebDAV and phones (WPD) behind the Fs trait"
+description = "Remote locations for Arke: SFTP, WebDAV, FTP and phones (WPD) behind the Fs trait"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -13,10 +13,14 @@ parking_lot.workspace = true
 thiserror.workspace = true
 sha2.workspace = true
 rust-i18n.workspace = true
+# Names on FTP servers that aren't UTF-8 (the same encoding_rs the platform crate has; no new crate in the build)
+encoding_rs.workspace = true
 # SSH/SFTP in pure Rust (Apache-2.0). `ring` instead of the default aws-lc-rs (no C toolchain
-# needed); no `rsa` feature: the rsa crate has an unfixed timing advisory (RUSTSEC-2023-0071),
-# so RSA key files are signed with through ring (`rsa_key.rs`). Both already come with russh.
-russh = { version = "0.65", default-features = false, features = ["ring", "flate2"] }
+# needed). `rsa` checks the signature of a server that has only an RSA host key (#2465); it brings
+# the rsa crate, whose timing leak (RUSTSEC-2023-0071) is fixed since 0.10.0, the oldest version
+# russh takes. RSA key files are still signed with through ring (`rsa_key.rs`), which comes with
+# russh.
+russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa"] }
 ring = "0.17"
 num-bigint = "0.5"
 russh-sftp = "3"
@@ -34,6 +38,7 @@ features = [
     "Win32_Devices_PortableDevices",
     "Win32_Foundation",
     "Win32_Networking_WinHttp",
+    "Win32_Networking_WinSock",
     "Win32_Security_Credentials",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Com",

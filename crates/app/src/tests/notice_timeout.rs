@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for how the notice toast closes by itself (#887): after its usual time, also the
 //! second time the same text is shown, with animations on or off, and only after the pointer has
 //! left it.

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Delay-loads the optional system DLLs in this crate's own test binary.
 //!
 //! `windows/dll.rs` turns a feature off when its DLL is missing, and its tests check that the gated

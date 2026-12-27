@@ -1,5 +1,9 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Rebuilds: when the index is stale, scheduling and running walks, incremental refreshes, and
-//! folding the overlay in instead of walking.
+//! folding the delta in instead of walking.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -7,10 +11,36 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime};
 
+use parking_lot::Mutex;
+
 use super::cache::walked_path;
-use super::{FULL_WALK_EVERY, OVER_BUDGET_RETRY, PROGRESS_TICK, Rebuild, Shared, spawn};
+use super::{
+    FULL_WALK_EVERY, IDLE_AFTER, OVER_BUDGET_RETRY, PROGRESS_TICK, Rebuild, Shared, merge_policy,
+    spawn,
+};
 use crate::index::{BuildRules, Index};
 use crate::journal::Cursor;
+
+/// A rebuild while it runs ([`Shared::last_build`]): it counts as taking forever, and as what it
+/// took once this is dropped.
+struct Building<'a> {
+    last: &'a Mutex<Option<(Instant, Duration)>>,
+    started: Instant,
+}
+
+impl<'a> Building<'a> {
+    fn start(last: &'a Mutex<Option<(Instant, Duration)>>) -> Self {
+        let started = Instant::now();
+        *last.lock() = Some((started, Duration::MAX));
+        Self { last, started }
+    }
+}
+
+impl Drop for Building<'_> {
+    fn drop(&mut self) {
+        *self.last.lock() = Some((Instant::now(), self.started.elapsed()));
+    }
+}
 
 impl Shared {
     /// What the current index leaves out.
@@ -88,6 +118,11 @@ impl Shared {
             self.schedule(reason, Instant::now());
             return;
         }
+        if !merges {
+            // From here on, not only once its thread runs: the rest of a burst that comes in
+            // parts belongs to this one, and doesn't ask for another after it.
+            *self.last_build.lock() = Some((Instant::now(), Duration::MAX));
+        }
         let weak = Arc::downgrade(self);
         spawn("index-build", &self.opts.thread_init, move || {
             if let Some(shared) = weak.upgrade() {
@@ -103,6 +138,7 @@ impl Shared {
     /// [`RootFailure`]: crate::index::RootFailure
     #[expect(clippy::too_many_lines, reason = "the build's steps, in order")]
     pub(super) fn build(self: &Arc<Self>, reason: Rebuild) {
+        self.step("rebuild: starting");
         if !(self.opts.can_build)() {
             *self.deferred_reason.lock() = Some(reason);
             if !self.deferred.swap(true, Ordering::Relaxed) {
@@ -129,6 +165,18 @@ impl Shared {
                 return;
             }
         }
+        // Drives of one hard disk take turns ([`super::BuildTurns`]): the others wait here. The
+        // builds running share the memory budget.
+        let mut building = Building::start(&self.last_build);
+        let disk = self.turns.disk(&self.opts.drives);
+        self.step("rebuild: waiting for the other drives of its disk");
+        let turn = disk.as_ref().map(|disk| disk.lock());
+        if self.stopped.load(Ordering::Relaxed) {
+            return;
+        }
+        // What it takes, without the wait.
+        building.started = Instant::now();
+        let running = super::Running::start(&self.turns.running);
         // Held for the whole build: a change of the exclusions meanwhile gets a build of its own.
         let next = self.next_rules.lock().take();
         if let Some(next) = next {
@@ -183,10 +231,12 @@ impl Shared {
             }
         });
         let started = Instant::now();
-        let seq = self.overlay.lock().seq();
+        // The changes from now on are recorded again into the new index's delta.
+        *self.replay.lock() = Some(Vec::new());
         let skipped_since = self.skipped.lock().seq;
         // Record journal positions before walking: changes during the walk are replayed from here
         // (duplicates are harmless).
+        self.step("rebuild: asking the index service for journal positions");
         let cursors: Vec<Option<Cursor>> = {
             let journaled = self.journaled.lock().clone();
             self.opts
@@ -246,6 +296,7 @@ impl Shared {
             .want_partial
             .store(current.is_none(), Ordering::Relaxed);
         let full = base.is_none();
+        self.step("rebuild: listing the drive");
         let index = match &base {
             Some((old, relist)) => Index::refresh(
                 self.fs.as_ref(),
@@ -271,6 +322,12 @@ impl Shared {
             ),
         }
         .with_cursors(cursors.clone());
+        // Sorts after the one it replaces, whatever the clock said: the newer file is loaded at
+        // the next start even when both were built within one second.
+        let index = match current.as_ref() {
+            Some(old) => index.built_after(old.built_at()),
+            None => index,
+        };
         drop(base);
         drop(current);
         self.progress.want_partial.store(false, Ordering::Relaxed);
@@ -280,6 +337,7 @@ impl Shared {
         if self.progress.over_budget.swap(false, Ordering::Relaxed) {
             // Incomplete: the index it was to replace keeps serving (#1242).
             drop(index);
+            *self.replay.lock() = None;
             log::warn!(
                 "global search: rebuilding {} needs more memory than there is to spare, keeping \
                  the current index and trying again in {} min ({reason})",
@@ -296,6 +354,7 @@ impl Shared {
         if !failed.is_empty() && failed.len() == self.opts.roots.len() {
             // An offline share lists as nothing: keep what we have and try again later.
             let wait = self.count_failure();
+            *self.replay.lock() = None;
             log::warn!(
                 "global search: nothing could be listed, keeping the current index and trying \
                  again in {} min ({reason})",
@@ -323,16 +382,37 @@ impl Shared {
                 let _ = std::fs::write(walked_path(cache), now.to_string());
             }
         }
+        // Built with these rules: its file and the log say so from now on (nothing is saved for
+        // the index there is while a build runs).
+        *self.followed.lock() = Some(super::Followed::of(&rules));
+        let written_before = self.index_bytes_written.load(Ordering::Relaxed);
+        self.step("rebuild: saving");
         let (index, replaced) = self.save_and_map(index);
+        let written = self.index_bytes_written.load(Ordering::Relaxed);
+        if written > written_before {
+            log::info!(
+                "global search: saved the index of {} ({} MB, {} MB of index files this run)",
+                crate::index::roots_label(&self.opts.roots),
+                (written - written_before) >> 20,
+                written >> 20
+            );
+        }
         self.save_left_out();
         // What the new index has of a root that is away is as old as before: the changes recorded
-        // there since still count.
+        // there since still count, recorded again into its delta.
         let away = self.away_roots();
-        self.overlay.lock().prune_before_outside(seq, &away);
+        let carried = self
+            .delta
+            .read()
+            .as_ref()
+            .map_or_else(Vec::new, |d| d.changes_below(&away));
         self.fresh_epoch.store(watched_from, Ordering::Release);
         self.build_saved();
-        self.building.store(false, Ordering::Release);
-        self.set_index(index);
+        self.rules_unsaved.store(true, Ordering::Release);
+        *self.pruned.lock() = None;
+        self.install(index, carried);
+        // Other contents than before, unlike a merged index, which holds the same items.
+        self.opts.searches.all_changed();
         if !away.is_empty() {
             // They are in no checkpoint of this index yet: write one soon.
             *self.last_checkpoint.lock() = None;
@@ -345,7 +425,18 @@ impl Shared {
         if let Some(old) = replaced {
             let _ = std::fs::remove_file(old);
         }
+        // The next build on this disk may start: this one's index is saved and in.
+        drop(running);
+        drop(turn);
+        drop(building);
+        // Ready only now: the new index is in and the file it replaced is gone, so what comes
+        // next (a search, a start of the service with the same files) sees this build's result.
+        self.building.store(false, Ordering::Release);
+        self.step("rebuild: done, following the journal");
+        (self.on_change)();
         self.follow_all(&cursors);
+        // The rules changed while it was built.
+        self.align_if_due();
     }
 
     /// The index an incremental rewalk starts from ([`IndexOptions::incremental`]): the current
@@ -377,70 +468,298 @@ impl Shared {
                 && old.excluded_hash() == rules.fingerprint()
                 && rules.max_items.is_none_or(|max| old.len() < max)
         })?;
-        let overlay = self.overlay.lock().clone();
-        if overlay.is_empty() {
+        // The delta as it is and the bits taken out with it, while changes go on being recorded.
+        let (delta, gone) = {
+            let guard = self.delta.read();
+            let delta = guard
+                .as_ref()
+                .filter(|d| Arc::ptr_eq(d.main(), old))
+                .map(Arc::clone);
+            // Taken in the delta's lock: no change comes between the two.
+            let gone = old.gone_bits();
+            drop(guard);
+            (delta, gone)
+        };
+        let Some(delta) = delta.filter(|d| !d.is_empty() || d.removed_len() > 0) else {
             return Some((Arc::clone(old), Vec::new()));
-        }
-        let relist = overlay.folders_touched();
-        old.merged(&overlay, &rules, &self.stopped)
+        };
+        let relist = delta.folders_touched();
+        old.merged(Some(&*delta), Some(gone.as_slice()), &rules, &self.stopped)
             .map(|merged| (Arc::new(merged.index), relist))
     }
 
-    /// Folds the overlay into a new index instead of walking again ([`Index::merged`]); on a
+    /// Folds the delta into a new index instead of walking again ([`Index::merged`]); on a
     /// developer disk this replaces a full rebuild every hour or so. `false` if there is nothing
     /// to merge into or it was stopped: rebuild then.
     fn merge(self: &Arc<Self>) -> bool {
+        self.step("merge: taking the changes");
         let Some(index) = self.index.read().clone() else {
             return false;
         };
         let started = Instant::now();
+        let private_before = (self.opts.private_bytes)();
         // Positions first, then check that every change up to them is applied (like checkpoints).
         // Not quiet: the merged index keeps the old positions and the journal replays a little
         // more after a restart.
         let cursors = self.latest.lock().clone();
+        // Positions whose changes are all in the delta taken below, quiet or not: what each
+        // drive's file split off goes on from ([`Self::split_files`]).
+        let applied = self.applied.lock().1.clone();
         let quiet = self.pending.lock().is_empty() && !self.draining.load(Ordering::Acquire);
-        let (overlay, seq) = {
-            let overlay = self.overlay.lock();
-            (overlay.clone(), overlay.seq())
+        // The delta as it is and the bits taken out with it; the changes from now on are kept by
+        // path as well, to record again into the merged index's delta.
+        let (delta, gone) = {
+            let guard = self.delta.read();
+            let Some(delta) = guard
+                .as_ref()
+                .filter(|d| Arc::ptr_eq(d.main(), &index))
+                .map(Arc::clone)
+            else {
+                return false;
+            };
+            // In the delta's lock: no change comes between the delta, the bits and the replay.
+            *self.replay.lock() = Some(Vec::new());
+            let gone = index.gone_bits();
+            drop(guard);
+            (delta, gone)
         };
         self.merging.store(true, Ordering::Release);
         (self.on_change)();
-        let merged = index.merged(&overlay, &self.rules(), &self.stopped);
-        let recorded = overlay.len();
-        drop(overlay);
-        let Some(crate::index::Merged {
-            index: mut merged,
-            unplaced,
-        }) = merged
-        else {
+        // By the rules the index follows (which a merge saves as the ones it was built with); an
+        // alignment with newer ones waits for the merge to end.
+        let now = self.rules();
+        let rules = self
+            .followed
+            .lock()
+            .as_ref()
+            .map_or_else(|| (*now).clone(), |followed| followed.rules(&now));
+        // An index of several drives saved before each had a file of its own: this merge writes
+        // one file per drive instead, and the caller starts each drive's index from its file.
+        if let Some(then) = self.split_instead(&index, &delta, &gone, &rules, &applied, started) {
+            drop(delta);
+            then();
+            return true;
+        }
+        // Worked out, then written to the file as it goes: the new index is never put together
+        // in memory ([`crate::index::MergePlan`]).
+        let plan = index.merge_plan(Some(&*delta), Some(gone.as_slice()), &rules, &self.stopped);
+        let recorded = delta.live_len() + index.gone_count();
+        let delta_bytes = delta.heap_bytes();
+        drop(gone);
+        let Some(mut plan) = plan else {
+            *self.replay.lock() = None;
             self.merging.store(false, Ordering::Release);
             return false;
         };
-        if quiet && unplaced.is_empty() && cursors.iter().any(Option::is_some) {
-            merged = merged.with_cursors(cursors);
+        let unplaced = plan.unplaced().len();
+        if quiet && unplaced == 0 && cursors.iter().any(Option::is_some) {
+            plan.set_cursors(cursors);
         }
-        let items = merged.len();
-        let (merged, replaced) = self.save_and_map(merged);
-        self.overlay.lock().prune_merged(seq, &unplaced);
+        let items = plan.len();
+        let held = plan.heap_bytes();
+        let written_before = self.index_bytes_written.load(Ordering::Relaxed);
+        let saved = self.save_merged(&mut plan);
+        let peak = self.merge_height(private_before, held + delta_bytes);
+        drop(plan);
+        drop(delta);
+        let Some((merged, replaced)) = saved else {
+            *self.replay.lock() = None;
+            self.merging.store(false, Ordering::Release);
+            return false;
+        };
+        let written = self.index_bytes_written.load(Ordering::Relaxed);
         // The checkpoint on disk belongs to the old index: write one for this one soon.
         *self.last_checkpoint.lock() = None;
         self.checkpointed.lock().clear();
-        self.merges.fetch_add(1, Ordering::Relaxed);
-        self.merging.store(false, Ordering::Release);
-        self.building.store(false, Ordering::Release);
-        self.set_index(merged);
+        let took = started.elapsed();
+        let since = self
+            .last_merge
+            .lock()
+            .replace((Instant::now(), took))
+            .map(|(ended, _)| started.saturating_duration_since(ended));
+        self.install(merged, Vec::new());
         if let Some(old) = replaced {
             let _ = std::fs::remove_file(old);
         }
+        // Counted once the merged index is in.
+        self.merges.fetch_add(1, Ordering::Relaxed);
+        // Ready only once the merged index is in.
+        self.merging.store(false, Ordering::Release);
+        self.building.store(false, Ordering::Release);
+        (self.on_change)();
+        // One line per merge, with what tells whether the thresholds suit: how much was folded
+        // in, how long since the last one, what it took in time, memory and writes.
         log::info!(
-            "global search: folded {} changes into the index of {}, no rewalk ({} items, {} \
-             left over, {:.1} s)",
-            recorded - unplaced.len(),
+            "global search: merged {} changes into the index of {}, no rewalk ({} items, {} \
+             left out, {} since the last merge, took {:.1} s, {}, wrote {} MB, {} MB of index \
+             files this run)",
+            recorded.saturating_sub(unplaced),
             crate::index::roots_label(&self.opts.roots),
             items,
-            unplaced.len(),
+            unplaced,
+            since.map_or_else(|| "first".to_owned(), |s| format!("{} s", s.as_secs())),
+            took.as_secs_f32(),
+            peak,
+            written.saturating_sub(written_before) >> 20,
+            written >> 20
+        );
+        // The rules changed while it merged.
+        self.align_if_due();
+        true
+    }
+
+    /// The process's private memory at a merge's height, for its log line: what it holds while
+    /// it writes (bits per item and what is proportional to the changes), beside the changes.
+    /// Where the system doesn't tell, what those two hold (`held`, bytes).
+    fn merge_height(&self, before: Option<u64>, held: usize) -> String {
+        (self.opts.private_bytes)().map_or_else(
+            || format!("about {} MB more", held >> 20),
+            |height| {
+                format!(
+                    "private memory {} MB before, {} MB at its height",
+                    before.unwrap_or(0) >> 20,
+                    height >> 20
+                )
+            },
+        )
+    }
+
+    /// Writes the merged index `plan` to the cache file not mapped and maps it, with the rules it
+    /// follows in its file; in memory when there is no file to save to or it couldn't be
+    /// written (what a merge held before it wrote as it went). `None`: stopped.
+    fn save_merged(
+        &self,
+        plan: &mut crate::index::MergePlan<'_>,
+    ) -> Option<(Index, Option<PathBuf>)> {
+        if let Some(bytes) = self.rules_extension() {
+            plan.set_extension(crate::index::extension_tags::RULES, bytes);
+        }
+        let items = plan.len();
+        self.write_and_map(|w| plan.write_to(w, &self.stopped), items)
+            .or_else(|| {
+                plan.in_memory(&self.stopped)
+                    .ok()
+                    .map(|index| (index, None))
+            })
+    }
+
+    /// When the index is one of several drives to split at this merge
+    /// ([`super::IndexService::split_at_next_merge`]): writes each drive's file
+    /// ([`Self::split_files`]) from the journal positions `applied`, ends the merge, and gives
+    /// what starts the drives' own indexes (to run once the delta is let go). `None`: nothing to
+    /// split, or it couldn't be written (merged as one file then, and split at the next merge).
+    fn split_instead(
+        &self,
+        index: &Index,
+        delta: &crate::index::Delta,
+        gone: &[u64],
+        rules: &BuildRules,
+        applied: &[Option<Cursor>],
+        started: Instant,
+    ) -> Option<Box<dyn FnOnce() + Send>> {
+        let split = self.split.lock().take()?;
+        if !self.split_files(index, delta, gone, rules, Some(applied), &split) {
+            *self.split.lock() = Some(split);
+            return None;
+        }
+        *self.replay.lock() = None;
+        self.merges.fetch_add(1, Ordering::Relaxed);
+        self.merging.store(false, Ordering::Release);
+        self.building.store(false, Ordering::Release);
+        log::info!(
+            "global search: split the index of {} into a file per drive, took {:.1} s",
+            crate::index::roots_label(&self.opts.roots),
             started.elapsed().as_secs_f32()
         );
+        Some(split.then)
+    }
+
+    /// Writes each root's own saved file ([`Split::file_of`]) from `index` with `delta`'s changes
+    /// folded in ([`Index::merge_plan_of_root`]), as a merge writes one; with the journal
+    /// positions of `cursors` (every change up to them applied) when given. Whether all were
+    /// written: a file written before one that failed is left for the next start to pass over
+    /// (older than the index of several drives, which it then still loads).
+    ///
+    /// [`Split::file_of`]: super::Split::file_of
+    fn split_files(
+        &self,
+        index: &Index,
+        delta: &crate::index::Delta,
+        gone: &[u64],
+        rules: &BuildRules,
+        cursors: Option<&[Option<Cursor>]>,
+        split: &super::Split,
+    ) -> bool {
+        let rules_extension = self.rules_extension();
+        for (r, root) in index.roots().iter().enumerate() {
+            let Some(mut plan) =
+                index.merge_plan_of_root(Some(delta), Some(gone), rules, &self.stopped, r)
+            else {
+                return false;
+            };
+            if let Some(cursor) = cursors.and_then(|c| c.get(r).copied())
+                && cursor.is_some()
+                && plan.unplaced().is_empty()
+            {
+                plan.set_cursors(vec![cursor]);
+            }
+            if let Some(bytes) = &rules_extension {
+                plan.set_extension(crate::index::extension_tags::RULES, bytes.clone());
+            }
+            let file = (split.file_of)(root.as_path());
+            if let Err(err) = super::cache::save_with(&file, |w| plan.write_to(w, &self.stopped)) {
+                log::warn!("failed to save index file {}: {err}", file.display());
+                return false;
+            }
+            let bytes = std::fs::metadata(&file).map_or(0, |m| m.len());
+            self.index_bytes_written.fetch_add(bytes, Ordering::Relaxed);
+        }
         true
+    }
+
+    /// Records at once past which a rebuild is cheaper ([`merge_policy::burst_limit`]). No number
+    /// is while a rebuild runs, or until the last one's share of time has come
+    /// ([`merge_policy::share_ok`]): they are recorded one by one then.
+    pub(super) fn burst_limit(&self) -> usize {
+        let last = *self.last_build.lock();
+        if last.is_some_and(|(ended, took)| !merge_policy::share_ok(ended.elapsed(), took)) {
+            return usize::MAX;
+        }
+        let bytes = self.index.read().as_ref().map_or(0, |i| i.size_bytes());
+        merge_policy::burst_limit(bytes)
+    }
+
+    /// Folds the recorded changes into the index if [`merge_policy::merge_call`] says it is time:
+    /// asked after each batch of changes and by the periodic check (a merge that waited for a
+    /// quiet moment).
+    pub(super) fn merge_if_due(self: &Arc<Self>) {
+        if self.building.load(Ordering::Acquire) || self.stopped.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(index_bytes) = self.index.read().as_ref().map(|i| i.size_bytes()) else {
+            return;
+        };
+        // What the delta holds and what was taken out of the saved index (removed, changed, or
+        // left out by the rules since).
+        let records = self
+            .delta
+            .read()
+            .as_ref()
+            .map_or(0, |d| d.live_len() + d.main().gone_count());
+        let last = *self.last_merge.lock();
+        let searched_lately = self
+            .last_query
+            .lock()
+            .is_some_and(|at| at.elapsed() < IDLE_AFTER);
+        let input = merge_policy::MergeInput {
+            index_bytes,
+            records,
+            since_last: last.map(|(ended, _)| ended.elapsed()),
+            last_took: last.map_or(Duration::ZERO, |(_, took)| took),
+            idle: !searched_lately && (self.opts.can_build)(),
+        };
+        if merge_policy::merge_call(&input) == merge_policy::MergeCall::Now {
+            self.request_build(Rebuild::OverlayFull(records));
+        }
     }
 }

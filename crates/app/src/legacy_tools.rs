@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Converts the TeraCopy and QuickLook switches of Arke before 0.10 (`use_teracopy`,
 //! `space_quicklook`) to the generic external copy and preview programs (`external.rs`), so a user
 //! who had one on keeps the same hand-off: it finds where that program is, once, while reading a

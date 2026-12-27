@@ -1,7 +1,9 @@
 # Labels an issue `linux` when its form says Linux: the Platform field of a feature request, or a
 # bug report's System version that names Linux or a distribution (Arke's "Report a problem" names
-# the kernel). Never removes a label, so one set by hand stays. The issue is read from the event
-# file, never put into a command.
+# the kernel). Also labels `triage` an issue opened with no labels at all: the forms always add a
+# type and `triage`, so one without them came through the API or `gh issue create` and would
+# otherwise not show up as unread. Never removes a label, so one set by hand stays. The issue is
+# read from the event file, never put into a command.
 name: issue labels
 
 on:
@@ -21,6 +23,17 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - name: label issues opened without a form
+        if: >-
+          github.event.action == 'opened'
+          && toJSON(github.event.issue.labels) == '[]'
+          && !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association)
+        shell: bash
+        run: |
+          set -euo pipefail
+          number=$(jq -r '.issue.number' "$GITHUB_EVENT_PATH")
+          gh issue edit "$number" --add-label triage
+          echo "labeled #$number triage"
       - name: label Linux reports
         shell: bash
         run: |

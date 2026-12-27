@@ -1,0 +1,93 @@
+Arke: SvgRenderer::render_parsed_part draws one part of a parsed SVG at a size the whole picture could not be drawn at, so Quick Look stays sharp however far it is zoomed in (#1358); MAX_SVG_SIDE, the limit there was already, is public for it.
+
+diff --git a/src/svg_renderer.rs b/src/svg_renderer.rs
+index 9c7095c04d318556f0c73c2e8ce93572b5c7688a..1774a131193197072628326ea01cb86a299c836b 100644
+--- a/src/svg_renderer.rs
++++ b/src/svg_renderer.rs
+@@ -1,5 +1,5 @@
+ use crate::{
+-    AssetSource, DevicePixels, IsZero, RenderImage, Result, SharedString, Size,
++    AssetSource, Bounds, DevicePixels, IsZero, RenderImage, Result, SharedString, Size,
+     swap_rgba_pa_to_bgra,
+ };
+ use collections::HashMap;
+@@ -256,16 +256,40 @@ impl SvgRenderer {
+             ),
+         };
+         let pixmap = rasterize_tree(&svg.0, size)?;
+-        let mut buffer =
+-            image::ImageBuffer::from_raw(pixmap.width(), pixmap.height(), pixmap.take()).unwrap();
++        Ok(image_of(pixmap, image_scale_factor))
++    }
+ 
+-        for pixel in buffer.chunks_exact_mut(4) {
+-            swap_rgba_pa_to_bgra(pixel);
++    /// Rasterizes one part of a parsed SVG drawn at `full` (an exact size in device pixels, which
++    /// may be far beyond [`MAX_SVG_SIDE`]): the pixels of `part`, a rectangle of that picture
++    /// counted from its top-left. A picture too big to draw whole can be drawn sharp piece by
++    /// piece. `part` is at most [`MAX_SVG_SIDE`] each way, or this is an error.
++    pub fn render_parsed_part(
++        &self,
++        svg: &ParsedSvg,
++        full: Size<DevicePixels>,
++        part: Bounds<DevicePixels>,
++    ) -> Result<Arc<RenderImage>, usvg::Error> {
++        let side = MAX_SVG_SIDE as i32;
++        let (width, height) = (part.size.width.0, part.size.height.0);
++        if full.width.0 <= 0
++            || full.height.0 <= 0
++            || width <= 0
++            || height <= 0
++            || width > side
++            || height > side
++        {
++            return Err(usvg::Error::InvalidSize);
+         }
+-
+-        let mut image = RenderImage::new(SmallVec::from_const([Frame::new(buffer)]));
+-        image.scale_factor = image_scale_factor;
+-        Ok(Arc::new(image))
++        let svg_size = svg.0.size();
++        let mut pixmap =
++            Pixmap::new(width as u32, height as u32).ok_or(usvg::Error::InvalidSize)?;
++        let transform = resvg::tiny_skia::Transform::from_scale(
++            full.width.0 as f32 / svg_size.width(),
++            full.height.0 as f32 / svg_size.height(),
++        )
++        .post_translate(-(part.origin.x.0 as f32), -(part.origin.y.0 as f32));
++        resvg::render(&svg.0, transform, &mut pixmap.as_mut());
++        Ok(image_of(pixmap, 1.0))
+     }
+ 
+     /// Renders the given bytes into an image buffer.
+@@ -317,10 +341,29 @@ impl SvgRenderer {
+     }
+ }
+ 
++/// The image of a rasterized pixmap, in the BGRA the renderer draws with.
++fn image_of(pixmap: Pixmap, image_scale_factor: f32) -> Arc<RenderImage> {
++    let mut buffer =
++        image::ImageBuffer::from_raw(pixmap.width(), pixmap.height(), pixmap.take()).unwrap();
++
++    for pixel in buffer.chunks_exact_mut(4) {
++        swap_rgba_pa_to_bgra(pixel);
++    }
++
++    let mut image = RenderImage::new(SmallVec::from_const([Frame::new(buffer)]));
++    image.scale_factor = image_scale_factor;
++    Arc::new(image)
++}
++
++/// The most pixels an SVG is rasterized to on either side: a bigger one is drawn smaller, to avoid
++/// texture allocation panics (#56466). Callers drawing parts of a bigger picture
++/// ([`SvgRenderer::render_parsed_part`]) stay within it.
++pub const MAX_SVG_SIDE: u32 = 8192;
++
+ fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Error> {
+     // Cap the size of the rendered pixmap to avoid texture allocation panics
+     // Related issue: #56466
+-    const MAX_SIZE: f32 = 8192.0;
++    const MAX_SIZE: f32 = MAX_SVG_SIDE as f32;
+ 
+     let svg_size = tree.size();
+     let (mut width, mut height) = match size {

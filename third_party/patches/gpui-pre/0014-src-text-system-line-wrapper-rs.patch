@@ -1,7 +1,7 @@
 Arke's changes to src/text_system/line_wrapper.rs. (First export: one patch per file. Regroup them by change, see third_party/README.md.)
 
 diff --git a/src/text_system/line_wrapper.rs b/src/text_system/line_wrapper.rs
-index 1ee93d924d0bf9c0ffceb77914238727c23b091f..43db1947e08d497ade0b55bae54538d02ff9a598 100644
+index 1ee93d924d0bf9c0ffceb77914238727c23b091f..5b434e68104ff9adbc786f4267007ea96369e83d 100644
 --- a/src/text_system/line_wrapper.rs
 +++ b/src/text_system/line_wrapper.rs
 @@ -377,20 +377,22 @@ impl LineWrapper {
@@ -38,7 +38,9 @@ index 1ee93d924d0bf9c0ffceb77914238727c23b091f..43db1947e08d497ade0b55bae54538d0
              (result, Cow::Owned(runs))
          } else {
              (line, Cow::Borrowed(runs))
-@@ -453,14 +455,12 @@ impl LineWrapper {
+@@ -451,16 +453,14 @@ impl LineWrapper {
+                 if line >= max_lines - 1 && !text[ix + 1..].trim().is_empty() {
+                     // Newline on the last allowed line with real content
                      // below. Truncate here.
 -                    let truncated = text[..truncate_ix]
 -                        .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
@@ -60,7 +62,9 @@ index 1ee93d924d0bf9c0ffceb77914238727c23b091f..43db1947e08d497ade0b55bae54538d0
                      return (result, Cow::Owned(runs));
                  }
  
-@@ -522,14 +522,11 @@ impl LineWrapper {
+@@ -520,16 +520,13 @@ impl LineWrapper {
+                 }
+ 
                  if width > wrap_width {
 -                    let truncated = text[..truncate_ix]
 -                        .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
@@ -84,7 +88,7 @@ index 1ee93d924d0bf9c0ffceb77914238727c23b091f..43db1947e08d497ade0b55bae54538d0
 @@ -583,6 +580,78 @@ fn width_for_char(
      }
  }
-
+ 
 +/// `kept` without the spaces and punctuation it ends with, so the affix doesn't follow them
 +/// (`foo-…`), unless nothing else is left: a name cut after its leading dash is `-…`, not a
 +/// lone `…`. Arke (#1345).

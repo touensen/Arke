@@ -6,8 +6,9 @@ name: perf
 # - size: fails when arke.exe is larger than the budget in .github/perf/exe-size-budget-thin.
 #   (The shipped fat-LTO exe is checked against exe-size-budget in release.yml.)
 # - bench: both builds run on one runner, alternating, several runs each; the medians are
-#   compared in the job summary (.github/perf/bench.ps1). A regression is a warning annotation
-#   until the repository variable PERF_GATE_FAIL is set to `true` (or the manual run asks for it).
+#   compared in the job summary (.github/perf/bench.ps1): list and sort of 100,000 items, the same
+#   through the listing service, the first full listing from a cold start, scrolling and memory.
+#   A regression is a warning annotation until the repository variable PERF_GATE_FAIL is set to `true` (or the manual run asks for it).
 # - Draft pull requests are skipped unless they carry the `perf` label; a pull request runs when
 #   it is ready for review, on every push after that, and when `perf` is added. A skipped job
 #   counts as passed for a required check.

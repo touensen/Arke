@@ -1,0 +1,71 @@
+Arke (#2719): text made by letting go of Alt after keys of the number pad is told apart from typed text.
+
+diff --git a/src/events.rs b/src/events.rs
+index b83268b8afc000cba54b76a4f8bee02ae5858be5..9c8f7690964480d755ad11a3b683bbaaced2179e 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -558,7 +558,15 @@ impl WindowsWindowInner {
+         Some(0)
+     }
+ 
++    /// Arke: a key was let go. When it is Alt, a character that comes next is the one its keys on
++    /// the number pad stand for (`TranslateMessage` posts it as Alt goes up).
++    fn note_key_up(&self, wparam: WPARAM) {
++        let alt = VIRTUAL_KEY(wparam.loword()) == VK_MENU;
++        self.state.text_is_alt_code.set(alt);
++    }
++
+     fn handle_syskeyup_msg(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
++        self.note_key_up(wparam);
+         let input = handle_key_event(wparam, lparam, &self.state, |keystroke, _| {
+             PlatformInput::KeyUp(KeyUpEvent { keystroke })
+         })?;
+@@ -580,6 +588,7 @@ impl WindowsWindowInner {
+         self.state.last_key_down_repeated.set(
+             VIRTUAL_KEY(wparam.loword()) != VK_PACKET && lparam.0 & (0x1 << 30) != 0,
+         );
++        self.state.text_is_alt_code.set(false);
+         let Some(input) = handle_key_event(
+             wparam,
+             lparam,
+@@ -607,6 +616,7 @@ impl WindowsWindowInner {
+     }
+ 
+     fn handle_keyup_msg(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
++        self.note_key_up(wparam);
+         let Some(input) = handle_key_event(wparam, lparam, &self.state, |keystroke, _| {
+             PlatformInput::KeyUp(KeyUpEvent { keystroke })
+         }) else {
+diff --git a/src/window.rs b/src/window.rs
+index 450218e91db470f6d1b05094afb546bd19ec798e..240e53874f1fb9b6f3a75aaa8ad0e3b9cc6a5bda 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -71,6 +71,9 @@ pub struct WindowsWindowState {
+     /// Arke: whether the last `WM_KEYDOWN` or `WM_SYSKEYDOWN` was the keyboard repeating a held
+     /// key. An input method that took the key (`VK_PROCESSKEY`) gives no key event, only its text.
+     pub last_key_down_repeated: Cell<bool>,
++    /// Arke: whether the last key message was Alt let go, so that a character after it is one of
++    /// the number pad's (Alt+0233).
++    pub text_is_alt_code: Cell<bool>,
+     pub hovered: Cell<bool>,
+     pub last_visibility: Cell<Option<WindowVisibility>>,
+     pub direct_manipulation: DirectManipulationHandler,
+@@ -237,6 +240,7 @@ impl WindowsWindowState {
+             last_reported_modifiers: Cell::new(last_reported_modifiers),
+             last_reported_capslock: Cell::new(last_reported_capslock),
+             last_key_down_repeated: Cell::new(false),
++            text_is_alt_code: Cell::new(false),
+             hovered: Cell::new(hovered),
+             last_visibility: Cell::new(None),
+             renderer: RefCell::new(renderer),
+@@ -927,6 +931,10 @@ impl PlatformWindow for WindowsWindow {
+         self.state.last_key_down_repeated.get()
+     }
+ 
++    fn text_is_alt_code(&self) -> bool {
++        self.state.text_is_alt_code.get()
++    }
++
+     fn window_bounds(&self) -> WindowBounds {
+         self.state.window_bounds()
+     }

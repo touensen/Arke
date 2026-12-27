@@ -4,7 +4,9 @@ members = [
     "crates/core",
     "crates/formats",
     "crates/app",
+    "crates/channel",
     "crates/indexd",
+    "crates/lang",
     "crates/notes",
     "crates/platform",
     "crates/remote",
@@ -22,7 +24,7 @@ exclude = ["third_party"]
 [workspace.package]
 # Arke's version. Only the crates that use it take it (`arke-app` and `arke-indexd`): a crate with a
 # version is rebuilt, with everything that depends on it, each time the version changes.
-version = "0.13.2"
+version = "0.15.1"
 edition = "2024"
 rust-version = "1.100"
 license = "AGPL-3.0-only"
@@ -50,6 +52,7 @@ md5 = "0.8"
 arke-core = { path = "crates/core" }
 arke-formats = { path = "crates/formats" }
 arke-indexd = { path = "crates/indexd" }
+arke-lang = { path = "crates/lang" }
 arke-notes = { path = "crates/notes" }
 arke-platform = { path = "crates/platform" }
 arke-remote = { path = "crates/remote" }
@@ -70,7 +73,8 @@ windows-core = "0.62"
 # The lists WinRT calls take (`IIterable`), which `windows` uses but doesn't pass on
 windows-collections = "0.3"
 notify = "8"
-flume = "0.12"
+# Arke's channels: `flume`'s, compiled once instead of for each type of message (crates/channel)
+flume = { package = "arke-channel", path = "crates/channel" }
 # Search index scan threads, kept between queries (already in the build through image and gpui)
 rayon-core = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
@@ -83,7 +87,7 @@ nucleo = "0.5"
 # Archive support: zip, tar and .tar.gz. Every method 7-Zip, WinRAR and Bandizip write into a zip
 # (#341), and passwords: ZipCrypto and AES (#346). Not the crate's zstd: that is the C library
 # (zstd-sys), with its encoder; zstd entries are decoded by ruzstd instead.
-zip = { version = "9", default-features = false, features = ["deflate", "deflate64", "bzip2", "lzma", "xz", "ppmd", "aes-crypto"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma", "xz", "ppmd", "aes-crypto"] }
 # zstd decoder in pure Rust (MIT), for zip entries compressed with it (#341)
 ruzstd = "0.9"
 # CRC-32 of the zstd entries ruzstd decodes; already in the build through flate2
@@ -129,7 +133,11 @@ rust-i18n = "4"
 # Settings file (%APPDATA%\Arke\settings.json)
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Release tooling and update verification
+# `.gitignore` rules, for what Git doesn't track; its glob engine is in the build through regex
+ignore = "0.4"
+# The ids of Git's and Subversion's files; already in the build through zip
+sha1 = "0.11"
+# Release tooling and update verification, and Git repositories made with SHA-256
 sha2 = "0.11"
 # Update signatures (#249): Arke verifies, the release tooling signs.
 minisign-verify = "0.2.5"
@@ -234,6 +242,23 @@ lto = "fat"
 codegen-units = 1
 opt-level = 3
 strip = "debuginfo"
+
+# Built for size: code that isn't what anything waits for. Signing in to a server waits for the
+# network, a typed pattern is parsed once. The ciphers of a transfer are other crates and stay as
+# fast as they are. Not `lopdf`: searching PDFs took half as long again. Not `arke-remote`: an FTP
+# folder listing took a fifth longer to read.
+[profile.release.package]
+crypto-bigint = { opt-level = "s" }
+crypto-primes = { opt-level = "s" }
+p256 = { opt-level = "s" }
+p384 = { opt-level = "s" }
+p521 = { opt-level = "s" }
+primeorder = { opt-level = "s" }
+regex-syntax = { opt-level = "s" }
+rsa = { opt-level = "s" }
+russh = { opt-level = "s" }
+russh-sftp = { opt-level = "s" }
+ssh-key = { opt-level = "s" }
 
 # For trying a build on a device (`cargo xtask build ... --fast`, ARM64 especially): fat LTO with
 # one codegen unit is the slowest combination to build, so this one has no LTO and builds the

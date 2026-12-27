@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Settings > About > "Remove Arke from this PC": a danger button and a confirmation dialog that
 //! lists what goes (from `uninstall::plan`, so it matches what runs), with "Keep my settings".
 //!

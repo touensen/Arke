@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Live directory watchers, grouped by volume.
 //!
 //! A watcher keeps a directory handle open on its drive, and an open handle makes Windows refuse
@@ -15,7 +19,7 @@
 //! still is (an operation that failed or was cancelled) and its owner rescans; a folder that went
 //! elsewhere is followed by its owner, which watches it at its new place.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Component, Path, Prefix};
 use std::sync::{Arc, LazyLock, Weak};
@@ -218,13 +222,21 @@ impl Registry {
         if keys.is_empty() {
             return;
         }
-        let mut held = self.held.lock();
+        // Each of `keys` takes one entry out, as many times as it is there; counted first, so a
+        // hold of 20,000 files ends in one pass rather than in a search per file (seconds).
+        let mut taking: HashMap<&str, usize> = HashMap::with_capacity(keys.len());
         for key in keys {
-            if let Some(ix) = held.iter().position(|k| k == key) {
-                held.swap_remove(ix);
-            }
+            *taking.entry(key.as_str()).or_default() += 1;
         }
-        drop(held);
+        self.held
+            .lock()
+            .retain(|k| match taking.get_mut(k.as_str()) {
+                Some(left) if *left > 0 => {
+                    *left -= 1;
+                    false
+                }
+                _ => true,
+            });
         for slot in self.inside(keys) {
             // A folder that is gone (moved, deleted) isn't watched there: its owner follows it.
             if let Err(err) = self.reopen(&slot) {
@@ -308,6 +320,13 @@ pub fn hold<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Hold<'static> {
     registry().hold(paths)
 }
 
+/// Whether a file operation is moving, renaming or deleting `path`, or a folder holding it, right
+/// now (a [`Hold`] on the process registry). What is inside changes on every step of it, so a
+/// folder size worked out meanwhile is out of date at once.
+pub fn held(path: &Path) -> bool {
+    registry().is_held(&crate::path::key(path))
+}
+
 /// [`Registry::forget`] on the process registry, for the drive holding `root`.
 pub fn forget_volume(root: &Path) {
     if let Some(v) = volume_key(root) {
@@ -316,8 +335,12 @@ pub fn forget_volume(root: &Path) {
 }
 
 /// Which volume a path is on: `E:` for drive letters (any case, `\\?\` too), `\\server\share`
-/// (lowercase) for network shares. `None` for relative paths.
+/// (lowercase) for network shares; the archive file's for a place in an archive. `None` for
+/// relative paths, servers and phones.
 pub fn volume_key(path: &Path) -> Option<String> {
+    if crate::archive_path::in_archive(path) {
+        return volume_key(crate::archive_path::ArchivePath::from_path(path)?.file());
+    }
     let Some(Component::Prefix(prefix)) = path.components().next() else {
         return None;
     };
@@ -338,6 +361,8 @@ pub fn volume_key(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     #[derive(Default)]
@@ -390,6 +415,16 @@ mod tests {
             Some(r"\\nas\share")
         );
         assert_eq!(volume_key(Path::new(r"relative\path")), None);
+        // An archive keeps the drive it is on in use.
+        assert_eq!(
+            volume_key(Path::new("archive://e:/docs/pack.zip!/a")).as_deref(),
+            Some("E:")
+        );
+        assert_eq!(
+            volume_key(Path::new("archive:////NAS/Share/pack.zip!")).as_deref(),
+            Some(r"\\nas\share")
+        );
+        assert_eq!(volume_key(Path::new("archive://pack.zip!")), None);
     }
 
     #[test]
@@ -501,6 +536,46 @@ mod tests {
         drop(registry.hold([Path::new(r"C:\Elsewhere")]));
         assert_eq!(registry.open_on("C:"), 5);
         assert_eq!(inside.rescans.load(Ordering::SeqCst), 3);
+    }
+
+    /// A folder an operation holds, and what is inside it, is held until the hold ends; one that
+    /// only starts with its name, or holds it, isn't.
+    #[cfg(windows)]
+    #[test]
+    fn what_an_operation_holds_is_held_until_it_ends() {
+        let hold = super::hold([Path::new(r"C:\Projects\FolderA")]);
+        assert!(held(Path::new(r"c:\projects\foldera")));
+        assert!(held(Path::new(r"C:\Projects\FolderA\dev\x")));
+        assert!(!held(Path::new(r"C:\Projects\FolderAB")));
+        assert!(!held(Path::new(r"C:\Projects")));
+        drop(hold);
+        assert!(!held(Path::new(r"C:\Projects\FolderA")));
+    }
+
+    /// An operation on 20,000 files holds each of them: its hold ends at once, and takes out only
+    /// its own entries, so another hold of one of the same files lasts. Ending one once searched
+    /// the list for each file, seconds at the end of such an operation.
+    #[cfg(windows)]
+    #[test]
+    fn a_hold_of_20000_files_ends_at_once_and_leaves_the_others() {
+        let registry = Registry::default();
+        let files: Vec<PathBuf> = (0..20_000)
+            .map(|i| PathBuf::from(format!(r"C:\w\note {i:05}.txt")))
+            .collect();
+        let other = registry.hold([files[7].as_path()]);
+        let hold = registry.hold(files.iter().map(PathBuf::as_path));
+        let started = std::time::Instant::now();
+        drop(hold);
+        let took = started.elapsed();
+        assert!(
+            registry.is_held(&crate::path::key(&files[7])),
+            "the other hold lasts"
+        );
+        assert!(!registry.is_held(&crate::path::key(&files[8])));
+        assert_eq!(registry.held.lock().len(), 1);
+        drop(other);
+        assert!(registry.held.lock().is_empty());
+        assert!(took < std::time::Duration::from_secs(1), "took {took:?}");
     }
 
     /// A watch whose folder went away with the operation stays closed: its owner follows the

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The file operations the app runs: copies and moves Arke has settled, with its own fast paths
 //! for what they can take and the copy engine for the rest, recycling and permanent deletes,
 //! and operations run as administrator; and how their parts' results and undo steps merge.
@@ -8,6 +12,7 @@ use std::sync::Arc;
 use windows::Win32::Foundation::ERROR_CANCELLED;
 
 use super::engine::{Elevated, EngineUndo, perform_recorded};
+use super::recycle::{ask_over, recycle_tracked};
 use super::{Com, HIDE_PROGRESS, WINDOWS_ASKS, run_on_sta};
 use crate::error::PlatformError;
 use crate::types::WindowRef;
@@ -133,6 +138,13 @@ fn tracked(
     if matches!(op, FileOp::Copy { .. } | FileOp::Move { .. }) {
         return settled(&SettledOp::unchecked(op.clone()), owner, progress);
     }
+    if let FileOp::Delete {
+        paths,
+        recycle: true,
+    } = op
+    {
+        return recycle_tracked(paths, owner, progress);
+    }
     let _watches = arke_core::watches::hold(op.leaving());
     // Permanent deletes are done by Arke (no Windows error UI, links removed without touching
     // their targets; see windows/purge.rs). Nothing to undo.
@@ -143,99 +155,11 @@ fn tracked(
     {
         return (purge::purge(paths, progress), None);
     }
-    // Fast Recycle Bin: what it can take goes there directly, the rest through
-    // the engine below (windows/fast_recycle.rs). Items too big for their drive's bin stay where they
-    // are and are reported, so Arke asks about deleting them permanently instead of Windows.
-    let mut fast = Vec::new();
-    let mut too_big = Vec::new();
-    let mut unsure = false;
-    let rest;
-    let op = match op {
-        FileOp::Delete {
-            paths,
-            recycle: true,
-        } => {
-            use fast_recycle::{Fit, Outcome};
-            let mut left = Vec::new();
-            let mut batch = fast_recycle::Batch::tracked(progress);
-            let mut limits = fast_recycle::Limits::default();
-            let mut cancelled = false;
-            for path in paths {
-                // Like the engine: stop before the next item; what is in the bin stays there,
-                // and undo puts it back. Paused, it waits here.
-                progress.wait_if_paused();
-                if progress.cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                    cancelled = true;
-                    break;
-                }
-                let began = std::time::Instant::now();
-                let size = match batch.as_mut().map(|b| b.recycle(path)) {
-                    Some(Outcome::Recycled(now)) => {
-                        // Counted, not logged: the summary reads the spread when it ends.
-                        progress.log.files.record(began.elapsed());
-                        progress
-                            .done
-                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        fast.extend(put_back(path, &now));
-                        continue;
-                    }
-                    Some(Outcome::TooBig) => {
-                        too_big.push(path.clone());
-                        continue;
-                    }
-                    Some(Outcome::Engine { size }) => size,
-                    None => None,
-                };
-                // Cancelled while the fast path waited for the bin to be counted (#1163): this
-                // item stays where it is too.
-                if progress.cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                    cancelled = true;
-                    break;
-                }
-                let moved = batch.as_ref().map_or(0, |b| b.moved_bytes(path));
-                match limits.take(path, size, moved) {
-                    Fit::TooBig => {
-                        too_big.push(path.clone());
-                        continue;
-                    }
-                    Fit::Bin(bytes) => {
-                        if let Some(batch) = &mut batch {
-                            batch.left_to_engine(path, bytes);
-                        }
-                    }
-                    Fit::Unsure => unsure = true,
-                }
-                left.push(path.clone());
-            }
-            if let Some(batch) = batch {
-                batch.finish();
-            }
-            if !fast.is_empty() {
-                progress.log.ran("fast recycle");
-            }
-            if cancelled || left.is_empty() {
-                let outcome = if cancelled {
-                    Ok(OpOutcome::Cancelled)
-                } else {
-                    with_too_big(Ok(OpOutcome::Done), too_big)
-                };
-                return (outcome, (!fast.is_empty()).then_some(Undo::PutBack(fast)));
-            }
-            rest = FileOp::Delete {
-                paths: left,
-                recycle: true,
-            };
-            &rest
-        }
-        other => other,
-    };
     HIDE_PROGRESS.set(true);
-    WINDOWS_ASKS.set(unsure);
     let (result, undo) =
         perform_recorded(op, owner, false, Some(Arc::clone(progress)), None, false);
-    WINDOWS_ASKS.set(false);
     HIDE_PROGRESS.set(false);
-    (with_too_big(result, too_big), with_fast(undo, fast))
+    (result, undo.recorded())
 }
 
 /// Runs a copy or move whose name conflicts Arke has settled with the user ([`SettledOp`]), with
@@ -275,7 +199,7 @@ fn settled(
 /// What undoes an operation that Arke did in part itself (`fast`) and in part through the
 /// engine. Nothing when the engine's part went unrecorded: an undo of only some of the items
 /// would look like it undid the whole operation.
-fn with_fast(engine: EngineUndo, fast: Vec<PutBack>) -> Option<Undo> {
+pub(super) fn with_fast(engine: EngineUndo, fast: Vec<PutBack>) -> Option<Undo> {
     match engine {
         EngineUndo::Unrecorded => None,
         EngineUndo::Recorded(undo) if fast.is_empty() => undo,
@@ -289,7 +213,7 @@ fn with_fast(engine: EngineUndo, fast: Vec<PutBack>) -> Option<Undo> {
 
 /// The result of two parts of one operation run one after the other: failures of both, or the
 /// first that stopped it.
-fn and_then(
+pub(super) fn and_then(
     first: Result<OpOutcome, PlatformError>,
     then: Result<OpOutcome, PlatformError>,
 ) -> Result<OpOutcome, PlatformError> {
@@ -333,6 +257,17 @@ pub(super) fn engine_settled(
         let (then, then_undo) = engine_settled(&op.with_items(replace), owner, progress, elevate);
         return (and_then(first, then), first_undo.and(then_undo));
     }
+    // A saved page chosen without its folder takes the folder along, as in File Explorer. The
+    // engine is told not to bring connected files when a folder is among the items (`engine::run`),
+    // since then they are copied by their own; a page that needs them runs on its own.
+    if let Some((loose, rest)) = split_loose_pages(&op.items) {
+        let (first, first_undo) = engine_settled(&op.with_items(rest), owner, progress, elevate);
+        if !goes_on(&first) {
+            return (first, first_undo);
+        }
+        let (then, then_undo) = engine_settled(&op.with_items(loose), owner, progress, elevate);
+        return (and_then(first, then), first_undo.and(then_undo));
+    }
     HIDE_PROGRESS.set(true);
     let done = perform_recorded(
         &op.op,
@@ -343,7 +278,62 @@ pub(super) fn engine_settled(
         elevate,
     );
     HIDE_PROGRESS.set(false);
+    // The one place every copy and move meets the engine, so the one place what it can't take is
+    // taken over (#1905, #2234). An elevated run is another process's: its failures are reported as
+    // they are.
+    let is_transfer = matches!(op.op, FileOp::Copy { .. } | FileOp::Move { .. });
+    if !elevate && is_transfer && done.0.is_err() {
+        return super::long_retry::complete(op, done, progress);
+    }
     done
+}
+
+/// Whether `item` is a saved web page (the shell copies a folder with it).
+fn is_page(item: &Placed) -> bool {
+    item.source.extension().is_some_and(|ext| {
+        ["htm", "html", "xhtml", "mht", "mhtml"]
+            .iter()
+            .any(|page| ext.eq_ignore_ascii_case(page))
+    })
+}
+
+/// Whether another of `items` is beside the page `page` and named after it (`a_files`, `a files`):
+/// its folder is chosen too, so the shell need not bring it. Names only, nothing is read.
+fn has_companion(items: &[Placed], page: &Placed) -> bool {
+    let (Some(folder), Some(stem)) = (page.source.parent(), page.source.file_stem()) else {
+        return false;
+    };
+    let stem = stem.to_string_lossy().to_lowercase();
+    items.iter().any(|other| {
+        other.source != page.source
+            && other
+                .source
+                .parent()
+                .is_some_and(|p| arke_core::path::key(p) == arke_core::path::key(folder))
+            && other
+                .source
+                .file_name()
+                .map(|n| n.to_string_lossy().to_lowercase())
+                .and_then(|n| {
+                    n.strip_prefix(&stem)
+                        .map(|rest| rest.starts_with(|c: char| c != '.'))
+                })
+                == Some(true)
+    })
+}
+
+/// The saved pages among `items` whose folder isn't chosen, apart from the rest, when the rest
+/// holds a folder (the only case the engine is told not to bring connected files); `None` when
+/// the items run as one. Reads the disk only when a page is there to be kept apart.
+fn split_loose_pages(items: &[Placed]) -> Option<(Vec<Placed>, Vec<Placed>)> {
+    if !items.iter().any(is_page) {
+        return None;
+    }
+    let (loose, rest): (Vec<Placed>, Vec<Placed>) = items
+        .iter()
+        .cloned()
+        .partition(|item| is_page(item) && !has_companion(items, item));
+    (!loose.is_empty() && rest.iter().any(|item| item.source.is_dir())).then_some((loose, rest))
 }
 
 /// Whether `placed` goes under its own name straight into the folder `dest`: what the fast paths
@@ -363,16 +353,13 @@ fn copy_tracked(
     owner: Option<WindowRef>,
     progress: &std::sync::Arc<crate::types::OpProgress>,
 ) -> (Result<OpOutcome, PlatformError>, Option<Undo>) {
-    use std::sync::atomic::Ordering;
     let (free, others): (Vec<&Placed>, Vec<&Placed>) =
         op.items.iter().partition(|item| free_in(item, dest));
     let sources: Vec<PathBuf> = free.iter().map(|item| item.source.clone()).collect();
     let fast = fast_copy::copy(&sources, dest, progress);
     finish_copy(op, dest, fast, &free, others, &mut |part| {
         // The engine reports its own work, starting from nothing.
-        progress.work_done.store(0, Ordering::Relaxed);
-        progress.work_total.store(0, Ordering::Relaxed);
-        progress.work_in_bytes.store(false, Ordering::Relaxed);
+        progress.reset_work();
         engine_settled(part, owner, progress, false)
     })
 }
@@ -432,8 +419,8 @@ fn finish_copy(
 const TRY_FIRST: usize = 16;
 
 /// Has the `engine`, without administrator permission, copy what Windows refused Arke
-/// ([`fast_copy::Denied`], #993), and only that: each refused item into the folder it was going to,
-/// where nothing has its name. Permission is asked for only after this fails too. When it gets none
+/// ([`fast_copy::Denied`], #993, #2228), and only that: each refused item into the folder it was
+/// going to, where nothing has its name. Permission is asked for only after this fails too. When it gets none
 /// of the first few through, permission really is missing, and the others are reported as they
 /// were refused instead of failing one by one a second time. Also returns what the engine made;
 /// `None` when that went unrecorded ([`EngineUndo::Unrecorded`]).
@@ -558,11 +545,21 @@ fn hold_watches(op: &SettledOp) -> arke_core::watches::Hold<'static> {
 
 /// Removes each of `folders` (deepest first) that a move left empty, and tells the shell which
 /// went. One that still holds anything (an item skipped or refused) stays as it is: only an empty
-/// folder can be removed.
+/// folder can be removed. One marked read-only, as Windows marks folders with an icon or a name of
+/// their own, goes too, and keeps the mark when it stays.
 fn remove_emptied(folders: &[PathBuf]) {
     let mut removed = Vec::new();
+    let empty =
+        |path: &Path| std::fs::read_dir(path).is_ok_and(|mut inside| inside.next().is_none());
     for folder in folders {
-        match std::fs::remove_dir(arke_core::path::verbatim(folder)) {
+        let path = arke_core::path::verbatim(folder);
+        let result = match std::fs::remove_dir(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && empty(&path) => {
+                purge::remove_writable(&path, true, |p| std::fs::remove_dir(p))
+            }
+            other => other,
+        };
+        match result {
             Ok(()) => removed.push(shell_notify::Change::Removed {
                 path: folder.clone(),
                 is_dir: true,
@@ -576,7 +573,7 @@ fn remove_emptied(folders: &[PathBuf]) {
 /// `result` with the items kept back as too big for the Recycle Bin added to its failures. A
 /// cancel, or a failure of the whole operation, stays what is reported; those items are still
 /// where they were.
-fn with_too_big(
+pub(super) fn with_too_big(
     result: Result<OpOutcome, PlatformError>,
     too_big: Vec<PathBuf>,
 ) -> Result<OpOutcome, PlatformError> {
@@ -613,8 +610,8 @@ pub(super) fn with_failures(
 /// own (`FOF_NO_UI`): progress goes to `progress`, and setting `progress.cancel` stops it before
 /// the next item, as for any operation Arke tracks. Arke has settled every name conflict
 /// ([`SettledOp`]); a name taken after that stops the operation instead of being replaced
-/// ([`guard`](super::guard)). Items too big for the Recycle Bin stay where they are and are
-/// reported, as in [`perform_tracked`]. Nothing is recorded to undo: putting the items back would
+/// ([`guard`](super::guard)). Items that don't fit the Recycle Bin are asked about first, before
+/// the system asks for permission, as in [`perform_tracked`]. Nothing is recorded to undo: putting the items back would
 /// need the same permission.
 ///
 /// The engine runs on a thread of its own, a single-threaded apartment ([`run_on_sta`]); this
@@ -633,39 +630,37 @@ fn elevated(
     owner: Option<WindowRef>,
     progress: &Arc<crate::types::OpProgress>,
 ) -> Result<OpOutcome, PlatformError> {
-    let _watches = hold_watches(op);
     let mut too_big = Vec::new();
     let mut unsure = false;
-    let kept;
+    let going;
     let op = match &op.op {
         FileOp::Delete {
             paths,
             recycle: true,
         } => {
-            let mut limits = fast_recycle::Limits::default();
-            let mut rest = Vec::new();
-            for path in paths {
-                match limits.take(path, None, 0) {
-                    fast_recycle::Fit::TooBig => {
-                        too_big.push(path.clone());
-                        continue;
-                    }
-                    fast_recycle::Fit::Bin(_) => {}
-                    fast_recycle::Fit::Unsure => unsure = true,
-                }
-                rest.push(path.clone());
-            }
+            let Some(sorted) = fast_recycle::Limits::default().sort(paths, progress) else {
+                return Ok(OpOutcome::Cancelled);
+            };
+            let Some(kept) = ask_over(paths.len(), sorted.over, progress) else {
+                return Ok(OpOutcome::Cancelled);
+            };
+            too_big = kept;
+            unsure = !sorted.windows.is_empty();
+            // The elevated engine runs once for all of them.
+            let mut rest = sorted.windows;
+            rest.extend(sorted.fits.into_iter().map(|item| item.path));
             if rest.is_empty() {
                 return with_too_big(Ok(OpOutcome::Done), too_big);
             }
-            kept = SettledOp::plain(FileOp::Delete {
+            going = SettledOp::plain(FileOp::Delete {
                 paths: rest,
                 recycle: true,
             });
-            &kept
+            &going
         }
         _ => op,
     };
+    let _watches = hold_watches(op);
     let is_transfer = matches!(op.op, FileOp::Copy { .. } | FileOp::Move { .. });
     if is_transfer && op.items.is_empty() {
         // Every item was skipped when its name was settled: nothing to ask permission for.
@@ -710,7 +705,7 @@ fn elevated(
 }
 
 /// How to undo moving `from` to `now`.
-fn put_back(from: &Path, now: &Path) -> Option<PutBack> {
+pub(super) fn put_back(from: &Path, now: &Path) -> Option<PutBack> {
     Some(PutBack {
         now: now.to_string_lossy().into_owned(),
         parent: from.parent()?.to_path_buf(),
@@ -727,7 +722,7 @@ mod tests {
 
     use super::*;
     use crate::types::OpProgress;
-    use crate::windows::fast_copy::REFUSED;
+    use crate::windows::fast_copy::{REFUSED, WITH_EAS};
 
     type Ran = (Result<OpOutcome, PlatformError>, Option<Undo>);
 
@@ -843,6 +838,34 @@ mod tests {
                 at.dst(&format!("{REFUSED}.txt")),
                 at.dst("tree"),
                 at.dst("z.txt"),
+            ]))
+        );
+    }
+
+    /// #2228: a file refused for extended attributes its destination doesn't keep goes through
+    /// Windows, which leaves them behind; a folder is made without them here.
+    #[test]
+    fn what_is_refused_for_its_extended_attributes_is_copied() {
+        let at = Place::new();
+        let file = format!("{WITH_EAS}.txt");
+        let inner = format!(r"{WITH_EAS}-folder\{WITH_EAS}-inner.txt");
+        let sources = vec![at.file(&file), at.src(&format!("{WITH_EAS}-folder"))];
+        at.file(&inner);
+        let mut asked = 0;
+        let (result, undo) = at.copy(sources, &mut |part| {
+            asked += part.items.len();
+            windows(part)
+        });
+        assert!(matches!(result, Ok(OpOutcome::Done)), "{result:?}");
+        assert_eq!(asked, 2, "the files only");
+        for rel in [&file, &inner] {
+            assert_eq!(fs::read_to_string(at.dst(rel)).unwrap(), *rel);
+        }
+        assert_eq!(
+            undo,
+            Some(Undo::Remove(vec![
+                at.dst(&file),
+                at.dst(&format!("{WITH_EAS}-folder")),
             ]))
         );
     }

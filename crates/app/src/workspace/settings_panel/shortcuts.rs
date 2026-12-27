@@ -1,11 +1,17 @@
-//! Settings > Keyboard shortcuts: every command with its keys. Click a key to record a new one,
-//! Esc cancels, and Backspace is a key like any other (#881 #891); a row's "×" takes its keys away.
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
+//! Settings > Keyboard shortcuts: every command with its keys. Click a key to record another in its
+//! place, or "+" to record one more (#2399); Esc cancels, and Backspace is a key like any other
+//! (#881 #891); the "×" of a key takes it away.
 //! The commands are a list for a screen reader (#881): each row is an item named by the command and
 //! its keys. The list is one Tab stop (the row the keyboard was last on): Up, Down, Home, End, Page
-//! Up and Page Down move between the rows, Enter or Space on a row starts recording, Delete takes
-//! its keys away, and Tab goes on to the row's own buttons and then out of the list.
-//! A key another command has is shown with a choice to swap the two.
-//! A command whose keys were changed has the "modified" bar and "↺" every changed setting has.
+//! Up and Page Down move between the rows, Enter or Space on a row records its first key, Delete
+//! takes all its keys away, and Tab goes on to the row's own buttons and then out of the list.
+//! A key another command has is shown with a choice: swap the two, or move it here.
+//! A command whose keys were changed has the "modified" bar and "↺" every changed setting has; when
+//! another command was given one of its default keys since, "↺" asks the same way (#2415).
 //!
 //! Only changes are stored (`Settings::shortcuts`); `commands.rs` rebinds the keys when they
 //! change, so a new shortcut works at once.
@@ -23,7 +29,7 @@ use rust_i18n::t;
 use super::SettingsPanel;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::commands::{self, COMMANDS, Command, Overrides};
+use crate::commands::{self, Command, Overrides};
 use crate::keynav::KeyStop as _;
 use crate::platform::hotkey::HotkeyError;
 use crate::settings::SettingsStore;
@@ -32,7 +38,7 @@ use crate::theme;
 
 /// The page's own state: the search box and the key being recorded.
 pub(super) struct Page {
-    search: Entity<TextInput>,
+    pub(super) search: Entity<TextInput>,
     _search: Subscription,
     recording: Option<Recording>,
     /// The keyboard's stop on each command's row, by command: the rows are a list the arrow keys
@@ -52,15 +58,27 @@ struct RowFocus {
     tab_stop: bool,
 }
 
-/// How many rows Page Up and Page Down move.
-const PAGE_ROWS: usize = 8;
+/// Which keys of a command are being given.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slot {
+    /// The key at this place (the first one, also when the command has none).
+    Key(usize),
+    /// One more key (#2399).
+    New,
+    /// Its default ones, some of which other commands have now (#2415): nothing is recorded, only
+    /// the choice is waited for.
+    Defaults,
+}
 
+/// A key being recorded, or default keys asked about.
 struct Recording {
-    /// The command getting a new key.
+    /// The command getting the keys.
     id: &'static str,
-    /// The key pressed, and the command that has it.
-    conflict: Option<(String, &'static str)>,
-    /// Takes every key press while recording (it is dropped when recording ends).
+    slot: Slot,
+    /// The keys it would get that others have, each with the command that has it: the one just
+    /// pressed, or the default ones. A choice is waited for once there are any.
+    taken: Vec<(String, &'static str)>,
+    /// Takes the key presses while recording (it is dropped when recording ends).
     _keys: Subscription,
 }
 
@@ -94,18 +112,32 @@ pub(super) fn draw(p: &super::Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyE
 }
 
 impl SettingsPanel {
-    /// Starts recording a new key for `id`, instead of any recording before.
-    fn record_shortcut(&mut self, id: &'static str, cx: &mut Context<Self>) {
+    /// Starts recording a key for `slot` of `id`, instead of any recording before.
+    fn record_shortcut(&mut self, id: &'static str, slot: Slot, cx: &mut Context<Self>) {
+        self.choose_shortcut(id, slot, Vec::new(), cx);
+    }
+
+    /// Waits for a key for `slot` of `id`, or for the choice about the keys `taken`.
+    fn choose_shortcut(
+        &mut self,
+        id: &'static str,
+        slot: Slot,
+        taken: Vec<(String, &'static str)>,
+        cx: &mut Context<Self>,
+    ) {
         let this = cx.entity().downgrade();
         let keys = cx.intercept_keystrokes(move |event, _, cx| {
-            cx.stop_propagation();
             let key = event.keystroke.clone();
             // The page may be closed by now; the key then goes nowhere.
-            let _ = this.update(cx, |this, cx| this.shortcut_pressed(&key, cx));
+            let used = this.update(cx, |this, cx| this.shortcut_pressed(&key, cx));
+            if used.unwrap_or(true) {
+                cx.stop_propagation();
+            }
         });
         self.shortcuts.recording = Some(Recording {
             id,
-            conflict: None,
+            slot,
+            taken,
             _keys: keys,
         });
         cx.notify();
@@ -118,48 +150,91 @@ impl SettingsPanel {
 
     /// A key pressed while recording: Esc gives up, a key that cannot be a shortcut is ignored,
     /// one that is free is taken, one that another command has waits for a choice. Backspace is a
-    /// key like the others (#881 #891); the "×" on a row takes its keys away.
-    fn shortcut_pressed(&mut self, key: &Keystroke, cx: &mut Context<Self>) {
+    /// key like the others (#881 #891); the "×" of a key takes it away.
+    ///
+    /// Returns whether the key was for this: while a choice is waited for, Tab and a key that
+    /// cannot be a shortcut go on, so that Tab and Enter reach the choice.
+    fn shortcut_pressed(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
         let Some(recording) = self.shortcuts.recording.as_mut() else {
-            return;
+            return false;
         };
         if key.key == "escape" && !key.modifiers.modified() {
             self.stop_recording(cx);
-            return;
+            return true;
         }
-        if !commands::find(recording.id).is_some_and(|c| commands::assignable_to(c, key)) {
-            return;
-        }
-        let Some(chord) = commands::chord_of(key) else {
-            return;
+        let at = match recording.slot {
+            Slot::Key(at) => Some(at),
+            Slot::New => None,
+            Slot::Defaults => return false,
         };
         let id = recording.id;
-        let overrides = SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .shortcuts
-            .clone();
-        if let Some(other) = commands::holder(&chord, id, &overrides) {
-            recording.conflict = Some((chord, other.id));
+        let m = key.modifiers;
+        let moves = key.key == "tab" && !(m.control || m.alt || m.platform);
+        if moves && !recording.taken.is_empty() {
+            return false;
+        }
+        if !commands::find(id).is_some_and(|c| commands::assignable_to(c, key)) {
+            return recording.taken.is_empty();
+        }
+        let Some(chord) = commands::chord_of(key) else {
+            return true;
+        };
+        let overrides = &SettingsStore::global(cx).read(cx).settings.shortcuts;
+        if let Some(other) = commands::holder(&chord, id, overrides) {
+            recording.taken = vec![(chord, other.id)];
             cx.notify();
-            return;
+            return true;
         }
         self.stop_recording(cx);
-        Self::assign_shortcut(id, chord, false, cx);
+        change_keys(cx, |keys| commands::assign(keys, id, at, &chord, false));
+        true
     }
 
-    /// Takes every key of `id` away.
-    fn clear_shortcut(id: &'static str, cx: &mut App) {
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(|s| commands::clear(&mut s.shortcuts, id), cx);
-        });
+    /// Gives `id` its default keys back, or asks first when others have some of them.
+    fn reset_shortcut(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        let taken: Vec<(String, &'static str)> = {
+            let overrides = &SettingsStore::global(cx).read(cx).settings.shortcuts;
+            commands::taken_defaults(id, overrides)
+                .into_iter()
+                .map(|(key, other)| (key, other.id))
+                .collect()
+        };
+        if taken.is_empty() {
+            self.stop_recording(cx);
+            change_keys(cx, |keys| commands::reset(keys, id));
+        } else {
+            self.choose_shortcut(id, Slot::Defaults, taken, cx);
+        }
     }
 
-    fn assign_shortcut(id: &'static str, chord: String, swap: bool, cx: &mut App) {
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(|s| commands::assign(&mut s.shortcuts, id, &chord, swap), cx);
-        });
+    /// The choice is made: the keys go to the command they were pressed (or are the default) for.
+    fn take_shortcut(&mut self, cx: &mut Context<Self>) {
+        let Some(Recording {
+            id, slot, taken, ..
+        }) = self.shortcuts.recording.take()
+        else {
+            return;
+        };
+        cx.notify();
+        let at = match slot {
+            Slot::Defaults => {
+                change_keys(cx, |keys| commands::reset(keys, id));
+                return;
+            }
+            Slot::Key(at) => Some(at),
+            Slot::New => None,
+        };
+        for (chord, _) in taken {
+            change_keys(cx, |keys| commands::assign(keys, id, at, &chord, true));
+        }
     }
+}
+
+/// Changes the shortcuts in the settings.
+fn change_keys(cx: &mut App, change: impl FnOnce(&mut Overrides)) {
+    SettingsStore::global(cx).update(cx, |store, cx| {
+        store.update(|s| change(&mut s.shortcuts), cx);
+    });
 }
 
 fn button(
@@ -178,44 +253,30 @@ fn button(
 }
 
 /// The focus handles of the rows `shown`, and the command whose row is the list's Tab stop: one
-/// for the whole list, which moves with the keyboard (#881). It is the row that has the focus (or
-/// a button of its own that has it), else the one it was last on, else the first.
+/// for the whole list, which moves with the keyboard (#881), as every list of rows in Settings is
+/// ([`crate::keynav::list_stop`]).
 fn row_stops(
     page: &Page,
     shown: &[(usize, &'static Command)],
     window: &Window,
     cx: &mut Context<SettingsPanel>,
 ) -> (Option<&'static str>, Rc<[FocusHandle]>) {
-    let handles: Vec<FocusHandle> = {
+    let ids: Vec<&'static str> = shown.iter().map(|(_, command)| command.id).collect();
+    let mut handles: Vec<FocusHandle> = {
         let mut known = page.rows.borrow_mut();
-        shown
-            .iter()
-            .map(|(_, command)| {
+        ids.iter()
+            .map(|id| {
                 known
-                    .entry(command.id)
+                    .entry(*id)
                     .or_insert_with(|| cx.focus_handle().tab_index(0))
                     .clone()
             })
             .collect()
     };
-    let current = shown
-        .iter()
-        .zip(&handles)
-        .find(|(_, handle)| handle.contains_focused(window, cx))
-        .map(|((_, command), _)| command.id)
-        .or_else(|| {
-            page.current
-                .get()
-                .filter(|id| shown.iter().any(|(_, command)| command.id == *id))
-        })
-        .or_else(|| shown.first().map(|(_, command)| command.id));
-    page.current.set(current);
-    let stops = shown
-        .iter()
-        .zip(handles)
-        .map(|((_, command), handle)| handle.tab_stop(Some(command.id) == current))
-        .collect();
-    (current, stops)
+    let mut last = page.current.get();
+    let at = crate::keynav::list_stop(&ids, &mut handles, &mut last, window, cx);
+    page.current.set(last);
+    (at.map(|at| ids[at]), handles.into())
 }
 
 /// The category: search box with "Reset all", then one row per command.
@@ -225,9 +286,9 @@ pub(super) fn section(
     window: &Window,
     cx: &mut Context<SettingsPanel>,
 ) -> Vec<AnyElement> {
-    let query = page.search.read(cx).committed_text();
+    let query = page.search.read(cx).query_text();
     let shown: Vec<(usize, &'static Command)> = {
-        let all: Vec<(usize, &'static Command)> = COMMANDS.iter().enumerate().collect();
+        let all: Vec<(usize, &'static Command)> = commands::all().into_iter().enumerate().collect();
         let texts: Vec<String> = all
             .iter()
             .map(|(_, c)| {
@@ -236,7 +297,7 @@ pub(super) fn section(
                     .iter()
                     .map(|k| commands::display(k, cx))
                     .collect();
-                format!("{} {}", c.label(), keys.join(" "))
+                format!("{} {}", c.label(cx), keys.join(" "))
             })
             .collect();
         arke_core::filter::rank_paths(&texts, &query)
@@ -255,11 +316,7 @@ pub(super) fn section(
             "shortcuts-reset-all",
             selector,
             t!("shortcuts.reset_all"),
-            |_, _, cx| {
-                SettingsStore::global(cx).update(cx, |store, cx| {
-                    store.update(|s| s.shortcuts.clear(), cx);
-                });
-            },
+            |_, _, cx| change_keys(cx, Overrides::clear),
         )
     });
     let bar = div()
@@ -311,10 +368,289 @@ pub(super) fn section(
     vec![bar, list]
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one settings row: name, note, key, and the buttons that go with it"
-)]
+/// A command's row, for the parts of it that are drawn on their own.
+struct Row<'a> {
+    ix: usize,
+    command: &'static Command,
+    /// Its keys, as shown.
+    keys: &'a [String],
+    /// What is waited for in this row.
+    mine: Option<&'a Recording>,
+    /// Whether its buttons are in the Tab order: the list is one Tab stop, so only those of the
+    /// row the keyboard last stood on are (#881).
+    in_tab_order: bool,
+    /// The row's own stop, where the keyboard goes back to when a button goes away.
+    stop: &'a FocusHandle,
+    group: SharedString,
+}
+
+impl Row<'_> {
+    /// A button of the row seen only while the pointer or the keyboard is on the row.
+    fn quiet_button(
+        &self,
+        (part, icon): (&str, Icon),
+        size: crate::components::IconButtonSize,
+        label: String,
+        cx: &Context<SettingsPanel>,
+        run: impl Fn(&mut SettingsPanel, &mut Context<SettingsPanel>) + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        let selector = format!("shortcut-{part}");
+        let id = SharedString::from(selector.clone());
+        let button = crate::components::IconButton::new(id, icon, label.clone())
+            .size(size)
+            .quiet();
+        let button = if self.in_tab_order {
+            button.key_stop()
+        } else {
+            button
+        };
+        let stop = self.stop.clone();
+        button
+            .selector(selector)
+            .tooltip(crate::workspace::tooltip(label))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                run(this, cx);
+                // The button goes with the change: the keyboard stays on the row, whether it was
+                // pressed with the pointer or the keys.
+                window.focus(&stop, cx);
+            }))
+            .into_div()
+            .opacity(0.)
+            .group_hover(self.group.clone(), |s| s.opacity(1.))
+            .focus(|s| s.opacity(1.))
+    }
+
+    /// What a click records a key for: a key, "Not set", or the place of the one waited for.
+    /// A ghost around the key's label: no outline at rest, only while waiting. `name` is the one
+    /// of a stop of its own.
+    fn key_button(
+        &self,
+        part: &str,
+        slot: Slot,
+        name: Option<String>,
+        cx: &Context<SettingsPanel>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let selector = format!("shortcut-{part}");
+        let id = self.command.id;
+        let stop = self.stop.clone();
+        div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector)
+            .min_h(theme::h_ctl_sm())
+            .px(theme::s_8())
+            .flex()
+            .flex_none()
+            .items_center()
+            .rounded(theme::r_8())
+            .border_1()
+            .border_color(theme::clear())
+            .cursor_pointer()
+            .text_size(theme::fs_12())
+            .hover(|s| s.bg(theme::wash()))
+            .when_some(name, |d, name| {
+                let d = d.a11y_button(name);
+                if self.in_tab_order { d.key_stop() } else { d }
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                window.focus(&stop, cx);
+                this.record_shortcut(id, slot, cx);
+            }))
+    }
+
+    /// The place a key is waited for in.
+    fn waiting(&self, part: &str, slot: Slot, cx: &Context<SettingsPanel>) -> AnyElement {
+        self.key_button(part, slot, None, cx)
+            .border_color(theme::signal_line())
+            .bg(theme::signal_wash())
+            .child(t!("shortcuts.press").to_string())
+            .into_any_element()
+    }
+
+    /// The command's keys, each to change with a click and with its "×", and the "+" for one more.
+    /// Enter on the row records its first key; with several, each is a stop of its own as well.
+    fn keys(&self, cx: &Context<SettingsPanel>) -> AnyElement {
+        let id = self.command.id;
+        let slot = self.mine.map(|r| r.slot);
+        // "go_up" for the first key, "go_up-2" for the second.
+        let part = |of: &str, at: usize| match at {
+            0 => format!("{of}-{id}"),
+            _ => format!("{of}-{id}-{}", at + 1),
+        };
+        let mut cells: Vec<AnyElement> = Vec::new();
+        for (at, key) in self.keys.iter().enumerate() {
+            let here = Slot::Key(at);
+            if slot == Some(here) {
+                cells.push(self.waiting(&part("key", at), here, cx));
+                continue;
+            }
+            let name = (self.keys.len() > 1).then(|| t!("shortcuts.change", key = key).into());
+            let cap = self
+                .key_button(&part("key", at), here, name, cx)
+                .child(crate::components::Keycap::new(key.clone()));
+            // It takes the key away, now that Backspace is a key to record (#881 #891).
+            let remove = self.mine.is_none().then(|| {
+                self.quiet_button(
+                    (&part("clear", at), Icon::Close),
+                    crate::components::IconButtonSize::Small,
+                    t!("shortcuts.remove", key = key, name = self.command.label(cx)).into_owned(),
+                    cx,
+                    move |_, cx| change_keys(cx, |keys| commands::remove_key(keys, id, at)),
+                )
+            });
+            cells.push(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .child(cap)
+                    // In the key's own padding: the keys stand closer together.
+                    .child(div().ml(-theme::s_8()).size(theme::s_20()).children(remove))
+                    .into_any_element(),
+            );
+        }
+        if self.keys.is_empty() {
+            let first = Slot::Key(0);
+            cells.push(if slot == Some(first) {
+                self.waiting(&part("key", 0), first, cx)
+            } else {
+                self.key_button(&part("key", 0), first, None, cx)
+                    // Under the keys of the other rows, which have an "×" after them.
+                    .mr(theme::s_20() - theme::s_8())
+                    .text_color(theme::text_muted())
+                    .child(t!("shortcuts.none").to_string())
+                    .into_any_element()
+            });
+        } else if slot == Some(Slot::New) {
+            cells.push(self.waiting(&format!("key-{id}-new"), Slot::New, cx));
+        } else if slot.is_none() && !self.command.global {
+            // The system takes one key for a command that works in every program. Before the keys,
+            // so that they end at the same place in every row.
+            cells.insert(
+                0,
+                self.quiet_button(
+                    (&format!("add-{id}"), Icon::Plus),
+                    crate::components::IconButtonSize::Small,
+                    t!("shortcuts.add", name = self.command.label(cx)).into_owned(),
+                    cx,
+                    move |this, cx| this.record_shortcut(id, Slot::New, cx),
+                )
+                .into_any_element(),
+            );
+        }
+        div()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .items_center()
+            .max_w(gpui::relative(0.6))
+            .children(cells)
+            .into_any_element()
+    }
+
+    /// The choice about keys other commands have: take them, or leave everything as it is. Both
+    /// buttons go away with it, and the keyboard goes back to the row.
+    fn choice(&self, cx: &Context<SettingsPanel>) -> Option<AnyElement> {
+        let recording = self.mine.filter(|r| !r.taken.is_empty())?;
+        let id = self.command.id;
+        // The other command gets the key this one takes the place of, if there is one.
+        let swaps = matches!(recording.slot, Slot::Key(at) if at < self.keys.len());
+        let take = if swaps {
+            t!("shortcuts.swap")
+        } else {
+            t!("shortcuts.take")
+        };
+        let (to_row, to_row_too) = (self.stop.clone(), self.stop.clone());
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .gap(theme::s_8())
+                .child(button(
+                    ("shortcut-swap", self.ix),
+                    format!("shortcut-swap-{id}"),
+                    take,
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        window.focus(&to_row, cx);
+                        this.take_shortcut(cx);
+                    }),
+                ))
+                .child(button(
+                    ("shortcut-cancel", self.ix),
+                    format!("shortcut-cancel-{id}"),
+                    t!("shortcuts.cancel"),
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        window.focus(&to_row_too, cx);
+                        this.stop_recording(cx);
+                    }),
+                ))
+                .into_any_element(),
+        )
+    }
+}
+
+/// What a command's row says under its name: the keys others have while a choice is waited for,
+/// or, for a command that works in every program, that it does or why its key didn't register.
+fn notes(
+    command: &Command,
+    keys: &[String],
+    mine: Option<&Recording>,
+    cx: &Context<SettingsPanel>,
+) -> Vec<String> {
+    let taken: Vec<String> = mine
+        .into_iter()
+        .flat_map(|r| &r.taken)
+        .map(|(chord, other)| {
+            let other = commands::find(other).map_or_default(|c| c.label(cx));
+            t!(
+                "shortcuts.taken",
+                key = commands::display(chord, cx),
+                command = other
+            )
+            .into_owned()
+        })
+        .collect();
+    if !taken.is_empty() || !command.global {
+        return taken;
+    }
+    let failed = keys
+        .first()
+        .and_then(|k| crate::global_hotkey::failure(k, cx));
+    vec![match (failed, keys.first()) {
+        (Some(HotkeyError::Taken), Some(key)) => {
+            t!("shortcuts.global_taken", key = commands::display(key, cx)).into_owned()
+        }
+        (Some(_), Some(key)) => {
+            t!("shortcuts.global_failed", key = commands::display(key, cx)).into_owned()
+        }
+        _ => t!("shortcuts.global").into_owned(),
+    }]
+}
+
+/// The row's name for a screen reader: the command and its keys, or that new keys are being waited
+/// for (#322, #881), after what there is to choose about.
+fn spoken(
+    command: &Command,
+    keys: &[String],
+    mine: Option<&Recording>,
+    notes: &[String],
+    cx: &App,
+) -> String {
+    let mut said = vec![command.label(cx)];
+    if let Some(waited) = mine {
+        if !waited.taken.is_empty() {
+            said.extend_from_slice(notes);
+        }
+        if waited.slot != Slot::Defaults {
+            said.push(t!("shortcuts.press").into_owned());
+        }
+    } else if keys.is_empty() {
+        said.push(t!("shortcuts.none").into_owned());
+    } else {
+        said.extend_from_slice(keys);
+    }
+    said.join(", ")
+}
+
 fn command_row(
     row: usize,
     ix: usize,
@@ -324,202 +660,36 @@ fn command_row(
     cx: &mut Context<SettingsPanel>,
 ) -> AnyElement {
     let id = command.id;
-    // The list is one Tab stop: only the row the keyboard last stood on and its buttons are in
-    // the Tab order (#881).
-    let in_tab_order = focus.tab_stop;
     let mine = recording.filter(|r| r.id == id);
     let changed = overrides.contains_key(id);
     let keys = commands::keys_of(command, overrides);
     // What is shown and what a screen reader says are the same text (#883).
     let shown: Vec<String> = keys.iter().map(|k| commands::display(k, cx)).collect();
 
-    let note = mine
-        .and_then(|r| r.conflict.as_ref())
-        .map(|(chord, other)| {
-            let other = commands::find(other).map_or_default(Command::label);
-            t!(
-                "shortcuts.taken",
-                key = commands::display(chord, cx),
-                command = other
-            )
-            .into_owned()
-        });
+    let notes = notes(command, &keys, mine, cx);
 
-    // A command that works in every program says so, and why its key didn't register.
-    let note = note.or_else(|| {
-        command.global.then(|| {
-            let failed = keys
-                .first()
-                .and_then(|k| crate::global_hotkey::failure(k, cx));
-            match (failed, keys.first()) {
-                (Some(HotkeyError::Taken), Some(key)) => {
-                    t!("shortcuts.global_taken", key = commands::display(key, cx)).into_owned()
-                }
-                (Some(_), Some(key)) => {
-                    t!("shortcuts.global_failed", key = commands::display(key, cx)).into_owned()
-                }
-                _ => t!("shortcuts.global").into_owned(),
-            }
-        })
-    });
-
-    // The row's name for a screen reader: the command and its keys, or that new keys are being
-    // waited for (#322, #881).
-    let name = || {
-        let keys = if mine.is_some() {
-            t!("shortcuts.press").into_owned()
-        } else if keys.is_empty() {
-            t!("shortcuts.none").into_owned()
-        } else {
-            shown.join(", ")
-        };
-        format!("{}, {keys}", command.label())
-    };
-
-    // Keys as filled labels, the button around them a ghost: no outlines at rest, only while
-    // waiting for new keys. The row is what the keyboard and a screen reader meet (Enter on it
-    // records), so this is for the pointer.
-    let key_button = div()
-        .id(("shortcut-key", ix))
-        .debug_selector(move || format!("shortcut-key-{id}"))
-        .min_h(theme::h_ctl_sm())
-        .px(theme::s_8())
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(theme::s_6())
-        .rounded(theme::r_8())
-        .border_1()
-        .cursor_pointer()
-        .text_size(theme::fs_12())
-        .when(mine.is_some(), |d| {
-            d.border_color(theme::signal_line())
-                .bg(theme::signal_wash())
-        })
-        .when(mine.is_none(), |d| {
-            d.border_color(theme::clear())
-                .hover(|s| s.bg(theme::wash()))
-        })
-        .when(mine.is_some(), |d| {
-            d.child(t!("shortcuts.press").to_string())
-        })
-        .when(mine.is_none(), |d| {
-            if keys.is_empty() {
-                d.text_color(theme::text_muted())
-                    .child(t!("shortcuts.none").to_string())
-            } else {
-                d.children(
-                    shown
-                        .iter()
-                        .map(|k| crate::components::Keycap::new(k.clone())),
-                )
-            }
-        })
-        .on_click({
-            // The keys cap isn't a stop of its own: a click on it puts the keyboard on its row.
-            let row_focus = focus.this.clone();
-            cx.listener(move |this, _: &ClickEvent, window, cx| {
-                window.focus(&row_focus, cx);
-                this.record_shortcut(id, cx);
-            })
-        });
-
-    let conflict = mine.and_then(|r| r.conflict.clone());
-    // Swap and Cancel go away with the choice: the keyboard goes back to the row.
-    let choices = conflict.map(|(chord, _)| {
-        let (to_row, to_row_too) = (focus.this.clone(), focus.this.clone());
-        div()
-            .flex()
-            .flex_none()
-            .gap(theme::s_8())
-            .child(button(
-                ("shortcut-swap", ix),
-                format!("shortcut-swap-{id}"),
-                t!("shortcuts.swap"),
-                cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    window.focus(&to_row, cx);
-                    this.stop_recording(cx);
-                    SettingsPanel::assign_shortcut(id, chord.clone(), true, cx);
-                }),
-            ))
-            .child(button(
-                ("shortcut-cancel", ix),
-                format!("shortcut-cancel-{id}"),
-                t!("shortcuts.cancel"),
-                cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    window.focus(&to_row_too, cx);
-                    this.stop_recording(cx);
-                }),
-            ))
-    });
-    // The same "↺" as the other settings' rows: seen while the pointer or the keyboard is on the
-    // row, and the row's bar says its keys were changed.
     let group = SharedString::from(format!("shortcut-row-{id}"));
+    let parts = Row {
+        ix,
+        command,
+        keys: &shown,
+        mine,
+        in_tab_order: focus.tab_stop,
+        stop: &focus.this,
+        group: group.clone(),
+    };
+    let key_buttons = parts.keys(cx);
+    let choice = parts.choice(cx);
+    let asks = choice.is_some();
+    // The same "↺" as the other settings' rows; the row's bar says its keys were changed.
     let reset = (changed && mine.is_none()).then(|| {
-        let row_focus = focus.this.clone();
-        let label = t!("settings.reset_row", name = command.label()).into_owned();
-        let button = crate::components::IconButton::new(
-            ("shortcut-reset", ix),
-            Icon::Restore,
-            label.clone(),
+        parts.quiet_button(
+            (&format!("reset-{id}"), Icon::Restore),
+            crate::components::IconButtonSize::Medium,
+            t!("settings.reset_row", name = command.label(cx)).into_owned(),
+            cx,
+            move |this, cx| this.reset_shortcut(id, cx),
         )
-        .size(crate::components::IconButtonSize::Medium)
-        .quiet();
-        let button = if in_tab_order {
-            button.key_stop()
-        } else {
-            button
-        };
-        button
-            .selector(format!("shortcut-reset-{id}"))
-            .tooltip(crate::workspace::tooltip(label))
-            .on_click(move |_: &ClickEvent, window, cx| {
-                SettingsStore::global(cx).update(cx, |store, cx| {
-                    store.update(
-                        |s| {
-                            s.shortcuts.remove(id);
-                        },
-                        cx,
-                    );
-                });
-                // The "↺" goes with the change: the keyboard stays on the row, whether it was
-                // pressed with the pointer or the keys.
-                window.focus(&row_focus, cx);
-            })
-            .into_div()
-            .opacity(0.)
-            .group_hover(group.clone(), |s| s.opacity(1.))
-            .focus(|s| s.opacity(1.))
-    });
-
-    // The "×" takes the keys away, now that Backspace is a key to record (#881 #891): shown the
-    // same way, with the pointer or the keyboard on the row.
-    let clear = (!keys.is_empty() && mine.is_none()).then(|| {
-        let row_focus = focus.this.clone();
-        let label = t!("shortcuts.clear", name = command.label()).into_owned();
-        let button =
-            crate::components::IconButton::new(("shortcut-clear", ix), Icon::Close, label.clone())
-                .size(crate::components::IconButtonSize::Small)
-                .quiet();
-        let button = if in_tab_order {
-            button.key_stop()
-        } else {
-            button
-        };
-        button
-            .selector(format!("shortcut-clear-{id}"))
-            .tooltip(crate::workspace::tooltip(label))
-            .on_click(move |_: &ClickEvent, window, cx| {
-                SettingsStore::global(cx).update(cx, |store, cx| {
-                    store.update(|s| commands::clear(&mut s.shortcuts, id), cx);
-                });
-                // The "×" goes with the keys: the keyboard stays on the row.
-                window.focus(&row_focus, cx);
-            })
-            .into_div()
-            .opacity(0.)
-            .group_hover(group.clone(), |s| s.opacity(1.))
-            .focus(|s| s.opacity(1.))
     });
 
     let RowFocus {
@@ -529,49 +699,33 @@ fn command_row(
         ..
     } = focus;
     let has_keys = !keys.is_empty();
+    let choosing = mine.is_some();
     let on_keys = {
-        let row_focus = row_focus.clone();
         cx.listener(move |this, event: &KeyDownEvent, window, cx| {
             let key = &event.keystroke;
             // Only the row's own keys: a button in it has its own Enter and Space.
             if !row_focus.is_focused(window) || key.modifiers.modified() {
                 return;
             }
-            let last = stops.len().saturating_sub(1);
-            let to = match key.key.as_str() {
-                "enter" | "space" => {
-                    this.record_shortcut(id, cx);
-                    None
-                }
+            // The arrows go along the list (`keynav::list_row`).
+            match key.key.as_str() {
+                // Not while a choice is waited for: its buttons are the next stops.
+                "enter" | "space" if !choosing => this.record_shortcut(id, Slot::Key(0), cx),
                 // The row's keys go; the keyboard stays on it.
-                "delete" => {
-                    if has_keys {
-                        SettingsPanel::clear_shortcut(id, cx);
-                    }
-                    None
+                "delete" if has_keys && !choosing => {
+                    change_keys(cx, |keys| commands::clear(keys, id));
                 }
-                "down" => Some((here + 1).min(last)),
-                "up" => Some(here.saturating_sub(1)),
-                "pagedown" => Some((here + PAGE_ROWS).min(last)),
-                "pageup" => Some(here.saturating_sub(PAGE_ROWS)),
-                "home" => Some(0),
-                "end" => Some(last),
                 _ => return,
-            };
-            if let Some(to) = to.and_then(|to| stops.get(to)) {
-                crate::keynav::focus(to, window, cx);
             }
             cx.stop_propagation();
         })
     };
 
-    div()
+    let el = div()
         .id(("shortcut-row", ix))
         // One item of the list, named by the command and its keys.
-        .a11y_lazy(Role::ListItem, name)
-        .track_focus(&row_focus)
-        .key_stop_plain()
-        .focus_visible(|s| s.bg(theme::wash()))
+        .a11y_lazy(Role::ListItem, || spoken(command, &shown, mine, &notes, cx));
+    crate::keynav::list_row(el, stops, here, crate::keynav::RowFocus::Ring)
         .on_key_down(on_keys)
         .relative()
         .group(group)
@@ -581,6 +735,7 @@ fn command_row(
         .flex()
         .items_center()
         .gap(theme::s_12())
+        .when(asks, |d| d.flex_wrap().justify_end())
         .when(row > 0, |d| d.border_t_1().border_color(theme::line()))
         .when(changed, |d| {
             d.child(
@@ -596,22 +751,23 @@ fn command_row(
         })
         .child(
             div()
-                .flex_1()
+                // What there is to choose about has the row's width: the buttons and all the keys
+                // go under it.
+                .map(|d| if asks { d.w_full() } else { d.flex_1() })
                 .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(theme::s_2())
-                .child(div().child(command.label()))
-                .children(note.map(|note| {
+                .child(div().child(command.label(cx)))
+                .children(notes.iter().map(|note| {
                     div()
                         .text_size(theme::fs_12())
                         .text_color(theme::text_subtle())
-                        .child(note)
+                        .child(note.clone())
                 })),
         )
-        .children(choices)
+        .children(choice)
         .children(reset)
-        .children(clear)
-        .child(key_button)
+        .child(key_buttons)
         .into_any_element()
 }

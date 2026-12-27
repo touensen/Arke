@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "Open folders in Arke": which File Explorer windows Arke takes over, and the bookkeeping for the
 //! ones it must leave alone.
 //!
@@ -9,12 +13,15 @@
 //! answers.
 //!
 //! Only plain file-system folders Arke can list are taken over (local, mapped, UNC shares,
-//! `\\wsl$`), plus Home / This PC / Quick access (Arke's Home page) and the Recycle Bin. Everything
-//! else stays in Explorer: Control Panel, network neighbourhood, phones, inside archives, search
-//! results, libraries and any other shell namespace.
+//! `\\wsl$`), archives it reads that Explorer shows as folders, plus Home / This PC / Quick access
+//! (Arke's Home page) and the Recycle Bin. Everything else stays in Explorer: Control Panel,
+//! network neighbourhood, phones, cabinets, search results, libraries and any other shell
+//! namespace.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+use crate::archive_path::ArchivePath;
 
 /// Where a taken-over Explorer window should open in Arke.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,7 +52,7 @@ const THIS_PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 /// Recycle Bin.
 const RECYCLE_BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
 
-/// Folders Explorer shows from inside a file; Arke leaves these to Explorer.
+/// Files Explorer shows as folders. Told by name alone: a path through one is none on the disk.
 const ARCHIVE_EXTENSIONS: &[&str] = &["zip", "cab"];
 
 /// Decides what to do with an Explorer window showing `parsing_name` (the folder's
@@ -66,10 +73,71 @@ pub fn classify(parsing_name: &str, attrs: ShellAttrs) -> Option<Target> {
             None
         };
     }
-    if !attrs.filesystem || attrs.stream || !is_listable_path(name) || inside_archive(name) {
+    if !is_listable_path(name) {
+        return None;
+    }
+    // A saved search (Phone Link's `Saved Searches`, say) is a query the shell runs: it has no
+    // folder Arke could list, so its window stays in Explorer.
+    if crate::path::is_saved_search(Path::new(name)) {
+        return None;
+    }
+    // An archive as a folder (a file), or a folder in one (nothing on the disk).
+    if !attrs.filesystem || attrs.stream {
+        return place_in_archive(name).map(Target::Folder);
+    }
+    if inside_archive(name) {
         return None;
     }
     Some(Target::Folder(PathBuf::from(name)))
+}
+
+/// The place in an archive that Explorer's parsing name `name` means, `C:\d\pack.zip\photos`, when
+/// it leads through a file Arke reads as one. The last such name is it: Explorer doesn't go into an
+/// archive in another, and a folder on the way may be called like one.
+fn place_in_archive(name: &str) -> Option<PathBuf> {
+    let ends = name.rmatch_indices('\\').map(|(at, _)| at);
+    let end = std::iter::once(name.len()).chain(ends).find(|end| {
+        let file = name[..*end].rsplit('\\').next().unwrap_or_default();
+        crate::archive::archive_kind(file).is_some()
+    })?;
+    let place = ArchivePath::new(Path::new(&name[..end]), &name[end..])?;
+    Some(place.to_path())
+}
+
+/// The classes of archives File Explorer shows as folders itself (`.zip`, and on Windows 11 the
+/// other formats). Both run `explorer.exe`; the names are for a Windows that says no program for
+/// them.
+const FOLDER_CLASSES: &[&str] = &["CompressedFolder", "ArchiveFolder"];
+
+/// Whether what Windows says of an archive type's default, its class and program, is File Explorer
+/// or nothing at all: then a double click goes into the archive. `OpenWith.exe` is what Windows
+/// runs for a type nothing is chosen for. A class without a program is an app's, packaged ones
+/// have none.
+pub fn archive_opens_as_folder(class: Option<&str>, program: Option<&Path>) -> bool {
+    let Some(program) = program else {
+        return class.is_none_or(|class| {
+            FOLDER_CLASSES
+                .iter()
+                .any(|folder| folder.eq_ignore_ascii_case(class))
+        });
+    };
+    let name = program.to_string_lossy();
+    let name = name.rsplit(['\\', '/']).next().unwrap_or_default();
+    ["explorer.exe", "openwith.exe"]
+        .iter()
+        .any(|shell| shell.eq_ignore_ascii_case(name))
+}
+
+/// Whether `name` leads through a file Explorer or Arke shows as a folder, as far as names say.
+/// Only the folder itself tells then: a window known by its URL alone has to be looked at again.
+pub fn may_be_in_archive(name: &str) -> bool {
+    inside_archive(name) || through_archive(name)
+}
+
+/// Whether a name in the path `name` is one of an archive Arke reads.
+fn through_archive(name: &str) -> bool {
+    name.split('\\')
+        .any(|part| crate::archive::archive_kind(part).is_some())
 }
 
 /// What `arke.exe <argument>` does when the shell starts it as the folder handler.
@@ -85,7 +153,7 @@ pub enum Route {
 /// Decides, before anything is initialized, where a folder argument goes. The shell passes `%1` for
 /// every folder it opens, virtual ones included (`::{CLSID}` for Control Panel, This PC, ...).
 /// Home, This PC, Quick access, the Recycle Bin and listable paths stay; Control Panel, search
-/// folders, URLs, device paths, archives and every other namespace go to Explorer. Plain relative
+/// folders, URLs, device paths, cabinets and every other namespace go to Explorer. Plain relative
 /// paths (typed on a command line) are left to Arke. Uses [`classify`], so the Explorer window the
 /// watcher sees for such a target is one it leaves alone, too.
 pub fn route_argument(arg: &str) -> Route {
@@ -127,8 +195,18 @@ pub fn route_argument(arg: &str) -> Route {
         } else {
             std::borrow::Cow::Borrowed(parsing)
         };
+        // An archive Arke was asked to open (a type that opens with Arke, #1063), or a folder in
+        // one: Arke looks whether it is a file.
+        if is_listable_path(&parsing) && through_archive(&parsing) {
+            return Route::Arke(Target::Folder(PathBuf::from(&*parsing)));
+        }
         return classify(&parsing, attrs)
             .map_or_else(|| Route::Explorer(parsing.to_string()), Route::Arke);
+    }
+    // A place in an archive as Arke writes it (a new window of its own): nothing else knows it.
+    if crate::archive_path::in_archive(Path::new(parsing)) {
+        let place = crate::site::canonical(PathBuf::from(parsing));
+        return Route::Arke(Target::Folder(place));
     }
     // `search-ms:...`, `ftp://...`, `ms-settings:`: a scheme, not a relative path.
     let scheme = parsing.split_once(':').is_some_and(|(s, _)| {
@@ -142,8 +220,8 @@ pub fn route_argument(arg: &str) -> Route {
 
 /// What `arke <uri>` does with a URI a Linux desktop hands its file manager (GIO's names for
 /// places, through the desktop entry's `%U`) that Arke shows itself: `trash:` is the Recycle Bin
-/// page, and a server Arke connects to (`sftp://`, `ssh://`, WebDAV's `dav://`, `davs://`) is
-/// opened as a remote folder. `None` for anything else (`file://` is a path before it gets here;
+/// page, and a server Arke connects to (`sftp://`, `ssh://`, `ftp://`, WebDAV's `dav://`,
+/// `davs://`) is opened as a remote folder. `None` for anything else (`file://` is a path before it gets here;
 /// `smb://`, `network:///`, `http://` and the like go to [`route_argument`]).
 pub fn route_desktop_uri(arg: &str) -> Option<Route> {
     let arg = arg.trim();
@@ -151,7 +229,7 @@ pub fn route_desktop_uri(arg: &str) -> Option<Route> {
     match scheme.to_ascii_lowercase().as_str() {
         "trash" => Some(Route::Arke(Target::RecycleBin)),
         // A URI's `%20`s decoded, in Arke's own spelling.
-        "sftp" | "ssh" | "dav" | "davs" | "webdav" | "webdavs" => {
+        "sftp" | "ssh" | "ftp" | "dav" | "davs" | "webdav" | "webdavs" => {
             crate::remote::RemoteUrl::parse_input(arg)
                 .map(|url| Route::Arke(Target::Folder(PathBuf::from(url.to_string()))))
         }
@@ -617,6 +695,8 @@ pub fn allowed_by_test_root(target: &Target, root: Option<&Path>) -> bool {
 /// Names of the selected items that sit directly in `folder` (what Arke can select there).
 /// `items` are full parsing names; anything elsewhere is dropped, duplicates once.
 pub fn selected_names(folder: &Path, items: &[String]) -> Vec<String> {
+    // In an archive Explorer names them as the path bar does, `C:\d\pack.zip\photos\a.jpg`.
+    let folder = &crate::path::shown(folder);
     let mut names: Vec<String> = Vec::new();
     for item in items {
         let item = Path::new(item);
@@ -867,6 +947,12 @@ mod tests {
                 "https://cloud.example.com/remote.php/dav"
             ))))
         );
+        assert_eq!(
+            route_desktop_uri("ftp://nas/pub/My%20Files/"),
+            Some(Route::Arke(Target::Folder(PathBuf::from(
+                "ftp://nas/pub/My Files"
+            ))))
+        );
         for other in [
             "smb://server/share",
             "network:///",
@@ -986,16 +1072,24 @@ mod tests {
                 VIRTUAL,
             ),
             ("ftp://example.com/pub", VIRTUAL),
-            // Inside archives
+            // A saved search, which the shell runs (Phone Link's `Saved Searches`, #1674)
             (
-                r"C:\Downloads\a.zip",
+                r"C:\Users\u\CrossDevice\S23\Saved Searches\Camera.search-ms",
+                FS,
+            ),
+            (r"C:\Users\u\Searches\Recent.SEARCH-MS", FS),
+            // Inside files Arke doesn't read, and what may be a folder by an archive's name
+            (
+                r"C:\Downloads\b.cab",
                 ShellAttrs {
                     filesystem: true,
                     stream: true,
                 },
             ),
-            (r"C:\Downloads\a.zip\inner", VIRTUAL),
+            (r"C:\Downloads\b.CAB\x", VIRTUAL),
             (r"C:\Downloads\b.CAB\x", FS),
+            (r"C:\Downloads\a.zip\inner", FS),
+            (r"C:\Downloads\docs\inner", VIRTUAL),
             // Device paths, odd strings
             (r"\\?\C:\x", FS),
             (r"\\.\PhysicalDrive0", FS),
@@ -1005,6 +1099,53 @@ mod tests {
         for (p, attrs) in leave {
             assert_eq!(classify(p, attrs), None, "{p} should stay in Explorer");
         }
+    }
+
+    /// File Explorer's own archive folders, and a type nothing opens, open in Arke; what another
+    /// program opens stays with it.
+    #[test]
+    fn archives_open_as_folders_unless_a_program_has_them() {
+        let opens =
+            |class, program: Option<&str>| archive_opens_as_folder(class, program.map(Path::new));
+        let explorer = Some(r"C:\WINDOWS\Explorer.exe");
+        assert!(opens(Some("CompressedFolder"), explorer));
+        assert!(opens(Some("ArchiveFolder"), explorer));
+        assert!(opens(Some("archivefolder"), None));
+        assert!(opens(None, None));
+        assert!(opens(None, Some(r"C:\WINDOWS\system32\OpenWith.exe")));
+        assert!(!opens(Some("Zipper.zip"), Some(r"C:\Zipper\zipper.exe")));
+        // A packaged app: a class, and no program file.
+        assert!(!opens(Some("AppX0000000000000000000000000000"), None));
+    }
+
+    /// An archive a program opened as a folder in File Explorer is one to Arke, too (#1063).
+    #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
+    fn takes_over_archives_shown_as_folders() {
+        let file = ShellAttrs {
+            filesystem: true,
+            stream: true,
+        };
+        for (name, attrs, place) in [
+            (r"C:\d\a.zip", file, "archive://C:/d/a.zip!"),
+            (r"C:\d\a.7z\in\b", VIRTUAL, "archive://C:/d/a.7z!/in/b"),
+            (
+                r"\\nas\s\x.tar.gz\in",
+                VIRTUAL,
+                "archive:////nas/s/x.tar.gz!/in",
+            ),
+        ] {
+            assert_eq!(classify(name, attrs), Some(folder(place)), "{name}");
+            assert!(may_be_in_archive(name), "{name}");
+        }
+        // What was selected there is named with the path as Explorer has it.
+        let selected = [r"C:\d\a.7z\in\x.txt".to_owned()];
+        assert_eq!(
+            selected_names(Path::new("archive://C:/d/a.7z!/in"), &selected),
+            ["x.txt"]
+        );
+        assert!(may_be_in_archive(r"C:\d\b.cab\x"));
+        assert!(!may_be_in_archive(r"C:\d\zip\a.txt"));
     }
 
     #[test]
@@ -1044,6 +1185,13 @@ mod tests {
         ] {
             assert_eq!(route_argument(bin), arke(Target::RecycleBin), "{bin}");
         }
+        // Arke's own spelling of a place in an archive, which nothing else can open.
+        let place = "archive://C:/docs/pack.zip!/photos";
+        assert_eq!(route_argument(place), arke(folder(place)));
+        // An archive file and a path through one, as they came: Arke looks what they are (#1063).
+        for archive in [r"C:\d\a.zip", r"C:\Temp\a.7z\inner", r"\\nas\s\b.rar"] {
+            assert_eq!(route_argument(archive), arke(folder(archive)), "{archive}");
+        }
     }
 
     #[test]
@@ -1073,8 +1221,8 @@ mod tests {
         assert_eq!(route_argument("ftp://host/x"), explorer("ftp://host/x"));
         assert_eq!(route_argument(r"\\?\C:\x"), explorer(r"\\?\C:\x"));
         assert_eq!(
-            route_argument(r"C:\Temp\a.zip\inner"),
-            explorer(r"C:\Temp\a.zip\inner")
+            route_argument(r"C:\Temp\a.cab\inner"),
+            explorer(r"C:\Temp\a.cab\inner")
         );
     }
 
@@ -1091,10 +1239,10 @@ mod tests {
             folder(r"\server\share\x")
         );
         // Explorer is never handed a forward-slash path.
-        let Route::Explorer(target) = route_argument("E:/a.zip/inner") else {
-            panic!("a path inside an archive goes to Explorer");
+        let Route::Explorer(target) = route_argument("E:/a.cab/inner") else {
+            panic!("a path inside a cabinet goes to Explorer");
         };
-        assert_eq!(target, r"E:\a.zip\inner");
+        assert_eq!(target, r"E:\a.cab\inner");
     }
 
     #[test]
@@ -1104,7 +1252,7 @@ mod tests {
         for arg in [
             "::{26EE0668-A00A-44D7-9371-BEB064C98683}",
             "shell:NetworkPlacesFolder",
-            r"C:\Temp\a.zip\inner",
+            r"C:\Temp\a.cab\inner",
         ] {
             let Route::Explorer(target) = route_argument(arg) else {
                 panic!("{arg} should go to Explorer");

@@ -18,6 +18,12 @@ confirm.recycle_title_trash:
   fr: "Déplacer vers la Corbeille ?"
   ko: "휴지통으로 이동하시겠습니까?"
   th: "ย้ายไปยังถังขยะหรือไม่?"
+  vi: Di chuyển vào Thùng rác?
+  it: Spostare nel Cestino?
+  pl: Przenieść do Kosza?
+  uk: Перемістити до смітника?
+  sk: Presunúť do Koša?
+  cs: Přesunout do Koše?
 confirm.recycle_one_trash:
   en: "“%{name}” will be moved to the Trash."
   zh-TW: "「%{name}」會移到垃圾桶。"
@@ -30,6 +36,12 @@ confirm.recycle_one_trash:
   fr: "« %{name} » sera déplacé vers la Corbeille."
   ko: "“%{name}”을(를) 휴지통으로 이동합니다."
   th: "“%{name}” จะถูกย้ายไปยังถังขยะ"
+  vi: "“%{name}” sẽ được di chuyển vào Thùng rác."
+  it: "“%{name}” verrà spostato nel Cestino."
+  pl: Element „%{name}” zostanie przeniesiony do Kosza.
+  uk: "«%{name}» буде переміщено до смітника."
+  sk: "„%{name}“ sa presunie do Koša."
+  cs: Položka „%{name}“ bude přesunuta do Koše.
 confirm.recycle_many_trash:
   en: "%{count} items will be moved to the Trash."
   zh-TW: "%{count} 個項目會移到垃圾桶。"
@@ -42,6 +54,12 @@ confirm.recycle_many_trash:
   fr: "%{count} éléments seront déplacés vers la Corbeille."
   ko: "항목 %{count}개를 휴지통으로 이동합니다."
   th: "%{count} รายการจะถูกย้ายไปยังถังขยะ"
+  vi: "%{count} mục sẽ được di chuyển vào Thùng rác."
+  it: "%{count} elementi verranno spostati nel Cestino."
+  pl: "Elementy zostaną przeniesione do Kosza (liczba: %{count})."
+  uk: "До смітника буде переміщено елементів: %{count}."
+  sk: "Položky, ktoré sa presunú do Koša: %{count}."
+  cs: "Do Koše bude přesunuto položek: %{count}."
 confirm.recycle_ok_trash:
   en: "Move to Trash"
   zh-TW: "移到垃圾桶"
@@ -54,6 +72,12 @@ confirm.recycle_ok_trash:
   fr: "Déplacer vers la Corbeille"
   ko: "휴지통으로 이동"
   th: "ย้ายไปยังถังขยะ"
+  vi: Di chuyển vào Thùng rác
+  it: Sposta nel Cestino
+  pl: Przenieś do Kosza
+  uk: Перемістити до смітника
+  sk: Presunúť do Koša
+  cs: Přesunout do Koše
 fail.no_recycle_bin_trash:
   en: "“%{name}” can't go to the Trash"
   zh-TW: "「%{name}」無法移到垃圾桶"
@@ -66,6 +90,12 @@ fail.no_recycle_bin_trash:
   fr: "« %{name} » ne peut pas aller dans la Corbeille"
   ko: "“%{name}”은(는) 휴지통으로 이동할 수 없습니다"
   th: "“%{name}” ไม่สามารถย้ายไปยังถังขยะได้"
+  vi: "“%{name}” không thể được chuyển vào Thùng rác"
+  it: "“%{name}” non può essere spostato nel Cestino"
+  pl: Element „%{name}” nie może trafić do Kosza
+  uk: "«%{name}» не можна перемістити до смітника"
+  sk: "„%{name}“ sa nemôže dostať do Koša"
+  cs: Položku „%{name}“ nelze přesunout do Koše
 fail.too_big_for_bin_trash:
   en: "“%{name}” is too big for the Trash"
   zh-TW: "「%{name}」太大，無法放進垃圾桶"
@@ -78,6 +108,12 @@ fail.too_big_for_bin_trash:
   fr: "« %{name} » est trop volumineux pour la Corbeille"
   ko: "“%{name}”은(는) 휴지통에 넣기에는 너무 큽니다"
   th: "“%{name}” ใหญ่เกินกว่าจะใส่ในถังขยะ"
+  vi: "“%{name}” quá lớn cho Thùng rác"
+  it: "“%{name}” è troppo grande per il Cestino"
+  pl: Element „%{name}” jest za duży dla Kosza
+  uk: "«%{name}» завеликий для смітника"
+  sk: "„%{name}“ je pre Kôš príliš veľký"
+  cs: Položka „%{name}“ je pro Koš příliš velká
 fail.partly_deleted_trash:
   en: "“%{name}” was only partly deleted; what's left of it is still in the Trash"
   zh-TW: "「%{name}」只刪了一部分，剩下的仍在垃圾桶中"
@@ -90,6 +126,12 @@ fail.partly_deleted_trash:
   fr: "« %{name} » n'a été que partiellement supprimé ; ce qu'il en reste est toujours dans la Corbeille"
   ko: "“%{name}”은(는) 일부만 삭제되었습니다. 남은 항목은 휴지통에 있습니다"
   th: "“%{name}” ถูกลบไปเพียงบางส่วน ส่วนที่เหลือยังอยู่ในถังขยะ"
+  vi: "“%{name}” chỉ bị xóa một phần; phần còn lại vẫn nằm trong Thùng rác"
+  it: "“%{name}” è stato eliminato solo in parte: ciò che rimane è ancora nel Cestino"
+  pl: Element „%{name}” został usunięty tylko częściowo; to, co z niego zostało, nadal jest w Koszu
+  uk: "«%{name}» видалено лише частково; те, що лишилося, і далі в смітнику"
+  sk: "„%{name}“ sa odstránil iba čiastočne; zvyšok je stále v Koši"
+  cs: Položka „%{name}“ byla odstraněna jen částečně; zbytek je stále v Koši
 fail.why_no_bin_trash:
   en: can't go to the Trash
   zh-TW: 無法移到垃圾桶
@@ -102,6 +144,12 @@ fail.why_no_bin_trash:
   fr: "ne peut pas aller dans la Corbeille"
   ko: "휴지통으로 이동할 수 없음"
   th: "ย้ายไปยังถังขยะไม่ได้"
+  vi: không thể chuyển vào Thùng rác
+  it: non può essere spostato nel Cestino
+  pl: nie może trafić do Kosza
+  uk: не можна перемістити до смітника
+  sk: nemôže sa dostať do Koša
+  cs: nelze přesunout do Koše
 confirm.no_bin_one_trash:
   en: "“%{name}” is on a drive without Trash, so it will be permanently deleted. This can't be undone."
   zh-TW: "「%{name}」所在的磁碟沒有垃圾桶，會永久刪除，無法復原。"
@@ -114,6 +162,12 @@ confirm.no_bin_one_trash:
   fr: "« %{name} » se trouve sur un lecteur sans Corbeille ; il sera donc supprimé définitivement. Cette action est irréversible."
   ko: "“%{name}”은(는) 휴지통이 없는 드라이브에 있으므로 영구적으로 삭제됩니다. 이 작업은 되돌릴 수 없습니다."
   th: "“%{name}” อยู่บนไดรฟ์ที่ไม่มีถังขยะ จึงจะถูกลบถาวร ไม่สามารถเลิกทำได้"
+  vi: "“%{name}” nằm trên ổ đĩa không có Thùng rác, nên sẽ bị xóa vĩnh viễn. Không thể hoàn tác."
+  it: "“%{name}” si trova su un’unità senza Cestino, quindi verrà eliminato permanentemente. L’operazione non può essere annullata."
+  pl: Element „%{name}” znajduje się na dysku bez Kosza, więc zostanie usunięty na stałe. Tej operacji nie można cofnąć.
+  uk: "«%{name}» на диску без смітника, тому його буде видалено безповоротно. Скасувати це неможливо."
+  sk: "„%{name}“ je na jednotke bez Koša, preto sa odstráni natrvalo. Túto akciu nie je možné vrátiť späť."
+  cs: Položka „%{name}“ je na disku bez Koše, takže bude odstraněna trvale. Tuto akci nelze vrátit zpět.
 confirm.no_bin_many_trash:
   en: "%{count} items are on a drive without Trash, so they will be permanently deleted. This can't be undone."
   zh-TW: "有 %{count} 個項目所在的磁碟沒有垃圾桶，會永久刪除，無法復原。"
@@ -126,6 +180,12 @@ confirm.no_bin_many_trash:
   fr: "%{count} éléments se trouvent sur un lecteur sans Corbeille ; ils seront donc supprimés définitivement. Cette action est irréversible."
   ko: "항목 %{count}개가 휴지통이 없는 드라이브에 있으므로 영구적으로 삭제됩니다. 이 작업은 되돌릴 수 없습니다."
   th: "%{count} รายการอยู่บนไดรฟ์ที่ไม่มีถังขยะ จึงจะถูกลบถาวร ไม่สามารถเลิกทำได้"
+  vi: "%{count} mục nằm trên ổ đĩa không có Thùng rác, nên sẽ bị xóa vĩnh viễn. Không thể hoàn tác."
+  it: "%{count} elementi si trovano su un’unità senza Cestino, quindi verranno eliminati permanentemente. L’operazione non può essere annullata."
+  pl: "Elementy znajdują się na dysku bez Kosza, więc zostaną usunięte na stałe (liczba: %{count}). Tej operacji nie można cofnąć."
+  uk: "Елементи на диску без смітника буде видалено безповоротно: %{count}. Скасувати це неможливо."
+  sk: "Položky sú na jednotke bez Koša, preto sa odstránia natrvalo (počet: %{count}). Túto akciu nie je možné vrátiť späť."
+  cs: Položky (%{count}) jsou na disku bez Koše, takže budou odstraněny trvale. Tuto akci nelze vrátit zpět.
 confirm.too_big_one_trash:
   en: "“%{name}” is too big for the Trash, so it can only be deleted permanently. This can't be undone."
   zh-TW: "「%{name}」太大，無法放進垃圾桶，只能永久刪除，無法復原。"
@@ -138,6 +198,12 @@ confirm.too_big_one_trash:
   fr: "« %{name} » est trop volumineux pour la Corbeille ; il ne peut être supprimé que définitivement. Cette action est irréversible."
   ko: "“%{name}”은(는) 휴지통에 넣기에는 너무 커서 영구적으로만 삭제할 수 있습니다. 이 작업은 되돌릴 수 없습니다."
   th: "“%{name}” ใหญ่เกินกว่าจะใส่ในถังขยะ จึงลบได้แบบถาวรเท่านั้น ไม่สามารถเลิกทำได้"
+  vi: "“%{name}” quá lớn cho Thùng rác, nên chỉ có thể xóa vĩnh viễn. Không thể hoàn tác."
+  it: "“%{name}” è troppo grande per il Cestino, quindi può essere solo eliminato permanentemente. L’operazione non può essere annullata."
+  pl: Element „%{name}” jest za duży dla Kosza, więc można go tylko usunąć na stałe. Tej operacji nie można cofnąć.
+  uk: "«%{name}» завеликий для смітника, тому його можна лише видалити безповоротно. Скасувати це неможливо."
+  sk: "„%{name}“ je pre Kôš príliš veľký, preto ho možno iba odstrániť natrvalo. Túto akciu nie je možné vrátiť späť."
+  cs: Položka „%{name}“ je pro Koš příliš velká, lze ji proto odstranit pouze trvale. Tuto akci nelze vrátit zpět.
 confirm.too_big_many_trash:
   en: "%{count} items are too big for the Trash, so they can only be deleted permanently. This can't be undone."
   zh-TW: "有 %{count} 個項目太大，無法放進垃圾桶，只能永久刪除，無法復原。"
@@ -150,6 +216,12 @@ confirm.too_big_many_trash:
   fr: "%{count} éléments sont trop volumineux pour la Corbeille ; ils ne peuvent être supprimés que définitivement. Cette action est irréversible."
   ko: "항목 %{count}개가 휴지통에 넣기에는 너무 커서 영구적으로만 삭제할 수 있습니다. 이 작업은 되돌릴 수 없습니다."
   th: "%{count} รายการใหญ่เกินกว่าจะใส่ในถังขยะ จึงลบได้แบบถาวรเท่านั้น ไม่สามารถเลิกทำได้"
+  vi: "%{count} mục quá lớn cho Thùng rác, nên chỉ có thể xóa vĩnh viễn. Không thể hoàn tác."
+  it: "%{count} elementi sono troppo grandi per il Cestino, quindi possono essere solo eliminati permanentemente. L’operazione non può essere annullata."
+  pl: "Elementy są za duże dla Kosza, więc można je tylko usunąć na stałe (liczba: %{count}). Tej operacji nie można cofnąć."
+  uk: "Елементи, завеликі для смітника, можна лише видалити безповоротно: %{count}. Скасувати це неможливо."
+  sk: "Položky sú pre Kôš príliš veľké, preto ich možno iba odstrániť natrvalo (počet: %{count}). Túto akciu nie je možné vrátiť späť."
+  cs: Položky (%{count}) jsou pro Koš příliš velké, lze je proto odstranit pouze trvale. Tuto akci nelze vrátit zpět.
 confirm.no_bin_others_one_trash:
   en: "The other item goes to the Trash."
   zh-TW: "另外 %{count} 個項目會移到垃圾桶。"
@@ -162,6 +234,12 @@ confirm.no_bin_others_one_trash:
   fr: "L'autre élément va dans la Corbeille."
   ko: "나머지 항목은 휴지통으로 이동합니다."
   th: "อีกรายการหนึ่งจะถูกย้ายไปยังถังขยะ"
+  vi: Mục còn lại sẽ được chuyển vào Thùng rác.
+  it: L’altro elemento viene spostato nel Cestino.
+  pl: Drugi element trafi do Kosza.
+  uk: Інший елемент буде переміщено до смітника.
+  sk: Druhá položka ide do Koša.
+  cs: Druhá položka přejde do Koše.
 confirm.no_bin_others_other_trash:
   en: "The other %{count} items go to the Trash."
   zh-TW: "另外 %{count} 個項目會移到垃圾桶。"
@@ -174,6 +252,48 @@ confirm.no_bin_others_other_trash:
   fr: "Les %{count} autres éléments vont dans la Corbeille."
   ko: "나머지 항목 %{count}개는 휴지통으로 이동합니다."
   th: "อีก %{count} รายการจะถูกย้ายไปยังถังขยะ"
+  vi: "%{count} mục còn lại sẽ được chuyển vào Thùng rác."
+  it: Gli altri %{count} elementi vengono spostati nel Cestino.
+  pl: "Pozostałe elementy trafią do Kosza (liczba: %{count})."
+  uk: "Інші елементи буде переміщено до смітника: %{count}."
+  sk: "Ostatné položky idú do Koša (počet: %{count})."
+  cs: Ostatní položky přejdou do Koše (%{count}).
+confirm.bin_some_title_trash:
+  en: "Some items don't fit in the Trash"
+  zh-TW: "有些項目放不進垃圾桶"
+  zh-CN: "有些项目放不进回收站"
+  de: "Einige Elemente passen nicht in den Papierkorb"
+  es: "Algunos elementos no caben en la Papelera"
+  pt-BR: "Alguns itens não cabem na Lixeira"
+  ja: "一部の項目がゴミ箱に入りません"
+  ru: "Некоторые элементы не помещаются в корзину"
+  fr: "Certains éléments ne tiennent pas dans la Corbeille"
+  ko: "일부 항목이 휴지통에 들어가지 않습니다"
+  th: "บางรายการใส่ในถังขยะไม่ได้"
+  vi: "Một số mục không vừa Thùng rác"
+  it: "Alcuni elementi non entrano nel Cestino"
+  pl: "Niektóre elementy nie mieszczą się w Koszu"
+  uk: "Деякі елементи не вміщаються в смітник"
+  sk: Niektoré položky sa nezmestia do Koša
+  cs: Některé položky se do Koše nevejdou
+confirm.bin_none_trash:
+  en: "None of the %{count} items fit in the Trash, so they can only be deleted permanently. This can't be undone."
+  zh-TW: "%{count} 個項目都放不進垃圾桶，只能永久刪除，無法復原。"
+  zh-CN: "%{count} 个项目都放不进回收站，只能永久删除，无法恢复。"
+  de: "Keines der %{count} Elemente passt in den Papierkorb. Sie können nur endgültig gelöscht werden. Dies kann nicht rückgängig gemacht werden."
+  es: "Ninguno de los %{count} elementos cabe en la Papelera, por lo que solo se pueden eliminar permanentemente. Esta acción no se puede deshacer."
+  pt-BR: "Nenhum dos %{count} itens cabe na Lixeira, então só podem ser excluídos permanentemente. Isso não pode ser desfeito."
+  ja: "%{count} 個の項目はどれもゴミ箱に入らないため、完全に削除するしかありません。この操作は元に戻せません。"
+  ru: "Ни один из элементов (%{count}) не помещается в корзину, поэтому их можно только удалить окончательно. Это нельзя отменить."
+  fr: "Aucun des %{count} éléments ne tient dans la Corbeille ; ils ne peuvent être supprimés que définitivement. Cette action est irréversible."
+  ko: "항목 %{count}개가 모두 휴지통에 들어가지 않아 영구적으로만 삭제할 수 있습니다. 이 작업은 되돌릴 수 없습니다."
+  th: "ทั้ง %{count} รายการใส่ในถังขยะไม่ได้ จึงลบได้แบบถาวรเท่านั้น ไม่สามารถเลิกทำได้"
+  vi: "Cả %{count} mục đều không vừa Thùng rác, nên chỉ có thể xóa vĩnh viễn. Không thể hoàn tác."
+  it: "Nessuno dei %{count} elementi entra nel Cestino, quindi possono essere solo eliminati permanentemente. L’operazione non può essere annullata."
+  pl: "Żaden z elementów nie mieści się w Koszu (liczba: %{count}), więc można je tylko usunąć na stałe. Tej operacji nie można cofnąć."
+  uk: "Жоден з елементів (%{count}) не вміщається в смітник, тому їх можна лише видалити безповоротно. Скасувати це неможливо."
+  sk: "Žiadna z položiek sa nezmestí do Koša (počet: %{count}), preto ich možno iba odstrániť natrvalo. Túto akciu nie je možné vrátiť späť."
+  cs: Žádná z položek (%{count}) se do Koše nevejde, lze je proto odstranit pouze trvale. Tuto akci nelze vrátit zpět.
 notice.recycled_one_trash:
   en: "Moved to Trash"
   zh-TW: "已移到垃圾桶"
@@ -186,6 +306,12 @@ notice.recycled_one_trash:
   fr: "Déplacé vers la Corbeille"
   ko: "휴지통으로 이동했습니다"
   th: "ย้ายไปยังถังขยะแล้ว"
+  vi: Đã chuyển vào Thùng rác
+  it: Spostato nel Cestino
+  pl: Przeniesiono do Kosza
+  uk: Переміщено до смітника
+  sk: Presunuté do Koša
+  cs: Přesunuto do Koše
 notice.recycled_other_trash:
   en: "Moved %{count} items to Trash"
   zh-TW: "已將 %{count} 個項目移到垃圾桶"
@@ -198,6 +324,12 @@ notice.recycled_other_trash:
   fr: "%{count} éléments déplacés vers la Corbeille"
   ko: "항목 %{count}개를 휴지통으로 이동했습니다"
   th: "ย้าย %{count} รายการไปยังถังขยะแล้ว"
+  vi: Đã chuyển %{count} mục vào Thùng rác
+  it: "%{count} elementi spostati nel Cestino"
+  pl: "Elementy przeniesione do Kosza: %{count}"
+  uk: "Переміщено до смітника елементів: %{count}"
+  sk: "Položky presunuté do Koša: %{count}"
+  cs: "Položky přesunuté do Koše: %{count}"
 op.recycle_trash:
   en: "Move to Trash"
   zh-TW: "移到垃圾桶"
@@ -210,6 +342,12 @@ op.recycle_trash:
   fr: "Déplacer vers la Corbeille"
   ko: "휴지통으로 이동"
   th: "ย้ายไปยังถังขยะ"
+  vi: Di chuyển vào Thùng rác
+  it: Sposta nel Cestino
+  pl: Przenieś do Kosza
+  uk: Перемістити до смітника
+  sk: Presunúť do Koša
+  cs: Přesunout do Koše
 recycle.title_trash:
   en: "Trash"
   zh-TW: "垃圾桶"
@@ -222,18 +360,30 @@ recycle.title_trash:
   fr: "Corbeille"
   ko: "휴지통"
   th: "ถังขยะ"
+  vi: Thùng rác
+  it: Cestino
+  pl: Kosz
+  uk: Смітник
+  sk: Kôš
+  cs: Koš
 recycle.search_placeholder_trash:
-  en: "Search Trash (Ctrl+F)"
-  zh-TW: "搜尋垃圾桶（Ctrl+F）"
-  zh-CN: "搜索回收站（Ctrl+F）"
-  de: "Papierkorb durchsuchen (Strg+F)"
-  es: "Buscar en la Papelera (Ctrl+F)"
-  pt-BR: "Pesquisar na Lixeira (Ctrl+F)"
-  ja: "ゴミ箱を検索 (Ctrl+F)"
-  ru: "Поиск в корзине (Ctrl+F)"
-  fr: "Rechercher dans la Corbeille (Ctrl+F)"
-  ko: "휴지통 검색 (Ctrl+F)"
-  th: "ค้นหาในถังขยะ (Ctrl+F)"
+  en: "Search Trash"
+  zh-TW: "搜尋垃圾桶"
+  zh-CN: "搜索回收站"
+  de: "Papierkorb durchsuchen"
+  es: "Buscar en la Papelera"
+  pt-BR: "Pesquisar na Lixeira"
+  ja: "ゴミ箱を検索"
+  ru: "Поиск в корзине"
+  fr: "Rechercher dans la Corbeille"
+  ko: "휴지통 검색"
+  th: "ค้นหาในถังขยะ"
+  vi: Tìm kiếm trong Thùng rác
+  it: Cerca nel Cestino
+  pl: Szukaj w Koszu
+  uk: Пошук у смітнику
+  sk: Hľadať v Koši
+  cs: Hledat v Koši
 recycle.empty_trash:
   en: "The Trash is empty"
   zh-TW: "垃圾桶是空的"
@@ -246,6 +396,12 @@ recycle.empty_trash:
   fr: "La Corbeille est vide"
   ko: "휴지통이 비어 있습니다"
   th: "ถังขยะว่างเปล่า"
+  vi: Thùng rác trống
+  it: Il Cestino è vuoto
+  pl: Kosz jest pusty
+  uk: Смітник порожній
+  sk: Kôš je prázdny
+  cs: Koš je prázdný
 recycle.empty_bin_trash:
   en: "Empty Trash"
   zh-TW: "清空垃圾桶"
@@ -258,6 +414,12 @@ recycle.empty_bin_trash:
   fr: "Vider la Corbeille"
   ko: "휴지통 비우기"
   th: "ล้างถังขยะ"
+  vi: Dọn sạch Thùng rác
+  it: Svuota il Cestino
+  pl: Opróżnij Kosz
+  uk: Очистити смітник
+  sk: Vyprázdniť Kôš
+  cs: Vysypat Koš
 recycle.confirm_empty_title_trash:
   en: "Empty the Trash?"
   zh-TW: "清空垃圾桶？"
@@ -270,6 +432,12 @@ recycle.confirm_empty_title_trash:
   fr: "Vider la Corbeille ?"
   ko: "휴지통을 비우시겠습니까?"
   th: "ล้างถังขยะหรือไม่"
+  vi: Dọn sạch Thùng rác?
+  it: Svuotare il Cestino?
+  pl: Opróżnić Kosz?
+  uk: Очистити смітник?
+  sk: Vyprázdniť Kôš?
+  cs: Vysypat Koš?
 ops.recycle_one_trash:
   en: "Move “%{name}” to Trash"
   zh-TW: "將「%{name}」移到垃圾桶"
@@ -282,6 +450,12 @@ ops.recycle_one_trash:
   fr: "Déplacer « %{name} » vers la Corbeille"
   ko: "“%{name}”을(를) 휴지통으로 이동"
   th: "ย้าย “%{name}” ไปยังถังขยะ"
+  vi: Di chuyển “%{name}” vào Thùng rác
+  it: Sposta “%{name}” nel Cestino
+  pl: Przenieś „%{name}” do Kosza
+  uk: Перемістити «%{name}» до смітника
+  sk: Presunúť „%{name}“ do Koša
+  cs: Přesunout „%{name}“ do Koše
 ops.recycle_many_trash:
   en: "Move “%{name}” and others to Trash (%{count} items)"
   zh-TW: "將「%{name}」等 %{count} 項移到垃圾桶"
@@ -294,6 +468,12 @@ ops.recycle_many_trash:
   fr: "Déplacer « %{name} » et autres vers la Corbeille (%{count} éléments)"
   ko: "“%{name}” 외 항목을 휴지통으로 이동(항목 %{count}개)"
   th: "ย้าย “%{name}” และอื่นๆ ไปยังถังขยะ (%{count} รายการ)"
+  vi: Di chuyển “%{name}” và các mục khác vào Thùng rác (%{count} mục)
+  it: Sposta “%{name}” e altri nel Cestino (%{count} elementi)
+  pl: "Przenieś „%{name}” i inne do Kosza (elementy: %{count})"
+  uk: "Перемістити «%{name}» та інші до смітника (елементів: %{count})"
+  sk: "Presunúť „%{name}“ a ďalšie do Koša (položky: %{count})"
+  cs: "Přesunout „%{name}“ a další do Koše (položky: %{count})"
 settings.fast_recycle_trash:
   en: "Fast Trash"
   zh-TW: "快速丟垃圾桶"
@@ -306,6 +486,12 @@ settings.fast_recycle_trash:
   fr: "Corbeille rapide"
   ko: "빠른 휴지통"
   th: "ถังขยะแบบเร็ว"
+  vi: Thùng rác nhanh
+  it: Cestino veloce
+  pl: Szybki Kosz
+  uk: Швидкий смітник
+  sk: Rýchly Kôš
+  cs: Rychlý Koš
 settings.confirm_recycle_trash:
   en: "Ask before moving to the Trash"
   zh-TW: "移到垃圾桶前先確認"
@@ -318,6 +504,12 @@ settings.confirm_recycle_trash:
   fr: "Demander avant de déplacer vers la Corbeille"
   ko: "휴지통으로 이동하기 전에 확인"
   th: "ถามก่อนย้ายไปยังถังขยะ"
+  vi: Hỏi trước khi chuyển vào Thùng rác
+  it: Chiedi prima di spostare nel Cestino
+  pl: Pytaj przed przeniesieniem do Kosza
+  uk: Питати перед переміщенням до смітника
+  sk: Pýtať sa pred presunutím do Koša
+  cs: Zeptat se před přesunem do Koše
 settings.recycle_pinned_trash:
   en: "Trash in favorites"
   zh-TW: "垃圾桶放在最愛"
@@ -330,6 +522,12 @@ settings.recycle_pinned_trash:
   fr: "Corbeille dans les favoris"
   ko: "즐겨찾기에 휴지통 표시"
   th: "ถังขยะในแถบด้านข้าง"
+  vi: Thùng rác trong Mục yêu thích
+  it: Cestino nei preferiti
+  pl: Kosz w ulubionych
+  uk: Смітник у вибраному
+  sk: Kôš v obľúbených
+  cs: Koš v oblíbených
 sidebar.recycle_on_home_trash:
   en: "The Trash is on the Home page now, next to the drives."
   zh-TW: "垃圾桶現在在首頁，就在磁碟旁邊。"
@@ -342,3 +540,9 @@ sidebar.recycle_on_home_trash:
   fr: "La Corbeille est maintenant sur la page Accueil, à côté des lecteurs."
   ko: "휴지통은 이제 홈 페이지의 드라이브 옆에 있습니다."
   th: "ถังขยะอยู่ในหน้าแรกแล้ว ถัดจากไดรฟ์"
+  vi: Thùng rác hiện nằm trong Trang chủ, cạnh các ổ đĩa.
+  it: Il Cestino ora è nella pagina Home, accanto alle unità.
+  pl: Kosz jest teraz na stronie głównej, obok dysków.
+  uk: Смітник тепер на Головній, поруч із дисками.
+  sk: Kôš je teraz na domovskej stránke, vedľa jednotiek.
+  cs: Koš je nyní na úvodní stránce, vedle disků.

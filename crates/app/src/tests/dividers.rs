@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for what the draggable dividers share (`splitter.rs`): the whole hit area lights the
 //! line up, and a drag ends on any release, wherever it happens, and on a move with the button up
 //! (released where the window didn't see it).

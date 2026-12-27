@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! A file's "Open with", as in File Explorer (#821): a submenu opening to the right with the apps
 //! Windows offers for the file's type, the apps added in Settings › Context menu, and "Choose
 //! another app" (Windows' dialog, with "Always"). Its row keeps the access key "Open with…" had.
@@ -119,35 +123,47 @@ fn has_added_apps(entries: &[MenuEntry]) -> bool {
     })
 }
 
-/// Gives the rows of the `ix`th added app (`C::OpenWith(ix)`), in submenus too, `icon` in the
-/// place of Arke's generic glyph.
-fn give_added_app_icon(entries: &mut [MenuEntry], ix: usize, icon: &MenuIcon) {
+/// Gives the rows of `command` (an added app's or one of the user's commands), in submenus too,
+/// `icon` in the place of Arke's generic glyph.
+fn give_program_icon(entries: &mut [MenuEntry], command: MenuCommand, icon: &MenuIcon) {
     for entry in entries {
         match entry {
-            MenuEntry::Item(row) if row.command == MenuCommand::OpenWith(ix) => {
+            MenuEntry::Item(row) if row.command == command => {
                 row.icon = Some(icon.clone());
                 row.glyph = None;
             }
-            MenuEntry::Submenu { children, .. } => give_added_app_icon(children, ix, icon),
+            MenuEntry::Submenu { children, .. } => give_program_icon(children, command, icon),
             _ => {}
         }
     }
 }
 
 impl Explorer {
-    /// The menu just shown has rows for apps added in Settings: reads their programs' own icons,
-    /// off the UI thread, and the rows keep Arke's generic glyph until (and unless) they come in.
+    /// The menu just shown has rows for apps added in Settings, or commands of the user's own:
+    /// reads their programs' own icons, off the UI thread, and the rows keep Arke's generic glyph
+    /// (a command the icon it last had) until (and unless) they come in.
     pub(super) fn request_added_app_icons(&self, cx: &mut gpui::App) {
         let Some(menu) = self.context_menu.open.as_ref() else {
             return;
         };
-        if !has_added_apps(&menu.entries) {
+        let settings = &SettingsStore::global(cx).read(cx).settings;
+        let mut programs: Vec<(MenuCommand, PathBuf)> = Vec::new();
+        if has_added_apps(&menu.entries) {
+            let apps = open_with_list(settings).into_iter().enumerate();
+            programs.extend(apps.map(|(ix, app)| (MenuCommand::OpenWith(ix), app.exe)));
+        }
+        for entry in super::submenus::main_rows(&menu.entries) {
+            if let MenuEntry::Item(row) = entry
+                && let MenuCommand::Custom(key) = row.command
+                && let Some(command) = crate::custom_commands::find(&settings.commands, key)
+                && let Ok(line) = command.parsed()
+            {
+                programs.push((row.command, line.program));
+            }
+        }
+        if programs.is_empty() {
             return;
         }
-        let exes: Vec<PathBuf> = open_with_list(&SettingsStore::global(cx).read(cx).settings)
-            .into_iter()
-            .map(|app| app.exe)
-            .collect();
         let serial = menu.serial;
         let icon_px =
             crate::media::icon_source_px(f32::from(theme::icon()), self.measured.ui_scale);
@@ -155,11 +171,11 @@ impl Explorer {
         let tx = self.events_tx.clone();
         spawn_thread("open-with-icons", move || {
             // A program that has no icon to read is left out: its rows keep the glyph.
-            let icons: Vec<(PathBuf, arke_core::thumbs::Thumbnail)> = exes
+            let icons: Vec<(MenuCommand, arke_core::thumbs::Thumbnail)> = programs
                 .into_iter()
-                .filter_map(|exe| {
-                    let icon = shell.icon_resource(&exe, 0, icon_px)?;
-                    Some((exe, icon))
+                .filter_map(|(command, exe)| {
+                    let icon = crate::custom_commands::program_icon(&*shell, &exe, icon_px)?;
+                    Some((command, icon))
                 })
                 .collect();
             if !icons.is_empty() {
@@ -171,17 +187,13 @@ impl Explorer {
         });
     }
 
-    /// The icons of the apps added in Settings came in, for the menu `serial`.
+    /// The icons of the added apps and the user's commands came in, for the menu `serial`.
     pub(super) fn handle_added_app_icons(
         &mut self,
         serial: u64,
-        icons: Vec<(PathBuf, arke_core::thumbs::Thumbnail)>,
+        icons: Vec<(MenuCommand, arke_core::thumbs::Thumbnail)>,
         cx: &mut Context<Self>,
     ) {
-        let exes: Vec<PathBuf> = open_with_list(&SettingsStore::global(cx).read(cx).settings)
-            .into_iter()
-            .map(|app| app.exe)
-            .collect();
         let Some(menu) = self
             .context_menu
             .open
@@ -190,17 +202,15 @@ impl Explorer {
         else {
             return;
         };
-        for (exe, thumbnail) in icons {
+        for (command, thumbnail) in icons {
             let Some(icon) = crate::media::to_render_image(thumbnail).map(MenuIcon::new) else {
                 continue;
             };
-            for ix in exes
-                .iter()
-                .enumerate()
-                .filter_map(|(ix, known)| (*known == exe).then_some(ix))
-            {
-                give_added_app_icon(&mut menu.entries, ix, &icon);
+            if let MenuCommand::Custom(key) = command {
+                // For the next menu, and Settings.
+                crate::menu_pin_looks::remember(key, Some(&icon), false);
             }
+            give_program_icon(&mut menu.entries, command, &icon);
         }
         cx.notify();
     }
@@ -253,7 +263,8 @@ impl Explorer {
         else {
             return;
         };
-        let Some(top) = menu.entries.iter().position(is_open_with) else {
+        // In the menu itself, or in one of the user's submenus.
+        let Some(path) = menu.main_row(is_open_with) else {
             return;
         };
         let apps = not_added(apps, &added);
@@ -263,7 +274,8 @@ impl Explorer {
             .map(|(ix, app)| type_app_row(ix, app))
             .collect();
         menu.type_apps = apps;
-        let Some(MenuEntry::Submenu { children, .. }) = menu.entries.get_mut(top) else {
+        let is_open = menu.open == path;
+        let Some(children) = menu.rows_at_mut(&path) else {
             return;
         };
         // "Loading…" is the first row until now.
@@ -284,7 +296,7 @@ impl Explorer {
         let after = children.len();
         let first_now = children.iter().position(MenuEntry::selectable);
         // Rows came or went at the top only: the ones below keep their distance from the end.
-        if menu.open == [top] {
+        if is_open {
             menu.highlighted = match menu.highlighted {
                 Some(h) if menu.keyboard && Some(h) == first_before => first_now,
                 Some(h) => (h + after).checked_sub(before),
@@ -295,13 +307,15 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Opens `path` with the app Windows names `id` (its "Open with" submenu's row). Should
-    /// Windows no longer offer it for the type, its "Choose another app" dialog opens instead.
+    /// Opens `path` with the app Windows names `id` (its "Open with" submenu's row), from this
+    /// view in its order, as a double-click opens it (#2172). Should Windows no longer offer it
+    /// for the type, its "Choose another app" dialog opens instead.
     pub(super) fn open_with_type_app(&self, path: PathBuf, id: String, owner: Option<WindowRef>) {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
+        let sort = Some(self.sort);
         spawn_thread("open-with", move || {
-            let result = match shell.open_with_type_app(&path, &id) {
+            let result = match shell.open_with_type_app(&path, &id, sort) {
                 Ok(true) => Ok(()),
                 Ok(false) => {
                     log::info!(

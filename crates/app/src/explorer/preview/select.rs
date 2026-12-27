@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Selecting a preview's text with the mouse and copying it (#273): plain text and code,
 //! Markdown, and the text of Office documents and slides, in the side pane and in Quick Look.
 //! Nothing can be edited.
@@ -12,7 +16,8 @@
 //!
 //! The keyboard stays with the list, so Space, the arrows and Esc work as before: Ctrl+C copies
 //! the selected text while there is some (`Explorer::copy_files`), and a press anywhere else in
-//! the pane drops the selection, so Ctrl+C copies files again.
+//! the pane drops the selection, so Ctrl+C copies files again. While Quick Look is open the
+//! Select all key takes its text (`Explorer::select_all`); with the pane it selects files.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -39,6 +44,10 @@ pub(crate) struct Spot {
     pub(crate) piece: usize,
     pub(crate) offset: usize,
 }
+
+/// The piece a selection of everything ends in: the last one, however many there turn out to be
+/// (a long file is read only as far as it was scrolled to).
+pub(crate) const LAST_PIECE: usize = usize::MAX;
 
 /// A piece of text placed in the last frame, or a row of one too long to place whole.
 struct Drawn {
@@ -508,22 +517,43 @@ impl PreviewPane {
         };
         let shell = Arc::clone(&self.services.shell);
         spawn_thread("preview-copy", move || {
-            if let Err(err) = shell.set_clipboard_text(&job.run()) {
+            let Some(text) = job.run() else {
+                return;
+            };
+            if let Err(err) = shell.set_clipboard_text(&text) {
                 log::warn!("preview: couldn't copy the selected text: {err}");
             }
         });
         true
     }
 
-    /// The menu's Select all: all of the text where the keys act.
-    pub(in crate::explorer) fn select_all_text(&mut self, cx: &mut Context<Self>) {
-        let last = match self.preview.as_ref().map(|p| &p.body) {
-            Some(PreviewBody::Text { doc, .. }) => doc.count().checked_sub(1),
-            Some(_) => self.keyed_select().pieces().checked_sub(1),
+    /// The menu's Select all, and the Select all key in Quick Look: all of the text where the
+    /// keys act. Whether there was any: a picture, a list or an empty file has none.
+    pub(in crate::explorer) fn select_all_text(&mut self, cx: &mut Context<Self>) -> bool {
+        let last = match self.preview.as_ref() {
+            Some(preview) => match &preview.body {
+                PreviewBody::Text { doc, .. } if preview.entry.size > 0 => {
+                    (doc.count() > 0).then_some(LAST_PIECE)
+                }
+                // Only these draw pieces; anything else may still have an earlier item's.
+                PreviewBody::Markdown(..) | PreviewBody::Document(_) | PreviewBody::Slides(_) => {
+                    self.keyed_select().pieces().checked_sub(1)
+                }
+                _ => None,
+            },
             None => None,
         };
-        if let Some(last) = last {
-            self.keyed_select().select_all(last);
+        let Some(last) = last else {
+            return false;
+        };
+        self.keyed_select().select_all(last);
+        cx.notify();
+        true
+    }
+
+    /// Drops the side pane's text selection: Ctrl+C is for the files again.
+    pub(in crate::explorer) fn drop_pane_selection(&self, cx: &mut Context<Self>) {
+        if self.previewer.pane_select.clear() {
             cx.notify();
         }
     }

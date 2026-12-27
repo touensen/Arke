@@ -34,7 +34,7 @@ Rendu par GPU, écrit en Rust, un seul petit exe.</p>
 | **Installateur** | [arke-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe) | [arke-arm64-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64-setup.exe) |
 | **Portable** | [arke.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke.exe) | [arke-arm64.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64.exe) |
 
-Vous hésitez ? La plupart des PC sont en x64.
+Vous hésitez ? La plupart des PC sont en x64. Il faut Windows 10 version 1809, Windows Server 2019 ou une version ultérieure.
 
 [Toutes les versions](https://github.com/Koimsurai/Arke/releases) · [Scoop](#installation) · [Préversion pour Linux](#préversion-pour-linux)
 
@@ -45,9 +45,9 @@ Vous hésitez ? La plupart des PC sont en x64.
 
 <table align="center">
   <tr>
-    <td align="center" width="25%"><h3>0,2 s</h3>20 000 fichiers vers la Corbeille<br><sub>Explorateur de fichiers : 47 s</sub></td>
-    <td align="center" width="25%"><h3>0,7 s</h3>pour ouvrir un dossier de 100 000 fichiers<br><sub>Explorateur de fichiers : 2–3 s</sub></td>
-    <td align="center" width="25%"><h3>10 s</h3>pour indexer un disque de 4 millions de fichiers<br><sub>Everything : 21 s</sub></td>
+    <td align="center" width="25%"><h3>22 s</h3>pour copier 20 000 petits fichiers<br><sub>Explorateur de fichiers : 3½ min</sub></td>
+    <td align="center" width="25%"><h3>0,2 s</h3>un dossier de 20 000 fichiers vers la Corbeille<br><sub>Explorateur de fichiers : 22 s</sub></td>
+    <td align="center" width="25%"><h3>3 s</h3>pour trouver un fichier n'importe où sur C:<br><sub>Explorateur de fichiers : rien après 90 s</sub></td>
     <td align="center" width="25%"><h3>0</h3>télémétrie, compte<br>ou publicité<br><sub>gratuit et open source</sub></td>
   </tr>
 </table>
@@ -58,6 +58,8 @@ Vous hésitez ? La plupart des PC sont en x64.
   sur les fichiers s'exécutent tous hors du thread de l'interface. Un partage réseau hors ligne ou un
   dossier de 100 000 fichiers ne vous empêche ni de faire défiler, ni de saisir du texte, ni de changer
   d'onglet.
+- **Il est rapide avec les fichiers aussi.** Les copies traitent plusieurs fichiers à la fois, et un
+  dossier entier part dans la Corbeille en une seule étape, quel que soit le nombre de fichiers.
 - **Il trouve tout, instantanément.** Arke tient à jour un index des noms de fichiers de vos lecteurs
   locaux, à jour dès que vous l'ouvrez.
 - **Il est conçu pour travailler dans de nombreux dossiers à la fois.** Des onglets dans une barre
@@ -107,24 +109,40 @@ Si Arke vous est utile, une ⭐ sur GitHub aide d'autres personnes à le trouver
 
 ## Performances
 
-<p align="center"><img src=".github/assets/responsive.gif" alt="Arke ouvrant un dossier de 100 000 fichiers, le faisant défiler, le retriant et le filtrant en même temps, puis signalant un serveur hors ligne en moins d'une seconde pendant que la navigation continue (temps réel)"></p>
+<p align="center"><img src=".github/assets/responsive.gif" alt="Arke sur un dossier de 100 000 fichiers : défilement, inversion du tri et ouverture de la recherche pendant que la liste se charge, puis signalement d'un serveur hors ligne pendant que la navigation continue (temps réel)"></p>
 
-<table>
-  <tr>
-    <td width="50%" valign="top"><img src=".github/assets/search-compare.gif" alt="Recherche d'un fichier sur tout C: dans l'Explorateur de fichiers, Files et Arke (vitesse 3× ; le chronomètre affiche des secondes réelles)"><br>Trouver un fichier sur C: dans l'Explorateur de fichiers, Files et Arke</td>
-    <td width="50%" valign="top"><img src=".github/assets/delete-compare.gif" alt="Envoi du même dossier de 20 000 fichiers (2,48 Go) dans la Corbeille : Arke en 0,2 s, l'Explorateur de fichiers en 47,3 s, puis restauration depuis la Corbeille (vitesse 5× ; les chronomètres affichent des secondes réelles)"><br>20 000 fichiers vers la Corbeille dans Arke et dans l'Explorateur de fichiers</td>
-  </tr>
-</table>
+Côte à côte sur le même PC et avec les mêmes fichiers, chaque mesure démarrant à l'appui sur la touche
+(les chronomètres affichent des secondes réelles) :
 
-| | Arke | Pour comparaison |
+<p align="center"><img src=".github/assets/copy-compare.gif" alt="Copie d'un dossier de 20 011 fichiers (154 Mo) vers un autre dossier : Arke en 22,2 s, l'Explorateur de fichiers en 208,1 s (vitesse 8× ; les chronomètres affichent des secondes réelles)"><br><sub>Copie de 20 011 fichiers (154 Mo) vers un autre dossier · vitesse 8×</sub></p>
+
+<p align="center"><img src=".github/assets/delete-compare.gif" alt="Envoi d'un dossier de 20 011 fichiers dans la Corbeille : Arke en 0,2 s, l'Explorateur de fichiers en 22,0 s (vitesse 2× ; les chronomètres affichent des secondes réelles)"><br><sub>Envoi de ce dossier dans la Corbeille · vitesse 2×</sub></p>
+
+<p align="center"><img src=".github/assets/search-compare.gif" alt="Recherche de mintty.exe sur tout C:, en dehors des dossiers indexés par la Recherche Windows : Arke le trouve en 3,4 s, l'Explorateur de fichiers n'a aucun résultat après 90 s (vitesse 6× ; les chronomètres affichent des secondes réelles)"><br><sub>Trouver un fichier n'importe où sur C: · vitesse 6×</sub></p>
+
+| | Arke 0.14 | Pour comparaison |
 | --- | --- | --- |
-| Construire l'index de tout le disque à partir de zéro (environ 4 millions de fichiers) | environ 10 s, environ 130 Mo de mémoire ensuite | Everything 1.4.1 : 21 s, environ 400 Mo |
-| Trouver un fichier n'importe où sur C: | les résultats apparaissent pendant la saisie | Files 4.3 : environ 26 s · Explorateur de fichiers : aucun résultat après 30 s* |
-| Ouvrir un dossier de 100 000 fichiers | environ 0,7 s, 128 Mo | File Pilot 0.8.5 : 1,0–1,4 s, 563 Mo · Explorateur de fichiers : 2–3 s |
-| Envoyer 20 000 fichiers (2,48 Go) dans la Corbeille | 0,2 s | Explorateur de fichiers : 47,3 s |
+| Copier 20 011 fichiers (154 Mo) vers un autre dossier | 22,2 s | Explorateur de fichiers : 208,1 s |
+| Envoyer un dossier de 20 011 fichiers dans la Corbeille | 0,2 s | Explorateur de fichiers : 22,0 s |
+| Supprimer définitivement un dossier de 20 011 fichiers (Shift+Delete) | 9,1 s | Explorateur de fichiers : 35,3 s |
+| Déplacer 20 000 fichiers vers un autre dossier du même lecteur | 33,6 s | Explorateur de fichiers : 82,1 s |
+| Extraire 10 019 fichiers d'un ZIP | 7,7 s | Explorateur de fichiers : 120,2 s |
+| Copier 2 050 petits fichiers vers un partage réseau‡ | 21,8 s | Explorateur de fichiers : 85,5 s |
+| Copier un journal texte de 1 Go vers un partage réseau‡ | 15,8 s | Explorateur de fichiers : 46,0 s |
+| Trouver un fichier n'importe où sur C:\* | 3,4 s | Explorateur de fichiers : aucun résultat après 90 s |
+| Ouvrir un dossier de 1 000 000 fichiers† | 2,5 s, 319 Mo | File Pilot 0.8.5 : 3,1 s, 667 Mo · Explorateur de fichiers : 5,7 s |
+| Indexer un lecteur ReFS (1,3 million d'éléments) à partir de zéro | 10,2 s | Everything 1.4.1 : 118 s |
 
+Le tout sur un seul PC doté d'un antivirus géré par l'entreprise, qui ralentit tous les programmes. Avec
+Microsoft Defender seul, les écarts sont plus faibles : [chiffres d'un autre PC](docs/benchmarks.md#with-microsoft-defender-alone) (en anglais).<br>
 \* En dehors des dossiers indexés par la Recherche Windows ; dans ceux-ci, l'Explorateur de fichiers
-est bien plus rapide.
+est bien plus rapide.<br>
+† La fenêtre d'Arke mettait de 2 à 4 s à apparaître à chaque démarrage, le temps que l'antivirus la
+vérifie. De l'apparition de la fenêtre à la liste complète : Arke 0,3 s, File Pilot 2,7 s,
+Explorateur de fichiers 5,3 s.<br>
+‡ Un partage Windows sur un ordinateur portable en Wi-Fi (environ 20 Mo/s). Arke copie plusieurs
+fichiers à la fois et demande la compression SMB, qui aide surtout pour le texte ; les fichiers déjà
+compressés y gagnent moins.<br>
 [Comment cela a été mesuré](docs/benchmarks.md) (en anglais)
 
 ## Installation
@@ -231,7 +249,7 @@ dossiers masqués) et sa mémoire, les antivirus que liste Sécurité Windows et
 filtres antivirus du système de fichiers, et pour chaque lecteur son type, son système de fichiers,
 Dev Drive, le verrouillage BitLocker et l'espace libre (noms de volume masqués). Vous voyez le texte
 exact avant tout envoi. Si Arke ne démarre pas, le journal se trouve dans
-`%LOCALAPPDATA%\Arke\arke.log`. Les idées et les corrections de formulation sont aussi les bienvenues
+`%LOCALAPPDATA%\Arke\arke.log` (sous Linux, `~/.local/state/arke/arke.log`). Les idées et les corrections de formulation sont aussi les bienvenues
 sous forme de [tickets](https://github.com/Koimsurai/Arke/issues).
 
 ## Soutenir Arke
@@ -312,5 +330,9 @@ que vous en verrez un double. Le nom est aussi un clin d'œil au navigateur Arc.
 [AGPL-3.0](LICENSE). Les mentions relatives aux tiers sont dans
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), les textes des licences des dépendances dans
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+Vous pouvez forker et modifier Arke. Si vous publiez une version modifiée, conservez la mention de
+copyright, indiquez qu'elle est modifiée et donnez-lui un nom et un logo qui lui sont propres : voir
+[NOTICE](NOTICE) et [TRADEMARK.md](TRADEMARK.md).
 
 Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! HTTPS GETs for update checks and downloads on Linux: `arke_platform::linux::http` (ureq, the
 //! distribution's certificates, the environment's proxy) with Arke's User-Agent. Call from a
 //! background thread.

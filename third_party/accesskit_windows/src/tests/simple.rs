@@ -76,6 +76,59 @@ fn has_native_uia() -> Result<()> {
     })
 }
 
+// Arke: a window that is gone is an error to whoever still asks about it, not a panic, which in a
+// COM method ends the process (#1810).
+#[test]
+fn a_closed_window_is_an_error() {
+    use crate::{context::Context, util::element_not_available};
+    let window = unsafe {
+        CreateWindowExW(
+            Default::default(),
+            w!("STATIC"),
+            w!("closed"),
+            WS_POPUP,
+            10,
+            10,
+            100,
+            100,
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+    .unwrap();
+    let mut state = get_initial_state();
+    for (_, node) in &mut state.nodes {
+        node.set_bounds(accesskit::Rect::new(0., 0., 50., 20.));
+    }
+    let context = Context::new(
+        window.into(),
+        accesskit_consumer::Tree::new(state, false),
+        Arc::new(ActionHandlerWrapper::new(NullActionHandler {})),
+        false,
+    );
+    let root_id = context.read_tree().state().root_id();
+    let root: IRawElementProviderFragmentRoot =
+        context.get_or_create_platform_node(root_id).into_interface();
+    let fragment: IRawElementProviderFragment = root.cast().unwrap();
+
+    assert!(unsafe { fragment.BoundingRectangle() }.is_ok());
+    assert!(unsafe { root.ElementProviderFromPoint(20., 15.) }.is_ok());
+    unsafe { DestroyWindow(window) }.unwrap();
+    let gone = element_not_available().code();
+    assert_eq!(
+        unsafe { fragment.BoundingRectangle() }.unwrap_err().code(),
+        gone
+    );
+    assert_eq!(
+        unsafe { root.ElementProviderFromPoint(20., 15.) }
+            .unwrap_err()
+            .code(),
+        gone
+    );
+}
+
 fn is_button_named(element: &IUIAutomationElement, expected_name: &str) -> bool {
     let control_type = unsafe { element.CurrentControlType() }.unwrap();
     let name = unsafe { element.CurrentName() }.unwrap();

@@ -1,0 +1,83 @@
+Arke: `Window::new` reads the window's size and scale once it is shown, not before: showing it can change them, and no resize callback is set yet (Koimsurai/Arke#1756). `TestAppContext::resize_next_window_when_shown` does that in a test.
+
+diff --git a/src/app/test_context.rs b/src/app/test_context.rs
+index 98179d067ca5d893009d7921e4508758bcb85e95..a55cf853223714cb3f928778ea9bbcb655652854 100644
+--- a/src/app/test_context.rs
++++ b/src/app/test_context.rs
+@@ -481,6 +481,11 @@ impl TestAppContext {
+             .simulate_system_notification_response(response);
+     }
+ 
++    /// Arke: the next window opened takes this size as it is shown, without telling it.
++    pub fn resize_next_window_when_shown(&self, size: Size<Pixels>) {
++        self.test_platform.size_when_shown.set(Some(size));
++    }
++
+     /// Simulates the user resizing the window to the new size.
+     pub fn simulate_window_resize(&self, window_handle: AnyWindowHandle, size: Size<Pixels>) {
+         self.test_window(window_handle).simulate_resize(size);
+diff --git a/src/platform/test/platform.rs b/src/platform/test/platform.rs
+index e7d7ddbc22277de04ceb839b054cd8490cbfb3f0..55e6e5cba9248c4367c5470b7726141079341015 100644
+--- a/src/platform/test/platform.rs
++++ b/src/platform/test/platform.rs
+@@ -52,6 +52,8 @@ pub(crate) struct TestPlatform {
+     idle_sleep_prevention_delay: Cell<Duration>,
+     idle_sleep_prevention_fails: Cell<bool>,
+     drag_threshold: Cell<Size<Pixels>>,
++    /// Arke: the size the next window takes as it is shown.
++    pub(crate) size_when_shown: Cell<Option<Size<Pixels>>>,
+     headless_renderer_factory:
+         Option<Box<dyn Fn() -> anyhow::Result<Option<Box<dyn PlatformHeadlessRenderer>>>>>,
+     weak: Weak<Self>,
+@@ -260,6 +262,7 @@ impl TestPlatform {
+             idle_sleep_prevention_delay: Cell::new(Duration::ZERO),
+             idle_sleep_prevention_fails: Cell::new(false),
+             drag_threshold: Cell::new(size(px(2.), px(2.))),
++            size_when_shown: Cell::new(None),
+             weak: weak.clone(),
+             opened_url: Default::default(),
+             system_notifications: Default::default(),
+diff --git a/src/platform/test/window.rs b/src/platform/test/window.rs
+index db9958d1c6f67399d5e57dc5a6774ff6eecde851..ccb7ed2d62c10d402f4e8c7eacbdc069c2def29f 100644
+--- a/src/platform/test/window.rs
++++ b/src/platform/test/window.rs
+@@ -498,6 +498,14 @@ impl PlatformWindow for TestWindow {
+         self.0.lock().text_input_configurations.push(configuration);
+     }
+ 
++    fn show_deferred(&self) {
++        let mut lock = self.0.lock();
++        let platform = lock.platform.upgrade();
++        if let Some(size) = platform.and_then(|platform| platform.size_when_shown.take()) {
++            lock.bounds.size = size;
++        }
++    }
++
+     fn a11y_init(&self, callbacks: A11yCallbacks) {
+         self.0.lock().a11y = Some(callbacks);
+     }
+diff --git a/src/window.rs b/src/window.rs
+index ca7234e3ac38f092fac74384302bea9384e1ede1..4989c5ed4bd909f319a2380a518faf5ba867d556 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1734,8 +1734,6 @@ impl Window {
+         let mouse_position = platform_window.mouse_position();
+         let modifiers = platform_window.modifiers();
+         let capslock = platform_window.capslock();
+-        let content_size = platform_window.content_size();
+-        let scale_factor = platform_window.scale_factor();
+         let appearance = platform_window.appearance();
+         let text_system = Rc::new(WindowTextSystem::new(cx.text_system().clone()));
+         let invalidator = WindowInvalidator::new(handle.window_id());
+@@ -1886,6 +1884,11 @@ impl Window {
+             WindowBounds::Windowed(_) => {}
+         }
+ 
++        // Arke: read once the window is shown. Showing it can change its size, and nothing listens
++        // for that yet: a window that opened behind another kept the smaller layout until it was
++        // clicked (#1756).
++        let content_size = platform_window.content_size();
++        let scale_factor = platform_window.scale_factor();
+         let active = Rc::new(Cell::new(platform_window.is_active()));
+         let visibility = platform_window.visibility();
+         #[cfg(feature = "profiler")]

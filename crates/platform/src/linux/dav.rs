@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! HTTP for WebDAV places on Linux: [`arke_remote::dav::Transport`] over ureq (the part of Arke
 //! that WinHTTP is on Windows, `arke-remote`'s `http.rs`). The distribution's certificate store and
 //! the environment's proxy apply; a certificate the system doesn't trust is

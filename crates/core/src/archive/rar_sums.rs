@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The sizes and CRC-32s a RAR states for its files, read from its headers.
 //!
 //! Nothing is decompressed here. What Windows' decoders make of a RAR is held against these:
@@ -20,16 +24,45 @@ pub(super) struct Sums {
     /// Size and CRC-32 of every file. Files are told by these alone: names come out of tar.exe
     /// changed, and a damaged file matches none of them.
     known: HashSet<(u64, u32)>,
+    /// The sizes in `known`: tells a file of a size no file has (cut short or grown) from one with
+    /// only the content different.
+    sizes: HashSet<u64>,
     /// Files in the archive.
     pub(super) files: usize,
     /// Links in the archive, which are never extracted.
     pub(super) links: usize,
 }
 
+/// What the headers of a RAR tell of its files.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Stated {
+    /// The sums of every file.
+    Sums(Sums),
+    /// Files, or the headers themselves, are encrypted. The RAR5 reader of older Windows doesn't
+    /// know encryption and passes the encrypted bytes on as the content (#2639).
+    Locked,
+    /// Not every file's sums: volumes missing, BLAKE2 checksums only, damaged, or not a RAR.
+    Unsure,
+}
+
+impl Stated {
+    pub(super) fn sums(self) -> Option<Sums> {
+        match self {
+            Self::Sums(sums) => Some(sums),
+            Self::Locked | Self::Unsure => None,
+        }
+    }
+}
+
 impl Sums {
     /// Whether the archive has a file of this size and CRC-32.
     pub(super) fn has(&self, size: u64, crc: u32) -> bool {
         self.known.contains(&(size, crc))
+    }
+
+    /// Whether the archive has a file of this size, whatever its CRC-32.
+    pub(super) fn has_size(&self, size: u64) -> bool {
+        self.sizes.contains(&size)
     }
 
     fn add(&mut self, entry: Entry) -> Option<()> {
@@ -40,6 +73,7 @@ impl Sums {
                 // Nothing to check in an empty file.
                 let crc = crc.or_else(|| (size == 0).then_some(0))?;
                 self.known.insert((size, crc));
+                self.sizes.insert(size);
                 self.files += 1;
             }
         }
@@ -60,21 +94,80 @@ enum Entry {
     },
 }
 
-/// The sums of the RAR in `volumes` (all of a set's, in order). `None` when they don't cover every
-/// file: volumes missing, encrypted, made with BLAKE2 checksums only, damaged, or not a RAR.
-pub(super) fn read<P: AsRef<Path>>(volumes: &[P]) -> Option<Sums> {
+/// What the RAR in `volumes` (all of a set's, in order) states.
+pub(super) fn read<P: AsRef<Path>>(volumes: &[P]) -> Stated {
     let mut sums = Sums::default();
     let mut more = true;
     for volume in volumes {
-        let file = File::open(volume).ok()?;
-        let len = file.metadata().ok()?.len();
-        more = parse(BufReader::new(file), len, &mut sums).ok()??;
+        let parsed = File::open(volume).and_then(|file| {
+            let len = file.metadata()?.len();
+            parse(BufReader::new(file), len, &mut sums)
+        });
+        match parsed {
+            Ok(Parsed::End { more: goes_on }) => more = goes_on,
+            Ok(Parsed::Locked) => return Stated::Locked,
+            Ok(Parsed::Unsure) | Err(_) => return Stated::Unsure,
+        }
     }
-    (!more).then_some(sums)
+    if more {
+        Stated::Unsure
+    } else {
+        Stated::Sums(sums)
+    }
 }
 
-/// Adds one volume's to `sums`, and says whether another follows it.
-fn parse(mut reader: impl Read + Seek, len: u64, sums: &mut Sums) -> io::Result<Option<bool>> {
+/// How far going through one volume came.
+enum Parsed {
+    /// To its end.
+    End {
+        /// The set goes on in the next volume.
+        more: bool,
+    },
+    /// To something encrypted.
+    Locked,
+    /// To something it can't make out or vouch for.
+    Unsure,
+}
+
+/// Whether the RAR at `path` (the first volume of a set) is solid: each file is decoded on from the
+/// ones before it, so passing over one costs as much as reading it.
+pub(super) fn is_solid(path: &Path) -> bool {
+    /// More than the main header takes, which comes first.
+    const HEAD: u64 = 64;
+    let mut head = Vec::new();
+    let read = File::open(path).and_then(|file| file.take(HEAD).read_to_end(&mut head));
+    read.is_ok() && solid(&head).unwrap_or(false)
+}
+
+/// What the main header at the start of a RAR says; `None` when there is none.
+fn solid(head: &[u8]) -> Option<bool> {
+    const MAIN5: u64 = 1;
+    const SOLID5: u64 = 0x04;
+    const MAIN4: u8 = 0x73;
+    const SOLID4: u16 = 0x0008;
+
+    if let Some(header) = head.strip_prefix(&RAR5) {
+        let mut fields = Fields(header);
+        let _crc = fields.u32()?;
+        let _size = fields.number()?;
+        let kind = fields.number()?;
+        let flags = fields.number()?;
+        // The sizes of what may follow the header's own fields.
+        for present in [1, 2] {
+            if flags & present != 0 {
+                fields.number()?;
+            }
+        }
+        return Some(kind == MAIN5 && fields.number()? & SOLID5 != 0);
+    }
+    let mut fields = Fields(head.strip_prefix(&RAR4)?);
+    let _crc = fields.u16()?;
+    let kind = fields.u8()?;
+    Some(kind == MAIN4 && fields.u16()? & SOLID4 != 0)
+}
+
+/// Adds one volume's to `sums`.
+fn parse(mut reader: impl Read + Seek, len: u64, sums: &mut Sums) -> io::Result<Parsed> {
     let mut mark = [0; 8];
     reader.read_exact(&mut mark)?;
     if mark == RAR5 {
@@ -83,7 +176,7 @@ fn parse(mut reader: impl Read + Seek, len: u64, sums: &mut Sums) -> io::Result<
         reader.seek(SeekFrom::Start(RAR4.len() as u64))?;
         parse4(reader, len, sums)
     } else {
-        Ok(None)
+        Ok(Parsed::Unsure)
     }
 }
 
@@ -125,7 +218,7 @@ impl<'a> Fields<'a> {
 
 // ───────────────────────── RAR5 ─────────────────────────
 
-fn parse5(mut reader: impl Read + Seek, len: u64, sums: &mut Sums) -> io::Result<Option<bool>> {
+fn parse5(mut reader: impl Read + Seek, len: u64, sums: &mut Sums) -> io::Result<Parsed> {
     let mut at = RAR5.len() as u64;
     while at < len {
         reader.seek(SeekFrom::Start(at))?;
@@ -140,33 +233,34 @@ fn parse5(mut reader: impl Read + Seek, len: u64, sums: &mut Sums) -> io::Result
         }
         let size_len = header.len();
         let Some(size) = Fields(&header).number().filter(|s| *s <= HEADER_MAX) else {
-            return Ok(None);
+            return Ok(Parsed::Unsure);
         };
         (&mut reader).take(size).read_to_end(&mut header)?;
         if header.len() as u64 != size_len as u64 + size
             || crc32fast::hash(&header) != u32::from_le_bytes(crc)
         {
-            return Ok(None);
+            return Ok(Parsed::Unsure);
         }
         let Some((block, data)) = block5(&header[size_len..]) else {
-            return Ok(None);
+            return Ok(Parsed::Unsure);
         };
         match block {
             Block::Entry(entry) => {
                 if sums.add(entry).is_none() {
-                    return Ok(None);
+                    return Ok(Parsed::Unsure);
                 }
             }
             Block::Other => {}
-            Block::End { more } => return Ok(Some(more)),
-            Block::Unfit => return Ok(None),
+            Block::End { more } => return Ok(Parsed::End { more }),
+            Block::Locked => return Ok(Parsed::Locked),
+            Block::Unfit => return Ok(Parsed::Unsure),
         }
         let Some(next) = (at + 4 + header.len() as u64).checked_add(data) else {
-            return Ok(None);
+            return Ok(Parsed::Unsure);
         };
         at = next;
     }
-    Ok(None)
+    Ok(Parsed::Unsure)
 }
 
 enum Block {
@@ -176,7 +270,9 @@ enum Block {
         /// The set goes on in the next volume.
         more: bool,
     },
-    /// Encrypted: the sums can't be had.
+    /// Encrypted.
+    Locked,
+    /// The sums can't be had.
     Unfit,
 }
 
@@ -193,12 +289,15 @@ fn block5(header: &[u8]) -> Option<(Block, u64)> {
     let extra = if flags & 1 == 0 { 0 } else { fields.number()? };
     let data = if flags & 2 == 0 { 0 } else { fields.number()? };
     let block = match kind {
-        FILE if flags & GOES_ON != 0 => Block::Entry(Entry::Part),
         FILE => {
             let cut = header.len().checked_sub(usize::try_from(extra).ok()?)?;
-            file5(fields, header.get(cut..)?)?
+            match file5(fields, header.get(cut..)?)? {
+                Block::Locked => Block::Locked,
+                _ if flags & GOES_ON != 0 => Block::Entry(Entry::Part),
+                block => block,
+            }
         }
-        ENCRYPTION => Block::Unfit,
+        ENCRYPTION => Block::Locked,
         END => Block::End {
             more: fields.number()? & 1 != 0,
         },
@@ -238,7 +337,7 @@ fn file5(mut fields: Fields<'_>, extra: &[u8]) -> Option<Block> {
         let len = usize::try_from(records.number()?).ok()?;
         let mut record = Fields(records.take(len)?);
         match record.number()? {
-            ENCRYPTED => return Some(Block::Unfit),
+            ENCRYPTED => return Some(Block::Locked),
             REDIRECTION if record.number()? != COPY => {
                 return Some(Block::Entry(Entry::Link));
             }
@@ -253,7 +352,7 @@ fn file5(mut fields: Fields<'_>, extra: &[u8]) -> Option<Block> {
 
 // ───────────────────────── RAR4 ─────────────────────────
 
-fn parse4(mut reader: impl Read + Seek, len: u64, sums: &mut Sums) -> io::Result<Option<bool>> {
+fn parse4(mut reader: impl Read + Seek, len: u64, sums: &mut Sums) -> io::Result<Parsed> {
     /// A header's fields that every block has.
     const COMMON: usize = 7;
     let mut goes_on = false;
@@ -264,31 +363,36 @@ fn parse4(mut reader: impl Read + Seek, len: u64, sums: &mut Sums) -> io::Result
         reader.read_exact(&mut header)?;
         let size = usize::from(u16::from_le_bytes([header[5], header[6]]));
         if size < COMMON {
-            return Ok(None);
+            return Ok(Parsed::Unsure);
         }
         header.resize(size, 0);
         reader.read_exact(&mut header[COMMON..])?;
         let Some((block, data)) = block4(&header) else {
-            return Ok(None);
+            return Ok(Parsed::Unsure);
         };
         match block {
             Block::Entry(entry) => {
                 goes_on = matches!(entry, Entry::Part);
                 if sums.add(entry).is_none() {
-                    return Ok(None);
+                    return Ok(Parsed::Unsure);
                 }
             }
             Block::Other => {}
-            Block::End { more } => return Ok(Some(more)),
-            Block::Unfit => return Ok(None),
+            Block::End { more } => return Ok(Parsed::End { more }),
+            Block::Locked => return Ok(Parsed::Locked),
+            Block::Unfit => return Ok(Parsed::Unsure),
         }
         let Some(next) = (at + size as u64).checked_add(data) else {
-            return Ok(None);
+            return Ok(Parsed::Unsure);
         };
         at = next;
     }
     // Old archives have no end block: their last one ends with the file.
-    Ok((at == len).then_some(goes_on))
+    Ok(if at == len {
+        Parsed::End { more: goes_on }
+    } else {
+        Parsed::Unsure
+    })
 }
 
 /// A whole RAR4 header, and how much data follows it.
@@ -320,7 +424,7 @@ fn block4(header: &[u8]) -> Option<(Block, u64)> {
             u64::from(fields.u32()?)
         };
         let block = match kind {
-            MAIN if flags & HEADERS_ENCRYPTED != 0 => Block::Unfit,
+            MAIN if flags & HEADERS_ENCRYPTED != 0 => Block::Locked,
             END => Block::End {
                 more: flags & MORE_VOLUMES != 0,
             },
@@ -348,7 +452,7 @@ fn block4(header: &[u8]) -> Option<(Block, u64)> {
     let whole = |high: u32, low: u32| u64::from(high) << 32 | u64::from(low);
     let data = whole(high_packed, packed);
     let block = if flags & ENCRYPTED != 0 {
-        Block::Unfit
+        Block::Locked
     } else if flags & GOES_ON != 0 {
         Block::Entry(Entry::Part)
     } else if flags & FOLDER == FOLDER {
@@ -407,6 +511,25 @@ pub(super) mod build {
         out
     }
 
+    /// A password-protected file's block: `data` is what its content was encrypted to.
+    pub(in super::super) fn locked_file(name: &str, data: &[u8]) -> Vec<u8> {
+        let mut fields = Vec::new();
+        number(0, &mut fields);
+        number(data.len() as u64, &mut fields);
+        number(0x20, &mut fields);
+        number(0, &mut fields);
+        number(0, &mut fields);
+        number(name.len() as u64, &mut fields);
+        fields.extend_from_slice(name.as_bytes());
+        // The encryption record: its kind, version (AES-256), no flags, the KDF count, the salt
+        // and the initialization vector.
+        let mut record = vec![1, 0, 0, 15];
+        record.extend([3; 32]);
+        let mut extra = vec![record.len() as u8];
+        extra.extend(record);
+        block(2, 0, &fields, &extra, data)
+    }
+
     /// A file's block, stating `crc` (`None`: it has no CRC-32).
     pub(in super::super) fn file(name: &str, data: &[u8], crc: Option<u32>) -> Vec<u8> {
         let mut fields = Vec::new();
@@ -445,7 +568,25 @@ mod tests {
         for (path, bytes) in paths.iter().zip(volumes) {
             std::fs::write(path, bytes).unwrap();
         }
-        read(&paths)
+        read(&paths).sums()
+    }
+
+    #[test]
+    fn an_encrypted_rar_is_told_from_one_it_cant_make_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.rar");
+        let of = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            read(&[&path])
+        };
+        let locked = build::locked_file("b", &[7; 16]);
+        let mixed = build::archive(false, &[file("a", b"abc"), locked]);
+        assert_eq!(of(&mixed), Stated::Locked);
+        // The names too: an encryption header comes first.
+        let hidden = build::block(4, 0, &[0, 0, 15], &[], &[]);
+        assert_eq!(of(&build::archive(false, &[hidden])), Stated::Locked);
+        assert_eq!(of(&mixed[..mixed.len() / 2]), Stated::Unsure);
+        assert_eq!(of(b"not a RAR at all"), Stated::Unsure);
     }
 
     fn sums(bytes: &[u8]) -> Option<Sums> {
@@ -546,6 +687,20 @@ mod tests {
         fields.extend(attributes.to_le_bytes());
         fields.push(b'n');
         block4(0x74, 0x8000 | flags, &fields, data)
+    }
+
+    #[test]
+    fn the_main_header_says_whether_it_is_solid() {
+        for (flags, want) in [(0, false), (1, false), (4, true), (5, true)] {
+            let five = [RAR5.to_vec(), build::block(1, 0, &[flags], &[], &[])].concat();
+            assert_eq!(solid(&five), Some(want), "RAR5 {flags}");
+        }
+        for (flags, want) in [(0, false), (8, true), (9, true)] {
+            let four = [RAR4.to_vec(), block4(0x73, flags, &[0; 6], &[])].concat();
+            assert_eq!(solid(&four), Some(want), "RAR4 {flags}");
+        }
+        assert_eq!(solid(b"PK\x03\x04"), None);
+        assert_eq!(solid(&RAR5), None);
     }
 
     #[test]

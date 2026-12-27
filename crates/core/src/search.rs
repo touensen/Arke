@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Fuzzy search in subfolders.
 //!
 //! - Walker thread: breadth-first `Fs::read_dir` from the root, feeding items to nucleo as
@@ -25,8 +29,15 @@
 //! - A search may be given the root's own items as its pane lists them ([`RootListing`], #1216):
 //!   they are the first level, so a file just made there is found even before the index has it.
 //!   Only a shared reference is passed, and it is let go once the items are handed over.
+//! - Every item below the root is kept, however many (#1912), and kept small (`found.rs`): an
+//!   item the index has is its id there, 4 bytes, the index kept while the results are; any other
+//!   is a small record with its name in one shared text. Nucleo gets that 4-byte handle and the
+//!   text to match; the hits sent to the UI are made from the handles, [`MAX_HITS`] at most.
+//! - When the search ends ([`SearchService::stop`]) all of it goes, nucleo's threads too; the next
+//!   search makes them again.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::io;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -35,20 +46,21 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use nucleo::pattern::{CaseMatching, Normalization};
-use nucleo::{Config, Injector, Nucleo};
+use nucleo::{Config, Injector, Nucleo, Utf32String};
 
 use crate::content::ContentMatcher;
 use crate::entry::{Entry, EntryKind};
 use crate::filter::entry_accepted;
 use crate::fs::Fs;
-use crate::index::{IndexedTree, ItemSink};
+use crate::index::{IndexedTree, ItemSink, TreeItem};
 use crate::index_query::{Clock, NameMatch, Query, exact_text, fuzzy_text};
 use crate::service::Gen;
+use found::{Found, Kept};
+
+mod found;
 
 /// Maximum hits sent to the UI (top by score).
 pub const MAX_HITS: usize = 5_000;
-/// Cap on items walked per search, so a whole drive is not walked forever.
-pub const MAX_ITEMS: u64 = 2_000_000;
 /// Minimum interval between result sends.
 const SEND_INTERVAL: Duration = Duration::from_millis(60);
 /// Threads reading files for a content search (disk bound; more mostly adds seeking).
@@ -85,7 +97,8 @@ pub struct SearchResults {
     pub errors: u32,
     /// Still walking or matching; false means this is the final result for the query.
     pub searching: bool,
-    /// Walk stopped early at the [`MAX_ITEMS`] cap.
+    /// The walk stopped early: the search couldn't keep more items (over two billion of a kind,
+    /// or four gigabytes of names). Every item is kept otherwise.
     pub truncated: bool,
     /// Searching file contents (`content:` with text).
     pub contents: bool,
@@ -128,6 +141,37 @@ enum Cmd {
     Wake,
 }
 
+/// What a search holds now: the items it keeps, and about how many bytes they take with nucleo's
+/// copy of their text. Read for the problem report; counted as items are kept and taken back when
+/// the search walks again or ends, so reading it costs two loads.
+#[derive(Debug, Default)]
+pub struct Footprint {
+    items: AtomicU64,
+    bytes: AtomicU64,
+}
+
+impl Footprint {
+    /// Items kept.
+    pub fn items(&self) -> u64 {
+        self.items.load(Ordering::Relaxed)
+    }
+
+    /// About how many bytes they take.
+    pub fn bytes(&self) -> u64 {
+        self.bytes.load(Ordering::Relaxed)
+    }
+
+    fn add(&self, items: u64, bytes: u64) {
+        self.items.fetch_add(items, Ordering::Relaxed);
+        self.bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    fn take(&self, items: u64, bytes: u64) {
+        self.items.fetch_sub(items, Ordering::Relaxed);
+        self.bytes.fetch_sub(bytes, Ordering::Relaxed);
+    }
+}
+
 /// Background fuzzy search. Dropping it stops all background work.
 pub struct SearchService {
     cmd: flume::Sender<Cmd>,
@@ -135,6 +179,7 @@ pub struct SearchService {
     /// What the coordinator thread takes, until the first search starts it: each tab has a
     /// search, and most tabs never search.
     unstarted: parking_lot::Mutex<Option<Unstarted>>,
+    footprint: Arc<Footprint>,
 }
 
 struct Unstarted {
@@ -165,6 +210,7 @@ impl SearchService {
                 media_meta_cache: None,
                 rx,
             })),
+            footprint: Arc::default(),
         }
     }
 
@@ -181,6 +227,11 @@ impl SearchService {
         self
     }
 
+    /// What the search holds now (see [`Footprint`]).
+    pub fn footprint(&self) -> &Footprint {
+        &self.footprint
+    }
+
     /// Starts the coordinator thread, the first time. Commands sent before wait in its channel.
     fn run(&self) {
         let Some(Unstarted {
@@ -194,9 +245,12 @@ impl SearchService {
             return;
         };
         let wake_tx = self.cmd.downgrade();
+        let footprint = Arc::clone(&self.footprint);
         let spawned = std::thread::Builder::new()
             .name("search".into())
-            .spawn(move || coordinator(&fs, index, media_meta_cache, &sink, &rx, &wake_tx));
+            .spawn(move || {
+                coordinator(&fs, index, media_meta_cache, footprint, &sink, &rx, &wake_tx)
+            });
         if let Err(err) = spawned {
             log::error!("failed to spawn search thread: {err}");
         }
@@ -318,6 +372,8 @@ struct Active {
     show_hidden: bool,
     query: Query,
     walk: Walk,
+    /// What the walk kept; nucleo's items are handles into it.
+    found: Arc<Found>,
 }
 
 type Notify = Arc<dyn Fn() + Send + Sync>;
@@ -329,8 +385,13 @@ struct Coordinator {
     media_meta_cache: Option<Arc<crate::media_meta_cache::MediaMetaCache>>,
     notify: Notify,
     wake_pending: Arc<AtomicBool>,
-    nucleo: Option<Nucleo<Arc<SearchHit>>>,
+    /// Made by the first search after one ended, dropped (threads and all) when it ends.
+    nucleo: Option<Nucleo<Kept>>,
     active: Option<Active>,
+    /// The hits made for the last results, reused by the next ones that have them.
+    made: HashMap<Kept, Arc<SearchHit>>,
+    /// The tab's count of what its search holds ([`SearchService::footprint`]).
+    footprint: Arc<Footprint>,
     /// Changed but not sent yet.
     dirty: bool,
     last_sent: Option<Instant>,
@@ -342,6 +403,7 @@ fn coordinator(
     fs: &Arc<dyn Fs>,
     index: Option<TreeSource>,
     media_meta_cache: Option<Arc<crate::media_meta_cache::MediaMetaCache>>,
+    footprint: Arc<Footprint>,
     sink: &SearchSink,
     rx: &flume::Receiver<Cmd>,
     wake_tx: &flume::WeakSender<Cmd>,
@@ -368,6 +430,8 @@ fn coordinator(
         wake_pending,
         nucleo: None,
         active: None,
+        made: HashMap::new(),
+        footprint,
         dirty: false,
         last_sent: None,
         idle: true,
@@ -443,10 +507,12 @@ impl Coordinator {
                 }
             }
             Cmd::Stop => {
+                // The search ended: what it kept goes, and nucleo with its items and threads
+                // (one per core), so a tab that searched once holds nothing of it. The next
+                // search makes them again.
                 self.active = None;
-                if let Some(nucleo) = self.nucleo.as_mut() {
-                    nucleo.restart(true);
-                }
+                self.made = HashMap::new();
+                self.nucleo = None;
             }
             Cmd::Wake => {
                 self.wake_pending.store(false, Ordering::Release);
@@ -466,12 +532,14 @@ impl Coordinator {
     ) {
         // Stop the old walk first (dropping Walk cancels it), then clear nucleo.
         drop(self.active.take());
+        self.made.clear();
         let notify = Arc::clone(&self.notify);
         let nucleo = self.nucleo.get_or_insert_with(|| {
             Nucleo::new(Config::DEFAULT.match_paths(), notify, None, COLUMNS)
         });
         nucleo.restart(true);
         reparse(nucleo, &pattern_text(&query), false);
+        let found = Arc::new(Found::new(Arc::clone(&self.footprint)));
         let walk = spawn_walk(
             Arc::clone(&self.fs),
             WalkSpec {
@@ -482,7 +550,10 @@ impl Coordinator {
                 media_meta_cache: self.media_meta_cache.as_ref().map(Arc::clone),
                 root_items: parking_lot::Mutex::new(root_items),
             },
-            nucleo.injector(),
+            Sink {
+                injector: nucleo.injector(),
+                found: Arc::clone(&found),
+            },
             Arc::clone(&self.notify),
         );
         self.active = Some(Active {
@@ -491,6 +562,7 @@ impl Coordinator {
             show_hidden,
             query,
             walk,
+            found,
         });
         self.dirty = true;
         self.last_sent = None;
@@ -506,7 +578,7 @@ impl Coordinator {
         let settled = !walking && !status.running;
         let due = self.last_sent.is_none_or(|t| t.elapsed() >= SEND_INTERVAL);
         if self.dirty && (due || settled) {
-            sink(snapshot(nucleo, a, !settled));
+            sink(snapshot(nucleo, a, &mut self.made, !settled));
             self.last_sent = Some(Instant::now());
             self.dirty = false;
         }
@@ -564,7 +636,7 @@ fn exact_first(hits: Vec<Arc<SearchHit>>, text: &str) -> (Vec<Arc<SearchHit>>, u
     (exact, count)
 }
 
-fn reparse(nucleo: &mut Nucleo<Arc<SearchHit>>, query: &str, append: bool) {
+fn reparse(nucleo: &mut Nucleo<Kept>, query: &str, append: bool) {
     let (active, inactive) = if is_path_query(query) {
         (COL_PATH, COL_NAME)
     } else {
@@ -587,25 +659,32 @@ fn reparse(nucleo: &mut Nucleo<Arc<SearchHit>>, query: &str, append: bool) {
     );
 }
 
-fn snapshot(nucleo: &Nucleo<Arc<SearchHit>>, a: &Active, searching: bool) -> SearchResults {
+/// The results now: nucleo's best matches, made into hits from what the walk kept (`made`: the
+/// hits made for the last results, reused where the same).
+fn snapshot(
+    nucleo: &Nucleo<Kept>,
+    a: &Active,
+    made: &mut HashMap<Kept, Arc<SearchHit>>,
+    searching: bool,
+) -> SearchResults {
     let snap = nucleo.snapshot();
     // Blank query: nucleo would match everything; show nothing instead. Filters alone list what
     // passed them.
     let (hits, matched) = if a.query.is_empty() {
+        made.clear();
         (Vec::new(), 0)
     } else {
         let mut matched = snap.matched_item_count();
         let spelled = a.walk.progress.spelled.load(Ordering::Relaxed);
-        let mut hits: Vec<Arc<SearchHit>> = if spelled > 0 {
+        let kept: Vec<Kept> = if spelled > 0 {
             // A hit can match through its own item and its spellings' (`push_hit`): the best
             // one stays, in the same order. A window twice as wide leaves room for those.
             let take = matched.min(2 * MAX_HITS as u32);
-            let mut seen: std::collections::HashSet<*const SearchHit> =
-                std::collections::HashSet::new();
-            let mut hits = Vec::new();
+            let mut seen: std::collections::HashSet<Kept> = std::collections::HashSet::new();
+            let mut kept = Vec::new();
             for item in snap.matched_items(0..take) {
-                if seen.insert(Arc::as_ptr(item.data)) && hits.len() < MAX_HITS {
-                    hits.push(Arc::clone(item.data));
+                if seen.insert(*item.data) && kept.len() < MAX_HITS {
+                    kept.push(*item.data);
                 }
             }
             matched = if a.query.text.trim().is_empty() {
@@ -615,13 +694,12 @@ fn snapshot(nucleo: &Nucleo<Arc<SearchHit>>, a: &Active, searching: bool) -> Sea
                 // The items seen twice don't count again (an estimate past the window).
                 matched - (take - u32::try_from(seen.len()).unwrap_or(take))
             };
-            hits
+            kept
         } else {
             let take = matched.min(MAX_HITS as u32);
-            snap.matched_items(0..take)
-                .map(|item| Arc::clone(item.data))
-                .collect()
+            snap.matched_items(0..take).map(|item| *item.data).collect()
         };
+        let mut hits = a.found.hits(&kept, made);
         // No name to rank by: newest first, like "This PC". Content hits stay in the order
         // found so the list doesn't jump while files are read.
         if a.query.text.trim().is_empty() && a.query.content_needle().is_none() {
@@ -664,12 +742,13 @@ struct WalkSpec {
     root_items: parking_lot::Mutex<Option<RootListing>>,
 }
 
-fn spawn_walk(
-    fs: Arc<dyn Fs>,
-    spec: WalkSpec,
-    injector: Injector<Arc<SearchHit>>,
-    notify: Notify,
-) -> Walk {
+/// Where a walk puts what it finds: kept in `found`, handed to nucleo by its handle.
+struct Sink {
+    injector: Injector<Kept>,
+    found: Arc<Found>,
+}
+
+fn spawn_walk(fs: Arc<dyn Fs>, spec: WalkSpec, sink: Sink, notify: Notify) -> Walk {
     let cancel = Arc::new(AtomicBool::new(false));
     let progress = Arc::new(Progress::default());
     let changed = Arc::new(AtomicBool::new(false));
@@ -683,7 +762,8 @@ fn spawn_walk(
     let spawned = std::thread::Builder::new()
         .name("search-walk".into())
         .spawn(move || {
-            walk_tree(&fs, &spec, &injector, &cancel, &progress);
+            walk_tree(&fs, &spec, &sink, &cancel, &progress);
+            sink.found.settle();
             progress.done.store(true, Ordering::Release);
             notify();
             // Watched only once the results are out, so opening the watch (a round trip on a
@@ -709,40 +789,123 @@ fn spawn_walk(
     walk
 }
 
-/// Hands a hit to nucleo. A name with Han characters goes in once more per pinyin spelling
-/// (#217), each such item with the spelling as its name and no path (a path query matches the
-/// hit's own item), all sharing the hit: [`snapshot`] keeps one per hit. Counted in
-/// [`Progress::spelled`]; other names cost one check of their bytes.
-fn push_hit(injector: &Injector<Arc<SearchHit>>, progress: &Progress, hit: SearchHit) {
-    let spellings = crate::pinyin::spellings(&hit.entry.name);
-    let hit = Arc::new(hit);
+/// An item a search came across.
+#[derive(Clone, Copy)]
+enum Came<'a> {
+    /// Listed from the disk, or in the pane's listing: in the folder `prefix` (its path below the
+    /// root with the separator after it; empty for the root).
+    Listed { prefix: &'a str, entry: &'a Entry },
+    /// Handed over by the index.
+    Indexed(&'a TreeItem<'a>),
+}
+
+impl Came<'_> {
+    fn name(&self) -> &str {
+        match self {
+            Self::Listed { entry, .. } => &entry.name,
+            Self::Indexed(item) => item.name,
+        }
+    }
+
+    /// Its entry: borrowed when listed, made when from the index (only filters and content
+    /// searches ask).
+    fn entry(&self) -> Cow<'_, Entry> {
+        match self {
+            Self::Listed { entry, .. } => Cow::Borrowed(*entry),
+            Self::Indexed(item) => Cow::Owned(item.entry()),
+        }
+    }
+
+    /// Its path below the root: the index's, or made in `buf`.
+    fn rel<'b>(&'b self, buf: &'b mut String) -> &'b str {
+        match self {
+            Self::Listed { prefix, entry } => {
+                buf.clear();
+                buf.push_str(prefix);
+                buf.push_str(&entry.name);
+                buf.as_str()
+            }
+            Self::Indexed(item) => item.rel,
+        }
+    }
+}
+
+/// Keeps what the search came across and hands it to nucleo. `buf` is for the path, made in it
+/// for a listed item. Breaks when nothing more can be kept.
+fn keep(sink: &Sink, progress: &Progress, came: Came<'_>, buf: &mut String) -> ControlFlow<()> {
+    let kept = match came {
+        Came::Listed { prefix, entry } => sink.found.keep_listed(prefix, entry, None),
+        Came::Indexed(item) => sink.found.keep_indexed(item),
+    };
+    let Some(kept) = kept else {
+        return ControlFlow::Break(());
+    };
+    push_hit(sink, progress, kept, came.name(), came.rel(buf));
+    ControlFlow::Continue(())
+}
+
+/// Bytes nucleo takes for one item whose columns hold `texts`: its slot (the handle, a flag, a
+/// string per column), each text (a char takes 4 bytes unless all are ASCII), and its place among
+/// the matches. For [`Footprint`].
+fn matcher_bytes(texts: &[&str]) -> usize {
+    let text: usize = texts
+        .iter()
+        .map(|t| {
+            if t.is_ascii() {
+                t.len()
+            } else {
+                t.chars().count() * size_of::<char>()
+            }
+        })
+        .sum();
+    size_of::<u64>()
+        + COLUMNS as usize * size_of::<Utf32String>()
+        + size_of::<nucleo::Match>()
+        + text
+}
+
+/// Hands a kept item to nucleo: its name and its path below the root (`rel`) to match. A name
+/// with Han characters goes in once more per pinyin spelling (#217), each such item with the
+/// spelling as its name and no path (a path query matches the hit's own item), all with the same
+/// handle: [`snapshot`] keeps one per hit. Counted in [`Progress::spelled`]; other names cost one
+/// check of their bytes.
+fn push_hit(sink: &Sink, progress: &Progress, kept: Kept, name: &str, rel: &str) {
+    let spellings = crate::pinyin::spellings(name);
     let extra = spellings.len() as u64;
+    let mut bytes = matcher_bytes(&[name, rel]);
     for text in spellings {
-        injector.push(Arc::clone(&hit), move |_, cols| {
-            cols[COL_NAME] = text.as_str().into();
+        bytes += matcher_bytes(&[text.as_str()]);
+        sink.injector.push(kept, move |_, cols| {
+            cols[COL_NAME] = text.into();
         });
     }
     if extra > 0 {
         // After the items are in, so the count never runs ahead of them.
         progress.spelled.fetch_add(extra, Ordering::Relaxed);
     }
-    injector.push(hit, |hit, cols| {
-        cols[COL_NAME] = hit.entry.name.as_ref().into();
-        cols[COL_PATH] = hit.rel.as_ref().into();
+    sink.injector.push(kept, |_, cols| {
+        cols[COL_NAME] = name.into();
+        cols[COL_PATH] = rel.into();
     });
+    sink.found.count_bytes(bytes);
 }
+
+/// A file a content search reads: its path below the root, where its name starts in it, and the
+/// entry.
+type ToRead = (String, usize, Entry);
 
 /// Walks the tree; plain searches add every item passing the filters, content searches hand
 /// those files to reader threads, which add the matches.
 fn walk_tree(
     fs: &Arc<dyn Fs>,
     spec: &WalkSpec,
-    injector: &Injector<Arc<SearchHit>>,
+    sink: &Sink,
     cancel: &Arc<AtomicBool>,
     progress: &Progress,
 ) {
-    // Reading file contents on an SFTP or WebDAV server would download every file.
-    if spec.query.content_needle().is_some() && crate::remote::is_remote(&spec.root) {
+    // Reading file contents on an SFTP or WebDAV server would download every file, and in an
+    // archive unpack every one.
+    if spec.query.content_needle().is_some() && crate::site::off_disk(&spec.root) {
         return;
     }
     // On a file server each listing and each file waits on a round trip: ask for several at once.
@@ -759,6 +922,7 @@ fn walk_tree(
     // it), and nothing else decides what's read.
     let index = spec.index.as_ref();
     let Some(matcher) = spec.query.content_needle().and_then(ContentMatcher::new) else {
+        let mut buf = String::new();
         gather(
             fs,
             spec,
@@ -766,7 +930,7 @@ fn walk_tree(
             list_threads,
             cancel,
             progress,
-            &mut |hit| push_hit(injector, progress, hit),
+            &mut |came| keep(sink, progress, came, &mut buf),
         );
         return;
     };
@@ -782,35 +946,44 @@ fn walk_tree(
     let mut name_matcher = nucleo::Matcher::default();
     let mut buf = Vec::new();
     std::thread::scope(|scope| {
-        let (tx, rx) = flume::bounded::<SearchHit>(4096);
+        let (tx, rx) = flume::bounded::<ToRead>(4096);
         for _ in 0..read_threads {
             let (rx, matcher) = (rx.clone(), &matcher);
             let meta_cache = spec.media_meta_cache.as_ref();
             scope.spawn(move || {
                 let mut cache_worker =
                     meta_cache.map(crate::media_meta_cache::MediaMetaCache::worker);
-                while let Ok(mut hit) = rx.recv() {
+                while let Ok((rel, name_at, entry)) = rx.recv() {
                     if cancel.load(Ordering::Relaxed) {
                         return;
                     }
-                    let path = spec.root.join(&*hit.rel);
-                    let found =
-                        if let Some(kind) = crate::media_meta_text::media_meta_kind(&hit.entry.name)
+                    let path = spec.root.join(&rel);
+                    let line =
+                        if let Some(kind) = crate::media_meta_text::media_meta_kind(&entry.name)
                             && let Some(worker) = cache_worker.as_mut()
                         {
-                            worker.search_file(&**fs, &path, &hit.entry, kind, matcher, cancel)
+                            worker.search_file(&**fs, &path, &entry, kind, matcher, cancel)
                         } else {
                             matcher.find_in(&**fs, &path, cancel)
                         };
                     progress.read.fetch_add(1, Ordering::Relaxed);
-                    if let Some(line) = found {
-                        hit.snippet = Some(Arc::from(line));
-                        push_hit(injector, progress, hit);
+                    let Some(line) = line else {
+                        continue;
+                    };
+                    let prefix = &rel[..name_at];
+                    // A full store keeps the matches so far; nothing more can be kept.
+                    match sink
+                        .found
+                        .keep_listed(prefix, &entry, Some(Arc::from(line)))
+                    {
+                        Some(kept) => push_hit(sink, progress, kept, &entry.name, &rel),
+                        None => progress.truncated.store(true, Ordering::Relaxed),
                     }
                 }
             });
         }
         drop(rx);
+        let mut path = String::new();
         gather(
             fs,
             spec,
@@ -818,17 +991,21 @@ fn walk_tree(
             list_threads,
             cancel,
             progress,
-            &mut |hit| {
-                if !crate::content::worth_reading(&hit.entry) {
-                    return;
+            &mut |came| {
+                let entry = came.entry();
+                if !crate::content::worth_reading(&entry) {
+                    return ControlFlow::Continue(());
                 }
                 if let Some(p) = &name_pattern
-                    && crate::pinyin::name_score(p, &hit.entry.name, &mut name_matcher, &mut buf)
+                    && crate::pinyin::name_score(p, came.name(), &mut name_matcher, &mut buf)
                         .is_none()
                 {
-                    return;
+                    return ControlFlow::Continue(());
                 }
-                let _ = tx.send(hit);
+                let rel = came.rel(&mut path).to_owned();
+                let name_at = rel.len() - came.name().len();
+                let _ = tx.send((rel, name_at, entry.into_owned()));
+                ControlFlow::Continue(())
             },
         );
     });
@@ -836,6 +1013,10 @@ fn walk_tree(
         cache.maybe_compact();
     }
 }
+
+/// Takes each item a search comes across (that passes its filters); breaks when it can keep no
+/// more, which stops the search there.
+type Take<'a> = dyn FnMut(Came<'_>) -> ControlFlow<()> + 'a;
 
 /// Hands every item below the root to `found`: from `index` (its items, plus a walk of the folders
 /// it doesn't enter) where it covers the root, otherwise by walking. The root's own items come
@@ -848,7 +1029,7 @@ fn gather(
     threads: usize,
     cancel: &Arc<AtomicBool>,
     progress: &Progress,
-    found: &mut dyn FnMut(SearchHit),
+    found: &mut Take<'_>,
 ) {
     // Taken out of the spec and let go once handed over, so the pane's list isn't shared for the
     // whole walk.
@@ -899,13 +1080,13 @@ fn skips_snapshots(spec: &WalkSpec) -> bool {
 
 /// Hands the root's own `items` (as its pane lists them) to `found`, filtered like a walk
 /// filters them, and returns the folders among them that a walk goes on in (relative to the
-/// root). `None` when cancelled or at the [`MAX_ITEMS`] cap: nothing more is to be searched.
+/// root). `None` when cancelled or when nothing more can be kept: nothing more is to be searched.
 fn hand_root_items(
     spec: &WalkSpec,
     items: &[Entry],
     cancel: &AtomicBool,
     progress: &Progress,
-    found: &mut dyn FnMut(SearchHit),
+    found: &mut Take<'_>,
 ) -> Option<Vec<PathBuf>> {
     let filtered = spec.query.has_filters() || spec.query.content.is_some();
     let skip_snapshots = skips_snapshots(spec);
@@ -923,14 +1104,10 @@ fn hand_root_items(
         {
             dirs.push(PathBuf::from(&*entry.name));
         }
-        if !filtered || entry_accepted(&spec.query, entry) {
-            found(SearchHit {
-                rel: Arc::clone(&entry.name),
-                entry: entry.clone(),
-                snippet: None,
-            });
-        }
-        if progress.scanned.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_ITEMS {
+        progress.scanned.fetch_add(1, Ordering::Relaxed);
+        if (!filtered || entry_accepted(&spec.query, entry))
+            && found(Came::Listed { prefix: "", entry }).is_break()
+        {
             progress.truncated.store(true, Ordering::Relaxed);
             return None;
         }
@@ -949,7 +1126,7 @@ enum FromIndex {
     Covered(IndexedTree),
     /// It doesn't cover the root (or can't stand in for a walk): nothing was handed over.
     Uncovered,
-    /// Cancelled, or at the [`MAX_ITEMS`] cap, partway.
+    /// Cancelled, or nothing more could be kept, partway.
     Stopped,
 }
 
@@ -962,28 +1139,25 @@ fn from_index(
     skip_first_level: bool,
     cancel: &AtomicBool,
     progress: &Progress,
-    found: &mut dyn FnMut(SearchHit),
+    found: &mut Take<'_>,
 ) -> FromIndex {
     let filtered = spec.query.has_filters() || spec.query.content.is_some();
     let mut handed = false;
     let mut stopped = false;
-    let tree = source(&spec.root, spec.show_hidden, cancel, &mut |rel, entry| {
+    let tree = source(&spec.root, spec.show_hidden, cancel, &mut |item| {
         handed = true;
         if cancel.load(Ordering::Relaxed) {
             stopped = true;
             return ControlFlow::Break(());
         }
-        if skip_first_level && !rel.contains('\\') {
+        if skip_first_level && !item.rel.contains('\\') {
             return ControlFlow::Continue(());
         }
-        if !filtered || entry_accepted(&spec.query, &entry) {
-            found(SearchHit {
-                rel: Arc::from(rel),
-                entry,
-                snippet: None,
-            });
-        }
-        if progress.scanned.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_ITEMS {
+        progress.scanned.fetch_add(1, Ordering::Relaxed);
+        // Only a filter needs the item's entry made.
+        if (!filtered || entry_accepted(&spec.query, &item.entry()))
+            && found(Came::Indexed(item)).is_break()
+        {
             progress.truncated.store(true, Ordering::Relaxed);
             stopped = true;
             return ControlFlow::Break(());
@@ -1012,12 +1186,12 @@ fn walk_items(
     threads: usize,
     cancel: &Arc<AtomicBool>,
     progress: &Progress,
-    found: &mut dyn FnMut(SearchHit),
+    found: &mut Take<'_>,
 ) {
     let filtered = spec.query.has_filters() || spec.query.content.is_some();
     // A NAS's snapshots and recycle bin aren't entered, unless the search is inside one.
     let skip_snapshots = skips_snapshots(spec);
-    // Set when this walk ends (cap reached, cancelled): queued folders aren't listed.
+    // Set when this walk ends (nothing more can be kept, cancelled): queued folders aren't listed.
     let stop = Arc::new(AtomicBool::new(false));
     let (work_tx, done_rx) = spawn_listers(fs, &spec.root, threads, &stop, cancel);
     let mut pending = start.len();
@@ -1038,6 +1212,15 @@ fn walk_items(
             progress.errors.fetch_add(1, Ordering::Relaxed);
             continue;
         };
+        // The folder's path below the root with the separator after it, made once for all its
+        // items.
+        let prefix = if rel_dir.as_os_str().is_empty() {
+            String::new()
+        } else {
+            let mut prefix = rel_dir.to_string_lossy().into_owned();
+            prefix.push(std::path::MAIN_SEPARATOR);
+            prefix
+        };
         for item in listed {
             if cancel.load(Ordering::Relaxed) {
                 break 'walk;
@@ -1049,24 +1232,22 @@ fn walk_items(
             if !spec.show_hidden && entry.is_hidden() {
                 continue;
             }
-            let rel_path = rel_dir.join(&*entry.name);
             // Only enter real folders (links and junctions can form cycles), and not a NAS's
             // snapshots or recycle bin: each snapshot is a whole copy of the share.
             if entry.kind == EntryKind::Dir
                 && !(skip_snapshots && crate::index::is_skipped_dir(&entry.sort_key))
             {
                 pending += 1;
-                let _ = work_tx.send(rel_path.clone());
+                let _ = work_tx.send(rel_dir.join(&*entry.name));
             }
-            if !filtered || entry_accepted(&spec.query, &entry) {
-                let rel: Arc<str> = Arc::from(rel_path.to_string_lossy().as_ref());
-                found(SearchHit {
-                    rel,
-                    entry,
-                    snippet: None,
-                });
-            }
-            if progress.scanned.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_ITEMS {
+            progress.scanned.fetch_add(1, Ordering::Relaxed);
+            if (!filtered || entry_accepted(&spec.query, &entry))
+                && found(Came::Listed {
+                    prefix: &prefix,
+                    entry: &entry,
+                })
+                .is_break()
+            {
                 progress.truncated.store(true, Ordering::Relaxed);
                 break 'walk;
             }
@@ -1137,6 +1318,20 @@ mod tests {
         Entry::new(name, EntryKind::Dir, 0, None, 0)
     }
 
+    /// `entry` at `rel` below the folder asked about, as an index hands it over (not kept by an
+    /// id: an item changed since the build).
+    fn tree_item<'a>(rel: &'a str, entry: &'a Entry) -> TreeItem<'a> {
+        TreeItem {
+            rel,
+            name: &rel[rel.len() - entry.name.len()..],
+            kind: entry.kind,
+            size: entry.size,
+            modified: entry.modified,
+            attributes: entry.attributes,
+            kept: None,
+        }
+    }
+
     /// An index that covers `at`: hands over `items` in that order and names `unindexed` as the
     /// folders it doesn't enter. `asked` counts the times it was asked about any folder.
     fn indexed(
@@ -1159,7 +1354,7 @@ mod tests {
                     return None;
                 }
                 for (rel, entry) in &items {
-                    if found(rel.as_str(), entry.clone()).is_break() {
+                    if found(&tree_item(rel, entry)).is_break() {
                         return None;
                     }
                 }
@@ -1183,10 +1378,11 @@ mod tests {
             skip_build_dirs,
         );
         index.index_children();
-        let overlay = crate::index::Overlay::default();
+        // Kept by their ids, as the index service hands them over.
+        let index = Arc::new(index);
         Arc::new(
             move |dir: &Path, show_hidden: bool, cancel: &AtomicBool, found: &mut ItemSink<'_>| {
-                index.items_under(dir, &overlay, show_hidden, cancel, found)
+                index.items_under_kept(dir, None, show_hidden, cancel, found)
             },
         )
     }
@@ -1872,7 +2068,9 @@ mod tests {
                 let mut i = 0u64;
                 loop {
                     let name = format!("f{i}.txt");
-                    if cancel.load(Ordering::Relaxed) || found(&name, file(&name)).is_break() {
+                    let entry = file(&name);
+                    if cancel.load(Ordering::Relaxed) || found(&tree_item(&name, &entry)).is_break()
+                    {
                         let _ = ended_tx.try_send(());
                         return None;
                     }
@@ -1891,6 +2089,72 @@ mod tests {
             "the pass went on"
         );
         assert_eq!(rels(&settle(&rx, g)), ["plan.txt"]);
+    }
+
+    /// #1912: every item below the root is kept, past the two million a search used to stop at,
+    /// and counted while kept; once the search ends, all of it is let go.
+    #[test]
+    fn every_item_is_kept_and_let_go_when_the_search_ends() {
+        // One more than the cap searches had.
+        const ITEMS: u64 = 2_000_001;
+        let fs = FakeFs::new();
+        let source: TreeSource = Arc::new(
+            move |root: &Path, _: bool, cancel: &AtomicBool, found: &mut ItemSink<'_>| {
+                if root != Path::new(r"C:\huge") {
+                    return None;
+                }
+                let mut rel = String::new();
+                for i in 0..ITEMS {
+                    rel.clear();
+                    let _ =
+                        std::fmt::Write::write_fmt(&mut rel, format_args!(r"d{}\f{i}.txt", i % 7));
+                    let item = TreeItem {
+                        rel: &rel,
+                        name: &rel[3..],
+                        kind: EntryKind::File,
+                        size: 1,
+                        modified: None,
+                        attributes: 0,
+                        kept: None,
+                    };
+                    if cancel.load(Ordering::Relaxed) || found(&item).is_break() {
+                        return None;
+                    }
+                }
+                Some(IndexedTree::default())
+            },
+        );
+        let (sink, rx) = collect();
+        let svc = SearchService::with_index(Arc::clone(&fs) as Arc<dyn Fs>, sink, Some(source));
+        let g = svc.start(PathBuf::from(r"C:\huge"), false, "txt", Clock::default());
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let r = loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let r = rx.recv_timeout(left).expect("no search result");
+            if r.generation == g && !r.searching {
+                break r;
+            }
+        };
+        assert_eq!((u64::from(r.matched), r.scanned), (ITEMS, ITEMS));
+        assert!(!r.truncated);
+        assert_eq!(r.hits.len(), MAX_HITS);
+        assert!(
+            r.hits
+                .iter()
+                .all(|h| h.rel.ends_with(".txt") && h.rel.len() > h.entry.name.len())
+        );
+        assert_eq!(svc.footprint().items(), ITEMS);
+        assert!(svc.footprint().bytes() > 0);
+
+        svc.stop();
+        while svc.footprint().items() != 0 {
+            assert!(
+                Instant::now() < deadline,
+                "the ended search still holds its items"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(svc.footprint().bytes(), 0);
     }
 
     /// Searching inside a snapshot folder on purpose finds what's in it.
@@ -1941,7 +2205,7 @@ mod tests {
                     NET_THREADS,
                     &cancel,
                     &Progress::default(),
-                    &mut |_| {},
+                    &mut |_| ControlFlow::Continue(()),
                 );
                 let _ = tx.send(());
             });

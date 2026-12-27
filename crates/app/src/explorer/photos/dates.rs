@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The photo wall's timeline (#289): the months (or days, when there are few pictures) the
 //! pictures were taken in, in the list's order, for the bar over the wall and its jump list.
 //!

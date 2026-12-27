@@ -1,14 +1,19 @@
-//! The list a dropdown (a select) opens: its options, the chosen one checked in the accent, and
-//! the row the arrow keys are on.
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
+//! A dropdown (a select): its button, and the list it opens, with the chosen option checked in the
+//! accent and the row the arrow keys are on.
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, ClickEvent, Div, ElementId, Role, SharedString, Stateful,
-    StyleRefinement, Window, div, prelude::*, svg,
+    AnimationExt as _, AnyElement, App, ClickEvent, Div, ElementId, Keystroke, Pixels, Role,
+    SharedString, Stateful, StyleRefinement, Window, div, prelude::*, svg,
 };
 
 use super::ClickHandler;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::keynav::KeyStop as _;
 use crate::motion;
 use crate::theme::{self, UiFont as _};
 
@@ -131,6 +136,78 @@ impl RenderOnce for Dropdown {
     }
 }
 
+/// Narrowest a dropdown's button and its list are.
+pub fn min_w() -> Pixels {
+    theme::width_for_text(148.)
+}
+
+/// Tallest a dropdown's list is; a longer one scrolls.
+pub fn max_h() -> Pixels {
+    theme::scaled_px(340.)
+}
+
+/// The button of a dropdown in a row or a form, with the chosen option's text `value` on it (in
+/// `font` when that option has its own); `open` while its list is. A Tab stop, read as a combo box
+/// named by the row or the field's label ([`crate::a11y::label_scope`]). What opens the list is the
+/// caller's: a click, [`opens`]'s keys and a screen reader's "expand". Made narrower than its text,
+/// the text ends in "…"; a screen reader still reads it whole.
+pub fn dropdown_button(
+    id: &'static str,
+    value: impl Into<SharedString>,
+    font: Option<SharedString>,
+    open: bool,
+) -> Stateful<Div> {
+    let value = value.into();
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .a11y_combo(value.clone(), open)
+        .key_stop()
+        .h(theme::h_ctl())
+        .min_w(min_w())
+        .pl(theme::s_12())
+        .pr(theme::s_8())
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(theme::s_12())
+        .rounded(theme::r_8())
+        .border_1()
+        .border_color(theme::line_strong())
+        .cursor_pointer()
+        .when(open, |d| d.bg(theme::wash_strong()))
+        .when(!open, |d| {
+            d.bg(theme::wash()).hover(|s| s.bg(theme::wash_strong()))
+        })
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .when_some(font, Styled::font_family)
+                .child(value),
+        )
+        .child(
+            svg()
+                .path(Icon::ChevronRight.path())
+                .flex_none()
+                .size(theme::icon_sm())
+                .text_color(theme::text_subtle())
+                .with_transformation(gpui::Transformation::rotate(gpui::radians(
+                    std::f32::consts::FRAC_PI_2,
+                ))),
+        )
+}
+
+/// Whether `stroke` opens a closed dropdown's list: Alt+Down or F4, as a Windows combo box.
+pub fn opens(stroke: &Keystroke) -> bool {
+    let mods = stroke.modifiers;
+    match stroke.key.as_str() {
+        "down" => mods.alt && !mods.control && !mods.shift && !mods.platform,
+        "f4" => !mods.modified(),
+        _ => false,
+    }
+}
+
 /// Where the cursor of a list of `count` options goes from `at` on `key` ("up", "down", "home",
 /// "end"), staying on the list; `None` for any other key. A closed dropdown's button moves its
 /// choice the same way.
@@ -153,6 +230,10 @@ pub fn step(at: usize, count: usize, key: &str) -> Option<usize> {
 /// list.
 #[derive(IntoElement)]
 #[must_use]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent states a row may be in"
+)]
 pub struct DropdownOption {
     id: ElementId,
     label: SharedString,
@@ -160,6 +241,7 @@ pub struct DropdownOption {
     selected: bool,
     highlighted: bool,
     focused: bool,
+    disabled: bool,
     position: Option<(usize, usize)>,
     selector: Option<String>,
     on_click: Option<ClickHandler>,
@@ -177,6 +259,7 @@ impl DropdownOption {
             selected: false,
             highlighted: false,
             focused: false,
+            disabled: false,
             position: None,
             selector: None,
             on_click: None,
@@ -199,6 +282,12 @@ impl DropdownOption {
     /// The row the arrow keys are on while the list has the keyboard: read as the focused one.
     pub fn focused(mut self, focused: bool) -> Self {
         self.focused = focused;
+        self
+    }
+
+    /// It can't be chosen now: grey, its check too, and a click does nothing.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -246,16 +335,19 @@ impl RenderOnce for DropdownOption {
             selected,
             highlighted,
             focused,
+            disabled,
             position,
             selector,
             on_click,
             refine,
         } = self;
+        let on_click = on_click.filter(|_| !disabled);
         let selector = selector.unwrap_or_else(|| id.to_string());
         let mut el = div()
             .id(id)
             .debug_selector(move || selector)
             .a11y(Role::ListBoxOption, label.clone())
+            .a11y_disabled(disabled)
             .aria_selected(selected)
             .when_some(position, |d, (ix, count)| {
                 d.aria_position_in_set(ix).aria_size_of_set(count)
@@ -272,21 +364,27 @@ impl RenderOnce for DropdownOption {
             .gap(theme::s_8())
             .rounded(theme::r_8())
             .whitespace_nowrap()
-            .cursor_pointer()
             .when(selected, |d| d.font_weight(theme::FW_STRONG))
             .when(highlighted, |d| d.bg(theme::wash_strong()))
-            .hover(|s| s.bg(theme::wash()))
-            .active(|s| s.bg(theme::wash_strong()))
+            .map(|d| {
+                if disabled {
+                    d.text_color(theme::text_disabled())
+                } else {
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(theme::wash()))
+                        .active(|s| s.bg(theme::wash_strong()))
+                }
+            })
             .child(
                 // The column is kept on every row, so the labels line up.
                 svg()
                     .path(Icon::Check.path())
                     .flex_none()
                     .size(theme::icon())
-                    .text_color(if selected {
-                        theme::signal()
-                    } else {
-                        theme::clear()
+                    .text_color(match (selected, disabled) {
+                        (true, false) => theme::signal(),
+                        (true, true) => theme::text_disabled(),
+                        (false, _) => theme::clear(),
                     }),
             )
             .map(|d| match content {
@@ -356,6 +454,27 @@ mod tests {
         assert!(light.contains("\"selected\": true"), "{light}");
         let list = aria(cx, "Theme");
         assert!(list.contains("\"role\": \"ListBox\""), "{list}");
+    }
+
+    /// A greyed out option is still read, as disabled, and a click on it does nothing.
+    #[gpui::test]
+    fn a_disabled_option_cant_be_chosen(cx: &mut TestAppContext) {
+        let count = Count::default();
+        let clicked = count.clone();
+        let cx = open(cx, move || {
+            let clicked = clicked.clone();
+            Dropdown::new("theme-list", 1)
+                .child(
+                    DropdownOption::new("theme-dark", "Dark")
+                        .disabled(true)
+                        .on_click(move |_, _, _| clicked.hit()),
+                )
+                .into_any_element()
+        });
+        click(cx, "theme-dark");
+        assert_eq!(count.get(), 0);
+        let dark = aria(cx, "Dark");
+        assert!(dark.contains("\"disabled\": true"), "{dark}");
     }
 
     /// Options are a menu row's height, whatever they show.

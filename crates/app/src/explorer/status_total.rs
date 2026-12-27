@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The current folder's size in the status row (#775).
 //!
 //! It is not shown until asked for: a click on the item count in the status row shows it, another

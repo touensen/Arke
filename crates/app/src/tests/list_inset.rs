@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The file list's insets (#448), after File Explorer: the rows (and the column header over
 //! them) start a little in from the sidebar, so a marquee started beside it starts in empty
 //! space, and a row's highlight stays inside the row so neighbouring highlights keep a gap.

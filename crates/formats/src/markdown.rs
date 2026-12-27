@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Markdown for previews: CommonMark plus GitHub's tables, task lists and strikethrough, parsed with
 //! pulldown-cmark into a small block tree that the app lays out. Pure computation; the preview
 //! loader runs it off the UI thread.

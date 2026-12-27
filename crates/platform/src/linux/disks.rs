@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Disks as the user sees them: which mounts are the machine's own (fixed) disks and which are
 //! on the network, whether a disk spins (`/sys/dev/block`), and what a volume is called.
 //!
@@ -11,6 +15,8 @@ use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+
+use arke_core::mounts::{Mount as CoreMount, Mounts, SYSTEM_FOLDERS};
 
 use super::mounts::{self, Mount};
 use crate::types::VolumeInfo;
@@ -80,6 +86,24 @@ pub fn fixed_roots(home: &Path) -> Vec<PathBuf> {
     fixed_roots_of(&mounts::mounts(), home, kind_of_mount, |m| {
         std::fs::metadata(&m.point).ok().map(|meta| meta.dev())
     })
+}
+
+/// The mount points of fixed disks that the sidebar doesn't list (a `/home` on a partition of its
+/// own, a `/srv` or `/var` on another disk), which are part of this computer all the same: roots
+/// of their own for the search, next to the `indexed` roots (those of [`fixed_roots`]). Not what
+/// an indexed root's walk goes into already (the subvolumes of its btrfs file system), nor the
+/// same file system a second time.
+pub fn unlisted_fixed_roots(indexed: &[PathBuf], home: &Path) -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read("/proc/self/mountinfo") else {
+        return Vec::new();
+    };
+    unlisted_fixed_roots_of(
+        &Mounts::parse(&text),
+        indexed,
+        home,
+        kind_of_mount,
+        |path| std::fs::metadata(path).ok().map(|meta| meta.dev()),
+    )
 }
 
 /// The mount points of the shares the user browses (NFS, SMB, sshfs, WebDAV...), in the order
@@ -262,6 +286,67 @@ fn fixed_roots_of(
     roots
 }
 
+/// [`unlisted_fixed_roots`] for the mounts in `table`. `kind_of` tells what disk a mount is on,
+/// and `fs_of` which file system instance a mount point is (`st_dev`: a bind mount and the same
+/// disk mounted twice have one).
+fn unlisted_fixed_roots_of(
+    table: &Mounts,
+    indexed: &[PathBuf],
+    home: &Path,
+    kind_of: impl Fn(&Mount) -> Option<DiskKind>,
+    fs_of: impl Fn(&Path) -> Option<u64>,
+) -> Vec<PathBuf> {
+    // The mount in use at each point is the last one there.
+    let mut candidates: Vec<(&CoreMount, Mount)> = Vec::new();
+    for core in &table.0 {
+        let mount = Mount::from(core.clone());
+        if mount.is_listed(home) {
+            continue;
+        }
+        candidates.retain(|(c, _)| c.point != core.point);
+        candidates.push((core, mount));
+    }
+    // A mount of the whole file system before a bind mount of a folder of it, and a mount before
+    // what is mounted in it.
+    candidates.sort_by_key(|(c, _)| (c.root != Path::new("/"), c.point.components().count()));
+    let mut roots: Vec<PathBuf> = indexed.to_vec();
+    let mut seen: Vec<u64> = roots.iter().filter_map(|r| fs_of(r.as_path())).collect();
+    let mut found = Vec::new();
+    for (core, mount) in candidates {
+        let apart = ["/boot", "/snap", "/var/snap"]
+            .iter()
+            .any(|top| core.point.starts_with(top))
+            || SYSTEM_FOLDERS
+                .iter()
+                .any(|system| core.point.starts_with(system));
+        let hidden = core
+            .point
+            .components()
+            .any(|c| c.as_os_str().as_bytes().first() == Some(&b'.'));
+        if apart || hidden || !is_fixed(&mount, kind_of(&mount)) {
+            continue;
+        }
+        // Below a root on the same file system: its walk goes in (a btrfs subvolume), or leaves
+        // it out on purpose (a snapshot), or finds the same files already (a bind mount).
+        let reached = roots.iter().any(|root| {
+            core.point.starts_with(root)
+                && table.of(root.as_path()).is_some_and(|m| m.same_fs(core))
+        });
+        if reached {
+            continue;
+        }
+        if let Some(id) = fs_of(core.point.as_path()) {
+            if seen.contains(&id) {
+                continue;
+            }
+            seen.push(id);
+        }
+        roots.push(core.point.clone());
+        found.push(core.point.clone());
+    }
+    found
+}
+
 /// [`network_roots`] for the mounts in `all`.
 fn network_roots_of(all: &[Mount], home: &Path) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
@@ -277,7 +362,11 @@ mod tests {
     use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
 
-    use super::{DiskKind, fixed_roots_of, kind_in, major_minor, network_roots_of};
+    use arke_core::mounts::Mounts;
+
+    use super::{
+        DiskKind, fixed_roots_of, kind_in, major_minor, network_roots_of, unlisted_fixed_roots_of,
+    };
     use crate::linux::mounts::Mount;
 
     /// A fake `/sys`: `devices/<path>` folders and `dev/block/M:m` links to them.
@@ -443,6 +532,53 @@ mod tests {
         };
         let roots = fixed_roots_of(&mounts(), Path::new("/home/me"), kind, fs);
         let expected = ["/", "/mnt/hdd16tb_01", "/mnt/hdd16tb_02"];
+        assert_eq!(roots, expected.map(PathBuf::from));
+    }
+
+    /// A CachyOS machine: `/` and `/home` are subvolumes of one btrfs file system, with snapper's
+    /// folder of snapshots; `/srv` is a disk of its own, `/var/lib/data` another which is also
+    /// bound at `/var/other`; a stick, a share and the kernel's mounts; a listed second disk.
+    const UNLISTED: &str = "\
+22 1 0:38 /@ / rw - btrfs /dev/sda2 rw,subvolid=256,subvol=/@
+23 22 0:56 /@home /home rw - btrfs /dev/sda2 rw,subvolid=257,subvol=/@home
+24 22 0:61 /@snapshots /.snapshots rw - btrfs /dev/sda2 rw,subvolid=262,subvol=/@snapshots
+25 22 8:17 / /srv rw - xfs /dev/sdb1 rw
+26 22 8:18 / /var/lib/data rw - ext4 /dev/sdb2 rw
+27 22 8:18 /sub /var/other rw - ext4 /dev/sdb2 rw
+28 22 8:49 / /var/stick rw - vfat /dev/sdc1 rw
+29 22 0:100 / /var/share rw - nfs4 nas:/export rw
+30 22 0:20 / /proc rw - proc proc rw
+31 22 259:1 / /boot/efi rw - vfat /dev/nvme0n1p1 rw
+32 22 8:65 / /run/media/me/Data rw - fuseblk /dev/sde1 rw
+33 22 0:101 / /var/log/data rw - btrfs /dev/sdf1 rw,subvolid=5,subvol=/
+34 22 0:102 /@a /var/log/a rw - btrfs /dev/sdf1 rw,subvolid=300,subvol=/@a
+";
+
+    #[test]
+    fn disks_the_sidebar_leaves_out_are_roots_unless_a_walk_reaches_them() {
+        let table = Mounts::parse(UNLISTED.as_bytes());
+        let kind = |m: &Mount| {
+            Some(DiskKind {
+                rotational: None,
+                removable: m.source == "/dev/sdc1",
+                virtual_device: false,
+            })
+        };
+        let fs = |path: &Path| match path.to_str()? {
+            "/" => Some(1),
+            "/srv" => Some(2),
+            "/var/lib/data" | "/var/other" => Some(3),
+            "/run/media/me/Data" => Some(4),
+            "/var/log/data" => Some(5),
+            _ => None,
+        };
+        let indexed = ["/", "/run/media/me/Data"].map(PathBuf::from);
+        let roots = unlisted_fixed_roots_of(&table, &indexed, Path::new("/home/me"), kind, fs);
+        // /home and the snapshots are the walk of `/`; the bind mount is the disk again; the
+        // stick, the share, /boot and /proc aren't this computer's disks. Of the second btrfs
+        // file system the top level and the subvolume mounted beside it, which the walk of the top
+        // level doesn't go into.
+        let expected = ["/srv", "/var/lib/data", "/var/log/data", "/var/log/a"];
         assert_eq!(roots, expected.map(PathBuf::from));
     }
 

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Where the window draws what the layout editor arranges (`workspace/edit_layout.rs`): while
 //! the editor is open, the real controls (the pane bar's buttons, the navigation group, the
 //! sidebar's headings, the tab strip) and the places they can go note their bounds as they are
@@ -22,11 +26,15 @@ pub(crate) enum Mark {
     /// Forward, Refresh and the pen, a sidebar section's heading (Home's and the Shelf's rows,
     /// the tabs' heading).
     Item(Item),
+    /// A drive or folder under This PC or Network, by its [`place_key`].
+    Place(u64),
     /// The sidebar's top row: a place of the navigation group.
     SidebarTop,
     /// The sidebar's places, under the headings too: the sidebar region reaches past its last
     /// heading to the rows under it.
     SidebarPlaces,
+    /// The sidebar's bottom row: a place of the Shelf and the Recycle Bin.
+    SidebarFoot,
     /// The active pane's bar: a place of the navigation group.
     PaneBar,
     /// The other pane's bar, in a split tab: the editor draws the same bar there, following.
@@ -35,6 +43,14 @@ pub(crate) enum Mark {
     Tile(Item),
     /// The editor's dock, under the window's content.
     Dock,
+}
+
+/// What the place at `path` goes by in the editor, wherever it moves.
+pub(crate) fn place_key(path: &std::path::Path) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::hash::DefaultHasher::new();
+    path.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The bounds noted in one window.
@@ -93,7 +109,7 @@ pub(crate) fn bar_room() -> Pixels {
 /// The editor's own pane bar was drawn `height` tall: the window draws again when that changed.
 pub(crate) fn note_bar_room(height: Pixels, window: &mut Window) {
     if BAR_ROOM.replace(height) != height {
-        window.refresh();
+        crate::redraw::after_this_frame(window);
     }
 }
 
@@ -123,6 +139,14 @@ pub(crate) fn stop(marks: &Rc<Marks>) {
 /// Whether a layout editor is open (the window draws the room it keeps for the tab strip).
 pub(crate) fn on() -> bool {
     MARKS.with_borrow(Option::is_some)
+}
+
+/// Whether `window` has the open layout editor.
+pub(crate) fn on_in(window: &Window) -> bool {
+    MARKS.with_borrow(|m| {
+        m.as_ref()
+            .is_some_and(|marks| marks.window == window.window_handle())
+    })
 }
 
 /// `el`, which notes where it is drawn as `mark` while a layout editor is open; as it is

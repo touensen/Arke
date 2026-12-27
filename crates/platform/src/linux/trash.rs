@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The trash, as the freedesktop.org Trash specification 1.0 lays it out (the Recycle Bin of
 //! Arke's pages), so what Arke deletes shows in the desktop's file manager and the other way
 //! round.

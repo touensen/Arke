@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The search box's conditions as tokens: the Type, Size and Date terms (`type:image`,
 //! `size:>1mb`, `dm:thisweek`, `ext:pdf`...) sit in the box before the text typed, so the box
 //! alone says what the pane is searched for, with its scope on the right. The pane row has
@@ -35,9 +39,10 @@ fn token_width(label: &str, window: &Window) -> Pixels {
 }
 
 impl Explorer {
-    /// The query the box holds: its tokens, then the text typed (without an IME composition).
+    /// The query the box holds: its tokens, then the text typed (without an IME composition,
+    /// except a Korean syllable, see `TextInput::query_text`).
     pub(super) fn box_query(&self, cx: &App) -> String {
-        let typed = self.filter_input.read(cx).committed_text();
+        let typed = self.filter_input.read(cx).query_text();
         iq::join_conditions(&self.filter_terms, &typed)
     }
 

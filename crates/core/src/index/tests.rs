@@ -1,4 +1,10 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Tests of the index: shared helpers here, the tests by topic in the modules below.
+
+use std::collections::HashMap;
 
 use super::search::FORCE_FIRST_PASS;
 use super::storage::MASK_BYTES;
@@ -8,7 +14,9 @@ use crate::index_query::{Clock, Query};
 use crate::journal::Listed;
 
 mod build;
-mod overlay;
+mod delta;
+mod gone;
+mod merge;
 mod persist;
 mod search;
 mod sizes;
@@ -36,6 +44,48 @@ fn entry_bytes(name: &str) -> usize {
 /// Test helper: parse the query, then search.
 fn find(index: &Index, text: &str, limit: usize, show_hidden: bool) -> Vec<IndexHit> {
     index.find(&q(text), limit, show_hidden, 3)
+}
+
+/// Changes as the tests write them: paths with what a stat saw there, `None` for gone, in the
+/// order they were seen.
+type Changes = Vec<(PathBuf, Option<Seen>)>;
+
+/// `index` installed (its children table made, as the index service installs one) with a
+/// delta that has `changes` recorded in order, as the service records them by path; a folder
+/// missing on the way is put in as a plain one.
+fn with_changes(mut index: Index, changes: &[(PathBuf, Option<Seen>)]) -> (Arc<Index>, Delta) {
+    if !index.has_children() {
+        index.index_children();
+    }
+    let index = Arc::new(index);
+    let mut delta = Delta::new(Arc::clone(&index));
+    for (path, seen) in changes {
+        delta.record_filling(path, seen.as_ref());
+    }
+    (index, delta)
+}
+
+/// A search of `index` and its `delta` together, as the index service runs one.
+fn find_with(
+    index: &Index,
+    delta: &Delta,
+    text: &str,
+    limit: usize,
+    show_hidden: bool,
+) -> Vec<IndexHit> {
+    let query = q(text);
+    let mine = delta
+        .search(&Search {
+            query: &query,
+            limit,
+            show_hidden,
+            threads: 3,
+            within: None,
+            collect_matched: false,
+            cancel: None,
+        })
+        .hits;
+    merge_hits(index.find(&query, limit, show_hidden, 3), mine, limit)
 }
 
 fn dir(name: &str) -> Entry {
@@ -115,13 +165,13 @@ type Under<T> = (Vec<(String, T)>, Vec<String>);
 fn collect_under(
     index: &Index,
     dir: &Path,
-    overlay: &Overlay,
+    delta: Option<&Delta>,
     show_hidden: bool,
     cancel: &AtomicBool,
 ) -> Option<Under<Entry>> {
     let mut items = Vec::new();
-    let tree = index.items_under(dir, overlay, show_hidden, cancel, &mut |rel, entry| {
-        items.push((rel.to_owned(), entry));
+    let tree = index.items_under(dir, delta, show_hidden, cancel, &mut |item| {
+        items.push((item.rel.to_owned(), item.entry()));
         std::ops::ControlFlow::Continue(())
     })?;
     Some((items, tree.unindexed))

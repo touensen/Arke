@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests: the name conflict dialog of copies and moves (`explorer/conflicts.rs`,
 //! `explorer/conflict_dialog.rs`). The fake shell stands in for the copy engine and records what
 //! it was handed; the engine's own part (nothing asks, a late name is refused) is tested in
@@ -574,6 +578,100 @@ fn a_screen_reader_hears_every_choice(cx: &mut TestAppContext) {
         .iter()
         .filter(|item| item.landing == Landing::Replaces);
     assert_eq!(written_over.count(), 2);
+}
+
+/// Ctrl+L with the name conflict dialog open puts the keyboard in the path bar behind its veil,
+/// where typing a path would navigate the pane under the dialog: the dialog owns the keyboard.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn ctrl_l_does_nothing_behind_the_conflict_dialog(cx: &mut TestAppContext) {
+    let fs = two_folders();
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\src");
+    wait_until(cx, &view, "load", loaded(r"C:\src"));
+    view.update(cx, |v, cx| {
+        v.run_transfer(everything(), PathBuf::from(r"C:\dst"), false, cx);
+    });
+    wait_until(cx, &view, "asks", |v| v.conflict_rows().is_some());
+    assert!(!super::path_bar::editing_path(cx));
+    cx.simulate_keystrokes("ctrl-l");
+    assert!(
+        !super::path_bar::editing_path(cx),
+        "the path bar behind the dialog took the keyboard"
+    );
+    assert!(asking(&view, cx));
+}
+
+/// What a command of the pane could change, to see that none did.
+fn pane_state(
+    view: &Entity<Explorer>,
+    shell: &FakeShell,
+    cx: &mut VisualTestContext,
+) -> (
+    bool,
+    crate::explorer::ViewMode,
+    Option<PathBuf>,
+    String,
+    usize,
+) {
+    let editing = super::path_bar::editing_path(cx);
+    let (mode, path, query) = view.update(cx, |v, _| {
+        (
+            v.view_mode,
+            v.current_path().map(Path::to_path_buf),
+            v.query.clone(),
+        )
+    });
+    (editing, mode, path, query, shell.ops().len())
+}
+
+/// The keys of the pane's commands: where to type, back and forward, refresh, the views, hidden
+/// items, rename, delete, cut, copy, paste, undo and redo, new folder, the other side.
+const PANE_KEYS: &str = "ctrl-l alt-d ctrl-f ctrl-shift-f ctrl-k f5 alt-left alt-right alt-up \
+    ctrl-h ctrl-shift-6 ctrl-shift-2 ctrl-shift-5 ctrl-shift-9 delete ctrl-x ctrl-c ctrl-v ctrl-z \
+    ctrl-y ctrl-shift-n ctrl-shift-c ctrl-shift-a alt-c alt-m";
+
+/// While a dialog of the pane is open over it, none of the pane's commands does anything: the
+/// name conflict dialog and the confirmation (a permanent delete) alike.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_panes_commands_do_nothing_behind_its_dialogs(cx: &mut TestAppContext) {
+    let fs = two_folders();
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\src");
+    wait_until(cx, &view, "load", loaded(r"C:\src"));
+
+    // The confirmation.
+    cx.simulate_keystrokes("down shift-delete");
+    assert!(view.update(cx, |v, _| v.confirm_title().is_some()));
+    let before = pane_state(&view, &shell, cx);
+    for key in PANE_KEYS.split_whitespace() {
+        cx.simulate_keystrokes(key);
+        assert_eq!(
+            pane_state(&view, &shell, cx),
+            before,
+            "{key} did something behind the confirmation"
+        );
+        assert!(view.update(cx, |v, _| v.confirm_title().is_some()), "{key}");
+    }
+    cx.simulate_keystrokes("escape");
+    assert!(!view.update(cx, |v, _| v.confirm_title().is_some()));
+
+    // The name conflicts.
+    view.update(cx, |v, cx| {
+        v.run_transfer(everything(), PathBuf::from(r"C:\dst"), false, cx);
+    });
+    wait_until(cx, &view, "asks", |v| v.conflict_rows().is_some());
+    let before = pane_state(&view, &shell, cx);
+    for key in PANE_KEYS.split_whitespace() {
+        cx.simulate_keystrokes(key);
+        assert_eq!(
+            pane_state(&view, &shell, cx),
+            before,
+            "{key} did something behind the conflict dialog"
+        );
+        assert!(asking(&view, cx), "{key}");
+    }
 }
 
 /// Space down and up.

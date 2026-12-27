@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for menus in windows of their own (`popup.rs`): each level opens in a popup window
 //! owned by the main window and placed against the monitor's work area, not the window; keys stay
 //! in the main window; the menu closes on a press outside it, when the window goes to the
@@ -1090,6 +1094,79 @@ fn drawn_in(
     popup_cx.debug_bounds(selector)
 }
 
+/// The four icon buttons of a folder have room for their labels in every language: at the menu's
+/// edges as much as the other rows have, and some between them. The menu is as wide as that takes,
+/// within its widest; a file's share it evenly.
+#[gpui::test]
+fn icon_buttons_have_room_for_their_labels(cx: &mut TestAppContext) {
+    use crate::theme;
+    const BUTTONS: [(&str, &str); 4] = [
+        ("menu-action-Cut", "menu.cut"),
+        ("menu-action-Copy", "menu.copy"),
+        ("menu-action-Rename", "menu.rename"),
+        ("menu-action-Delete", "menu.delete"),
+    ];
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\m", vec![dir("docs"), file("a.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m");
+    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    for locale in arke_lang::codes() {
+        rust_i18n::set_locale(locale);
+        right_click(&view, cx, Some(0));
+        let (popup, _) = level_popup(&view, cx, 0).expect("the menu has a window");
+        let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
+        let panel = drawn_in(&mut popup_cx, "context-menu-0").expect("the menu drawn");
+        assert!(
+            panel.size.width <= theme::scaled_px(420.) + px(0.5),
+            "{locale}: {panel:?}"
+        );
+        for (ix, (selector, key)) in BUTTONS.into_iter().enumerate() {
+            let button = drawn_in(&mut popup_cx, selector).expect("the button drawn");
+            let label = t!(key).into_owned();
+            let run = gpui::TextRun {
+                len: label.len(),
+                font: theme::ui_font_at(gpui::FontWeight::NORMAL),
+                color: gpui::Hsla::default(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let text = popup_cx.update(|window, _| {
+                let text_system = window.text_system();
+                let line = text_system.shape_line(label.into(), theme::fs_12(), &[run], None);
+                line.width
+            });
+            // The label is centered: half of what it leaves is at each side.
+            let room = (button.size.width - text) / 2.;
+            let edge = match ix {
+                0 => Some(button.left() - panel.left() + room),
+                3 => Some(panel.right() - button.right() + room),
+                _ => None,
+            };
+            let least = if edge.is_some() { 12. } else { 4. };
+            assert!(
+                edge.unwrap_or(room) >= theme::scaled_px(least) - px(1.),
+                "{locale}: {key} has {room:?} beside it, {edge:?} to the edge"
+            );
+        }
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+
+    rust_i18n::set_locale("zh-TW");
+    right_click(&view, cx, Some(1));
+    let (popup, _) = level_popup(&view, cx, 0).expect("the menu has a window");
+    let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
+    let widths: Vec<gpui::Pixels> = BUTTONS
+        .iter()
+        .map(|(selector, _)| drawn_in(&mut popup_cx, selector).expect("drawn").size.width)
+        .collect();
+    assert!(
+        widths.iter().all(|w| (*w - widths[0]).abs() < px(0.5)),
+        "{widths:?}"
+    );
+}
+
 /// In Chinese the icon buttons' text is the label alone, never "剪下(T)", which crowds them. The
 /// key shows beside the top of the icon once the underlines do, with a gap, without moving the
 /// button, and works whether it is shown or not (#422).
@@ -1167,6 +1244,59 @@ fn icon_buttons_show_their_key_beside_the_icon_only_with_the_underlines(cx: &mut
     cx.simulate_keystrokes("t");
     wait_shell_in(cx, "cut", || shell.clipboard().is_some_and(|c| c.cut));
     rust_i18n::set_locale("en");
+}
+
+/// With another command among them the icon buttons have no names under them (#2350): the one the
+/// keyboard is on shows its name over the row beside, a screen reader reads each, and their letters
+/// work as before.
+#[gpui::test]
+fn icon_buttons_without_names_tell_them_and_keep_their_letters(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\m");
+    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    super::menu_customize::change(cx, |st| {
+        st.menu_layout = super::menu_customize::layout_with_buttons(&["copy_path"]);
+    });
+    let copy_path = t!("menu.copy_path").into_owned();
+
+    right_click(&view, cx, Some(0));
+    let (popup, _) = level_popup(&view, cx, 0).expect("the menu has a window");
+    let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
+    assert!(
+        drawn_in(&mut popup_cx, "menu-action-name").is_none(),
+        "opened with the mouse: no name until the pointer rests on one"
+    );
+    let button = drawn_in(&mut popup_cx, "menu-action-CopyPath").expect("the button drawn");
+    // From the row beside the icon row into it.
+    let on_top = icon_row_on_top(&view, cx);
+    cx.simulate_keystrokes(if on_top { "down up" } else { "up down" });
+    assert_eq!(highlighted(cx).as_ref(), Some(&copy_path));
+    let name = drawn_in(&mut popup_cx, "menu-action-name").expect("its name drawn");
+    assert!(!name.intersects(&button), "beside the icons: {name:?}");
+    assert_eq!(
+        drawn_in(&mut popup_cx, "menu-action-CopyPath"),
+        Some(button),
+        "nothing moves for it"
+    );
+    cx.simulate_keystrokes("right");
+    assert_eq!(highlighted(cx).as_deref(), Some(&*t!("menu.cut")));
+    cx.simulate_keystrokes("escape");
+
+    cx.simulate_keystrokes("shift-f10");
+    cx.run_until_parked();
+    let buttons = icon_row(&view, cx);
+    assert_eq!(buttons.len(), 5, "{buttons:?}");
+    let (popup, _) = level_popup(&view, cx, 0).expect("the menu has a window");
+    let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
+    assert!(
+        drawn_in(&mut popup_cx, "menu-action-key-Copy").is_some(),
+        "its letter beside the icon, as there is no name to underline it in"
+    );
+    cx.simulate_keystrokes("c");
+    wait_shell_in(cx, "copied", || shell.clipboard().is_some_and(|c| !c.cut));
+    assert!(view.update(cx, |v, _| v.context_menu.open.is_none()));
 }
 
 /// How far the rows of menu level `level` are scrolled, how far they can be, and the box they

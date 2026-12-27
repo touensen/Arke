@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Ctrl+T: "go to" (like Arc's new tab bar).
 //!
 //! Candidates are recent folders, known locations and open tabs, fuzzy-matched as paths
@@ -91,7 +95,14 @@ pub(crate) struct Candidate {
 
 #[derive(Clone, Debug)]
 pub(crate) enum PaletteEvent {
-    Chosen { target: Target, split: bool },
+    /// `source` is the kind of row: only the "new tab on this folder" row (empty box) asks for a
+    /// second tab on a folder that is open; a typed or listed path goes where "One tab per
+    /// folder" says.
+    Chosen {
+        target: Target,
+        split: bool,
+        source: Source,
+    },
     Dismissed,
 }
 
@@ -201,7 +212,7 @@ impl LocationPalette {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let query = self.input.read(cx).committed_text();
+        let query = self.input.read(cx).query_text();
         let query = query.trim();
         self.command_mode = query.starts_with('>');
         if let Some(rest) = query.strip_prefix('>') {
@@ -212,7 +223,7 @@ impl LocationPalette {
         if query.is_empty() {
             rows.push(Row {
                 candidate: Candidate {
-                    label: self.current.display().to_string(),
+                    label: arke_core::path::shown_text(&self.current),
                     icon: None,
                     target: Target::Path(self.current.clone()),
                     source: Source::Current,
@@ -240,7 +251,7 @@ impl LocationPalette {
             if let Some(path) = arke_core::path::resolve_input(&self.current, &expanded) {
                 rows.push(Row {
                     candidate: Candidate {
-                        label: path.display().to_string(),
+                        label: arke_core::path::shown_text(&path),
                         icon: None,
                         target: Target::Path(path),
                         source: Source::Typed,
@@ -272,7 +283,12 @@ impl LocationPalette {
         };
         // In a split, "switch to open tab" makes no sense; open the same folder beside it instead.
         let target = row.candidate.target.clone();
-        cx.emit(PaletteEvent::Chosen { target, split });
+        let source = row.candidate.source;
+        cx.emit(PaletteEvent::Chosen {
+            target,
+            split,
+            source,
+        });
     }
 
     fn up(&mut self, _: &PaletteUp, _: &mut Window, cx: &mut Context<Self>) {
@@ -305,11 +321,14 @@ impl LocationPalette {
             Some(key) => std::borrow::Cow::Owned(key.clone()),
             None => tag,
         };
-        let icon = crate::assets::tinted(
-            row.candidate.icon.unwrap_or(icon),
-            theme::icon(),
-            theme::text_muted(),
-        );
+        let icon = match (&row.candidate.target, row.candidate.icon) {
+            (Target::Path(path), Some(icon)) => {
+                crate::assets::place_visual(path, icon, theme::icon(), theme::text_muted())
+            }
+            (_, own) => {
+                crate::assets::tinted(own.unwrap_or(icon), theme::icon(), theme::text_muted())
+            }
+        };
         let mark = HighlightStyle {
             color: Some(theme::signal().into()),
             font_weight: Some(theme::FW_STRONG),
@@ -383,7 +402,7 @@ impl LocationPalette {
 
 impl LocationPalette {
     /// Footer: key hints, plus a pointer to where file search lives.
-    fn render_footer(commands: bool) -> impl IntoElement {
+    fn render_footer(commands: bool, cx: &App) -> impl IntoElement {
         let hint = |key: &'static str, text: String| {
             div()
                 .flex_none()
@@ -424,7 +443,11 @@ impl LocationPalette {
                         .min_w_0()
                         .truncate()
                         .text_right()
-                        .child(t!("palette.find_files_hint").to_string()),
+                        .child(crate::commands::with_key(
+                            t!("palette.find_files_hint"),
+                            "focus_filter",
+                            cx,
+                        )),
                 )
             })
     }
@@ -509,7 +532,7 @@ impl Focusable for LocationPalette {
 }
 
 impl Render for LocationPalette {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows: Vec<_> = self
             .rows
             .iter()
@@ -519,6 +542,7 @@ impl Render for LocationPalette {
         let count = self.rows.len();
         div()
             .id("location-palette")
+            .debug_selector(|| "location-palette".to_owned())
             .a11y(gpui::Role::Dialog, t!("palette.placeholder"))
             .a11y_announce(|| {
                 let row = self.rows.get(self.highlighted)?;
@@ -528,7 +552,8 @@ impl Render for LocationPalette {
             .on_action(cx.listener(Self::up))
             .on_action(cx.listener(Self::down))
             .on_action(cx.listener(Self::split))
-            .w(crate::theme::scaled_px(640.))
+            .w(crate::theme::width_for_text(640.))
+            .max_w(window.viewport_size().width - theme::s_16() * 2.)
             .flex()
             .flex_col()
             .rounded(theme::r_12())
@@ -542,7 +567,7 @@ impl Render for LocationPalette {
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
-                    .h(crate::theme::scaled_px(52.))
+                    .h(crate::theme::height_for_text(52., 1., 15.))
                     .px(theme::s_16())
                     .flex()
                     .items_center()
@@ -581,7 +606,7 @@ impl Render for LocationPalette {
                     })
                     .children(rows),
             )
-            .child(Self::render_footer(self.command_mode))
+            .child(Self::render_footer(self.command_mode, cx))
     }
 }
 

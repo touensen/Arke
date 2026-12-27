@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Opens in File Explorer what Arke doesn't show (Control Panel, phones, network places), as
 //! Windows itself would without Arke.
 //!
@@ -19,7 +23,7 @@ use windows::Win32::UI::Shell::{
     SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHCreateItemFromIDList, SHELLEXECUTEINFOW,
     SHGetIDListFromObject, SHParseDisplayName, SIGDN_DESKTOPABSOLUTEPARSING, ShellExecuteExW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{IUnknown, Owned, Param, w};
 
 /// An item of the shell's: its absolute ID list, which can be kept and sent between threads.
@@ -35,8 +39,13 @@ impl ItemId {
         unsafe { Self::take(list) }
     }
 
+    /// The absolute ID list, valid as long as `self`.
+    pub(crate) fn list(&self) -> *const ITEMIDLIST {
+        self.0.as_ptr().cast()
+    }
+
     /// The item `name` (`shell:...`, `::{CLSID}`, a path) names. COM must be initialized.
-    fn parse(name: &str) -> Option<Self> {
+    pub(crate) fn parse(name: &str) -> Option<Self> {
         let name = windows::core::HSTRING::from(name);
         let mut list = std::ptr::null_mut();
         // SAFETY: name is NUL-terminated; list is a valid out pointer.
@@ -139,10 +148,8 @@ impl ItemId {
             hkeyClass: *class,
             ..Default::default()
         };
-        // The window comes up in another process (File Explorer, Settings): let it come to the
-        // front. Ignored: it fails when this process isn't allowed to itself.
-        // SAFETY: plain Win32 call.
-        let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        // The window comes up in another process (File Explorer, Settings).
+        crate::windows::process::allow_foreground();
         // SAFETY: the ID list (only read) and the key stay valid for the call.
         unsafe { ShellExecuteExW(&raw mut info) }.is_ok()
     }

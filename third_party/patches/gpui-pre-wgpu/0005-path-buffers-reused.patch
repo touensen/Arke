@@ -1,0 +1,92 @@
+perf(gpui): reuse path upload buffers between frames
+
+Both renderers made three new vectors for every frame with a path. gpui-pre's PathBuffers keeps them in the renderer and refills them in place.
+
+
+diff --git a/src/wgpu_renderer.rs b/src/wgpu_renderer.rs
+index 8300f800ac8df41e725084f088b82a21d89c2002..035c18362146ebf3e43a09d707f7b8e6e9c8b9ae 100644
+--- a/src/wgpu_renderer.rs
++++ b/src/wgpu_renderer.rs
+@@ -4,8 +4,8 @@ use anyhow::{Context as _, Result};
+ use bytemuck::{Pod, Zeroable};
+ use collections::FxHashMap;
+ use gpui::{
+-    AtlasTextureId, Bounds, DevicePixels, GpuSpecs, PaintedPath, PrimitiveBatch, ScaledPixels,
+-    Scene, Size, get_gamma_correction_ratios, quad_depth, quad_depth_scale,
++    AtlasTextureId, Bounds, DevicePixels, GpuSpecs, PaintedPath, PathBuffers, PrimitiveBatch,
++    ScaledPixels, Scene, Size, get_gamma_correction_ratios, quad_depth, quad_depth_scale,
+ };
+ use log::warn;
+ #[cfg(not(target_family = "wasm"))]
+@@ -448,6 +448,8 @@ struct WgpuRendererCore {
+     ))]
+     target_format: wgpu::TextureFormat,
+     max_texture_size: u32,
++    /// Arke: the frame's paths, uploaded from buffers reused between frames.
++    path_buffers: PathBuffers,
+ }
+ 
+ /// GPU resources of a windowed renderer. A surface is only ever configured against the
+@@ -1526,6 +1528,7 @@ impl WgpuRendererCore {
+             ))]
+             target_format,
+             max_texture_size,
++            path_buffers: PathBuffers::default(),
+         }
+     }
+ 
+@@ -2222,28 +2225,37 @@ impl WgpuRendererCore {
+         })
+     }
+ 
++    /// The paths' paints, curves and tiles, in that order.
++    fn write_path_data(
++        &mut self,
++        instance_offset: &mut u64,
++        path_data: &PathBuffers,
++    ) -> Result<(InstanceAllocation, InstanceAllocation, InstanceAllocation)> {
++        // All three arrays are bound together, so they must not be split by a
++        // grow partway through.
++        let reserved = self.instance_allocation_bound(&path_data.paints)
++            + self.instance_allocation_bound(&path_data.curves)
++            + self.instance_allocation_bound(&path_data.tiles);
++        self.reserve_instance_data(instance_offset, reserved)?;
++
++        let paints = self.write_instance_data(instance_offset, &path_data.paints)?;
++        let curves = self.write_instance_data(instance_offset, &path_data.curves)?;
++        let tiles = self.write_instance_data(instance_offset, &path_data.tiles)?;
++        Ok((paints, curves, tiles))
++    }
++
+     fn write_path_tiles(
+         &mut self,
+         scene: &Scene,
+         instance_offset: &mut u64,
+     ) -> Result<PathTileBinding> {
+-        let mut paint_data = Vec::with_capacity(scene.paths.len());
+-        let mut curve_data = Vec::new();
+-        let mut tile_data = Vec::new();
+-        for path in &scene.paths {
+-            path.append_to(&mut paint_data, &mut curve_data, &mut tile_data);
+-        }
+-
+-        // All three arrays are bound together, so they must not be split by a
+-        // grow partway through.
+-        let reserved = self.instance_allocation_bound(&paint_data)
+-            + self.instance_allocation_bound(&curve_data)
+-            + self.instance_allocation_bound(&tile_data);
+-        self.reserve_instance_data(instance_offset, reserved)?;
+-
+-        let paints = self.write_instance_data(instance_offset, &paint_data)?;
+-        let curves = self.write_instance_data(instance_offset, &curve_data)?;
+-        let tiles = self.write_instance_data(instance_offset, &tile_data)?;
++        // Arke: into the buffers of the last frame with paths (see `PathBuffers`), taken out
++        // while the instance data is written and put back after, also on an error.
++        let mut path_data = std::mem::take(&mut self.path_buffers);
++        path_data.fill(&scene.paths);
++        let written = self.write_path_data(instance_offset, &path_data);
++        self.path_buffers = path_data;
++        let (paints, curves, tiles) = written?;
+ 
+         let resources = self.resources();
+         let bind_group = if self.uses_webgl_instance_data {

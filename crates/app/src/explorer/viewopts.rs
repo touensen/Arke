@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! View options flyout, opened from the chevron at the end of the view switcher (in split panes,
 //! where the switcher is hidden, from a button showing the current view). Like the Files app's
 //! layout flyout, it gathers everything about how the folder is shown:
@@ -17,8 +21,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Window, anchored,
-    deferred, div, point, prelude::*, px, svg,
+    AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, SharedString,
+    Window, anchored, deferred, div, point, prelude::*, px, svg,
 };
 use rust_i18n::t;
 
@@ -32,7 +36,7 @@ use crate::workspace::TooltipBelowExt as _;
 
 /// Wide enough for the five layouts' names side by side.
 fn panel_w() -> gpui::Pixels {
-    crate::theme::scaled_px(320.)
+    crate::theme::width_for_text(320.)
 }
 
 /// The layouts, in the order the flyout and the view switcher show them.
@@ -336,6 +340,7 @@ impl Explorer {
                     switch.on(&settings, grouped),
                     this.clone(),
                     mark(choice),
+                    cx,
                 )),
                 _ => None,
             })
@@ -355,7 +360,7 @@ impl Explorer {
             .shadow(theme::elev_3())
             .text_size(theme::fs_14())
             .text_color(theme::text())
-            .child(section_label(t!("view.layout")))
+            .child(section_label("vo-layout-title", t!("view.layout")))
             .child(layouts)
             .children(size_block)
             .child(div().my(theme::s_4()).h(px(1.)).bg(theme::line()))
@@ -404,12 +409,18 @@ impl Explorer {
                     .flex()
                     .items_center()
                     .px(theme::s_8())
-                    .child(div().flex_1().child(title.to_string()))
+                    .child(div().flex_1().child(crate::a11y::readable(
+                        "vo-icon-size-title",
+                        title.to_string(),
+                    )))
                     .child(
                         div()
                             .text_size(theme::fs_12())
                             .text_color(theme::text_muted())
-                            .child(value.to_string()),
+                            .child(crate::a11y::readable(
+                                "vo-icon-size-value",
+                                value.to_string(),
+                            )),
                     ),
             )
             .child(
@@ -459,13 +470,13 @@ const fn view_icon(mode: ViewMode) -> Icon {
     }
 }
 
-pub(super) fn section_label(text: impl Into<String>) -> impl IntoElement {
+fn section_label(id: &'static str, text: std::borrow::Cow<'static, str>) -> impl IntoElement {
     div()
         .px(theme::s_8())
         .pt(theme::s_4())
         .text_size(theme::fs_12())
         .text_color(theme::text_muted())
-        .child(text.into())
+        .child(crate::a11y::readable(id, text.into_owned()))
 }
 
 /// One layout in the flyout: icon over its name, the current one raised like the switcher's thumb.
@@ -514,47 +525,78 @@ fn layout_tile(
         .child(div().max_w_full().truncate().child(label))
 }
 
+/// One of a few choices side by side, as text in a segment of a [`Segmented`] track, read as a
+/// radio button named `label`, `active` when it is the one chosen. `(claim, ring)`: the keyboard
+/// is on it. Tests find it by `selector`, its text by `selector-text`.
+///
+/// [`Segmented`]: crate::components::Segmented
+pub(super) fn text_segment(
+    (id, selector, label): (gpui::ElementId, String, std::borrow::Cow<'static, str>),
+    active: bool,
+    (claim, ring): Mark,
+    height: Pixels,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    let text_id = format!("{selector}-text");
+    let label = label.into_owned();
+    div()
+        .id(id)
+        .debug_selector(move || selector)
+        .a11y(gpui::Role::RadioButton, label.clone())
+        .aria_toggled(crate::a11y::toggled(active))
+        .when(
+            claim,
+            gpui::StatefulInteractiveElement::aria_active_descendant,
+        )
+        .flex_1()
+        .min_w_0()
+        .h(height)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .text_size(theme::fs_12())
+        .map(|d| crate::components::segment(d, active, theme::text_muted()))
+        .when(ring, |d| d.shadow(crate::theme::focus_ring()))
+        .child(
+            div()
+                .debug_selector(move || text_id)
+                .min_w_0()
+                .truncate()
+                .child(label),
+        )
+        .on_click(on_click)
+}
+
 /// Details: row density as three text segments (the same setting as in Settings). `marks`: where
 /// the keyboard is, as [`DENSITIES`].
 fn density_block(density: Density, marks: [Mark; 3]) -> AnyElement {
     let option = |value: Density, label: std::borrow::Cow<'static, str>| {
-        let active = value == density;
-        let (claim, ring) = DENSITIES
+        let mark = DENSITIES
             .iter()
             .position(|d| *d == value)
             .map_or((false, false), |ix| marks[ix]);
-        let label = label.into_owned();
-        div()
-            .id(("vo-density", value as usize))
-            .a11y(gpui::Role::RadioButton, label.clone())
-            .aria_toggled(crate::a11y::toggled(active))
-            .when(
-                claim,
-                gpui::StatefulInteractiveElement::aria_active_descendant,
-            )
-            .flex_1()
-            .min_w_0()
-            .h(segment_h())
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .text_size(theme::fs_12())
-            .map(|d| crate::components::segment(d, active, theme::text_muted()))
-            .when(ring, |d| d.shadow(crate::theme::focus_ring()))
-            .child(div().truncate().child(label))
-            .on_click(move |_, _, cx| set(cx, |st| st.density = value))
+        text_segment(
+            (
+                ("vo-density", value as usize).into(),
+                format!("vo-density-{}", value as usize),
+                label,
+            ),
+            value == density,
+            mark,
+            segment_h(),
+            move |_, _, cx| set(cx, |st| st.density = value),
+        )
     };
     div()
         .flex()
         .flex_col()
         .gap(theme::s_6())
         .pt(theme::s_8())
-        .child(
-            div()
-                .px(theme::s_8())
-                .child(t!("view.density").into_owned()),
-        )
+        .child(div().px(theme::s_8()).child(crate::a11y::readable(
+            "vo-density-title",
+            t!("view.density").into_owned(),
+        )))
         .child(
             crate::components::Segmented::new()
                 .into_div()
@@ -573,6 +615,7 @@ fn toggle_row(
     on: bool,
     this: gpui::WeakEntity<Explorer>,
     (claim, ring): Mark,
+    cx: &App,
 ) -> AnyElement {
     let (id, label, desc, shortcut) = match switch {
         ViewSwitch::GroupRows => ("vo-group-rows", t!("settings.group_rows"), None, None),
@@ -586,7 +629,7 @@ fn toggle_row(
             "vo-show-hidden",
             t!("settings.show_hidden"),
             None,
-            Some("Ctrl+H"),
+            crate::commands::key_now("toggle_hidden", cx),
         ),
         ViewSwitch::ShowExtensions => (
             "vo-show-extensions",
@@ -595,12 +638,10 @@ fn toggle_row(
             None,
         ),
     };
-    // The switch is named after the row for screen readers (#322).
-    let a11y = crate::a11y::active();
-    let spoken = desc
-        .as_ref()
-        .map(|d| gpui::SharedString::from(d.to_string()));
-    div()
+    let label = SharedString::from(label.into_owned());
+    let desc = desc.map(|desc| SharedString::from(desc.into_owned()));
+    let part = |of: &str| SharedString::from(format!("{id}-{of}"));
+    let row = div()
         .flex()
         .items_center()
         .gap(theme::s_8())
@@ -608,28 +649,23 @@ fn toggle_row(
         .px(theme::s_8())
         .py(theme::s_4())
         .rounded(theme::r_4())
-        .when(ring, |d| d.shadow(crate::theme::focus_ring()))
-        .when(a11y, |d| {
-            d.child(crate::a11y::described_scope(
-                gpui::SharedString::from(label.to_string()),
-                spoken,
-            ))
-        })
-        .child(
+        .when(ring, |d| d.shadow(crate::theme::focus_ring()));
+    crate::a11y::read_row(row, Some(part("words")), &label, desc.clone(), |row| {
+        row.child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(label.into_owned())
+                .child(label.clone())
                 .children(desc.map(|desc| {
                     div()
                         .text_size(theme::fs_12())
                         .text_color(theme::text_subtle())
-                        .child(desc.into_owned())
+                        .child(desc)
                 })),
         )
-        .children(shortcut.map(crate::components::Keycap::new))
+        .children(shortcut.map(|key| crate::components::Keycap::new(key).readable(part("key"))))
         .child(
             div().flex_none().child(match switch {
                 // The folder's own (#478), not a setting.
@@ -642,8 +678,8 @@ fn toggle_row(
                 _ => crate::workspace::flyout_switch(id, on, move |s| switch.flip(s), claim),
             }),
         )
-        .when(a11y, |d| d.child(crate::a11y::end_label_scope()))
-        .into_any_element()
+    })
+    .into_any_element()
 }
 
 fn set(cx: &mut App, f: impl FnOnce(&mut Settings)) {

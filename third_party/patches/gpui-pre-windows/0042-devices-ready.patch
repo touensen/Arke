@@ -1,0 +1,116 @@
+Arke: `when_devices_ready` runs a closure once the DirectX devices made ahead (`PendingDevices`) exist, or at once when none are being made ahead, so startup work that overlaps them (reading settings) waits for them and no longer than the first window does.
+
+diff --git a/src/directx_devices.rs b/src/directx_devices.rs
+index a18a05e9a390161ca31df2b539e559fb06f5b515..94e7a8919c7b2690c454d126af6a53a1f0b53ed9 100644
+--- a/src/directx_devices.rs
++++ b/src/directx_devices.rs
+@@ -125,6 +125,63 @@ impl DirectXDevices {
+     }
+ }
+ 
++/// Arke: whether the devices are being made ahead ([`PendingDevices`]), and whether they are there.
++struct Ahead {
++    started: bool,
++    ready: bool,
++    waiting: Vec<Box<dyn FnOnce() + Send>>,
++}
++
++static AHEAD: parking_lot::Mutex<Ahead> = parking_lot::Mutex::new(Ahead {
++    started: false,
++    ready: false,
++    waiting: Vec::new(),
++});
++
++/// Arke: runs `f` once the devices made ahead exist (or couldn't be made): right away when they
++/// already do, or when none are being made ahead (a headless start, a test platform). For work
++/// that overlaps the devices being made and shouldn't be waited for any longer than the first
++/// window waits for them. `f` runs on the thread that makes the devices, so it must be quick.
++/// Returns whether `f` waits for them (`false`: it has run already).
++pub fn when_devices_ready(f: impl FnOnce() + Send + 'static) -> bool {
++    let mut ahead = AHEAD.lock();
++    if ahead.started && !ahead.ready {
++        ahead.waiting.push(Box::new(f));
++        true
++    } else {
++        drop(ahead);
++        f();
++        false
++    }
++}
++
++/// Arke: the devices are being made ahead from now on.
++fn devices_ahead_started() {
++    AHEAD.lock().started = true;
++}
++
++/// Arke: the devices made ahead exist, or won't (failed, not needed). Runs what waited for them.
++fn devices_ahead_ready() {
++    let waiting = {
++        let mut ahead = AHEAD.lock();
++        ahead.ready = true;
++        std::mem::take(&mut ahead.waiting)
++    };
++    for f in waiting {
++        f();
++    }
++}
++
++/// Arke: tells [`when_devices_ready`]'s waiters the devices are settled however the thread making
++/// them ends (a panic included).
++struct ReadyOnDrop;
++
++impl Drop for ReadyOnDrop {
++    fn drop(&mut self) {
++        devices_ahead_ready();
++    }
++}
++
+ /// Arke: DirectX devices being made on a thread of their own.
+ ///
+ /// Making the devices loads the graphics driver, and with the renderer's shaders that took about
+@@ -144,10 +201,12 @@ pub(crate) struct PendingDevices {
+ impl PendingDevices {
+     pub(crate) fn start() -> Self {
+         let started = Instant::now();
++        devices_ahead_started();
+         let (sender, receiver) = mpsc::sync_channel(1);
+         let spawned = std::thread::Builder::new()
+             .name("DirectXDevices".to_owned())
+             .spawn(move || {
++                let _settled = ReadyOnDrop;
+                 let devices = match DirectXDevices::new() {
+                     Ok(devices) => devices,
+                     Err(error) => {
+@@ -168,6 +227,8 @@ impl PendingDevices {
+                     // Not needed after all (the platform started headless).
+                     return;
+                 }
++                // The devices are there; the shaders below are the first window's to wait for.
++                devices_ahead_ready();
+                 let shaders_started = Instant::now();
+                 if ShaderCache::fill(&mut cached, &device)
+                     .context("Making the renderer's shaders ahead")
+@@ -183,6 +244,7 @@ impl PendingDevices {
+         if let Err(error) = spawned {
+             // The sender is gone with the closure, so `wait` makes the devices itself.
+             log::warn!("can't make the DirectX devices on another thread: {error}");
++            devices_ahead_ready();
+         }
+         Self { receiver, started }
+     }
+diff --git a/src/gpui_windows.rs b/src/gpui_windows.rs
+index 09d9d0a4fe25bf6ff366562247d7cadb2ccbc3e8..b0ae72eb0390f4ff0c2359d76a77107ebe0d0973 100644
+--- a/src/gpui_windows.rs
++++ b/src/gpui_windows.rs
+@@ -47,8 +47,9 @@ pub(crate) use window::*;
+ pub(crate) use wrapper::*;
+ 
+ pub use platform::WindowsPlatform;
+-// Arke: the adapter windows render with, for textures other processes share (`gpui::SharedTexture`).
+-pub use directx_devices::adapter_luid;
++// Arke: the adapter windows render with, for textures other processes share (`gpui::SharedTexture`),
++// and a way to wait for the devices made ahead, no longer than the first window does.
++pub use directx_devices::{adapter_luid, when_devices_ready};
+ // Arke: the keys and the effect of drags from other programs (see `drop_effect.rs`).
+ pub use drop_effect::{DropEffect, drop_allows, dragged_with_right_button, set_drop_effect};
+ // Arke: drops of virtual files (see `virtual_drop.rs`).

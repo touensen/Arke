@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Why a file operation failed on one item, in words the user can act on.
 //!
 //! Windows reports failures as Win32 error codes (`std::io::Error::raw_os_error`) or as HRESULTs
@@ -20,6 +24,8 @@ pub enum FailReason {
     ReadOnly,
     /// The path is too long (for the item, or for its place in the Recycle Bin).
     PathTooLong,
+    /// The item's own name is longer than its destination takes, however short its path is.
+    NameTooLong,
     /// The item can't go to the Recycle Bin (none on that drive, or too big for it).
     NoRecycleBin,
     /// The item is bigger than its drive's Recycle Bin may hold, so Windows would delete it
@@ -152,6 +158,8 @@ pub const fn from_hresult(hr: i32) -> FailReason {
         0x8027_0025 | 0x8027_0026 => FailReason::Offline,
         // COPYENGINE_E_PATH_NOT_FOUND_SRC
         0x8027_0023 => FailReason::Gone,
+        // COPYENGINE_E_ALREADY_EXISTS_NORMAL, _READONLY, _SYSTEM, _FOLDER
+        0x8027_0029..=0x8027_002C => FailReason::NameTaken,
         // COPYENGINE_E_STREAM_LOSS, _EA_LOSS, _PROPERTY_LOSS
         0x8027_002D..=0x8027_002F => FailReason::PropertiesLost,
         _ => FailReason::Other,
@@ -260,13 +268,20 @@ mod tests {
         assert_eq!(hr(0x8027_0021), FailReason::AccessDenied);
         assert_eq!(hr(0x8027_0002), FailReason::AccessDenied);
         assert_eq!(hr(0x8027_003F), FailReason::ReadOnly);
-        assert_eq!(hr(0x8027_001D), FailReason::PathTooLong);
-        assert_eq!(hr(0x8027_0038), FailReason::PathTooLong);
+        // The path too deep on either side (#1905: a copy to exFAT failed on 0x8027001E), a name
+        // too long, and ERROR_FILENAME_EXCED_RANGE as an HRESULT.
+        for code in [0x8027_001D, 0x8027_001E, 0x8027_0038, 0x8007_00CE] {
+            assert_eq!(hr(code), FailReason::PathTooLong, "{code:#x}");
+        }
         assert_eq!(hr(0x8027_0036), FailReason::NoRecycleBin);
         assert_eq!(hr(0x8027_0037), FailReason::NoRecycleBin);
         assert_eq!(hr(0x8027_0023), FailReason::Gone);
         assert_eq!(hr(0x8027_000D), FailReason::TooBigForDrive);
         assert_eq!(hr(0x8007_00DF), FailReason::Other);
+        // Something has the name already: a file, a read-only one, a system one, a folder.
+        for code in 0x8027_0029..=0x8027_002C {
+            assert_eq!(hr(code), FailReason::NameTaken, "{code:#x}");
+        }
         // What the destination can't keep (an exFAT drive): streams, extended attributes,
         // properties.
         assert_eq!(hr(0x8027_002D), FailReason::PropertiesLost);

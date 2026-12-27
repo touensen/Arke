@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Every Settings row as data: the page and group it is on, where in the group, how its value is
 //! compared with the default and put back, and extra words the search finds it by. The pages are
 //! drawn from this table in its order (`draw_page`), the "modified" bar and the resets read and
@@ -12,13 +16,13 @@ use std::borrow::Cow;
 use gpui::{AnyElement, Context, div, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{group_with, needs};
+use super::rows::{self, group_with, needs};
 use super::{
-    Page, SettingsPanel, about, appearance, arrangement, context_menu, files, general, reset,
-    search, search_page, shortcuts, sorting, startup, tabs_sidebar,
+    Page, SettingsPanel, about, appearance, arrangement, context_menu, files, general,
+    own_commands, reset, search, search_page, shortcuts, sorting, startup, tabs_sidebar,
 };
 use crate::assets::Icon;
-use crate::settings::Settings;
+use crate::settings::{HomePart, NewTabAction, Settings, StartLocation};
 use crate::theme;
 
 use GroupId as G;
@@ -138,6 +142,8 @@ pub(super) enum GroupId {
     Network,
     Ranking,
     Menu,
+    OwnCommands,
+    OpenWith,
     Keys,
     IntegrationNote,
     WindowsShell,
@@ -152,8 +158,8 @@ pub(super) enum GroupId {
 pub(super) enum Look {
     /// Its rows in one box with hairlines between them, under its heading.
     Boxed,
-    /// Its rows as they are, one under the other: a page that draws its own boxes (the context
-    /// menu, the shortcuts), a header, a note.
+    /// Its rows as they are, one under the other: one that draws its own boxes (the "Open with"
+    /// programs, the shortcuts), a header, a note.
     Bare,
 }
 
@@ -301,7 +307,9 @@ pub(super) static GROUPS: &[GroupDef] = &[
         PageId::Search,
         Some("settings.search_ranking"),
     ),
-    GroupDef::bare(GroupId::Menu, PageId::ContextMenu),
+    GroupDef::boxed(GroupId::Menu, PageId::ContextMenu, None),
+    GroupDef::bare(GroupId::OwnCommands, PageId::ContextMenu),
+    GroupDef::bare(GroupId::OpenWith, PageId::ContextMenu),
     GroupDef::bare(GroupId::Keys, PageId::Shortcuts),
     GroupDef::bare(GroupId::IntegrationNote, PageId::Integration),
     GroupDef::boxed(
@@ -464,6 +472,18 @@ macro_rules! on_off {
     };
 }
 
+/// A part of Home that can be taken off it (#1551): compared with the default and put back on its
+/// own, by the user's own choice (`Settings::home_own_hidden`), whatever the sidebar hides.
+macro_rules! home_part {
+    ($part:expr) => {
+        Holds::Value(Value {
+            differs: |s, d| s.home_own_hidden($part) != d.home_own_hidden($part),
+            copy: |to, from| to.set_home_own_hidden($part, from.home_own_hidden($part)),
+            words: |s| on_off(!s.home_own_hidden($part)),
+        })
+    };
+}
+
 /// "On" or "Off".
 pub(super) fn on_off(on: bool) -> Cow<'static, str> {
     if on {
@@ -570,7 +590,7 @@ pub(super) static ROWS: &[Row] = &[
         appearance::dark_style,
     )
     .sub()
-    .words(&["dark gray", "black"])
+    .words(&["dark gray", "pure black", "oled"])
     .holds(plain!(dark_shade, |s| label_of(
         &appearance::dark_style_options(),
         &s.dark_shade
@@ -634,6 +654,17 @@ pub(super) static ROWS: &[Row] = &[
         },
     })),
     Row::new(
+        (P::Appearance, G::Colors, 70),
+        "file-icons",
+        "settings.file_icons",
+        appearance::file_icons,
+    )
+    .words(&["icon theme", "folder icons", "explorer icons", "app icons"])
+    .holds(plain!(file_icons, |s| label_of(
+        &appearance::file_icons_options(),
+        &s.file_icons
+    ))),
+    Row::new(
         (P::Appearance, G::Type, 10),
         "font",
         "settings.font",
@@ -644,6 +675,33 @@ pub(super) static ROWS: &[Row] = &[
     } else {
         Cow::Owned(s.font.clone())
     })),
+    Row::new(
+        (P::Appearance, G::Type, 11),
+        "font-weight",
+        "settings.font_weight",
+        appearance::font_weight,
+    )
+    .sub()
+    .when(appearance::has_text_weights)
+    .words(&["bold", "semibold", "light", "thickness"])
+    .holds(plain!(font_weight, |s| Cow::Owned(
+        s.font_weight.to_string()
+    ))),
+    Row::new(
+        (P::Appearance, G::Type, 12),
+        "text-size",
+        "settings.text_size",
+        appearance::text_size,
+    )
+    .sub()
+    .words(&["font size", "bigger text", "larger"])
+    .holds(plain!(text_size, |s| s.text_size.map_or_else(
+        || t!(
+            "settings.text_size_system",
+            percent = theme::system_text_size_pct()
+        ),
+        |pct| Cow::Owned(format!("{pct}%"))
+    ))),
     Row::new(
         (P::Appearance, G::Type, 20),
         "ui-scale",
@@ -729,6 +787,25 @@ pub(super) static ROWS: &[Row] = &[
     .words(&["settings.network_thumbnails_words"])
     .holds(on_off!(network_thumbnails)),
     Row::new(
+        (P::Browsing, G::Shown, 65),
+        "status-marks",
+        "settings.status_marks",
+        files::status_marks,
+    )
+    .words(&[
+        "git",
+        "svn",
+        "tortoise",
+        "version control",
+        "overlay",
+        "badge",
+        "google drive",
+    ])
+    .holds(on_off!(status_marks)),
+    Row::new((P::Browsing, G::Shown, 67), "tags", "tag.list", files::tags)
+        .words(&["label", "bookmark", "color", "tag.turn_off"])
+        .holds(on_off!(tags_on)),
+    Row::new(
         (P::Browsing, G::Shown, 70),
         "folder-sizes",
         "settings.folder_sizes",
@@ -751,6 +828,21 @@ pub(super) static ROWS: &[Row] = &[
     .when(|p| p.s.single_click)
     .sub()
     .holds(on_off!(point_to_select)),
+    Row::new(
+        (P::Browsing, G::Clicking, 25),
+        "archives-as-folders",
+        "settings.archives_as_folders",
+        files::archives_as_folders,
+    )
+    .words(&[
+        "zip",
+        "rar",
+        "7z",
+        "winrar",
+        "double click",
+        "default program",
+    ])
+    .holds(on_off!(archives_as_folders)),
     Row::new(
         (P::Browsing, G::Clicking, 30),
         "show-checkboxes",
@@ -807,24 +899,32 @@ pub(super) static ROWS: &[Row] = &[
     )
     .words(&[
         "details",
+        "list",
         "icons",
         "columns",
-        "extra large",
-        "medium",
-        "small",
+        "photos",
+        "icon size",
+        "picture size",
     ])
     .holds(Holds::Value(Value {
-        // The size only counts with icons: Details leaves it where it was.
-        differs: |s, d| sorting::DefaultView::of(s) != sorting::DefaultView::of(d),
+        // The size only counts with icons and photos: Details leaves it where it was.
+        differs: |s, d| {
+            let view = sorting::DefaultView::of(s);
+            view != sorting::DefaultView::of(d)
+                || (view.sized() && s.default_icon_size != d.default_icon_size)
+        },
         copy: |to, from| {
             to.default_view = from.default_view;
             to.default_icon_size = from.default_icon_size;
         },
         words: |s| {
-            label_of(
-                &sorting::default_view_options(),
-                &sorting::DefaultView::of(s),
-            )
+            let view = sorting::DefaultView::of(s);
+            let words = label_of(&sorting::default_view_options(), &view);
+            if view.sized() {
+                Cow::Owned(format!("{words}, {}", sorting::default_size_label(s)))
+            } else {
+                words
+            }
         },
     })),
     Row::new(
@@ -872,11 +972,14 @@ pub(super) static ROWS: &[Row] = &[
         "settings.columns",
         sorting::columns,
     )
+    // The columns shown and their order, which the row's labels set too (#2229).
     .holds(Holds::Value(Value {
         differs: |s, d| {
             crate::prefs::Col::MOVABLE
                 .iter()
                 .any(|c| c.enabled_in(s) != c.enabled_in(d))
+                || crate::prefs::parse_order(&s.column_order)
+                    != crate::prefs::parse_order(&d.column_order)
         },
         copy: |to, from| {
             for col in crate::prefs::Col::MOVABLE {
@@ -885,10 +988,11 @@ pub(super) static ROWS: &[Row] = &[
                     *shown = on;
                 }
             }
+            to.column_order.clone_from(&from.column_order);
         },
         words: |s| {
             Cow::Owned(
-                crate::prefs::Col::MOVABLE
+                crate::prefs::parse_order(&s.column_order)
                     .iter()
                     .filter(|c| c.enabled_in(s))
                     .map(|c| c.label().into_owned())
@@ -932,7 +1036,28 @@ pub(super) static ROWS: &[Row] = &[
         "settings.group_rows",
         sorting::group_rows,
     )
-    .holds(on_off!(group_rows)),
+    .holds(Holds::Value(Value {
+        // The column only counts while grouped; Off leaves it where it was.
+        differs: |s, d| {
+            sorting::group_pick_of(s) != sorting::group_pick_of(d)
+                || s.group_folders_own != d.group_folders_own
+        },
+        copy: |to, from| {
+            to.group_rows = from.group_rows;
+            to.group_by = from.group_by;
+            to.group_folders_own = from.group_folders_own;
+        },
+        words: |s| {
+            let mut words = label_of(&sorting::group_options(), &sorting::group_pick_of(s));
+            if s.group_folders_own {
+                words = Cow::Owned(format!(
+                    "{words}, {}",
+                    crate::explorer::GroupPick::FoldersOwn.label()
+                ));
+            }
+            words
+        },
+    })),
     Row::new(
         (P::Browsing, G::Details, 50),
         "details-tree",
@@ -953,6 +1078,16 @@ pub(super) static ROWS: &[Row] = &[
         &tabs_sidebar::tab_layout_options(),
         &s.tab_layout
     ))),
+    // On the Tabs card (#471).
+    Row::new(
+        (P::TabsWindows, G::Tabs, 15),
+        "double-click-closes-tab",
+        "settings.double_click_closes_tab",
+        tabs_sidebar::tab_double_click,
+    )
+    .sub()
+    .words(&["close", "double click"])
+    .holds(on_off!(double_click_closes_tab)),
     Row::new(
         (P::TabsWindows, G::Tabs, 20),
         "one-tab-per-folder",
@@ -968,9 +1103,18 @@ pub(super) static ROWS: &[Row] = &[
     )
     .words(&["ctrl+t"])
     .holds(plain!(new_tab, |s| label_of(
-        &tabs_sidebar::new_tab_options(),
+        &tabs_sidebar::new_tab_options(s.home_on()),
         &s.new_tab
     ))),
+    Row::new(
+        (P::TabsWindows, G::Tabs, 31),
+        "new-tab-folder",
+        "settings.folder_to_open",
+        tabs_sidebar::new_tab_folder,
+    )
+    .sub()
+    // Belongs to the row above, which is what differs from the default and is put back.
+    .when(|p| p.s.new_tab == NewTabAction::Folder),
     Row::new(
         (P::TabsWindows, G::Tabs, 40),
         "last-tab",
@@ -978,7 +1122,7 @@ pub(super) static ROWS: &[Row] = &[
         tabs_sidebar::last_tab,
     )
     .holds(plain!(last_tab, |s| label_of(
-        &tabs_sidebar::last_tab_options(),
+        &tabs_sidebar::last_tab_options(s.home_on()),
         &s.last_tab
     ))),
     Row::new(
@@ -989,9 +1133,17 @@ pub(super) static ROWS: &[Row] = &[
     )
     .words(&["startup", "session", "settings.start_words"])
     .holds(plain!(start_location, |s| label_of(
-        &startup::start_options(),
-        &s.start_location
+        &startup::start_options(s.home_on()),
+        &startup::start_shown(s)
     ))),
+    Row::new(
+        (P::TabsWindows, G::Windows, 11),
+        "start-folder",
+        "settings.folder_to_open",
+        startup::start_folder,
+    )
+    .sub()
+    .when(|p| p.s.start_location == StartLocation::Folder),
     Row::new(
         (P::TabsWindows, G::Windows, 20),
         "single-window",
@@ -1025,13 +1177,51 @@ pub(super) static ROWS: &[Row] = &[
     )
     .words(&["recycle bin", "favorites"])
     .holds(on_off!(recycle_pinned)),
+    // Home and what it shows (#1551): one card, the switch for all of it and one for each part. The
+    // first is the sidebar's own hiding, so "Reset all" keeps it like the other sections'. The
+    // recent files' is the switch it always had, with the same stored value.
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 42),
+        "home-shown",
+        "home.title",
+        tabs_sidebar::home_shown,
+    )
+    .words(&["home", "hide", "sections"]),
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 44),
+        "home-favorites",
+        "sidebar.favorites",
+        tabs_sidebar::home_favorites,
+    )
+    .sub()
+    .words(&["home", "hide"])
+    .holds(home_part!(HomePart::Favorites)),
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 46),
+        "home-drives",
+        "home.drives",
+        tabs_sidebar::home_drives,
+    )
+    .sub()
+    .words(&["home", "hide", "disks"])
+    .holds(home_part!(HomePart::Drives)),
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 48),
+        "home-network",
+        "home.network",
+        tabs_sidebar::home_network,
+    )
+    .sub()
+    .words(&["home", "hide", "shares"])
+    .holds(home_part!(HomePart::Network)),
     Row::new(
         (P::SidebarHome, G::Sidebar, 50),
         "home-recent-files",
-        "settings.home_recent_files",
+        "home.recent",
         tabs_sidebar::home_recent_files,
     )
-    .words(&["home", "recent", "history", "privacy"])
+    .sub()
+    .words(&["home", "hide", "history", "privacy"])
     .holds(on_off!(home_recent_files)),
     // File operations.
     Row::new(
@@ -1142,7 +1332,7 @@ pub(super) static ROWS: &[Row] = &[
         "settings.search_scope",
         search_page::drives,
     )
-    .words(&["exclude", "drives"])
+    .words(&["exclude", "drives", "default", "temp", "cache", "winsxs"])
     .holds(Holds::UserData),
     Row::new(
         (P::Search, G::Network, 10),
@@ -1206,8 +1396,26 @@ pub(super) static ROWS: &[Row] = &[
         &context_menu::copy_path_options(),
         &s.copy_path_style
     ))),
+    // The order of the menus, their lines and what they leave out, arranged on a page of its own
+    // (#1431, #823).
     Row::new(
-        (P::ContextMenu, G::Menu, 10),
+        (P::ContextMenu, G::Menu, 8),
+        "menu-order",
+        "menuorder.title",
+        context_menu::customize,
+    )
+    .words(&["order", "separator", "hide", "reorder", "icons"])
+    .holds(Holds::UserData),
+    Row::new(
+        (P::ContextMenu, G::OwnCommands, 10),
+        "own-commands",
+        "owncmd.title",
+        own_commands::draw,
+    )
+    .words(&["script", "program", "run", "arguments", "command line"])
+    .holds(Holds::UserData),
+    Row::new(
+        (P::ContextMenu, G::OpenWith, 10),
         "context-menu",
         "settings.context_menu",
         context_menu::draw,
@@ -1465,7 +1673,9 @@ fn draw_row(
         .map(|_| reset::Mark::new(row, row.modified(p.s), p.panel, cx));
     search::keywords(row.keywords);
     reset::begin(mark.clone());
+    rows::begin_texts(row.key);
     let drawn = (row.draw)(p, cx);
+    rows::end_texts();
     reset::end();
     search::keywords(&[]);
     Some(match mark {
@@ -1593,6 +1803,31 @@ mod tests {
         assert_eq!(s.theme, ThemeMode::Dark, "the theme stays");
         assert_eq!(s.dark_shade, DarkShade::Black);
         assert_eq!(keys(&s), ["theme"]);
+    }
+
+    /// The parts of Home are marked and reset one by one (#1551), by the user's own choice: what
+    /// the sidebar hides isn't a change in Home's rows, and the recent files keep their switch.
+    #[test]
+    fn home_parts_reset_on_their_own() {
+        let defaults = Settings::default();
+        let mut s = Settings::default();
+        s.set_home_shows(HomePart::Drives, false);
+        s.set_home_shows(HomePart::Recent, false);
+        s.set_hidden(crate::settings::SidebarSection::Favorites, true);
+        let keys = |s: &Settings| {
+            changed(s, Some(PageId::SidebarHome))
+                .iter()
+                .map(|r| r.key)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&s), ["home-drives", "home-recent-files"]);
+        let drives = find("home-drives").expect("a row");
+        copy_rows(&[drives], &mut s, &defaults);
+        assert!(s.home_shows(HomePart::Drives));
+        assert!(!s.home_recent_files, "the recent files stay off");
+        assert_eq!(keys(&s), ["home-recent-files"]);
+        let heading = find("home-shown").expect("a row");
+        assert!(!heading.sub && find("home-favorites").is_some_and(|r| r.sub));
     }
 
     /// A sub-row joins the card of the row before it; when that row isn't shown it starts a card

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Live: Delete and Ctrl+Z through Arke itself, with the real file system, the real Windows
 //! shell and the real Recycle Bin, for the fast Recycle Bin and its switch in Settings. Only
 //! this test's own `arke-test-fastbin-*` temp folder is touched, and what it recycles comes

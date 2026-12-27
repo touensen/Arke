@@ -99,7 +99,7 @@ index 79bc9caf13fdc87ce8cd446d45441c8bd5ff659a..bd7a0dafbbfc23816036c5347946ff25
              None
          }
 diff --git a/src/window.rs b/src/window.rs
-index 56d52aaf2d7129ae5eee92616374ba366d4e93d4..053f5a38b84048dcda27ab27a9dc1ba6c238e523 100644
+index 1f2c42a620839fa00769c44ecc9f315d334a8afc..3cb6161d8f38d254e580c265279bf3dd362c02e4 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -1263,6 +1263,18 @@ impl PlatformWindow for WindowsWindow {

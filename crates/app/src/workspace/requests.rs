@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What other programs ask of this window: folders opened here, with the marks "Open folders in
 //! Arke" leaves on them (#285), the integration API (`api.rs`), and searches from the command
 //! line or the global hotkey.
@@ -9,7 +13,7 @@ use arke_core::NavKind;
 use gpui::{App, Context, Window};
 
 use super::{Pane, Workspace};
-use crate::explorer::Explorer;
+use crate::explorer::{Explorer, Printers};
 use crate::shell::WindowRef;
 
 /// Orders the marks "Open folders in Arke" leaves on the tabs it opens early (#285), across windows:
@@ -22,9 +26,11 @@ fn next_early_mark() -> u64 {
 }
 
 impl Workspace {
-    /// A folder or the Recycle Bin another program asked Arke to show, in this window (#11). A tab
-    /// already showing the folder is reused (repeated "Show in folder" from a browser's downloads
-    /// shouldn't pile up tabs); otherwise a new tab opens at the end. `select` is selected there.
+    /// A folder or the Recycle Bin another program asked Arke to show, in this window (#11). With
+    /// one tab per folder, a tab already showing the folder is reused (repeated "Show in folder"
+    /// from a browser's downloads shouldn't pile up tabs); otherwise a new tab opens at the end,
+    /// as for any other way of opening a folder in a tab ([`Self::open_folder_tab`], #1891).
+    /// `select` is selected there.
     pub(crate) fn open_external(
         &mut self,
         target: arke_core::takeover::Target,
@@ -35,15 +41,18 @@ impl Workspace {
         use arke_core::takeover::Target;
         match target {
             Target::Folder(path) => {
-                if let Some((tab, pane)) = self.tab_showing(&path, cx) {
-                    self.activate_pane(tab, pane, window, cx);
+                let before = self.tabs.len();
+                self.open_folder_tab(path.clone(), self.end_of_tabs(), true, window, cx);
+                if self.tabs.len() == before {
+                    // The tab showing it came forward.
                     self.active_view()
                         .update(cx, |e, cx| e.select_in_folder(&path, select, cx));
                 } else {
-                    let at = self.tabs.len();
-                    self.open_tab(path, at, true, window, cx);
-                    self.active_view()
-                        .update(cx, |e, _| e.select_on_arrival(select));
+                    self.active_view().update(cx, |e, _| {
+                        e.select_on_arrival(select);
+                        // Handed over where the request came in (#2142): once is enough.
+                        e.printers = Printers::Stay;
+                    });
                 }
             }
             Target::RecycleBin => self.open_recycle(true, window, cx),
@@ -201,23 +210,33 @@ impl Workspace {
     fn api_tabs<'a>(&'a self, cx: &'a App) -> Vec<crate::api::TabInput<'a>> {
         use crate::api::{Page, PaneInput, TabInput};
         use crate::assets::Icon;
+        let beside = self.beside_tab();
         self.tabs
             .iter()
-            .map(|tab| TabInput {
+            .enumerate()
+            .map(|(ix, tab)| TabInput {
                 active_pane: tab.active_pane,
+                beside: beside == Some(ix),
                 panes: tab
                     .panes
                     .iter()
-                    .map(|pane| PaneInput {
-                        explorer: pane.view.read(cx),
-                        // Every frame, every pane: which page, not its translated name.
-                        page: self
-                            .page_icon(pane.view.entity_id())
-                            .map(|icon| match icon {
-                                Icon::KfHome => Page::Home,
-                                Icon::Trash => Page::RecycleBin,
-                                _ => Page::Other,
-                            }),
+                    .map(|pane| {
+                        let explorer = pane.view.read(cx);
+                        PaneInput {
+                            explorer,
+                            // Every frame, every pane: which page, not its translated name.
+                            page: self
+                                .page_icon(pane.view.entity_id())
+                                .map(|icon| match icon {
+                                    Icon::KfHome => Page::Home,
+                                    Icon::Trash => Page::RecycleBin,
+                                    _ => Page::Other,
+                                }),
+                            rename: explorer
+                                .renaming
+                                .as_ref()
+                                .map(|r| (r.input.read(cx), r.hidden_ext.as_str())),
+                        }
                     })
                     .collect(),
             })
@@ -235,13 +254,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if new_tab || self.active_pinned_elsewhere(&path, cx) {
-            let at = self.tabs.len();
-            if new_tab {
-                self.open_tab(path.clone(), at, true, window, cx);
-            } else {
-                // A pinned tab keeps its folder: one beside it, or the tab already on it.
-                self.open_folder_tab(path.clone(), at, true, window, cx);
-            }
+            let at = self.end_of_tabs();
+            // A new tab, or with a pinned one in front (which keeps its folder) one beside it:
+            // the tab already on the folder comes forward instead with one tab per folder.
+            self.open_folder_tab(path.clone(), at, true, window, cx);
             if !select.is_empty() {
                 self.active_view()
                     .update(cx, |e, cx| e.select_in_folder(&path, select, cx));
@@ -280,6 +296,13 @@ impl Workspace {
         self.focus_active(window, cx);
         let action = command.action();
         window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
+    }
+
+    /// The integration API's `rename_text` (`api.rs`): what the active pane's rename box holds,
+    /// if it is still open.
+    pub(crate) fn api_rename_text(&self, text: String, caret: usize, cx: &mut App) {
+        self.active_view()
+            .update(cx, |e, cx| e.set_rename_text(text, caret, cx));
     }
 
     /// `arke.exe --search <text>`: the active pane searches the whole computer for `text`.

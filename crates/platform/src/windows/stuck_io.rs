@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Cancelling the I/O a cancelled operation is stuck in. A cancel is only looked at between two
 //! reads or writes, so one that never returns (a network drive gone quiet, a cloud drive's driver
 //! waiting on its server) kept the operation, and the queue behind it, "stopping" for as long as

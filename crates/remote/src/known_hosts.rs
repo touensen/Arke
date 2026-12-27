@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Trusted SSH host keys, in OpenSSH `known_hosts` format, kept in Arke's own file
 //! (`%APPDATA%\Arke\known_hosts`), not the user's `~/.ssh`.
 //!

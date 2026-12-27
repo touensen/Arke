@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! A video's or audio file's details (frame size, length, bitrate) for the preview's details,
 //! from FFmpeg's `ffprobe` when it is installed, else from GStreamer's discoverer in Arke's own
 //! `arke-video-host` (which prints them as `ffprobe` does): in a process of its own, ended past a
@@ -110,7 +114,23 @@ fn parse(json: &[u8]) -> Option<MediaDetails> {
         bitrate,
         frame_rate,
     );
+    // The size one sees, not the stored one.
+    let details = details.turned(video.map_or(0, rotation));
     (!details.is_empty()).then_some(details)
+}
+
+/// How far a video stream is turned when shown, in degrees: the display matrix `ffprobe` lists as
+/// side data (`"rotation": -90`, counter-clockwise), or the `rotate` tag older files and
+/// versions have (`"rotate": "90"`). Only whether it is a quarter turn matters here, so the sign
+/// is not.
+fn rotation(video: &Value) -> i64 {
+    let matrix = video["side_data_list"]
+        .as_array()
+        .and_then(|list| list.iter().find_map(|data| data["rotation"].as_f64()));
+    let degrees = matrix.or_else(|| video["tags"]["rotate"].as_str()?.trim().parse().ok());
+    // `as`: a rotation is a few hundred degrees at most; NaN and huge values become 0 or a bound
+    // that is no quarter turn either way.
+    degrees.map_or(0, |d| d.round() as i64)
 }
 
 /// A frame rate as `ffprobe` writes it (`"30000/1001"`, `"25/1"`), in frames per 1000 seconds as
@@ -168,6 +188,33 @@ mod tests {
         assert_eq!(details.resolution(), None);
         assert_eq!(details.duration_ms, Some(187_000));
         assert_eq!(details.bitrate, Some(320_000));
+    }
+
+    /// A video filmed upright is stored sideways with a rotation: it is as big as it looks once
+    /// turned, whether the rotation comes as a display matrix (newer `ffprobe`) or a `rotate` tag.
+    #[test]
+    fn upright_videos_give_the_size_one_sees() {
+        let stream = |extra: &str| {
+            format!(
+                r#"{{"streams": [{{"codec_type": "video", "width": 1920, "height": 1080,
+                {extra} "disposition": {{"attached_pic": 0}}}}], "format": {{"duration": "5.0"}}}}"#
+            )
+        };
+        let size = |json: String| parse(json.as_bytes()).unwrap().resolution();
+        let matrix = |degrees: i32| {
+            stream(&format!(
+                r#""side_data_list": [{{"side_data_type": "Display Matrix", "rotation": {degrees}}}],"#
+            ))
+        };
+        assert_eq!(size(matrix(-90)), Some((1080, 1920)));
+        assert_eq!(size(matrix(90)), Some((1080, 1920)));
+        assert_eq!(size(matrix(180)), Some((1920, 1080)));
+        assert_eq!(size(matrix(0)), Some((1920, 1080)));
+        assert_eq!(
+            size(stream(r#""tags": {"rotate": "270"},"#)),
+            Some((1080, 1920))
+        );
+        assert_eq!(size(stream("")), Some((1920, 1080)));
     }
 
     #[test]

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for the tab menu's closing rows (#457, #440), naming a pinned tab, and the tabs
 //! keeping their widths while several are closed with the mouse (#488): `workspace/tabs.rs`,
 //! `workspace/tab_rename.rs`, `workspace/tabstrip.rs`.
@@ -270,10 +274,12 @@ fn the_name_is_saved_and_loaded(cx: &mut TestAppContext) {
         home: false,
         page: None,
         expanded: Vec::new(),
+        searches: Vec::new(),
         other: serde_json::Map::new(),
     };
     let session = Session {
         workspace: None,
+        split: None,
         tabs: vec![tab(r"C:\p", true, Some("Docs")), tab(r"C:\q", false, None)],
         active: 0,
         other: serde_json::Map::new(),

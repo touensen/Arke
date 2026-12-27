@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Tells each issue a release fixes that the fix is out. The issues are the "(#N)" or "(#N, #M)" a
-# changeset ends with, as they appear in the release notes; pull requests and discussions are
-# skipped.
+# Tells each issue a release fixes that the fix is out. The issues are those of each changeset
+# ("issues: [312, 1199]"), which the release notes have at the end of its line in a comment the page
+# doesn't show, "<!-- issues: 312, 1199 -->". Versions up to 0.14 have them in the text instead,
+# "(#N)" or "(#N, #M)" at its end. Pull requests and discussions are skipped.
 #
 # Each issue gets one comment for the first RC of a version that has its fix and one for that
 # version's stable release; a hidden marker plus the release link in the comment keeps later RCs and
@@ -39,14 +40,16 @@ else
   ask="A fix is out in [Arke $version]($url). Arke updates itself, or you can get it from the release page. Could you try it and say here whether it works for you? If it still happens, please send a new problem report from this version (Settings › About › Report a problem). This issue stays open until then."
 fi
 
-# "(#N)", or several fixed together: "(#253, #255)" or "(#253 #255)".
-numbers="$( { grep -oE '\(#[0-9]+(,? #[0-9]+)*\)' <<<"$body" | grep -oE '[0-9]+' || true; } | sort -nu)"
+# "<!-- issues: 253, 255 -->", and the older "(#N)", "(#253, #255)" or "(#253 #255)".
+refs='<!-- issues: [0-9, ]+ -->|\(#[0-9]+(,? #[0-9]+)*\)'
+numbers="$( { grep -oE "$refs" <<<"$body" | grep -oE '[0-9]+' || true; } | sort -nu)"
 if [ -z "$numbers" ]; then
-  echo "no issues in the notes of $TAG"
+  echo "::warning::no issues in the notes of $TAG, nobody was told"
   exit 0
 fi
 
-# --- What this version says, per language: one file each of "- text (#N)" lines.
+# --- What this version says, per language: one file each of its lines, a wrapped one joined, with
+# their issues at the end in either form.
 notes="$(mktemp -d)"
 trap 'rm -rf "$notes"' EXIT
 raw() { gh api -H "Accept: application/vnd.github.raw" "repos/$GH_REPO/contents/$1?ref=$TAG"; }
@@ -54,13 +57,19 @@ for lang in en zh-TW zh-CN; do
   file=CHANGELOG.md
   [ "$lang" = en ] || file="CHANGELOG.$lang.md"
   { raw "$file" 2>/dev/null || true; } | tr -d '\r' |
-    awk -v v="$version" '/^## /{f = ($2 == v); h = 0}
+    awk -v v="$version" '
+      function done_with() { if (item != "") print item; item = "" }
+      item != "" && /^  *[^ ]/ {sub(/^ */, " "); item = item $0; next}
+      {done_with()}
+      /^## /{f = ($2 == v); h = 0}
       /^### /{h = ($2 == "Highlights" || $2 == "重點" || $2 == "重点")}
-      f && !h && /^- /' >"$notes/$lang"
+      f && !h && /^- /{item = $0}
+      END {done_with()}' >"$notes/$lang"
 done
 if [ ! -s "$notes/en" ]; then
   # An RC: the changelog doesn't have this version yet; its notes are still the changesets, each an
-  # English paragraph followed by "<!-- zh-TW -->" and "<!-- zh-CN -->" ones.
+  # English paragraph followed by "<!-- zh-TW -->" and "<!-- zh-CN -->" ones, with the issues in the
+  # front matter (or, in the older form, in each text).
   changesets="$(gh api "repos/$GH_REPO/contents/.changeset?ref=$TAG" \
     --jq '.[] | select(.name | endswith(".md")) | select(.name != "README.md") | .name' 2>/dev/null || true)"
   for name in $changesets; do
@@ -68,7 +77,8 @@ if [ ! -s "$notes/en" ]; then
       my $dir = shift;
       local $/;
       my $s = <STDIN> // "";
-      $s =~ s/\A---\n.*?\n---\n//s;
+      my $front = $s =~ s/\A---\n(.*?)\n---\n//s ? $1 : "";
+      my $issues = $front =~ /^issues:\s*\[([\d, ]+)\]/m ? " <!-- issues: $1 -->" : "";
       my @parts = split /^<!--\s*(zh-TW|zh-CN)\s*-->\s*$/m, $s;
       my %by = (en => shift @parts);
       while (@parts) { my $lang = shift @parts; $by{$lang} = shift @parts; }
@@ -76,22 +86,28 @@ if [ ! -s "$notes/en" ]; then
         my @lines = grep { /\S/ } split /\n/, ($by{$lang} // "");
         # A highlight starts with its card title ("# Title"): the notes are the text alone.
         shift @lines if @lines && $lines[0] =~ /^#\s/;
+        # Its steps ("## Step") are for the page Arke shows after the update.
+        for my $i (0 .. $#lines) { if ($lines[$i] =~ /^##\s/) { $#lines = $i - 1; last } }
         my $text = join " ", @lines;
         next unless $text =~ /\S/;
         open my $f, ">>", "$dir/$lang" or die;
-        print $f "- $text\n";
+        print $f "- $text$issues\n";
       }' "$notes"
   done
 fi
 
-# The lines of language $1 about issue $ISSUE, without the "- " and the "(#N)" at the end, or the
-# several a merged changeset ends with: "(#457) (#440, #488)".
+# The lines of language $1 about issue $ISSUE, without the "- ", the mark of the line ("`Fixed`")
+# and the issues at the end: the comment, or the older "(#N)", of which a merged changeset has
+# several: "(#457) (#440, #488)".
 lines_for() {
-  perl -CSD -ne '
-    my $n = $ENV{ISSUE};
-    next unless /^- (.*?)\s*((?:\(#\d+(?:,? #\d+)*\)\s*)+)$/;
-    my ($line, $refs) = ($1, $2);
-    print "$line\n" if grep { $_ == $n } $refs =~ /#(\d+)/g;' <"$notes/$1"
+  perl -Mutf8 -CSD -ne '
+    my @refs;
+    next unless s/^- //;
+    s/^`(?:New|Fixed|Changed|新增|修正|修复|改變|改变)`\s+//;
+    push @refs, $1 =~ /\d+/g if s/\s*<!-- issues: ([\d, ]+) -->\s*$//;
+    unshift @refs, $1 =~ /\d+/g while s/\s*(\(#\d+(?:,? #\d+)*\))\s*$//;
+    s/\s+$//;
+    print "$_\n" if grep { $_ == $ENV{ISSUE} } @refs;' <"$notes/$1"
 }
 export ISSUE
 

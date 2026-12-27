@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The frame under a translucent material, with a grain that breaks up its banding (#1164).
 //!
 //! Under Mica and Acrylic the frame (the sidebar, the top bar) is one color at an opacity over
@@ -60,6 +64,15 @@ fn paint(bounds: Bounds<Pixels>, color: Rgba, window: &mut Window, cx: &mut App)
         window.paint_quad(gpui::fill(bounds, color));
         return;
     };
+    if !cover(bounds, &tile, window) {
+        log::debug!("frame grain not drawn; plain frame instead");
+        window.paint_quad(gpui::fill(bounds, color));
+    }
+}
+
+/// Covers `bounds` with `tile`, one texel to a pixel of the screen, from its top left corner;
+/// `false` if it can't be drawn.
+pub(super) fn cover(bounds: Bounds<Pixels>, tile: &Arc<RenderImage>, window: &mut Window) -> bool {
     let side = px(TILE as f32 / window.scale_factor());
     let mut y = bounds.top();
     while y < bounds.bottom() {
@@ -67,17 +80,35 @@ fn paint(bounds: Bounds<Pixels>, color: Rgba, window: &mut Window, cx: &mut App)
         while x < bounds.right() {
             let at = Bounds::new(point(x, y), size(side, side));
             let drawn = window
-                .paint_image(bounds, at, Corners::default(), Arc::clone(&tile), 0, false)
+                .paint_image(bounds, at, Corners::default(), Arc::clone(tile), 0, false)
                 .is_ok();
             if !drawn {
-                log::debug!("frame grain not drawn; plain frame instead");
-                window.paint_quad(gpui::fill(bounds, color));
-                return;
+                return false;
             }
             x += side;
         }
         y += side;
     }
+    true
+}
+
+/// A tile of clear pixels with specks a few levels lighter and darker, to lay over a picture
+/// whose own colors are stretched ([`super::highlights_page`]'s backdrop).
+pub(super) fn specks() -> Option<RenderImage> {
+    /// A speck's opacity: it moves the color under it by about three levels at most.
+    const SPECK: u8 = 5;
+    let mut bytes = Vec::with_capacity((TILE * TILE * 4) as usize);
+    for y in 0..TILE {
+        for x in 0..TILE {
+            bytes.extend(match noise(x, y) & 3 {
+                0 => [0, 0, 0, SPECK],
+                3 => [255, 255, 255, SPECK],
+                _ => [0; 4],
+            });
+        }
+    }
+    let buffer = image::RgbaImage::from_raw(TILE, TILE, bytes)?;
+    Some(RenderImage::new(vec![image::Frame::new(buffer)]))
 }
 
 /// The tile for `color`, made now if the last one was for another color (whose texture every

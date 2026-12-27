@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The notification area icon of the resident Arke on Linux, as a StatusNotifierItem with its
 //! `com.canonical.dbusmenu` menu (what KDE Plasma, Cinnamon, XFCE, MATE, and GNOME with the
 //! AppIndicator extension, which Ubuntu ships, show), made by `ksni` on the same zbus the rest of
@@ -305,7 +309,7 @@ fn icon_installed(bases: &[std::path::PathBuf], name: &str) -> bool {
 /// `png` as the pixels a StatusNotifierItem takes: ARGB, one pixel after another, bytes in
 /// network order.
 fn pixmap(png: &[u8]) -> Option<ksni::Icon> {
-    let image = image::load_from_memory(png).ok()?.into_rgba8();
+    let image = arke_core::thumbs::load_any_image(png).ok()?.into_rgba8();
     let (width, height) = image.dimensions();
     let data = image
         .pixels()

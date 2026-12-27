@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Text buttons: the small outlined and filled buttons of settings rows, cards and bars, the
 //! larger ones of dialogs, the quiet ones of the context bar and the subtle ones of lists.
 
@@ -20,9 +24,12 @@ pub enum ButtonVariant {
     /// Outlined: every other action (Cancel, Reset, Browse, Remove).
     #[default]
     Standard,
+    /// A light grey fill and no outline, darker under the pointer: actions of equal weight that
+    /// share the width of a narrow card (the Shelf's Copy and Move).
+    Soft,
     /// Muted text and a 12 px icon, no outline or fill until the pointer is on it, then the
     /// strong wash: a small action inside a list or a panel (Cancel and Undo in the operations
-    /// list, the Shelf's Copy here). Always [`theme::h_ctl_xs`] high, whatever its size, with a
+    /// list). Always [`theme::h_ctl_xs`] high, whatever its size, with a
     /// small radius ([`theme::r_4`]) and little padding, so a row of them lines up with the text
     /// around it.
     Subtle,
@@ -273,6 +280,7 @@ impl Button {
                 (ButtonVariant::Standard | ButtonVariant::DangerOutline, false) => {
                     d.border_1().border_color(theme::line())
                 }
+                (ButtonVariant::Soft, _) => d.bg(theme::wash()),
                 (ButtonVariant::Subtle | ButtonVariant::Quiet | ButtonVariant::QuietDanger, _) => d,
             })
             .when(enabled, |d| {
@@ -374,25 +382,28 @@ impl Look {
             ButtonVariant::Primary | ButtonVariant::Danger => {
                 (theme::on_signal(), theme::on_signal())
             }
-            ButtonVariant::Standard => (theme::text(), theme::text()),
+            ButtonVariant::Standard | ButtonVariant::Soft => (theme::text(), theme::text()),
             ButtonVariant::DangerOutline => (theme::danger(), theme::danger()),
             ButtonVariant::Subtle | ButtonVariant::Quiet => (theme::text_muted(), theme::text()),
             ButtonVariant::QuietDanger => (theme::text_muted(), theme::danger()),
         };
         // Beside text in the text color, an icon sits a step quieter, as in menus.
-        let icon_color = if !disabled && style == ButtonVariant::Standard {
-            theme::text_muted()
-        } else {
-            text
-        };
+        let icon_color =
+            if !disabled && matches!(style, ButtonVariant::Standard | ButtonVariant::Soft) {
+                theme::text_muted()
+            } else {
+                text
+            };
         let (hover, pressed) = match style {
             ButtonVariant::Primary => (theme::accent_hover(), theme::accent_pressed()),
             ButtonVariant::Danger => (theme::danger_hover(), theme::danger_pressed()),
             ButtonVariant::Standard | ButtonVariant::Quiet | ButtonVariant::QuietDanger => {
                 (theme::wash(), theme::wash_strong())
             }
-            // It hovers at the strong wash already: pressing keeps it.
-            ButtonVariant::Subtle => (theme::wash_strong(), theme::wash_strong()),
+            // They hover at the strong wash already: pressing keeps it.
+            ButtonVariant::Subtle | ButtonVariant::Soft => {
+                (theme::wash_strong(), theme::wash_strong())
+            }
             ButtonVariant::DangerOutline => (theme::danger_surface(), theme::danger_surface()),
         };
         Self {

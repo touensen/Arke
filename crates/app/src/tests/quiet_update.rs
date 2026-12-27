@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for quiet updates (`update_quiet.rs`): a found update downloads in the background
 //! with nothing popping up, then goes in when Arke quits, or after a while with no window open;
 //! never while file operations run. The network, files and processes are a fake [`Host`].
@@ -9,8 +13,8 @@ use crate::build_info::Channel;
 use crate::op_center::OpCenter;
 use crate::settings::SettingsStore;
 use crate::shell::OpOutcome;
-use crate::update::{Release, UpdateError, UpdateState};
-use crate::update_quiet::{self, Applied, Host, Launch, QuitReason, Report};
+use crate::update::{Release, Stopped, UpdateError, UpdateState};
+use crate::update_quiet::{self, Applied, AsAdmin, Host, Launch, QuitReason, Report};
 
 /// A download the app asked for, which the test finishes.
 struct Asked {
@@ -33,6 +37,10 @@ struct FakeHost {
     checks: Mutex<Vec<Channel>>,
     downloads: Mutex<Vec<Asked>>,
     applied: Mutex<Vec<(PathBuf, Launch)>>,
+    /// Installers run as administrator ("Update as administrator").
+    as_admin: Mutex<Vec<PathBuf>>,
+    /// The approval prompt for running as administrator is declined.
+    admin_refused: AtomicBool,
     discarded: Mutex<Vec<PathBuf>>,
 }
 
@@ -76,6 +84,15 @@ impl Host for FakeHost {
             return Err(UpdateError::NotStarted(std::io::Error::other("blocked")));
         }
         Ok(Applied::Quit)
+    }
+
+    fn apply_as_admin(&self, file: &Path) -> AsAdmin {
+        self.as_admin.lock().push(file.to_path_buf());
+        if self.admin_refused.load(Ordering::Relaxed) {
+            AsAdmin::Declined
+        } else {
+            AsAdmin::Quit
+        }
     }
 
     fn discard(&self, file: &Path) {
@@ -928,7 +945,11 @@ fn the_card_goes_from_found_to_ready_without_the_available_step(cx: &mut TestApp
 
     host.report(Report::Done(Ok(downloaded("99.0.0"))));
     cx.run_until_parked();
-    let ready = t!("update.ready", version = "99.0.0").into_owned();
+    let ready = format!(
+        "{}\n{}",
+        t!("update.available", version = "99.0.0"),
+        t!("update.ready", version = "99.0.0")
+    );
     assert!(status(cx).contains(&ready), "{:?}", status(cx));
     assert!(buttons(cx).contains(&t!("update.restart").into_owned()));
 }
@@ -958,4 +979,80 @@ fn with_automatic_updates_off_the_card_offers_the_download(cx: &mut TestAppConte
     let buttons = screen::Screen::read(cx).labels("Button");
     assert!(buttons.contains(&t!("update.install").into_owned()));
     assert!(buttons.contains(&t!("update.notes").into_owned()));
+}
+
+/// An installer for a folder that can't be written without approval (#2165, a per-user install
+/// under a Program Files folder): the card says Windows will ask, offers "Update" instead of
+/// "Restart now", and says how to have updates install by themselves when asked. Pressed, the
+/// installer runs as administrator through the host; declined, the card says so and that this
+/// version stays, and offers to try again; done, Arke quits for the new version. Nothing runs it
+/// otherwise, not even quitting.
+#[gpui::test]
+fn an_installer_needing_approval_is_offered_as_administrator(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let host = fake_host(cx);
+    host.needs_approval.store(true, Ordering::Relaxed);
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.about"));
+    expand_card(cx, &t!("update.title"));
+
+    check_finds(cx, "99.1.0");
+    let setup = PathBuf::from(r"C:\fake\updates\arke-99.1.0-setup.exe");
+    host.report(Report::Done(Ok(setup.clone())));
+    cx.run_until_parked();
+    let shows = |cx: &mut VisualTestContext, title: &str, line: &str| {
+        screen::connect(cx);
+        let status = screen::Screen::read(cx).labels("Status");
+        let expected = format!("{title}\n{line}");
+        assert!(status.contains(&expected), "{expected:?}: {status:?}");
+    };
+    shows(
+        cx,
+        &t!("update.available", version = "99.1.0"),
+        &t!("update.admin_ready"),
+    );
+    assert!(!drawn(cx, "update-admin-reinstall"), "only when asked");
+    press_as(cx, "Link", &t!("update.admin_how"));
+    assert!(drawn(cx, "update-admin-reinstall"));
+    let buttons = screen::Screen::read(cx).labels("Button");
+    assert!(
+        buttons.contains(&t!("update.now").into_owned()),
+        "{buttons:?}"
+    );
+    assert!(
+        !buttons.contains(&t!("update.restart").into_owned()),
+        "{buttons:?}"
+    );
+
+    quit_as(cx, Some(QuitReason::User));
+    assert!(host.applied().is_empty(), "not as Arke quits");
+    assert!(host.as_admin.lock().is_empty(), "not without the button");
+
+    // Declined: nothing changed, and it says so in the same place.
+    host.admin_refused.store(true, Ordering::Relaxed);
+    let bounds = cx.debug_bounds("update-as-admin").expect("the button");
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(*host.as_admin.lock(), std::slice::from_ref(&setup));
+    assert!(host.applied().is_empty(), "never run without approval");
+    assert!(
+        matches!(state(cx), UpdateState::Canceled(ref r, ref f, Stopped::Declined) if r.version == "99.1.0" && *f == setup)
+    );
+    let stays = t!(
+        "update.stays",
+        why = t!("update.declined"),
+        version = crate::build_info::VERSION
+    );
+    shows(cx, &t!("update.canceled", version = "99.1.0"), &stays);
+    assert!(!cx.update(|_, cx| crate::update::admin_setup_running(cx)));
+
+    // Tried again and approved: Arke quits, and the new version starts.
+    host.admin_refused.store(false, Ordering::Relaxed);
+    press_as(cx, "Button", &t!("update.retry"));
+    assert_eq!(*host.as_admin.lock(), [setup.clone(), setup]);
+    assert!(update_quiet::quit_noted());
+    assert!(!cx.update(|_, cx| crate::update::admin_setup_running(cx)));
 }

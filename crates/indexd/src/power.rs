@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Marks the service process as background work.
 //!
 //! The service spends nearly all its life waiting on change journals, and its MFT reads are

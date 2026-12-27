@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Thunar's custom actions (`uca.xml`), for "More options": read from the file Thunar reads
 //! (`$XDG_CONFIG_HOME/Thunar/uca.xml`, else the first of `$XDG_CONFIG_DIRS`), matched to the
 //! items as Thunar's `thunar_uca_model_match` matches them and started as Thunar starts them,

@@ -1,8 +1,13 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! UI-side directory state ([`DirModel`]) and incremental updates ([`Delta`]).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::entry::Entry;
 use crate::service::Gen;
@@ -85,7 +90,7 @@ impl DirModel {
         sorted_by: SortSpec,
         complete: bool,
     ) -> DeltaOutcome {
-        self.entries = entries;
+        free_aside(std::mem::replace(&mut self.entries, entries));
         self.sorted_by = sorted_by;
         self.complete = complete;
         self.version += 1;
@@ -144,14 +149,14 @@ impl DirModel {
         if !self.complete || self.version != version {
             return false;
         }
-        self.entries = Arc::new(entries);
+        free_aside(std::mem::replace(&mut self.entries, Arc::new(entries)));
         self.version += 1;
         true
     }
 
     /// Swaps in the result of a background re-sort (same contents, new order).
     pub fn replace_sorted(&mut self, entries: Arc<Vec<Entry>>, sorted_by: SortSpec) {
-        self.entries = entries;
+        free_aside(std::mem::replace(&mut self.entries, entries));
         self.sorted_by = sorted_by;
         self.version += 1;
     }
@@ -159,6 +164,36 @@ impl DirModel {
     /// Position of the entry named `name` in `entries` (exact, case-sensitive match).
     pub fn index_of(&self, name: &str) -> Option<usize> {
         self.entries.iter().position(|e| &*e.name == name)
+    }
+}
+
+/// Lists shorter than this are freed where they are dropped ([`free_aside`]).
+const FREE_ASIDE_FROM: usize = 10_000;
+
+/// Lets go of a list the UI thread no longer shows. Freeing a big one means giving back several
+/// pieces of memory for every item, which takes longer than a frame, so a thread does it. It
+/// waits until nobody else has the list (what was drawn last has it until the next frame): whoever
+/// lets go last is the one that frees it.
+pub fn free_aside(list: Arc<Vec<Entry>>) {
+    /// How often, and how many times, the thread looks whether it has the list to itself.
+    const LOOK: Duration = Duration::from_millis(50);
+    const LOOKS: usize = 100;
+    if list.len() < FREE_ASIDE_FROM {
+        return;
+    }
+    let started = std::thread::Builder::new()
+        .name("free-list".into())
+        .spawn(move || {
+            for _ in 0..LOOKS {
+                if Arc::strong_count(&list) == 1 {
+                    break;
+                }
+                std::thread::sleep(LOOK);
+            }
+            drop(list);
+        });
+    if let Err(err) = started {
+        log::warn!("no thread to free a big list: {err}");
     }
 }
 
@@ -259,6 +294,37 @@ mod tests {
         let version = model.version;
         assert!(model.replace_merged(version, merged.clone()));
         assert!(!model.replace_merged(version, merged));
+    }
+
+    /// A big list that is replaced goes to a thread that keeps it until nobody else has it, then
+    /// frees it; a small one is freed on the spot.
+    #[test]
+    fn a_replaced_big_list_is_freed_on_a_thread() {
+        let spec = SortSpec::default();
+        let list = |count: usize| Arc::new(vec![file("f"); count]);
+        let mut model = DirModel::new("x".into(), 1, spec);
+        let (small, big) = (list(FREE_ASIDE_FROM - 1), list(FREE_ASIDE_FROM));
+        model.set_snapshot(Arc::clone(&small), spec, true);
+        model.replace_sorted(Arc::clone(&big), spec);
+        assert_eq!(
+            Arc::strong_count(&small),
+            1,
+            "a small list is let go at once"
+        );
+        model.replace_sorted(small, spec);
+        assert_eq!(
+            Arc::strong_count(&big),
+            2,
+            "the thread waits to be the last"
+        );
+
+        let gone = Arc::downgrade(&big);
+        drop(big);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while gone.strong_count() > 0 {
+            assert!(std::time::Instant::now() < deadline, "never freed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]

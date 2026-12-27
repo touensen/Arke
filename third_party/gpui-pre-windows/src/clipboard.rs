@@ -222,12 +222,13 @@ fn write_image(item: &Image) -> Result<()> {
 
 fn convert_to_png(bytes: &[u8], format: ImageFormat) -> Option<Vec<u8>> {
     let img_format = gpui_to_image_format(format)?;
-    let image = image::load_from_memory_with_format(bytes, img_format)
+    let image = gpui::decode_image(bytes, img_format)
         .map_err(|e| log::warn!("Failed to decode image for PNG conversion: {e}"))
         .ok()?;
     let mut buf = Vec::new();
+    // Not `write_to`, which builds the encoder of every format.
     image
-        .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+        .write_with_encoder(image::codecs::png::PngEncoder::new(&mut buf))
         .map_err(|e| log::warn!("Failed to encode PNG: {e}"))
         .ok()?;
     Some(buf)

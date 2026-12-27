@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The layout editor on the real window (`workspace/edit_layout.rs`, R-1 D): it opens from the
 //! pen, the pane bar's menu and the command palette over the window as it is drawn, which takes
 //! no clicks or keys meanwhile; its handles sit over the window's own buttons and headings, and
@@ -230,13 +234,107 @@ fn the_shelf_goes_where_it_is_let_go(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     settle(cx);
     click(cx, "layout-done");
-    let order = current(cx).sidebar_order;
-    let place = |key: &str| order.iter().position(|k| k == key);
-    let (shelf, this_pc) = (place("shelf"), place("this_pc"));
+    let order = crate::layout::sections(&current(cx));
+    let place = |item: Item| order.iter().position(|i| *i == item);
+    let (shelf, this_pc) = (place(Item::Shelf), place(Item::ThisPc));
     assert!(
         shelf.zip(this_pc).is_some_and(|(s, p)| s.abs_diff(p) == 1),
         "it went next to This PC: {order:?}"
     );
+    assert_eq!(crate::layout::foot(&current(cx)), [Item::RecycleBin]);
+
+    // Let go on the bottom row, it is back in it.
+    edit(cx);
+    hold(cx, "layout-piece-shelf", "layout-piece-recycle_bin");
+    let at = bounds(cx, "layout-piece-recycle_bin").center();
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(cx);
+    click(cx, "layout-done");
+    assert_eq!(
+        crate::layout::foot(&current(cx)),
+        [Item::Shelf, Item::RecycleBin]
+    );
+}
+
+/// #1262, #1258: the drives under This PC are arranged here too, by dragging or with Shift+Alt
+/// and the arrows, and hidden or shown again; a folded This PC is open meanwhile. Cancel puts
+/// them back.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_drives_are_arranged_and_hidden(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(HERE, vec![file("f0.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    shell
+        .extra_places
+        .lock()
+        .extend(["C", "D", "E"].map(|letter| crate::shell::Place {
+            label: format!("Disk {letter}"),
+            path: PathBuf::from(format!(r"{letter}:\")),
+            kind: crate::shell::PlaceKind::Drive {
+                remote: false,
+                space: None,
+            },
+        }));
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, HERE);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", |v| {
+        loaded(HERE)(v) && v.places.len() >= 3
+    });
+    cx.simulate_resize(size(px(1600.), px(900.)));
+    change(cx, |st| {
+        st.layout_tip_seen = true;
+        st.toggle_collapsed(SidebarSection::ThisPc);
+    });
+    assert!(!drawn(cx, "sidebar Disk C"), "folded");
+    let order = |cx: &mut VisualTestContext| {
+        let mut rows: Vec<(Pixels, &str)> = Vec::new();
+        for letter in ["C", "D", "E"] {
+            let row = format!("sidebar Disk {letter}");
+            if drawn(cx, &row) {
+                rows.push((bounds(cx, &row).top(), letter));
+            }
+        }
+        rows.sort_by(|a, b| f32::from(a.0).total_cmp(&f32::from(b.0)));
+        rows.into_iter().map(|(_, l)| l).collect::<String>()
+    };
+
+    edit(cx);
+    assert_eq!(order(cx), "CDE");
+    drag(cx, r"layout-place-E:\", r"layout-place-C:\");
+    assert_eq!(order(cx), "ECD");
+    let said = t!(
+        "layout.moved",
+        name = "Disk E",
+        position = crate::key_reorder::position_text(0, 3)
+    );
+    assert!(told(cx, &said), "{said}");
+
+    tab_to(cx, "Disk C");
+    cx.simulate_keystrokes("alt-shift-down");
+    settle(cx);
+    assert_eq!(order(cx), "EDC");
+    assert_eq!(
+        focused(cx).as_deref(),
+        Some("Disk C"),
+        "the keyboard stays on it"
+    );
+    // Hidden it keeps its place here, and is gone once the editor is done.
+    cx.simulate_keystrokes("delete");
+    settle(cx);
+    assert_eq!(order(cx), "EDC");
+    drag(cx, r"layout-place-D:\", "layout-tray");
+    click(cx, r"layout-place-C:\");
+    click(cx, "layout-done");
+    change(cx, |st| st.toggle_collapsed(SidebarSection::ThisPc));
+    assert_eq!(order(cx), "EC");
+
+    edit(cx);
+    drag(cx, r"layout-place-C:\", r"layout-place-E:\");
+    click(cx, r"layout-place-D:\");
+    assert_eq!(order(cx), "CED");
+    click(cx, "layout-cancel");
+    assert_eq!(order(cx), "EC", "Cancel puts them back");
 }
 
 /// While the editor is open the window under it shows but doesn't act: a click on a file
@@ -406,6 +504,37 @@ fn the_bin_hides_and_a_click_shows(cx: &mut TestAppContext) {
     click(cx, "layout-done");
     assert_eq!(current(cx).hidden_sections, [SidebarSection::Network]);
     assert!(!drawn(cx, "hidden-section-network"));
+}
+
+/// A button dragged from the bar down to the bin passes the end of the file list: the list
+/// stays where it is, unlike under a dragged file.
+#[gpui::test]
+fn a_dragged_button_does_not_scroll_the_files_under_it(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let files = (0..80).map(|i| file(&format!("f{i:02}.txt"), 1)).collect();
+    fs.insert_dir(HERE, files);
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), HERE);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(HERE));
+    cx.simulate_resize(size(px(1600.), px(900.)));
+    change(cx, |st| st.layout_tip_seen = true);
+    edit(cx);
+    let first = bounds(cx, "row-0");
+    let tray = bounds(cx, "layout-tray");
+
+    hold(cx, "layout-piece-sort", "row-0");
+    let mut at = first.center();
+    while at.y < tray.top() {
+        at.y += px(6.);
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(20));
+        cx.run_until_parked();
+    }
+    assert!(cx.update(|_, cx| cx.has_active_drag()), "still dragged");
+    settle(cx);
+    assert!(drawn(cx, "row-0"));
+    assert_eq!(bounds(cx, "row-0").top(), first.top());
 }
 
 /// From the command palette's entry, without the mouse: Shift+Alt moves Back among the
@@ -741,6 +870,7 @@ fn the_region_names_stay_apart_and_in_the_window(cx: &mut TestAppContext) {
         "layout-region-nav-tag",
         "layout-region-nav-pane-tag",
         "layout-region-sidebar-tag",
+        "layout-region-foot-tag",
         "layout-region-pane-bar-tag",
         "layout-place-pane-bar-tag",
         "layout-place-sidebar-top-tag",
@@ -763,6 +893,16 @@ fn the_region_names_stay_apart_and_in_the_window(cx: &mut TestAppContext) {
                     "{case}: {name} {one:?} overlaps {other_name} {other:?}"
                 );
             }
+        }
+        // #2881: none lies over the icon of Settings, in the sidebar's bottom row.
+        let settings = bounds(cx, "open-settings");
+        let side = crate::theme::icon();
+        let icon = Bounds::centered_at(settings.center(), size(side, side));
+        for (name, tag) in &shown {
+            assert!(
+                !tag.intersects(&icon),
+                "{case}: {name} {tag:?} covers Settings {icon:?}"
+            );
         }
         let sidebar = bounds(cx, "layout-region-sidebar");
         assert!(

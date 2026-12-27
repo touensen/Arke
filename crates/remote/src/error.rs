@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Remote failures and how they look to the user.
 
 use std::io;
@@ -52,7 +56,11 @@ pub enum RemoteError {
     /// The server's key is not the one seen before: possibly an attack.
     #[error("{}", t!("remote.host_changed", host = .0.host))]
     HostKeyChanged(HostKey),
-    /// Credentials would go out unencrypted (Basic auth over plain HTTP).
+    /// The server proves its key with SHA-1 only (`ssh-rsa`), which can be forged; the user hasn't
+    /// allowed that for the location (#2465).
+    #[error("{}", t!("remote.old_host_key"))]
+    OldHostKey,
+    /// Credentials would go out unencrypted (Basic auth over plain HTTP, FTP).
     #[error("{}", t!("remote.insecure"))]
     Insecure,
     /// The HTTPS certificate is not trusted by Windows.
@@ -81,15 +89,33 @@ pub enum RemoteError {
     /// The user cancelled.
     #[error("{}", t!("remote.cancelled"))]
     Cancelled,
-    /// Phones are read-only in this version (`mtp.rs`).
+    /// The device doesn't let this be changed: its storage is read-only, or it has no command for
+    /// it (`mtp.rs`).
     #[error("{}", t!("remote.read_only"))]
     ReadOnly,
+    /// The device can't do this itself (a move or copy between its folders); the caller goes
+    /// another way.
+    #[error("{}", t!("remote.unsupported"))]
+    Unsupported,
+    /// Not enough free space on the device.
+    #[error("{}", t!("remote.no_space"))]
+    NoSpace,
+    /// A copy didn't come out whole (its size isn't the original's), and was removed.
+    #[error("{}", t!("remote.incomplete"))]
+    Incomplete,
+    /// Part of a file stayed on the device and couldn't be removed (it went away, or refused).
+    #[error("{}", t!("remote.left_behind", name = .0))]
+    LeftBehind(String),
     /// The phone refused access: its screen is locked, or it isn't sharing files.
     #[error("{}", t!("remote.locked"))]
     Locked,
     /// The device was disconnected.
     #[error("{}", t!("remote.device_gone"))]
     DeviceGone,
+    /// The device is there but doesn't answer. It often takes plugging it in again: a phone whose
+    /// transfer was cut off answers no program until then.
+    #[error("{}", t!("remote.device_silent"))]
+    DeviceSilent,
     /// The server answered with an error of its own.
     #[error("{}", t!("remote.server", reason = .0))]
     Server(String),
@@ -114,9 +140,10 @@ impl RemoteError {
             | Self::LoginFailed
             | Self::HostKeyUnknown(_)
             | Self::HostKeyChanged(_)
-            // The sign-in dialog is where the user can allow plain http for the location, and
-            // being sent on to another server.
+            // The sign-in dialog is where the user can allow plain http or an old signature for
+            // the location, and being sent on to another server.
             | Self::Insecure
+            | Self::OldHostKey
             | Self::Elsewhere(_)
             | Self::BadKey(_) => FailKind::NeedsLogin,
             _ => FailKind::Other,
@@ -140,8 +167,10 @@ impl RemoteError {
             | Self::LoginFailed
             | Self::Locked => io::ErrorKind::PermissionDenied,
             Self::ReadOnly => io::ErrorKind::ReadOnlyFilesystem,
+            Self::Unsupported => io::ErrorKind::Unsupported,
+            Self::NoSpace => io::ErrorKind::StorageFull,
             Self::Exists => io::ErrorKind::AlreadyExists,
-            Self::Timeout => io::ErrorKind::TimedOut,
+            Self::Timeout | Self::DeviceSilent => io::ErrorKind::TimedOut,
             Self::Cancelled => io::ErrorKind::Interrupted,
             Self::Local(err) => err.kind(),
             _ => io::ErrorKind::Other,

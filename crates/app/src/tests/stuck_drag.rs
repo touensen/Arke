@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for presses whose release went to another window (`press_guard.rs`): a program
 //! opened by a double-click that comes up under the cursor, a release outside an inactive window.
 //! The press must not stay armed, so no later move starts a drag and no later click drops one.

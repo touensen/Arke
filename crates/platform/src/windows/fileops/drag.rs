@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Dragging files out to other programs: the data object, Windows' drag loop, and the drop
 //! source that hands the drag back to Arke when the cursor returns to its window.
 
@@ -267,6 +271,29 @@ pub fn drag_object_out(
     effects: windows::Win32::System::Ole::DROPEFFECT,
 ) -> Result<Option<DragOutcome>, PlatformError> {
     run_drag(data, image, after_lost_press, effects, None)
+}
+
+/// Where the window system says a finger is on the screen while one is down.
+type TouchProbe = fn() -> Option<(i32, i32)>;
+
+static TOUCH_PROBE: std::sync::OnceLock<TouchProbe> = std::sync::OnceLock::new();
+
+/// Tells drags out how to find out whether a finger is down (#1621). Windows' drag loop reads the
+/// mouse buttons, and a finger holds none, so a drag begun with one would end at its first look.
+/// Set once, by whatever reports the touch screen; without it only the mouse holds a drag.
+pub fn follow_finger_with(probe: TouchProbe) {
+    let _ = TOUCH_PROBE.set(probe);
+}
+
+fn finger_down() -> bool {
+    TOUCH_PROBE.get().is_some_and(|probe| probe().is_some())
+}
+
+/// Whether a drag goes on, from the keys Windows reports: the left or right button is down, or a
+/// finger is (asked only when no button is, so a mouse drag costs nothing more).
+fn button_held(keys: u32, finger: impl FnOnce() -> bool) -> bool {
+    use windows::Win32::System::SystemServices::{MK_LBUTTON, MK_RBUTTON};
+    keys & (MK_LBUTTON.0 | MK_RBUTTON.0) != 0 || finger()
 }
 
 /// The window under the pointer of a drag out, and what its program says to the data.
@@ -793,7 +820,7 @@ mod drag_source {
     };
     use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::System::Ole::{DROPEFFECT, IDropSource, IDropSource_Impl};
-    use windows::Win32::System::SystemServices::{MK_LBUTTON, MK_RBUTTON, MODIFIERKEYS_FLAGS};
+    use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
     use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos, SetCursorPos};
     use windows::core::{BOOL, HRESULT};
 
@@ -962,7 +989,7 @@ mod drag_source {
                 self.end.set(super::End::Escape);
                 return DRAGDROP_S_CANCEL;
             }
-            let down = keys.0 & (MK_LBUTTON.0 | MK_RBUTTON.0) != 0;
+            let down = super::button_held(keys.0, super::finger_down);
             if !down && !self.again.get() {
                 let refused = self.over.borrow_mut().released();
                 if let Some(over) = refused {
@@ -1036,6 +1063,19 @@ mod drag_tests {
 
     use crate::windows::fileops::Com;
     use crate::windows::fileops::clipboard::parse_hdrop;
+
+    /// A finger holds a drag as a button does, and is only asked when no button is down (#1621).
+    #[test]
+    fn a_finger_holds_a_drag_like_a_button() {
+        use windows::Win32::System::SystemServices::{MK_LBUTTON, MK_RBUTTON, MK_SHIFT};
+        assert!(button_held(MK_LBUTTON.0, || panic!("a button is down")));
+        assert!(button_held(MK_RBUTTON.0 | MK_SHIFT.0, || panic!(
+            "a button is down"
+        )));
+        assert!(button_held(MK_SHIFT.0, || true));
+        assert!(!button_held(MK_SHIFT.0, || false));
+        assert!(!button_held(0, || false));
+    }
 
     /// Each way a drag out can end has its own line, naming the program a drop went to.
     #[test]

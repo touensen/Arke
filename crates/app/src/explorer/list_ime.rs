@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Input method text in the file list: type-ahead in Chinese, Japanese or Korean, as in File
 //! Explorer. While the list has the keyboard it takes text input, so an input method composes
 //! there; what it composes shows in a small box under the cursor item and selects nothing, and
@@ -227,8 +231,18 @@ impl EntityInputHandler for Explorer {
         // A space that comes as a character rather than a key: remote desktop tools send what is
         // typed as characters (VK_PACKET), so the Space key's binding (Quick Look) never saw it.
         // Outside a name being typed it is the key, bound as the user set it.
-        if text == " " && !self.typeahead.is_typing(std::time::Instant::now()) {
+        // A key an input method took (a Chinese one takes Space) gives no key event, only this
+        // text, after the key message: whether that message was the keyboard repeating a held key
+        // is what the window knows (`last_key_down_repeated`).
+        let repeated = window.last_key_down_repeated();
+        // Full-width typing makes the wide space of it, which is the same key (#2790).
+        let space = matches!(text, " " | "\u{3000}");
+        if space && !self.typeahead.is_typing(std::time::Instant::now()) {
             if self.list_ime.forwarding_space.get() {
+                return;
+            }
+            // A held Space is one press, as a key event of it would be (#1801).
+            if repeated {
                 return;
             }
             let forwarding = Rc::clone(&self.list_ime.forwarding_space);
@@ -247,7 +261,11 @@ impl EntityInputHandler for Explorer {
             });
             return;
         }
-        self.type_ahead(text, false, cx);
+        // Alt let go after keys of the number pad makes a character of its own, which nobody may
+        // have meant to type (Alt+Left sent as the pad's 4): no sound says that nothing is named
+        // so (#2719).
+        let quiet = repeated || window.text_is_alt_code();
+        self.type_ahead(text, quiet, cx);
     }
 
     /// Text being composed: shown, and nothing is selected until it is committed.

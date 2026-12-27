@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Texts built into the exe compressed (`build.rs`): the interface texts of `locales/*.yml`, the
 //! changelogs and the license texts. Each is unpacked when something first asks for it.
 //!
@@ -20,7 +24,8 @@ const KEYS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/keys.z"));
 /// What stands for a text a language doesn't have.
 const NONE: &str = "\u{1}";
 
-/// The languages Arke has texts in (`en`, `zh-TW`...).
+/// The languages Arke has texts in (`en`, `zh-TW`...): those of `locales/*.yml`, which are the
+/// languages of `arke_lang` (a test checks it).
 #[cfg_attr(
     not(target_os = "linux"),
     expect(
@@ -133,7 +138,15 @@ mod tests {
     fn every_text_comes_out_as_written() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/locales");
         let written = rust_i18n_support::load_locales(dir, |_| false);
-        assert!(written.len() >= 10, "{} languages", written.len());
+        // The files have the languages of the list, no more and no fewer (`arke_lang::LANGS`).
+        let mut files: Vec<&str> = written.keys().map(String::as_str).collect();
+        files.sort_unstable();
+        let mut listed: Vec<&str> = arke_lang::codes().collect();
+        listed.sort_unstable();
+        assert_eq!(
+            files, listed,
+            "the locale files and the language list differ"
+        );
         assert_eq!(Packed.available_locales().len(), written.len());
         for (locale, texts) in written {
             assert!(texts.len() > 1000, "{locale} has {} texts", texts.len());

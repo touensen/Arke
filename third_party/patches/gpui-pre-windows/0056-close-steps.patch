@@ -1,0 +1,543 @@
+Arke: a window lets go of its accessibility adapter, Direct Manipulation (stopped, its event handler removed, abandoned, deactivated) and the renderer's composition and swap chains in WM_DESTROY, while the window still exists, instead of as its state is dropped after the window is gone (#1409: closing the last window froze the UI thread in that task). A released renderer neither draws nor resizes; a lost device and a destroyed window share drop_surface. Each step of closing a window is named for the stall log and timed (close_steps.rs), and a main window logs one line with the steps' times.
+
+diff --git a/src/close_steps.rs b/src/close_steps.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..331d2c7dc48712d84d58d5040cabf4c4fa1950d0
+--- /dev/null
++++ b/src/close_steps.rs
+@@ -0,0 +1,105 @@
++//! Arke: closing a window as named steps (#1409).
++//!
++//! A window's `WM_DESTROY` lets go of what ties it to the rest of the system (its drop target, the
++//! app's close handlers, accessibility, Direct Manipulation, the renderer's composition and swap
++//! chains), and the task that destroys it lets go of the rest. Each step is marked on the UI
++//! thread as its own work (`ui_activity.rs`), so when one never returns the stall log says which
++//! ("UI thread still busy after 3000 ms: window close: renderer"). Before, the whole of it was one
++//! task, or a part of `WM_DESTROY` that a nested message had marked idle, and the log couldn't
++//! tell where a close that froze Arke had stopped. The steps are timed too, for one line in the
++//! log as a window's own steps end.
++//!
++//! Marks don't nest: a step that dispatches messages (the app's close handlers can) is idle from
++//! the first one on, like any other work.
++
++use std::time::{Duration, Instant};
++
++/// What every step's name starts with, left out of [`CloseSteps::summary`].
++const PREFIX: &str = "window close: ";
++
++/// The steps of one window's close run so far, with how long each took.
++#[derive(Default)]
++pub(crate) struct CloseSteps {
++    steps: Vec<(&'static str, Duration)>,
++}
++
++impl CloseSteps {
++    /// Runs `step`, marked on the UI thread as `name` (one of the `CLOSE_` names in
++    /// `ui_activity.rs`) until it returns, and notes how long it took.
++    pub(crate) fn run<T>(&mut self, name: &'static &'static str, step: impl FnOnce() -> T) -> T {
++        let started = Instant::now();
++        let result = {
++            let _busy = crate::ui_activity::event(name);
++            step()
++        };
++        self.steps.push((*name, started.elapsed()));
++        result
++    }
++
++    /// The steps for the log, in the order they ran: "1.2 ms: drop target 0.1 ms, renderer
++    /// 1.1 ms".
++    pub(crate) fn summary(&self) -> String {
++        let total: Duration = self.steps.iter().map(|&(_, took)| took).sum();
++        let steps = self
++            .steps
++            .iter()
++            .map(|&(name, took)| {
++                format!(
++                    "{} {}",
++                    name.strip_prefix(PREFIX).unwrap_or(name),
++                    millis(took)
++                )
++            })
++            .collect::<Vec<_>>()
++            .join(", ");
++        format!("{}: {steps}", millis(total))
++    }
++}
++
++fn millis(duration: Duration) -> String {
++    format!("{:.1} ms", duration.as_secs_f64() * 1000.0)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::ui_activity::{CLOSE_DIRECT_MANIPULATION, CLOSE_RENDERER, UiWork, ui_activity};
++
++    /// The UI thread's mark, read again while it is being changed.
++    fn current_work() -> Option<UiWork> {
++        loop {
++            if let Some(activity) = ui_activity() {
++                return activity.work;
++            }
++        }
++    }
++
++    #[test]
++    fn each_step_is_the_ui_threads_work_while_it_runs() {
++        let mut steps = CloseSteps::default();
++        let during = steps.run(&CLOSE_DIRECT_MANIPULATION, current_work);
++        assert_eq!(during, Some(UiWork::Event(CLOSE_DIRECT_MANIPULATION)));
++        let answer = steps.run(&CLOSE_RENDERER, || {
++            assert_eq!(current_work(), Some(UiWork::Event(CLOSE_RENDERER)));
++            42
++        });
++        assert_eq!(answer, 42, "a step's result comes back");
++        assert_eq!(current_work(), None, "idle once the step returned");
++        let names: Vec<&str> = steps.steps.iter().map(|(name, _)| *name).collect();
++        assert_eq!(names, [CLOSE_DIRECT_MANIPULATION, CLOSE_RENDERER]);
++    }
++
++    #[test]
++    fn the_summary_lists_the_steps_in_order_with_the_total() {
++        let steps = CloseSteps {
++            steps: vec![
++                ("window close: drop target", Duration::from_micros(100)),
++                ("window close: renderer", Duration::from_micros(1_230)),
++            ],
++        };
++        assert_eq!(
++            steps.summary(),
++            "1.3 ms: drop target 0.1 ms, renderer 1.2 ms"
++        );
++    }
++}
+diff --git a/src/direct_manipulation.rs b/src/direct_manipulation.rs
+index 597624a8be933a895787e33150307b5d41ef1781..35ff21ab3ddb89e9e62634ef6e22289a3d0b60d9 100644
+--- a/src/direct_manipulation.rs
++++ b/src/direct_manipulation.rs
+@@ -22,7 +22,9 @@ pub(crate) struct DirectManipulationHandler {
+     manager: IDirectManipulationManager,
+     update_manager: IDirectManipulationUpdateManager,
+     viewport: IDirectManipulationViewport,
+-    _handler_cookie: u32,
++    handler_cookie: u32,
++    /// Arke: [`Self::release`] ran; nothing is asked of Direct Manipulation after it.
++    released: Cell<bool>,
+     window: HWND,
+     scale_factor: Rc<Cell<f32>>,
+     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
+@@ -86,7 +88,8 @@ impl DirectManipulationHandler {
+                 manager,
+                 update_manager,
+                 viewport,
+-                _handler_cookie: handler_cookie,
++                handler_cookie,
++                released: Cell::new(false),
+                 window,
+                 scale_factor,
+                 pending_events,
+@@ -100,6 +103,9 @@ impl DirectManipulationHandler {
+     }
+ 
+     pub fn on_pointer_hit_test(&self, wparam: WPARAM) {
++        if self.released.get() {
++            return;
++        }
+         unsafe {
+             let pointer_id = wparam.loword() as u32;
+             let mut pointer_type = POINTER_INPUT_TYPE::default();
+@@ -111,11 +117,34 @@ impl DirectManipulationHandler {
+     }
+ 
+     pub fn update(&self) {
++        if self.released.get() {
++            return;
++        }
+         unsafe {
+             self.update_manager.Update(None).log_err();
+         }
+     }
+ 
++    /// Arke: stops any gesture and lets Direct Manipulation go of the window, in the order it
++    /// expects: the viewport stopped and its event handler removed before it is abandoned, then
++    /// the manager deactivated for the window. Called from `WM_DESTROY`, while the window still
++    /// exists (`release_window_resources`); upstream did it only as the window's state was
++    /// dropped, after the window was gone, and never removed the handler, whose callbacks go
++    /// through that window (#1409). Once: later calls, and the drop, do nothing.
++    pub fn release(&self) {
++        if self.released.replace(true) {
++            return;
++        }
++        unsafe {
++            self.viewport.Stop().log_err();
++            self.viewport
++                .RemoveEventHandler(self.handler_cookie)
++                .log_err();
++            self.viewport.Abandon().log_err();
++            self.manager.Deactivate(self.window).log_err();
++        }
++    }
++
+     /// Arke: whether a gesture is running or gliding on. Its updates are only read when the
+     /// window draws, so the window keeps drawing until the gesture ends; an idle window would
+     /// otherwise read one update and stop (#258).
+@@ -130,11 +159,8 @@ impl DirectManipulationHandler {
+ 
+ impl Drop for DirectManipulationHandler {
+     fn drop(&mut self) {
+-        unsafe {
+-            self.viewport.Stop().log_err();
+-            self.viewport.Abandon().log_err();
+-            self.manager.Deactivate(self.window).log_err();
+-        }
++        // Arke: a window that got `WM_DESTROY` has done this already.
++        self.release();
+     }
+ }
+ 
+diff --git a/src/directx_renderer.rs b/src/directx_renderer.rs
+index 35e7d124d77ac70fa82e493345eefa55432010c0..160e51958b767e96ca293d912933b394ae331c7f 100644
+--- a/src/directx_renderer.rs
++++ b/src/directx_renderer.rs
+@@ -70,6 +70,9 @@ pub(crate) struct DirectXRenderer {
+     /// In that case we want to discard the first frame that we draw as we got reset in the middle of a frame
+     /// meaning we lost all the allocated gpu textures and scene resources.
+     skip_draws: bool,
++    /// Arke: the window was destroyed and its swap chains and composition let go
++    /// (`release_window_resources`); nothing draws again.
++    released: bool,
+ }
+ 
+ /// Direct3D objects
+@@ -305,9 +308,38 @@ impl DirectXRenderer {
+             height: 1,
+             pending_size: None,
+             skip_draws: false,
++            released: false,
+         })
+     }
+ 
++    /// Arke: lets go of what ties this renderer to its window (the composition target and visuals,
++    /// the swap chains, the textures other processes share, the back buffer the shared device
++    /// context may still have bound) while the window still exists: called from `WM_DESTROY`
++    /// (`release_window_resources`). Upstream let them go only as the window's state was dropped,
++    /// in a task after the window was gone (#1409). The device, the atlas and the pipelines go with
++    /// the renderer. Nothing draws after this, and a second call does nothing.
++    pub(crate) fn release_window_resources(&mut self) {
++        if std::mem::replace(&mut self.released, true) {
++            return;
++        }
++        self.pending_size = None;
++        self.drop_surface();
++    }
++
++    /// Arke: drops what this renderer draws to, for a lost device (`handle_device_lost_impl`) and a
++    /// destroyed window (`release_window_resources`): the back buffer unbound from the device
++    /// context the windows share (every frame binds its own target in `pre_draw`, so no other
++    /// window loses anything), the swap chain and its views, the composition target and visuals
++    /// (and the Windows 10 top border's swap chain), and the textures other processes share.
++    fn drop_surface(&mut self) {
++        if let Some(devices) = &self.devices {
++            unsafe { devices.device_context.OMSetRenderTargets(None, None) };
++        }
++        self.resources.take();
++        self.direct_composition.take();
++        self.shared_textures = SharedTextures::default();
++    }
++
+     pub(crate) fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+         self.atlas.clone()
+     }
+@@ -401,6 +433,10 @@ impl DirectXRenderer {
+     }
+ 
+     fn handle_device_lost_impl(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
++        // Arke: a window that is gone gets nothing new to draw with (`release_window_resources`).
++        if self.released {
++            return Ok(());
++        }
+         let disable_direct_composition = self.direct_composition.is_none();
+ 
+         unsafe {
+@@ -411,9 +447,10 @@ impl DirectXRenderer {
+                     .log_err();
+             }
+ 
+-            self.resources.take();
++            // Arke: the shared textures were opened on the lost device; the next frame that draws
++            // them opens them again.
++            self.drop_surface();
+             if let Some(devices) = &self.devices {
+-                devices.device_context.OMSetRenderTargets(None, None);
+                 devices.device_context.ClearState();
+                 devices.device_context.Flush();
+                 #[cfg(debug_assertions)]
+@@ -421,10 +458,6 @@ impl DirectXRenderer {
+                     .context("Failed to report live objects after device lost")
+                     .log_err();
+             }
+-
+-            self.direct_composition.take();
+-            // Arke: opened on the lost device; the next frame that draws them opens them again.
+-            self.shared_textures = SharedTextures::default();
+             self.devices.take();
+         }
+ 
+@@ -484,6 +517,10 @@ impl DirectXRenderer {
+         // zed#63821
+         top_border_height: u32,
+     ) -> Result<()> {
++        // Arke: the window is gone (`release_window_resources`).
++        if self.released {
++            return Ok(());
++        }
+         if self.skip_draws {
+             // skip drawing this frame, we just recovered from a device lost event
+             // and so likely do not have the textures anymore that are required for drawing
+@@ -800,6 +837,12 @@ impl DirectXRenderer {
+ 
+     /// Arke: gives the swap chain the size `resize` last noted, if any. Called before each frame.
+     pub(crate) fn apply_pending_resize(&mut self) -> Result<()> {
++        // Arke: a window that is gone has no swap chain to resize; failing here would invalidate
++        // the devices of every other window.
++        if self.released {
++            self.pending_size = None;
++            return Ok(());
++        }
+         match self.pending_size.take() {
+             Some(new_size) => self.resize_buffers(new_size),
+             None => Ok(()),
+@@ -2962,6 +3005,51 @@ mod tests {
+         assert!(!is_opaque_rectangle(&gradient));
+     }
+ 
++    /// Arke (#1409): a window's renderer lets go of its composition and swap chains as the window
++    /// is destroyed. Asked to resize or draw after that, it does nothing, and fails in no way that
++    /// would invalidate the devices every other window draws with.
++    #[test]
++    fn a_released_renderer_neither_resizes_nor_draws() -> Result<()> {
++        use windows::Win32::UI::WindowsAndMessaging::{
++            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPED,
++        };
++        let devices = DirectXDevices::new()?;
++        let hwnd = unsafe {
++            CreateWindowExW(
++                WINDOW_EX_STYLE(0),
++                windows::core::w!("STATIC"),
++                None,
++                WS_OVERLAPPED,
++                0,
++                0,
++                64,
++                64,
++                None,
++                None,
++                None,
++                None,
++            )
++        }?;
++        // A session without composition can't make the renderer at all: nothing to test there.
++        let Ok(mut renderer) = DirectXRenderer::new(hwnd, &devices, false) else {
++            unsafe { DestroyWindow(hwnd) }?;
++            return Ok(());
++        };
++        renderer.release_window_resources();
++        assert!(renderer.resources.is_none());
++        assert!(renderer.direct_composition.is_none());
++
++        renderer.resize(size(DevicePixels(32), DevicePixels(32)));
++        renderer.apply_pending_resize()?;
++        assert_eq!((renderer.width, renderer.height), (1, 1), "nothing resized");
++        renderer.draw(&Scene::default(), WindowBackgroundAppearance::Opaque, 0)?;
++        // Once is enough; the window's own drop comes later and finds nothing left to do.
++        renderer.release_window_resources();
++        unsafe { DestroyWindow(hwnd) }?;
++        drop(renderer);
++        Ok(())
++    }
++
+     #[test]
+     fn new_devices_start_with_an_empty_cache() -> Result<()> {
+         let Some(device) = warp_device() else {
+diff --git a/src/events.rs b/src/events.rs
+index f20e60c56ba4706afb250c4d94ce11c2aedd195b..2483f96238c63ac6529d01ef11737ab19146d820 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -396,25 +396,29 @@ impl WindowsWindowInner {
+     }
+ 
+     fn handle_destroy_msg(&self, handle: HWND) -> Option<isize> {
++        // Arke: each step is named for the stall log and timed (`close_steps.rs`, #1409).
++        let mut steps = CloseSteps::default();
+         // Arke: the registered drop target holds this window's state, renderer and GPU memory
+         // included, and OLE lets go of it only if told while the window still exists. A window
+         // closed from its title bar was gone by the time upstream told it (when the app drops
+         // the window), so each one kept some 90 MB of GPU memory for as long as the app ran.
+         // Popups take no drops (see `WindowsWindow::new`).
+         if !self.popup {
+-            unsafe { windows::Win32::System::Ole::RevokeDragDrop(handle) }.log_err();
++            steps.run(&crate::ui_activity::CLOSE_DROP_TARGET, || {
++                unsafe { windows::Win32::System::Ole::RevokeDragDrop(handle) }.log_err()
++            });
+         }
+         let callback = { self.state.callbacks.close.take() };
+         // Re-enable parent window if this was a modal dialog
+         if let Some(parent_hwnd) = self.parent_hwnd {
+-            unsafe {
++            steps.run(&crate::ui_activity::CLOSE_OWNER, || unsafe {
+                 let _ = EnableWindow(parent_hwnd, true);
+                 let _ = SetForegroundWindow(parent_hwnd);
+-            }
++            });
+         }
+ 
+         if let Some(callback) = callback {
+-            callback();
++            steps.run(&crate::ui_activity::CLOSE_HANDLERS, callback);
+         }
+         unsafe {
+             PostMessageW(
+@@ -425,6 +429,14 @@ impl WindowsWindowInner {
+             )
+             .log_err();
+         }
++        // Arke: accessibility, Direct Manipulation and the renderer let go of the window while it
++        // still exists (#1409).
++        self.release_window_resources(&mut steps);
++        if self.popup {
++            log::debug!("popup closed in {}", steps.summary());
++        } else {
++            log::info!("window closed in {}", steps.summary());
++        }
+         Some(0)
+     }
+ 
+diff --git a/src/gpui_windows.rs b/src/gpui_windows.rs
+index 3102aac21ba53f6bf860ffbab48c3e0a9959016b..cf91ff935098d1a31a10b33b33cc707177353d70 100644
+--- a/src/gpui_windows.rs
++++ b/src/gpui_windows.rs
+@@ -1,6 +1,7 @@
+ #![cfg(target_os = "windows")]
+ 
+ mod clipboard;
++mod close_steps;
+ mod destination_list;
+ mod dialog;
+ mod direct_manipulation;
+@@ -27,6 +28,7 @@ mod window;
+ mod wrapper;
+ 
+ pub(crate) use clipboard::*;
++pub(crate) use close_steps::*;
+ pub(crate) use destination_list::*;
+ pub(crate) use direct_write::*;
+ pub(crate) use directx_atlas::*;
+diff --git a/src/ui_activity.rs b/src/ui_activity.rs
+index 9affebf0f6157c0b6db7c32e31a1c3ab9fb893ca..756fe832daee7ce67571469701aa7d9b58bbdd16 100644
+--- a/src/ui_activity.rs
++++ b/src/ui_activity.rs
+@@ -1,7 +1,8 @@
+ //! Arke: what the UI thread is busy with, for the app to notice when it stops answering.
+ //!
+ //! The UI thread marks each piece of work as it starts it (a window message, a key press
+-//! translated in the message loop, a foreground task, OLE calling a window's drop target) and
++//! translated in the message loop, a foreground task, OLE calling a window's drop target, a step
++//! of closing a window) and
+ //! marks itself idle as the work returns; [`ui_activity`] reads the mark from any other thread.
+ //! Arke reads it from a background thread and logs work that kept the thread for longer than half
+ //! a second (`crates/app/src/ui_stall.rs`); while the UI thread idles that thread sleeps in
+@@ -61,7 +62,7 @@ pub enum UiWork {
+     /// A foreground task, by where it was spawned.
+     Task(&'static Location<'static>),
+     /// Something else Windows calls the UI thread for, such as OLE asking a window's drop target
+-    /// about a drag from another program.
++    /// about a drag from another program, or a step of closing a window.
+     Event(&'static str),
+ }
+ 
+@@ -72,6 +73,17 @@ pub(crate) static DRAG_OVER: &str = "OLE DragOver";
+ pub(crate) static DRAG_LEAVE: &str = "OLE DragLeave";
+ pub(crate) static DROP: &str = "OLE Drop";
+ 
++/// The steps of closing a window (`close_steps.rs`), for [`event`]: each is its own work, so the
++/// stall log names the one that never returns (#1409).
++pub(crate) static CLOSE_DROP_TARGET: &str = "window close: drop target";
++pub(crate) static CLOSE_OWNER: &str = "window close: owner enabled again";
++pub(crate) static CLOSE_HANDLERS: &str = "window close: the app's close handlers";
++pub(crate) static CLOSE_ACCESSIBILITY: &str = "window close: accessibility";
++pub(crate) static CLOSE_DIRECT_MANIPULATION: &str = "window close: Direct Manipulation";
++pub(crate) static CLOSE_RENDERER: &str = "window close: renderer";
++pub(crate) static CLOSE_DESTROY_WINDOW: &str = "window close: DestroyWindow";
++pub(crate) static CLOSE_REST: &str = "window close: the rest of its state";
++
+ /// The UI thread's mark as read at one moment.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub struct UiActivity {
+diff --git a/src/window.rs b/src/window.rs
+index de283fe8a317fbaf9050f4776510c07ada221797..b5919969c553810f19384dd25d48a41814565cbb 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -382,6 +382,37 @@ impl WindowsWindowInner {
+         }))
+     }
+ 
++    /// Arke: lets go of what ties the window to other parts of the system, while the window still
++    /// exists (`WM_DESTROY`, after the app's close handlers): its accessibility adapter (a screen
++    /// reader asking from then on gets Windows' default answer), Direct Manipulation (stopped,
++    /// its handler removed, deactivated for the window) and the renderer's composition and swap
++    /// chains. Upstream let them all go only as the window's state was dropped, in the task that
++    /// destroys the window (`WindowsWindow::drop`), when it was already gone; closing Arke's last
++    /// window then froze it now and then (#1409), in that task, and the log couldn't say in what.
++    /// Each is a named step (`close_steps.rs`); what is left goes with the state.
++    pub(crate) fn release_window_resources(&self, steps: &mut CloseSteps) {
++        steps.run(&crate::ui_activity::CLOSE_ACCESSIBILITY, || {
++            // Borrowed only while a screen reader's request is answered, never across this message;
++            // left to the drop if it were.
++            let adapter = self
++                .state
++                .a11y
++                .try_borrow_mut()
++                .ok()
++                .and_then(|mut a11y| a11y.take());
++            drop(adapter);
++        });
++        steps.run(&crate::ui_activity::CLOSE_DIRECT_MANIPULATION, || {
++            self.state.direct_manipulation.release()
++        });
++        steps.run(&crate::ui_activity::CLOSE_RENDERER, || {
++            // Borrowed only while a frame draws, which a destroyed window doesn't.
++            if let Ok(mut renderer) = self.state.renderer.try_borrow_mut() {
++                renderer.release_window_resources();
++            }
++        });
++    }
++
+     fn toggle_fullscreen(self: &Rc<Self>) {
+         let this = self.clone();
+         self.executor
+@@ -868,11 +899,21 @@ impl Drop for WindowsWindow {
+             .spawn(async move {
+                 this.dialog_owner.when_idle().await;
+                 let handle = this.hwnd;
+-                if !unsafe { IsWindow(Some(handle)) }.as_bool() {
+-                    return;
++                if unsafe { IsWindow(Some(handle)) }.as_bool() {
++                    // Arke (#1409): named for the stall log, as are the steps of `WM_DESTROY`,
++                    // which revokes the drop target and lets the window's resources go
++                    // (`handle_destroy_msg`). The messages it sends mark the thread idle as they
++                    // return.
++                    let _step =
++                        crate::ui_activity::event(&crate::ui_activity::CLOSE_DESTROY_WINDOW);
++                    unsafe { DestroyWindow(handle).log_err() };
+                 }
+-                // Arke: `WM_DESTROY` revokes the drop target (`handle_destroy_msg`).
+-                unsafe { DestroyWindow(handle).log_err() };
++                // Arke (#1409): the window's state is usually let go here, its last reference.
++                // A window closed from its title bar was destroyed before this task ran; this
++                // used to be where all of it went, after the window was gone (now in
++                // `WM_DESTROY`, see `release_window_resources`).
++                let _step = crate::ui_activity::event(&crate::ui_activity::CLOSE_REST);
++                drop(this);
+             })
+             .detach();
+     }

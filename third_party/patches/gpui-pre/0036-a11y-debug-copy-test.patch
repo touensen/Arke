@@ -1,0 +1,21 @@
+test(gpui): draw frames directly in the a11y debug copy test
+
+
+diff --git a/src/window.rs b/src/window.rs
+index b2c1bacdf3eb21156c61dbbff35acb1cd903e2fc..e489f2f3c66170e107c4c615b7c409dc6f1ba19a 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -9509,10 +9509,11 @@ mod tests {
+     #[gpui::test]
+     fn a11y_debug_tree_is_kept_only_when_asked(cx: &mut TestAppContext) {
+         let window = cx.add_window(|_, _| EmptyView);
++        // The frame after a screen reader connects builds the tree; draw past it.
+         let draw = |cx: &mut TestAppContext| {
+             for _ in 0..3 {
+-                window.update(cx, |_, window, _| window.refresh()).unwrap();
+-                cx.run_until_parked();
++                cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
++                    .unwrap();
+             }
+         };
+         let kept = |cx: &mut TestAppContext| {

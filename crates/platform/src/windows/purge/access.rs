@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Whether "access denied" while emptying the Recycle Bin is a missing permission (#1218).
 //!
 //! Right after an item goes to the bin, the shell, the indexer or a scanner may still hold it, and

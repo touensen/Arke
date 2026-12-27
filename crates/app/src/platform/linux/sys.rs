@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Linux's answers to the system queries (`platform/sys.rs`). Those defined or imported here are
 //! ported; the glob takes `unported/sys.rs`'s stand-ins for the rest, which the names here shadow.
 
@@ -10,6 +14,7 @@ pub(crate) use arke_platform::linux::gvfs_devices::Gvfs as SystemPortable;
 pub(crate) use arke_platform::linux::locale::{system_display_locale, ui_locale, user_locale_name};
 /// Remembered passwords: the desktop's keyring (Secret Service).
 pub(crate) use arke_platform::linux::secrets::SecretService as SystemSecrets;
+pub(crate) use arke_platform::linux::system::locale_encoding as ansi_encoding;
 /// Closes the descriptor of a ring of frames a video host handed over (`video_host.rs`).
 pub(crate) use arke_video::ring::close as close_shared_handle;
 
@@ -169,7 +174,19 @@ pub(crate) fn sync_ui_settings(cx: &mut gpui::App) {
 /// disk of this machine, and always for a network mount, whose every read waits on a round trip
 /// as a seek does. False when sysfs can't tell.
 pub(crate) fn drive_seeks(root: &std::path::Path) -> bool {
-    arke_platform::linux::disks::seeks(root).unwrap_or(false)
+    drive_seek_penalty(root) == Some(true)
+}
+
+/// [`drive_seeks`], with `None` when sysfs can't tell.
+pub(crate) fn drive_seek_penalty(root: &std::path::Path) -> Option<bool> {
+    arke_platform::linux::disks::seeks(root)
+}
+
+/// Whether watching a whole tree for changes costs nothing until something changes. Not here:
+/// inotify watches one folder at a time, so a tree watch first goes through every folder below
+/// (`arke_core::tree_watch`), a walk of its own.
+pub(crate) const fn tree_watch_is_free() -> bool {
+    false
 }
 
 /// The mount points of the fixed disks the user browses.
@@ -177,9 +194,24 @@ pub(crate) fn fixed_drive_roots() -> Vec<std::path::PathBuf> {
     arke_platform::linux::disks::fixed_roots(&arke_platform::paths::home())
 }
 
+/// The mount points of fixed disks the sidebar doesn't list, next to the `indexed` drives: part of
+/// this computer, so of "This PC" search.
+pub(crate) fn unlisted_fixed_roots(indexed: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
+    arke_platform::linux::disks::unlisted_fixed_roots(indexed, &arke_platform::paths::home())
+}
+
 /// The mount points of the network shares (NFS, SMB, sshfs, WebDAV...) the user browses.
 pub(crate) fn network_drive_roots() -> Vec<std::path::PathBuf> {
-    arke_platform::linux::disks::network_roots(&arke_platform::paths::home())
+    let mut roots = arke_platform::linux::disks::network_roots(&arke_platform::paths::home());
+    // Shares gvfs mounted (Arke's own "Connect to a shared folder", or the desktop's): each is a
+    // folder of gvfs's one mount, which the mount table can't tell apart (#2214).
+    let gvfs = arke_platform::linux::gvfs_devices::gvfs_root();
+    for share in arke_platform::linux::smb::shares(&gvfs) {
+        if !roots.contains(&share.folder) {
+            roots.push(share.folder);
+        }
+    }
+    roots
 }
 
 /// Whether `path` is on a network mount, from the mount table alone.
@@ -222,6 +254,16 @@ pub(crate) fn set_thread_background_priority() -> std::io::Result<()> {
     arke_platform::linux::system::set_thread_background_priority()
 }
 
+/// The program that replaced the running one on disk while it ran (a package manager upgraded
+/// Arke and the resident process kept the old file open, #1920): the kernel names the old file
+/// `<path> (deleted)` once it was unlinked or renamed over, so the new one is at `<path>`. `None`
+/// while the file is the one running.
+pub(crate) fn replaced_program() -> Option<std::path::PathBuf> {
+    let running = std::fs::read_link("/proc/self/exe").ok()?;
+    let path = std::path::PathBuf::from(running.to_str()?.strip_suffix(" (deleted)")?);
+    path.is_file().then_some(path)
+}
+
 /// Whether background work may run now: memory isn't short, the system isn't saving energy.
 pub(crate) fn background_work_ok() -> bool {
     arke_platform::linux::system::background_work_ok()
@@ -230,6 +272,11 @@ pub(crate) fn background_work_ok() -> bool {
 /// This process's memory use, as `/proc/self/status` tells it.
 pub(crate) fn memory_use() -> Option<(u64, u64, u64, u64)> {
     arke_platform::linux::system::memory_use()
+}
+
+/// The descriptors and threads this process holds, from `/proc/self`.
+pub(crate) fn resource_counts() -> crate::platform::types::ResourceCounts {
+    arke_platform::linux::system::resource_counts()
 }
 
 /// Whether NetworkManager says the connection is metered.

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Where Arke keeps its files: the one place that reads the variables naming the user's folders
 //! for programs, and adds Arke's own folder to them.
 //!
@@ -104,6 +108,23 @@ pub fn home() -> PathBuf {
     std::env::var_os(var).map_or_else(|| PathBuf::from(root), PathBuf::from)
 }
 
+/// This program's exe, for starting it again or naming it to the system: where it is now, when it
+/// was renamed or moved on its drive while it runs (Windows, `windows/own_exe.rs`), else the path
+/// it was started from. Elsewhere the system follows the move itself.
+///
+/// # Errors
+/// As `std::env::current_exe`.
+pub fn own_exe() -> std::io::Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        crate::windows::own_exe::path()
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::current_exe()
+    }
+}
+
 /// The folder next to `arke.exe` that holds everything in portable mode.
 pub const PORTABLE_DATA_DIR: &str = "data";
 
@@ -143,6 +164,21 @@ pub(crate) fn roaming_dir() -> Option<PathBuf> {
 /// Arke's local folder, or the portable `data` folder.
 pub fn local_dir() -> Option<PathBuf> {
     local_dir_in(portable_dir())
+}
+
+/// Every folder Arke keeps its own files in (roaming, local, cache; one `data` folder when
+/// portable), each once: what Arke writes there while it runs is left out of the search index.
+pub fn own_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for dir in [roaming_dir(), local_dir(), cache_dir()]
+        .into_iter()
+        .flatten()
+    {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
 }
 
 /// Arke's cache folder, or the portable `data` folder.
@@ -212,6 +248,22 @@ pub fn menu_icons_file() -> Option<PathBuf> {
     cache_file("menu-icons.bin")
 }
 
+/// `menu-learned.json` in the cache folder: what the menu hosts learned of this PC's menus.
+pub fn menu_learned_file() -> Option<PathBuf> {
+    cache_file("menu-learned.json")
+}
+
+/// `menu-rows.json` in the cache folder: what other programs' items in the context menu were last.
+pub fn menu_rows_file() -> Option<PathBuf> {
+    cache_file("menu-rows.json")
+}
+
+/// `menu-warm` in the cache folder: the empty files a menu host warms up with, there only while it
+/// does.
+pub fn menu_warm_dir() -> Option<PathBuf> {
+    cache_file("menu-warm")
+}
+
 /// `thumbs` in the cache folder: the thumbnail disk cache.
 pub fn thumbs_dir() -> Option<PathBuf> {
     cache_file("thumbs")
@@ -265,6 +317,9 @@ mod tests {
             assert_eq!(index_cache_file(), Some(dir.join("index.bin")));
             assert_eq!(media_meta_cache_file(), Some(dir.join("media-meta.bin")));
             assert_eq!(menu_icons_file(), Some(dir.join("menu-icons.bin")));
+            assert_eq!(menu_learned_file(), Some(dir.join("menu-learned.json")));
+            assert_eq!(menu_rows_file(), Some(dir.join("menu-rows.json")));
+            assert_eq!(menu_warm_dir(), Some(dir.join("menu-warm")));
             assert_eq!(thumbs_dir(), Some(dir.join("thumbs")));
             assert_eq!(updates_dir(), Some(dir.join("updates")));
         } else {

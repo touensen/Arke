@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The user's own folders (desktop, downloads, documents...) as `xdg-user-dirs` names them in
 //! `$XDG_CONFIG_HOME/user-dirs.dirs`, in the user's language (`~/桌面`, `~/Downloads`).
 

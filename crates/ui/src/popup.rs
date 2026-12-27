@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Menus in windows of their own.
 //!
 //! A menu level, each submenu, and the dropdown lists that are menus are each a borderless popup
@@ -16,6 +20,8 @@
 //!   that level, never past the levels further out; if neither side fits it covers its parent,
 //!   as in Windows ([`place_beside`]);
 //! - under a control (a dropdown): below it, or above when it doesn't fit ([`place_below`]).
+//! - over a control at the bottom of a window: above it, or below when it doesn't fit
+//!   ([`place_above`]).
 //!
 //! The owner keeps the menu state; a popup's content is drawn from it on every frame, so rows
 //! filled in later show up in the popup, which then fits itself to them. A popup closes itself
@@ -179,6 +185,37 @@ pub(crate) fn place_beside(
     (ScreenRect::new(x, y, width, height), goes_left)
 }
 
+/// [`place_beside`] for a submenu drawn in its own window's content rather than in a popup (a
+/// flyout's): beside the panel `parent`, its first row at `top`, the whole of it `size`, inside
+/// `room`; all in the window's logical pixels. Returns its top-left corner and whether it opens
+/// to the left.
+pub fn place_in_window(
+    parent: Bounds<Pixels>,
+    top: Pixels,
+    size: Size<Pixels>,
+    room: Bounds<Pixels>,
+) -> (Point<Pixels>, bool) {
+    let rect = |b: Bounds<Pixels>| ScreenRect {
+        left: phys(f32::from(b.left()), 1.),
+        top: phys(f32::from(b.top()), 1.),
+        right: phys(f32::from(b.right()), 1.),
+        bottom: phys(f32::from(b.bottom()), 1.),
+    };
+    let size = (
+        f32::from(size.width).ceil() as i32,
+        f32::from(size.height).ceil() as i32,
+    );
+    let (place, left) = place_beside(
+        rect(parent),
+        phys(f32::from(top), 1.),
+        size,
+        rect(room),
+        false,
+        phys(OVERLAP, 1.),
+    );
+    (point(px(place.left as f32), px(place.top as f32)), left)
+}
+
 /// A dropdown under `control`, `gap` below it; above when it doesn't fit below but does above.
 /// Left edges line up, or right edges with `align_right`; kept inside `work`.
 pub(crate) fn place_below(
@@ -205,14 +242,34 @@ pub(crate) fn place_below(
     ScreenRect::new(x, y, width, height)
 }
 
+/// A list over `control`, `gap` above it; below when it doesn't fit above but does below, else as
+/// near as `work` leaves room. Left edges line up.
+pub(crate) fn place_above(
+    control: ScreenRect,
+    size: (i32, i32),
+    work: ScreenRect,
+    gap: i32,
+) -> ScreenRect {
+    let (width, height) = size;
+    let above = control.top - gap - height;
+    let below = control.bottom + gap;
+    let y = if above >= work.top || below + height > work.bottom {
+        above.max(work.top)
+    } else {
+        below
+    };
+    let x = control.left.min(work.right - width).max(work.left);
+    ScreenRect::new(x, y, width, height)
+}
+
 /// Whether a panel placed at `panel` for `anchor` opened upward. At a point: when more of it is
 /// above the point than below, which is the case for a menu flipped up to fit ([`place_at`]) and
-/// for one too tall to fit either way that ends up mostly above the point. Under a control: when
+/// for one too tall to fit either way that ends up mostly above the point. By a control: when
 /// it went above it ([`place_below`]). A submenu never does: it is lined up with its row.
 fn opens_up(anchor: &Anchor, panel: ScreenRect) -> bool {
     match anchor {
         Anchor::At(_, y) => i64::from(panel.top) + i64::from(panel.bottom) < 2 * i64::from(*y),
-        Anchor::Below { control, .. } => panel.bottom <= control.top,
+        Anchor::Below { control, .. } | Anchor::Above { control } => panel.bottom <= control.top,
         Anchor::Beside { .. } => false,
     }
 }
@@ -239,6 +296,11 @@ pub enum Anchor {
         control: ScreenRect,
         /// Line up the right edges instead of the left ones.
         align_right: bool,
+    },
+    /// Over a control at the bottom of its window, in physical screen pixels; left edges line up.
+    Above {
+        /// The control, in physical screen pixels.
+        control: ScreenRect,
     },
 }
 
@@ -274,6 +336,8 @@ pub struct PopupState {
     panel: Cell<Option<Bounds<Pixels>>>,
     /// The panel's place on the screen, once placed.
     placed: Cell<Option<ScreenRect>>,
+    /// How often it was placed with its top elsewhere than before ([`Self::moves`]).
+    moves: Cell<u32>,
     /// The window's place (the panel and the room for its shadow).
     frame: Cell<Option<ScreenRect>>,
     left: Cell<bool>,
@@ -391,24 +455,43 @@ impl PopupState {
         self.opened_up.get()
     }
 
+    /// How often all of its rows moved on the screen since it opened: it grew, and was placed
+    /// again to fit, or to end at the point it opened up from.
+    pub const fn moves(&self) -> u32 {
+        self.moves.get()
+    }
+
+    /// Whether its window was placed on the screen and shown (asked to, after its first frame),
+    /// for the log. Not under Wayland, where the compositor places it.
+    pub const fn on_screen(&self) -> bool {
+        self.frame.get().is_some()
+    }
+
     /// The panel's place on the screen (physical pixels), once placed.
     #[cfg(any(test, feature = "test-support"))]
     pub const fn placed(&self) -> Option<ScreenRect> {
         self.placed.get()
     }
 
-    /// Tests: where the panel as last drawn is on the screen (physical pixels): its window's place
-    /// plus its place in the window.
-    #[cfg(any(test, feature = "test-support"))]
+    /// Where the panel as last drawn has its top left corner in `window`, which may be far outside
+    /// it, in the logical pixels of that window.
+    pub fn corner_in(&self, window: &Window) -> Option<Point<Pixels>> {
+        let at = self.drawn_on_screen()?;
+        Some(window_point(
+            content_origin(window),
+            (at.left as f32, at.top as f32),
+            window.scale_factor(),
+        ))
+    }
+
+    /// Where the panel as last drawn is on the screen (physical pixels): its window's place plus
+    /// its place in the window.
     pub(crate) fn drawn_on_screen(&self) -> Option<ScreenRect> {
         let (frame, panel) = (self.frame.get()?, self.panel.get()?);
         let scale = self.monitor.get().scale;
         let left = frame.left + phys(f32::from(panel.origin.x), scale);
         let top = frame.top + phys(f32::from(panel.origin.y), scale);
-        let size = (
-            (f32::from(panel.size.width) * scale).ceil() as i32,
-            (f32::from(panel.size.height) * scale).ceil() as i32,
-        );
+        let size = phys_size(panel.size, scale);
         Some(ScreenRect::new(left, top, size.0, size.1))
     }
 
@@ -422,10 +505,7 @@ impl PopupState {
     fn target(&self, panel: Size<Pixels>) -> Option<(ScreenRect, bool)> {
         let monitor = self.monitor.get();
         let scale = monitor.scale;
-        let size = (
-            (f32::from(panel.width) * scale).ceil() as i32,
-            (f32::from(panel.height) * scale).ceil() as i32,
-        );
+        let size = phys_size(panel, scale);
         let work = monitor.work;
         Some(match &self.anchor {
             Anchor::At(x, y) => match self.moved_to.get() {
@@ -437,6 +517,10 @@ impl PopupState {
                 align_right,
             } => (
                 place_below(*control, size, work, *align_right, phys(DROP_GAP, scale)),
+                false,
+            ),
+            Anchor::Above { control } => (
+                place_above(*control, size, work, phys(DROP_GAP, scale)),
                 false,
             ),
             Anchor::Beside { parent, row, pad } => {
@@ -485,6 +569,9 @@ impl PopupState {
             right: panel.right + phys(SHADOW_X, scale),
             bottom: panel.bottom + phys(SHADOW_BOTTOM, scale),
         };
+        if self.placed.get().is_some_and(|was| was.top != panel.top) {
+            self.moves.set(self.moves.get().wrapping_add(1));
+        }
         self.placed.set(Some(panel));
         self.frame.set(Some(frame));
         self.left.set(left);
@@ -529,12 +616,7 @@ impl PopupState {
             frame.top as f32 + f32::from(position.y) * scale,
         );
         main.update(cx, |_, window, _| {
-            let origin = window.bounds().origin;
-            let main_scale = window.scale_factor();
-            let at = point(
-                px(screen.0 / main_scale) - origin.x,
-                px(screen.1 / main_scale) - origin.y,
-            );
+            let at = window_point(content_origin(window), screen, window.scale_factor());
             Bounds::new(Point::default(), window.viewport_size())
                 .contains(&at)
                 .then_some(at)
@@ -558,12 +640,34 @@ fn phys(logical: f32, scale: f32) -> i32 {
     (logical * scale).round() as i32
 }
 
-/// What a popup needs of window `owner`: its origin and scale, and under Wayland the size of the
-/// output it is on (logical pixels), all a popup learns of the screen there.
-fn read_owner(
-    owner: AnyWindowHandle,
-    cx: &mut App,
-) -> Option<(Point<Pixels>, f32, Option<Size<Pixels>>)> {
+/// A panel of `size` (logical pixels) in the physical pixels of a monitor at `scale`, rounded up
+/// so none of it is cut off.
+fn phys_size(size: Size<Pixels>, scale: f32) -> (i32, i32) {
+    (
+        (f32::from(size.width) * scale).ceil() as i32,
+        (f32::from(size.height) * scale).ceil() as i32,
+    )
+}
+
+/// What a popup needs of window `owner`.
+struct Owner {
+    /// Its origin as GPUI has it (logical pixels), which is all Wayland tells.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "only Wayland places popups by it")
+    )]
+    origin: Point<Pixels>,
+    /// Where its content starts on the screen ([`content_origin`]).
+    content: (i32, i32),
+    /// Its scale.
+    scale: f32,
+    /// Under Wayland, the size of the output it is on (logical pixels), all a popup learns of the
+    /// screen there.
+    wayland_display: Option<Size<Pixels>>,
+}
+
+/// What a popup needs of window `owner` ([`Owner`]).
+fn read_owner(owner: AnyWindowHandle, cx: &mut App) -> Option<Owner> {
     owner
         .update(cx, |_, window, cx| {
             // An X11 owner (its window has an id) has X11 popups, which X11 gives no monitor's
@@ -583,11 +687,23 @@ fn read_owner(
                 let _ = cx;
                 None
             };
-            (
-                window.bounds().origin,
-                window.scale_factor(),
+            let content = content_origin(window);
+            let kept = kept_origin(window);
+            // More than rounding apart: GPUI's copy is behind, and popups placed by it would land
+            // elsewhere (#2180).
+            if (content.0 - kept.0).abs() > 1 || (content.1 - kept.1).abs() > 1 {
+                log::info!(
+                    "popup owner: the system has its content at {content:?}, GPUI at {kept:?} \
+                     (scale {})",
+                    window.scale_factor()
+                );
+            }
+            Owner {
+                origin: window.bounds().origin,
+                content,
+                scale: window.scale_factor(),
                 wayland_display,
-            )
+            }
         })
         .ok()
 }
@@ -601,7 +717,7 @@ fn monitor_for(
     owner_scale: f32,
 ) -> Option<Monitor> {
     Some(match (wayland_display, anchor) {
-        (Some(display), Anchor::At(..) | Anchor::Below { .. }) => {
+        (Some(display), Anchor::At(..) | Anchor::Below { .. } | Anchor::Above { .. }) => {
             let whole = ScreenRect::new(
                 0,
                 0,
@@ -631,6 +747,11 @@ fn monitor_for(
             };
             monitor_at(&monitors(), x, i32::midpoint(control.top, control.bottom))
         }
+        (_, Anchor::Above { control }) => monitor_at(
+            &monitors(),
+            control.left,
+            i32::midpoint(control.top, control.bottom),
+        ),
         (_, Anchor::Beside { parent, .. }) => parent.upgrade()?.monitor.get(),
     })
 }
@@ -648,21 +769,25 @@ pub fn open(
     reads_owner: bool,
     cx: &mut App,
 ) -> Option<Rc<PopupState>> {
-    let (origin, owner_scale, wayland_display) = read_owner(owner, cx)?;
+    let owner_is = read_owner(owner, cx)?;
+    let (owner_content, owner_scale, wayland_display) =
+        (owner_is.content, owner_is.scale, owner_is.wayland_display);
     // Under Wayland a submenu's popup is a child of its parent level's.
     let wayland_parent = match (wayland_display, &anchor) {
         (Some(_), Anchor::Beside { parent, .. }) => Some(parent.upgrade()?.window.get()?),
-        (Some(_), Anchor::At(..) | Anchor::Below { .. }) => Some(owner),
+        (Some(_), Anchor::At(..) | Anchor::Below { .. } | Anchor::Above { .. }) => Some(owner),
         (None, _) => None,
     };
     #[cfg(target_os = "linux")]
-    let wayland = wayland_parent.map(|parent| wayland::Placement::new(parent, origin, owner_scale));
+    let wayland =
+        wayland_parent.map(|parent| wayland::Placement::new(parent, owner_is.origin, owner_scale));
     let monitor = monitor_for(&anchor, wayland_display, owner_scale)?;
     let state = Rc::new(PopupState {
         anchor,
         monitor: Cell::new(monitor),
         panel: Cell::new(None),
         placed: Cell::new(None),
+        moves: Cell::new(0),
         frame: Cell::new(None),
         left: Cell::new(false),
         opened_up: Cell::new(None),
@@ -677,9 +802,10 @@ pub fn open(
     // enough for the panel's natural size; its first frame fits and places it, and shows it.
     let work = monitor.work;
     let anchor_rect = Bounds::new(
-        point(
-            px(work.left as f32 / owner_scale) - origin.x,
-            px(work.top as f32 / owner_scale) - origin.y,
+        window_point(
+            owner_content,
+            (work.left as f32, work.top as f32),
+            owner_scale,
         ),
         Size::default(),
     );
@@ -993,6 +1119,16 @@ impl Render for PopupView {
             if state.on_panel(e.position) {
                 return;
             }
+            // A press on a menu's own row that lands here closes the whole menu (#2266): the log
+            // says where the press was and where the panel is, in the popup's pixels.
+            log::info!(
+                "popup press beside its panel: at {:?}, panel {:?}, frame {:?}, scale {}, work {:?}",
+                e.position,
+                state.panel.get(),
+                state.frame.get(),
+                state.monitor.get().scale,
+                state.monitor.get().work,
+            );
             let at = state.in_window(e.position, main, cx);
             dismiss(cx);
             let Some(at) = at else {
@@ -1044,12 +1180,59 @@ impl Render for PopupView {
 
 /// `position` in `window` (logical pixels) on the screen, in physical pixels.
 pub fn to_screen(window: &Window, position: Point<Pixels>) -> (i32, i32) {
+    screen_point(content_origin(window), position, window.scale_factor())
+}
+
+/// `position` (logical pixels of a window drawn at `scale`) on the screen, for a window whose
+/// content starts at `origin` (physical screen pixels). Only the offset in the window is scaled:
+/// the origin is already in screen pixels, which mean the same on every monitor.
+fn screen_point(origin: (i32, i32), position: Point<Pixels>, scale: f32) -> (i32, i32) {
+    (
+        origin.0 + phys(f32::from(position.x), scale),
+        origin.1 + phys(f32::from(position.y), scale),
+    )
+}
+
+/// [`screen_point`] back: `screen` (physical pixels) in the window whose content starts at
+/// `origin`, in its logical pixels.
+fn window_point(origin: (i32, i32), screen: (f32, f32), scale: f32) -> Point<Pixels> {
+    point(
+        px((screen.0 - origin.0 as f32) / scale),
+        px((screen.1 - origin.1 as f32) / scale),
+    )
+}
+
+/// Where `window`'s content starts on the screen, in physical pixels; every conversion between a
+/// window's pixels and the screen's goes through it. Asked of the system where it can tell: GPUI's
+/// copy (`Window::bounds`) is kept from the window's last move message, divided by the scale the
+/// window had then. When the scale changes after that message (a window moved to a monitor with
+/// another scale; a maximized one is fitted to the new monitor without a move message when it is
+/// already in place), or a move comes without one, turning it back into screen pixels with the
+/// scale the window has now names a point elsewhere, and a menu opened on another monitor (#2180).
+fn content_origin(window: &Window) -> (i32, i32) {
+    system_origin(window).unwrap_or_else(|| kept_origin(window))
+}
+
+/// GPUI's copy of where `window`'s content starts, in physical pixels.
+fn kept_origin(window: &Window) -> (i32, i32) {
     let origin = window.bounds().origin;
     let scale = window.scale_factor();
     (
-        phys(f32::from(origin.x + position.x), scale),
-        phys(f32::from(origin.y + position.y), scale),
+        phys(f32::from(origin.x), scale),
+        phys(f32::from(origin.y), scale),
     )
+}
+
+/// Where the system has `window`'s content on the screen (physical pixels); `None` where it isn't
+/// asked (tests, and Linux, whose popups are placed as before).
+#[cfg(all(windows, not(any(test, feature = "test-support"))))]
+fn system_origin(window: &Window) -> Option<(i32, i32)> {
+    hwnd_of(window).and_then(crate::os_popup::client_origin)
+}
+
+#[cfg(not(all(windows, not(any(test, feature = "test-support")))))]
+const fn system_origin(_: &Window) -> Option<(i32, i32)> {
+    None
 }
 
 /// `bounds` in `window` (logical pixels) on the screen, in physical pixels.
@@ -1172,7 +1355,9 @@ pub fn open_popups(cx: &App) -> Vec<gpui::WindowHandle<PopupView>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Monitor, ScreenRect, monitor_at, place_at, place_below, place_beside};
+    use super::{
+        Monitor, ScreenRect, monitor_at, place_above, place_at, place_below, place_beside,
+    };
 
     const WORK: ScreenRect = ScreenRect::new(0, 0, 1920, 1040);
 
@@ -1230,6 +1415,25 @@ mod tests {
         ));
     }
 
+    /// A list over a control at the bottom of a window hangs above it, and goes below only where
+    /// that is the side with room.
+    #[test]
+    fn a_list_over_a_control_opens_up() {
+        let control = ScreenRect::new(300, 600, 120, 32);
+        let over = place_above(control, (200, 300), WORK, 4);
+        assert_eq!(over, ScreenRect::new(300, 296, 200, 300));
+        assert!(super::opens_up(&super::Anchor::Above { control }, over));
+        // At the top of the screen: under it.
+        let high = ScreenRect::new(300, 100, 120, 32);
+        assert_eq!(
+            place_above(high, (200, 300), WORK, 4),
+            ScreenRect::new(300, 136, 200, 300)
+        );
+        // Near the right edge: kept on the screen.
+        let right = ScreenRect::new(1880, 600, 32, 32);
+        assert_eq!(place_above(right, (200, 300), WORK, 4).right, WORK.right);
+    }
+
     #[test]
     fn a_submenu_that_does_not_fit_opens_left_of_its_own_level() {
         // Level 0 at 1200..1440, level 1 opened right of it at 1438..1678.
@@ -1273,6 +1477,26 @@ mod tests {
         assert!(
             rect.left >= work.left && rect.right <= work.right,
             "{rect:?}"
+        );
+    }
+
+    /// A flyout's submenu, drawn in the window: to the right where it fits, else to the left, and
+    /// shifted up to stay in the window.
+    #[test]
+    fn a_submenu_in_the_window_takes_the_side_with_room() {
+        use gpui::{Bounds, point, px, size};
+        let room = Bounds::new(point(px(8.), px(8.)), size(px(1184.), px(784.)));
+        let flyout = Bounds::new(point(px(600.), px(100.)), size(px(260.), px(500.)));
+        let (at, left) = super::place_in_window(flyout, px(400.), size(px(200.), px(300.)), room);
+        assert!(!left);
+        assert_eq!(at, point(px(858.), px(400.)), "overlapping it by 2 px");
+        let flyout = Bounds::new(point(px(1000.), px(100.)), size(px(260.), px(500.)));
+        let (at, left) = super::place_in_window(flyout, px(600.), size(px(200.), px(300.)), room);
+        assert!(left);
+        assert_eq!(
+            at,
+            point(px(802.), px(492.)),
+            "left of it, its bottom on the room's"
         );
     }
 
@@ -1341,5 +1565,167 @@ mod tests {
         assert_eq!(sub.right, level.left + 3);
         // Off every monitor (a monitor just unplugged): the nearest one.
         assert_eq!(monitor_at(&monitors, 9000, 100).scale, 1.5);
+    }
+
+    fn monitor(bounds: ScreenRect, taskbar: i32, scale: f32) -> Monitor {
+        Monitor {
+            bounds,
+            work: ScreenRect {
+                bottom: bounds.bottom - taskbar,
+                ..bounds
+            },
+            scale,
+        }
+    }
+
+    /// A 2560x1440 main monitor at 100% and a second one beside it (#2180's setup and more): to
+    /// the right, to the left at negative coordinates and lower down, above, and to the left at
+    /// 150%. Returns the second one with the whole list.
+    fn layouts() -> Vec<(&'static str, Monitor, Vec<Monitor>)> {
+        let main = monitor(ScreenRect::new(0, 0, 2560, 1440), 48, 1.);
+        [
+            (
+                "right",
+                monitor(ScreenRect::new(2560, 0, 1920, 1080), 48, 1.),
+            ),
+            (
+                "left, lower",
+                monitor(ScreenRect::new(-1920, 360, 1920, 1080), 48, 1.),
+            ),
+            (
+                "above",
+                monitor(ScreenRect::new(320, -1080, 1920, 1080), 0, 1.),
+            ),
+            (
+                "left at 150%",
+                monitor(ScreenRect::new(-2880, -200, 2880, 1620), 72, 1.5),
+            ),
+        ]
+        .into_iter()
+        .map(|(name, second)| (name, second, vec![main, second]))
+        .collect()
+    }
+
+    fn overlaps(a: ScreenRect, b: ScreenRect) -> bool {
+        a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+    }
+
+    /// A menu opened at a point near any edge of either monitor, in any layout, opens on the
+    /// monitor under the point, inside its work area, touching no other monitor (#2180). Near the
+    /// right or bottom edge it turns back at the point rather than crossing onto the neighbor.
+    #[test]
+    fn a_menu_at_any_edge_of_either_monitor_stays_on_that_monitor() {
+        use gpui::{px, size};
+        let menu = size(px(240.), px(400.));
+        for (name, _, monitors) in layouts() {
+            for on in &monitors {
+                let w = on.work;
+                let (mid_x, mid_y) = (
+                    i32::midpoint(w.left, w.right),
+                    i32::midpoint(w.top, w.bottom),
+                );
+                let points = [
+                    ("left edge", w.left, mid_y),
+                    ("right edge", w.right - 1, mid_y),
+                    ("top edge", mid_x, w.top),
+                    ("bottom edge", mid_x, w.bottom - 1),
+                    ("top left", w.left, w.top),
+                    ("bottom right", w.right - 1, w.bottom - 1),
+                ];
+                for (edge, x, y) in points {
+                    let found = monitor_at(&monitors, x, y);
+                    assert_eq!(found, *on, "{name}, {edge}: the monitor under the point");
+                    let rect = place_at((x, y), super::phys_size(menu, found.scale), found.work);
+                    assert!(
+                        rect.left >= w.left
+                            && rect.right <= w.right
+                            && rect.top >= w.top
+                            && rect.bottom <= w.bottom,
+                        "{name}, {edge}: {rect:?} inside {w:?}"
+                    );
+                    for other in monitors.iter().filter(|m| *m != on) {
+                        assert!(
+                            !overlaps(rect, other.bounds),
+                            "{name}, {edge}: {rect:?} reaches {other:?}"
+                        );
+                    }
+                    if edge == "right edge" {
+                        assert_eq!(rect.right, x, "{name}: turned back at the point");
+                    }
+                    if edge == "bottom edge" {
+                        assert_eq!(rect.bottom, y, "{name}: opened up from the point");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Submenus and dropdowns near the edge two monitors share stay on the monitor their parent
+    /// or control is on.
+    #[test]
+    fn submenus_and_dropdowns_at_a_shared_edge_stay_on_their_monitor() {
+        use gpui::{px, size};
+        for (name, second, monitors) in layouts() {
+            let w = second.work;
+            let sub = super::phys_size(size(px(240.), px(300.)), second.scale);
+            // A level against the second monitor's right edge, then one against its left.
+            let level = ScreenRect::new(w.right - sub.0, w.top + 10, sub.0, sub.1);
+            let (rect, _) = place_beside(level, level.top, sub, w, false, 3);
+            assert!(
+                rect.left >= w.left && rect.right <= w.right,
+                "{name}: {rect:?}"
+            );
+            let level = ScreenRect::new(w.left, w.top + 10, sub.0, sub.1);
+            let (rect, _) = place_beside(level, level.top, sub, w, true, 3);
+            assert!(
+                rect.left >= w.left && rect.right <= w.right,
+                "{name}: {rect:?}"
+            );
+            // A control in the bottom right corner of the second monitor, its list above it.
+            let control = ScreenRect::new(w.right - 40, w.bottom - 30, 40, 30);
+            let found = monitor_at(&monitors, control.right - 1, control.top + 15);
+            assert_eq!(found, second, "{name}");
+            let rect = place_below(control, sub, found.work, true, 4);
+            assert!(
+                rect.left >= w.left
+                    && rect.right <= w.right
+                    && rect.top >= w.top
+                    && rect.bottom <= w.bottom,
+                "{name}: {rect:?}"
+            );
+        }
+    }
+
+    /// A point in a window to the screen and back: only the offset in the window is scaled, the
+    /// window's origin (physical, negative on a monitor left of the main one) is taken as is.
+    #[test]
+    fn window_points_convert_to_the_screen_and_back() {
+        use gpui::{point, px};
+        let at = super::screen_point((-2870, -150), point(px(100.), px(50.)), 1.5);
+        assert_eq!(at, (-2720, -75));
+        assert_eq!(
+            super::window_point((-2870, -150), (at.0 as f32, at.1 as f32), 1.5),
+            point(px(100.), px(50.))
+        );
+    }
+
+    /// #2180: a window moved from a 150% main monitor onto a 100% one on its right. GPUI's copy of
+    /// its origin, from a move message read at the old scale, turned back at the new scale names a
+    /// point on the main monitor, where the menu then opened; the origin the system has names the
+    /// monitor the window is on.
+    #[test]
+    fn a_menu_follows_the_window_origin_the_system_has() {
+        use gpui::{point, px};
+        let main = monitor(ScreenRect::new(0, 0, 3840, 2160), 72, 1.5);
+        let right = monitor(ScreenRect::new(3840, 0, 1920, 1080), 48, 1.);
+        let monitors = [main, right];
+        let click = point(px(300.), px(400.));
+        // The window's content starts at the right monitor's corner; GPUI kept 3840 / 1.5.
+        let system = (3840, 0);
+        let kept = (super::phys(3840. / 1.5, 1.), 0);
+        let (x, y) = super::screen_point(system, click, 1.);
+        assert_eq!(monitor_at(&monitors, x, y), right);
+        let (x, y) = super::screen_point(kept, click, 1.);
+        assert_eq!(monitor_at(&monitors, x, y), main, "how it went wrong");
     }
 }

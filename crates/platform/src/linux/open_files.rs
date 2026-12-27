@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Which programs have a file or folder open, from `/proc`, as `fuser` and `lsof` find them: a
 //! program's open files, its current folder and the program file it runs. Only the user's own
 //! programs can be looked into, which are the ones the user can close.

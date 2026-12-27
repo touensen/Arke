@@ -1,0 +1,65 @@
+Arke (#2660): a mouse wheel set in Windows to scroll one screen at a time scrolls a page of what is under it, not to its end (`ScrollDelta::pixel_delta_by_page`).
+
+diff --git a/src/elements/div.rs b/src/elements/div.rs
+index f6a517d7f96b77d5fd48fc546f2800e49f1a38f7..2576cf772f338f98cc6870ad762e241cdacabe2b 100644
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -3582,7 +3582,15 @@ impl Interactivity {
+                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
+                     let mut scroll_offset = scroll_offset.borrow_mut();
+                     let old_scroll_offset = *scroll_offset;
+-                    let mut delta = event.delta.pixel_delta(line_height);
++                    // Arke: a wheel set to scroll one screen at a time keeps a line of the last one
++                    // in view. It goes along x where only that way scrolls (below).
++                    let shown = if overflow.y == Overflow::Scroll {
++                        hitbox.size.height
++                    } else {
++                        hitbox.size.width
++                    };
++                    let page = (shown - line_height).max(line_height);
++                    let mut delta = event.delta.pixel_delta_by_page(line_height, page);
+ 
+                     if restrict_scroll_to_axis
+                         && event.delta.precise()
+diff --git a/src/elements/list.rs b/src/elements/list.rs
+index eaa7236168780493b339b0155c391b4a33ed40d0..906c9c1660d7370b42930a80ca1ee3b5659d9d2d 100644
+--- a/src/elements/list.rs
++++ b/src/elements/list.rs
+@@ -1630,7 +1630,9 @@ impl Element for List {
+         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+             if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
+                 accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
+-                let pixel_delta = accumulated_scroll_delta.pixel_delta(px(20.));
++                // Arke: a wheel set to scroll one screen at a time (`pixel_delta_by_page`).
++                let page = (height - px(20.)).max(px(20.));
++                let pixel_delta = accumulated_scroll_delta.pixel_delta_by_page(px(20.), page);
+                 list_state.0.borrow_mut().scroll(
+                     &scroll_top,
+                     height,
+diff --git a/src/interactive.rs b/src/interactive.rs
+index 738f61ec82968b6773aa009e54fedcf4bff13f0e..09f61e88d0e3feb2c367bcf0406a7355f98370fe 100644
+--- a/src/interactive.rs
++++ b/src/interactive.rs
+@@ -639,6 +639,22 @@ impl ScrollDelta {
+         }
+     }
+ 
++    /// Arke: [`Self::pixel_delta`] for something that shows `page` at a time along the way the wheel
++    /// turns. A mouse wheel set to scroll one screen at a time sends `u32::MAX` lines a notch
++    /// (Windows' `WHEEL_PAGESCROLL`), which is a `page` here and not a jump to the end.
++    pub fn pixel_delta_by_page(&self, line_height: Pixels, page: Pixels) -> Point<Pixels> {
++        const PAGE: f32 = u32::MAX as f32;
++        // The least a wheel turns is 1/120 of a notch; no number of lines a user can set comes
++        // near that much of a page.
++        const LEAST: f32 = PAGE / 240.;
++        match self {
++            ScrollDelta::Lines(lines) if lines.y.abs() >= LEAST => {
++                point(line_height * lines.x, page * (lines.y / PAGE))
++            }
++            _ => self.pixel_delta(line_height),
++        }
++    }
++
+     /// Combines two scroll deltas into one.
+     /// If the signs of the deltas are the same (both positive or both negative),
+     /// the deltas are added together. If the signs are opposite, the second delta

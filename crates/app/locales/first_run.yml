@@ -1,10 +1,28 @@
 _version: 2
 # UI text: getting started and staying current (onboarding, the welcome page, What's new,
 # updates). The UI text is split by topic over the files of this folder; rust-i18n reads them all.
-# To add a language, add a line under each key in every file (e.g. ja: ...) and map it in
-# arke_platform::locale::locale_for.
+# To add a language, run `cargo xtask i18n add <code>` (CONTRIBUTING.md): it adds the language to
+# crates/lang and writes the texts to translate.
 # %{name} is substituted; %USERPROFILE% (no braces) is left as is.
 
+start.too_old:
+  en: "This version of Windows is too old for Arke. It needs Windows 10 version 1809, Windows Server 2019 or later."
+  zh-TW: "這個 Windows 版本太舊，無法執行 Arke。需要 Windows 10 1809、Windows Server 2019 或更新的版本。"
+  zh-CN: "此 Windows 版本太旧，无法运行 Arke。需要 Windows 10 1809、Windows Server 2019 或更新的版本。"
+  de: "Diese Windows-Version ist zu alt für Arke. Erforderlich ist Windows 10 Version 1809, Windows Server 2019 oder neuer."
+  es: "Esta versión de Windows es demasiado antigua para Arke. Se necesita Windows 10 versión 1809, Windows Server 2019 o posterior."
+  pt-BR: "Esta versão do Windows é antiga demais para o Arke. É necessário o Windows 10 versão 1809, o Windows Server 2019 ou mais recente."
+  ja: "この Windows は古いため、Arke を実行できません。Windows 10 バージョン 1809、Windows Server 2019 以降が必要です。"
+  ru: "Эта версия Windows слишком старая для Arke. Требуется Windows 10 версии 1809, Windows Server 2019 или новее."
+  fr: "Cette version de Windows est trop ancienne pour Arke. Il faut Windows 10 version 1809, Windows Server 2019 ou une version ultérieure."
+  ko: "이 Windows 버전은 너무 오래되어 Arke를 실행할 수 없습니다. Windows 10 버전 1809, Windows Server 2019 이상이 필요합니다."
+  th: "Windows รุ่นนี้เก่าเกินไปสำหรับ Arke ต้องใช้ Windows 10 เวอร์ชัน 1809, Windows Server 2019 หรือใหม่กว่า"
+  vi: "Phiên bản Windows này quá cũ để chạy Arke. Cần Windows 10 phiên bản 1809, Windows Server 2019 trở lên."
+  it: "Questa versione di Windows è troppo vecchia per Arke. Serve Windows 10 versione 1809, Windows Server 2019 o successiva."
+  pl: "Ta wersja systemu Windows jest za stara dla Arke. Wymagany jest Windows 10 w wersji 1809, Windows Server 2019 lub nowszy."
+  uk: "Ця версія Windows застаріла для Arke. Потрібна Windows 10 версії 1809, Windows Server 2019 або новіша."
+  sk: Táto verzia systému Windows je pre Arke príliš stará. Vyžaduje Windows 10 verzie 1809, Windows Server 2019 alebo novší.
+  cs: Tato verze systému Windows je pro Arke příliš stará. Vyžaduje Windows 10 verze 1809, Windows Server 2019 nebo novější.
 update.title:
   en: Updates
   zh-TW: 更新
@@ -17,6 +35,12 @@ update.title:
   fr: "Mises à jour"
   ko: "업데이트"
   th: "การอัปเดต"
+  vi: Cập nhật
+  it: Aggiornamenti
+  pl: Aktualizacje
+  uk: Оновлення
+  sk: Aktualizácie
+  cs: Aktualizace
 update.desc_short:
   en: "Release channel, automatic checks and installing new versions"
   zh-TW: "更新頻道、自動檢查與安裝新版本"
@@ -29,6 +53,12 @@ update.desc_short:
   fr: "Canal de publication, vérifications automatiques et installation des nouvelles versions"
   ko: "릴리스 채널, 자동 확인, 새 버전 설치"
   th: "ช่องทางรุ่น การตรวจสอบอัตโนมัติ และการติดตั้งรุ่นใหม่"
+  vi: Kênh phát hành, kiểm tra tự động và cài đặt phiên bản mới
+  it: Canale di rilascio, controlli automatici e installazione di nuove versioni
+  pl: Kanał wydań, automatyczne sprawdzanie i instalowanie nowych wersji
+  uk: Канал випуску, автоматична перевірка та встановлення нових версій
+  sk: Kanál vydaní, automatická kontrola a inštalácia nových verzií
+  cs: Kanál vydání, automatická kontrola a instalace nových verzí
 update.desc:
   en: "Current version: Arke %{version}"
   zh-TW: "目前版本：Arke %{version}"
@@ -41,6 +71,12 @@ update.desc:
   fr: "Version actuelle : Arke %{version}"
   ko: "현재 버전: Arke %{version}"
   th: "เวอร์ชันปัจจุบัน: Arke %{version}"
+  vi: "Phiên bản hiện tại: Arke %{version}"
+  it: "Versione corrente: Arke %{version}"
+  pl: "Bieżąca wersja: Arke %{version}"
+  uk: "Поточна версія: Arke %{version}"
+  sk: "Aktuálna verzia: Arke %{version}"
+  cs: "Aktuální verze: Arke %{version}"
 update.channel:
   en: Channel
   zh-TW: "更新通道"
@@ -53,6 +89,12 @@ update.channel:
   fr: "Canal"
   ko: "채널"
   th: "ช่องทาง"
+  vi: Kênh
+  it: Canale
+  pl: Kanał
+  uk: Канал
+  sk: Kanál
+  cs: Kanál
 update.channel_desc:
   en: "Stable is the safest; RC is the next release; Nightly updates daily"
   zh-TW: "正式版最穩定；RC 是下一版的候選；Nightly 每天更新"
@@ -65,6 +107,12 @@ update.channel_desc:
   fr: "Stable est le plus sûr ; RC est la prochaine version ; Nightly se met à jour chaque jour"
   ko: "Stable이 가장 안정적이고, RC는 다음 릴리스이며, Nightly는 매일 업데이트됩니다"
   th: "Stable ปลอดภัยที่สุด, RC คือรุ่นถัดไป, Nightly อัปเดตทุกวัน"
+  vi: Ổn định là an toàn nhất; RC là bản phát hành kế tiếp; Nightly cập nhật hằng ngày
+  it: Stabile è il più sicuro; RC è la prossima versione; Nightly si aggiorna ogni giorno
+  pl: Stabilny jest najbezpieczniejszy; RC to następne wydanie; Nightly aktualizuje się codziennie
+  uk: Стабільний — найнадійніший; RC — наступний випуск; Nightly оновлюється щодня
+  sk: Stabilný je najbezpečnejší; RC je nasledujúce vydanie; Nightly sa aktualizuje denne
+  cs: Stabilní je nejbezpečnější; RC je příští vydání; Nightly se aktualizuje denně
 update.auto:
   en: Update automatically
   zh-TW: 自動更新
@@ -77,6 +125,12 @@ update.auto:
   fr: "Mettre à jour automatiquement"
   ko: "자동으로 업데이트"
   th: "อัปเดตอัตโนมัติ"
+  vi: Tự động cập nhật
+  it: Aggiorna automaticamente
+  pl: Aktualizuj automatycznie
+  uk: Оновлювати автоматично
+  sk: Aktualizovať automaticky
+  cs: Aktualizovat automaticky
 update.auto_desc:
   en: "Checks about once an hour and downloads in the background; installs the next time Arke restarts"
   zh-TW: "大約每小時檢查一次並在背景下載，下次 Arke 重新啟動時安裝"
@@ -89,6 +143,12 @@ update.auto_desc:
   fr: "Vérifie environ une fois par heure et télécharge en arrière-plan ; installe au prochain redémarrage d'Arke"
   ko: "약 1시간마다 확인하고 백그라운드에서 다운로드하며, 다음에 Arke를 다시 시작할 때 설치합니다"
   th: "ตรวจสอบประมาณชั่วโมงละครั้งและดาวน์โหลดในพื้นหลัง แล้วติดตั้งเมื่อเริ่ม Arke ใหม่ครั้งถัดไป"
+  vi: Kiểm tra khoảng mỗi giờ một lần và tải xuống trong nền; cài đặt vào lần khởi động lại Arke tiếp theo
+  it: Controlla circa una volta all’ora e scarica in background; installa al prossimo riavvio di Arke
+  pl: Sprawdza mniej więcej co godzinę i pobiera w tle; instaluje przy następnym uruchomieniu Arke
+  uk: Перевіряє приблизно щогодини й завантажує у фоновому режимі; установлює під час наступного перезапуску Arke
+  sk: Kontroluje približne raz za hodinu a sťahuje na pozadí; nainštaluje sa pri ďalšom reštarte Arke
+  cs: Kontroluje zhruba každou hodinu a stahuje na pozadí; nainstaluje se při dalším restartu Arke
 update.check:
   en: Check now
   zh-TW: "立即檢查"
@@ -101,6 +161,12 @@ update.check:
   fr: "Vérifier maintenant"
   ko: "지금 확인"
   th: "ตรวจสอบเดี๋ยวนี้"
+  vi: Kiểm tra ngay
+  it: Controlla ora
+  pl: Sprawdź teraz
+  uk: Перевірити зараз
+  sk: Skontrolovať teraz
+  cs: Zkontrolovat nyní
 update.checking:
   en: Checking…
   zh-TW: 檢查中…
@@ -113,6 +179,12 @@ update.checking:
   fr: "Vérification…"
   ko: "확인 중…"
   th: "กำลังตรวจสอบ…"
+  vi: Đang kiểm tra…
+  it: Controllo in corso…
+  pl: Sprawdzanie…
+  uk: Перевірка…
+  sk: Kontrola…
+  cs: Kontrola…
 update.never_checked:
   en: Not checked yet
   zh-TW: 還沒檢查過
@@ -125,6 +197,12 @@ update.never_checked:
   fr: "Pas encore vérifié"
   ko: "아직 확인하지 않았습니다"
   th: "ยังไม่ได้ตรวจสอบ"
+  vi: Chưa kiểm tra
+  it: Non ancora controllato
+  pl: Jeszcze nie sprawdzano
+  uk: Ще не перевірялося
+  sk: Zatiaľ nekontrolované
+  cs: Zatím nezkontrolováno
 update.up_to_date:
   en: "You're up to date"
   zh-TW: 已經是最新版
@@ -137,10 +215,16 @@ update.up_to_date:
   fr: "Vous êtes à jour"
   ko: "최신 상태입니다"
   th: "คุณใช้รุ่นล่าสุดอยู่แล้ว"
+  vi: Bạn đang dùng bản mới nhất
+  it: Hai la versione più recente
+  pl: Masz najnowszą wersję
+  uk: У вас найновіша версія
+  sk: Máte najnovšiu verziu
+  cs: Máte nejnovější verzi
 update.available:
   en: "Arke %{version} is available"
-  zh-TW: 有新版：Arke %{version}
-  zh-CN: 有新版本：Arke %{version}
+  zh-TW: 有新版 %{version}
+  zh-CN: 有新版本 %{version}
   de: Arke %{version} ist verfügbar
   es: Arke %{version} está disponible
   pt-BR: O Arke %{version} está disponível
@@ -149,10 +233,16 @@ update.available:
   fr: "Arke %{version} est disponible"
   ko: "Arke %{version}을(를) 사용할 수 있습니다"
   th: "มี Arke %{version} พร้อมให้อัปเดต"
+  vi: Đã có Arke %{version}
+  it: Arke %{version} è disponibile
+  pl: Dostępna jest wersja Arke %{version}
+  uk: "Доступна нова версія: Arke %{version}"
+  sk: Je dostupná verzia Arke %{version}
+  cs: Je dostupná verze Arke %{version}
 update.notes:
   en: What's new
-  zh-TW: "查看更新內容"
-  zh-CN: 查看更新内容
+  zh-TW: "看改了什麼"
+  zh-CN: "看改了什么"
   de: Neuigkeiten
   es: Novedades
   pt-BR: Novidades
@@ -161,6 +251,12 @@ update.notes:
   fr: "Nouveautés"
   ko: "새로운 기능"
   th: "มีอะไรใหม่"
+  vi: Có gì mới
+  it: Novità
+  pl: Co nowego
+  uk: Що нового
+  sk: Čo je nové
+  cs: Co je nového
 update.install:
   en: Download and update
   zh-TW: 下載並更新
@@ -173,6 +269,12 @@ update.install:
   fr: "Télécharger et mettre à jour"
   ko: "다운로드 및 업데이트"
   th: "ดาวน์โหลดและอัปเดต"
+  vi: Tải xuống và cập nhật
+  it: Scarica e aggiorna
+  pl: Pobierz i zaktualizuj
+  uk: Завантажити й оновити
+  sk: Stiahnuť a aktualizovať
+  cs: Stáhnout a aktualizovat
 update.downloading:
   en: "Downloading %{version}: %{got} / %{total} MB"
   zh-TW: 下載 %{version} 中：%{got} / %{total} MB
@@ -185,6 +287,12 @@ update.downloading:
   fr: "Téléchargement de %{version} : %{got} / %{total} Mo"
   ko: "%{version} 다운로드 중: %{got} / %{total} MB"
   th: "กำลังดาวน์โหลด %{version}: %{got} / %{total} MB"
+  vi: "Đang tải xuống %{version}: %{got} / %{total} MB"
+  it: "Download di %{version}: %{got} / %{total} MB"
+  pl: "Pobieranie %{version}: %{got} / %{total} MB"
+  uk: "Завантаження %{version}: %{got} / %{total} МБ"
+  sk: "Sťahuje sa %{version}: %{got} / %{total} MB"
+  cs: "Stahování %{version}: %{got} / %{total} MB"
 update.downloading_short:
   en: Downloading…
   zh-TW: 下載中…
@@ -197,6 +305,12 @@ update.downloading_short:
   fr: "Téléchargement…"
   ko: "다운로드 중…"
   th: "กำลังดาวน์โหลด…"
+  vi: Đang tải xuống…
+  it: Download in corso…
+  pl: Pobieranie…
+  uk: Завантаження…
+  sk: Sťahovanie…
+  cs: Stahování…
 update.ready:
   en: "%{version} downloaded; restart Arke to update"
   zh-TW: "%{version} 已下載，重新啟動 Arke 後套用"
@@ -209,6 +323,12 @@ update.ready:
   fr: "%{version} téléchargée ; redémarrez Arke pour mettre à jour"
   ko: "%{version}을(를) 다운로드했습니다. 업데이트하려면 Arke를 다시 시작하세요"
   th: "ดาวน์โหลด %{version} แล้ว เริ่ม Arke ใหม่เพื่ออัปเดต"
+  vi: Đã tải xuống %{version}; hãy khởi động lại Arke để cập nhật
+  it: "%{version} scaricata: riavvia Arke per aggiornare"
+  pl: Pobrano %{version}; uruchom ponownie Arke, aby zaktualizować
+  uk: "%{version} завантажено; перезапустіть Arke, щоб оновити"
+  sk: Verzia %{version} je stiahnutá; aktualizujte reštartovaním Arke
+  cs: Verze %{version} je stažena; aktualizujte restartováním Arke
 update.ready_short:
   en: Restart to update
   zh-TW: "重新啟動以更新"
@@ -221,6 +341,12 @@ update.ready_short:
   fr: "Redémarrer pour mettre à jour"
   ko: "다시 시작하여 업데이트"
   th: "เริ่มใหม่เพื่ออัปเดต"
+  vi: Khởi động lại để cập nhật
+  it: Riavvia per aggiornare
+  pl: Uruchom ponownie, aby zaktualizować
+  uk: Перезапустіть, щоб оновити
+  sk: Reštartovať a aktualizovať
+  cs: Restartovat a aktualizovat
 update.restart:
   en: Restart now
   zh-TW: "立即重新啟動"
@@ -233,6 +359,12 @@ update.restart:
   fr: "Redémarrer maintenant"
   ko: "지금 다시 시작"
   th: "เริ่มใหม่เดี๋ยวนี้"
+  vi: Khởi động lại ngay
+  it: Riavvia ora
+  pl: Uruchom ponownie teraz
+  uk: Перезапустити зараз
+  sk: Reštartovať teraz
+  cs: Restartovat nyní
 update.restart_after_ops:
   en: Restarts when file tasks finish
   zh-TW: 檔案作業完成後重新啟動
@@ -245,6 +377,102 @@ update.restart_after_ops:
   fr: "Redémarre à la fin des tâches sur les fichiers"
   ko: "파일 작업이 끝나면 다시 시작합니다"
   th: "จะเริ่มใหม่เมื่องานไฟล์เสร็จสิ้น"
+  vi: Sẽ khởi động lại khi các tác vụ tệp hoàn tất
+  it: Riavvio al termine delle operazioni sui file
+  pl: Uruchomi się ponownie po zakończeniu operacji na plikach
+  uk: Перезапуститься після завершення файлових операцій
+  sk: Reštartuje sa po dokončení operácií so súbormi
+  cs: Restartuje se po dokončení operací se soubory
+update.admin_ready:
+  en: "Downloaded. Windows asks for permission once when it installs."
+  zh-TW: "已經下載好，安裝時 Windows 會問一次權限。"
+  zh-CN: "已经下载好，安装时 Windows 会询问一次权限。"
+  de: "Heruntergeladen. Bei der Installation fragt Windows einmal nach."
+  es: "Descargada. Windows pedirá permiso una vez al instalarla."
+  pt-BR: "Baixada. O Windows pede permissão uma vez ao instalar."
+  ja: "ダウンロード済みです。インストール時に Windows が一度だけ確認します。"
+  ru: "Скачана. При установке Windows один раз спросит разрешение."
+  fr: "Téléchargée. Windows demande une autorisation à l'installation."
+  ko: "다운로드했습니다. 설치할 때 Windows가 권한을 한 번 묻습니다."
+  th: "ดาวน์โหลดแล้ว Windows จะขอสิทธิ์หนึ่งครั้งตอนติดตั้ง"
+  vi: "Đã tải xuống. Windows sẽ hỏi quyền một lần khi cài đặt."
+  it: "Scaricata. Windows chiede l'autorizzazione una volta durante l'installazione."
+  pl: "Pobrano. Podczas instalacji Windows raz zapyta o zgodę."
+  uk: "Завантажено. Під час встановлення Windows один раз запитає дозвіл."
+  sk: "Stiahnuté. Pri inštalácii sa Windows raz opýta na povolenie."
+  cs: "Staženo. Při instalaci se Windows jednou zeptá na oprávnění."
+update.now:
+  en: Update
+  zh-TW: 更新
+  zh-CN: 更新
+  de: Aktualisieren
+  es: Actualizar
+  pt-BR: Atualizar
+  ja: 更新
+  ru: "Обновить"
+  fr: "Mettre à jour"
+  ko: "업데이트"
+  th: "อัปเดต"
+  vi: Cập nhật
+  it: Aggiorna
+  pl: Zaktualizuj
+  uk: Оновити
+  sk: Aktualizovať
+  cs: Aktualizovat
+update.admin_auto:
+  en: "Downloads by itself, but Arke is in a folder that needs permission to change, so installing waits for your OK"
+  zh-TW: "會自動下載，但 Arke 裝在需要權限的資料夾，安裝時要你同意"
+  zh-CN: "会自动下载，但 Arke 装在需要权限的文件夹，安装时要你同意"
+  de: "Lädt von selbst herunter; Arke liegt aber in einem Ordner, der Rechte verlangt, daher wartet die Installation auf Ihre Zustimmung"
+  es: "Se descarga sola, pero Arke está en una carpeta que requiere permiso, así que la instalación espera su confirmación"
+  pt-BR: "Baixa sozinha, mas o Arke está em uma pasta que exige permissão, então a instalação espera a sua confirmação"
+  ja: "自動でダウンロードしますが、Arke のフォルダーの変更には許可が必要なため、インストールは確認を待ちます"
+  ru: "Скачивает сама, но папка Arke требует разрешения, поэтому установка ждёт вашего согласия"
+  fr: "Télécharge automatiquement, mais le dossier d'Arke exige une autorisation : l'installation attend votre accord"
+  ko: "자동으로 다운로드하지만, Arke가 권한이 필요한 폴더에 있어 설치할 때 동의가 필요합니다"
+  th: "ดาวน์โหลดเอง แต่ Arke อยู่ในโฟลเดอร์ที่ต้องใช้สิทธิ์ การติดตั้งจึงรอให้คุณอนุญาต"
+  vi: "Tự tải xuống, nhưng Arke nằm trong thư mục cần quyền nên việc cài đặt chờ bạn đồng ý"
+  it: "Scarica da solo, ma Arke è in una cartella che richiede l'autorizzazione, quindi l'installazione attende la tua conferma"
+  pl: "Pobiera samodzielnie, ale Arke jest w folderze wymagającym uprawnień, więc instalacja czeka na Twoją zgodę"
+  uk: "Завантажує сама, але Arke міститься в папці, що потребує дозволу, тож встановлення чекає на вашу згоду"
+  sk: "Sťahuje sama, ale Arke je v priečinku, ktorý vyžaduje povolenie, preto inštalácia čaká na váš súhlas"
+  cs: "Stahuje sama, ale Arke je ve složce, která vyžaduje oprávnění, proto instalace čeká na váš souhlas"
+update.admin_how:
+  en: How to make it fully automatic
+  zh-TW: 怎麼改成全自動
+  zh-CN: 怎么改成全自动
+  de: So geht es ganz automatisch
+  es: Cómo hacerlo del todo automático
+  pt-BR: Como deixar totalmente automático
+  ja: 完全に自動にする方法
+  ru: "Как сделать полностью автоматически"
+  fr: Comment tout automatiser
+  ko: "완전히 자동으로 바꾸는 방법"
+  th: "วิธีทำให้อัตโนมัติทั้งหมด"
+  vi: Cách để hoàn toàn tự động
+  it: Come renderlo del tutto automatico
+  pl: Jak ustawić pełną automatykę
+  uk: Як зробити повністю автоматичним
+  sk: Ako to nastaviť úplne automaticky
+  cs: Jak to nastavit zcela automaticky
+update.admin_reinstall:
+  en: "To update automatically again, reinstall Arke in its default folder (%LOCALAPPDATA%\\Programs\\Arke)."
+  zh-TW: "若要恢復自動更新，請把 Arke 重新安裝到預設資料夾（%LOCALAPPDATA%\\Programs\\Arke）。"
+  zh-CN: "若要恢复自动更新，请将 Arke 重新安装到默认文件夹（%LOCALAPPDATA%\\Programs\\Arke）。"
+  de: "Um wieder automatisch zu aktualisieren, installieren Sie Arke im Standardordner neu (%LOCALAPPDATA%\\Programs\\Arke)."
+  es: "Para volver a actualizar automáticamente, reinstale Arke en su carpeta predeterminada (%LOCALAPPDATA%\\Programs\\Arke)."
+  pt-BR: "Para voltar a atualizar automaticamente, reinstale o Arke na pasta padrão (%LOCALAPPDATA%\\Programs\\Arke)."
+  ja: "自動更新に戻すには、Arke を既定のフォルダー（%LOCALAPPDATA%\\Programs\\Arke）に再インストールしてください。"
+  ru: "Чтобы снова обновляться автоматически, переустановите Arke в папку по умолчанию (%LOCALAPPDATA%\\Programs\\Arke)."
+  fr: "Pour retrouver les mises à jour automatiques, réinstallez Arke dans son dossier par défaut (%LOCALAPPDATA%\\Programs\\Arke)."
+  ko: "다시 자동으로 업데이트하려면 Arke를 기본 폴더(%LOCALAPPDATA%\\Programs\\Arke)에 다시 설치하세요."
+  th: "หากต้องการให้อัปเดตอัตโนมัติอีกครั้ง ให้ติดตั้ง Arke ใหม่ในโฟลเดอร์เริ่มต้น (%LOCALAPPDATA%\\Programs\\Arke)"
+  vi: "Để tự động cập nhật trở lại, hãy cài lại Arke vào thư mục mặc định (%LOCALAPPDATA%\\Programs\\Arke)."
+  it: "Per tornare agli aggiornamenti automatici, reinstalla Arke nella cartella predefinita (%LOCALAPPDATA%\\Programs\\Arke)."
+  pl: "Aby znów aktualizować automatycznie, zainstaluj ponownie Arke w folderze domyślnym (%LOCALAPPDATA%\\Programs\\Arke)."
+  uk: "Щоб знову оновлюватися автоматично, перевстановіть Arke у типову папку (%LOCALAPPDATA%\\Programs\\Arke)."
+  sk: "Ak chcete znova aktualizovať automaticky, nainštalujte Arke znova do predvoleného priečinka (%LOCALAPPDATA%\\Programs\\Arke)."
+  cs: "Chcete-li znovu aktualizovat automaticky, nainstalujte Arke znovu do výchozí složky (%LOCALAPPDATA%\\Programs\\Arke)."
 update.found_downloading:
   en: "Found %{version}, downloading in the background %{percent}%"
   zh-TW: 找到 %{version}，背景下載中 %{percent}%
@@ -257,6 +485,12 @@ update.found_downloading:
   fr: "%{version} trouvée, téléchargement en arrière-plan %{percent} %"
   ko: "%{version}을(를) 찾았습니다. 백그라운드에서 다운로드 중 %{percent}%"
   th: "พบ %{version} กำลังดาวน์โหลดในพื้นหลัง %{percent}%"
+  vi: Đã tìm thấy %{version}, đang tải xuống trong nền %{percent}%
+  it: Trovata %{version}, download in background %{percent}%
+  pl: Znaleziono %{version}, pobieranie w tle %{percent}%
+  uk: "Знайдено %{version}, фонове завантаження: %{percent}%"
+  sk: Nájdená verzia %{version}, sťahuje sa na pozadí %{percent}%
+  cs: Nalezena verze %{version}, stahování na pozadí %{percent} %
 update.found_downloading_start:
   en: "Found %{version}, downloading in the background"
   zh-TW: 找到 %{version}，背景下載中
@@ -269,6 +503,12 @@ update.found_downloading_start:
   fr: "%{version} trouvée, téléchargement en arrière-plan"
   ko: "%{version}을(를) 찾았습니다. 백그라운드에서 다운로드 중"
   th: "พบ %{version} กำลังดาวน์โหลดในพื้นหลัง"
+  vi: Đã tìm thấy %{version}, đang tải xuống trong nền
+  it: Trovata %{version}, download in background
+  pl: Znaleziono %{version}, pobieranie w tle
+  uk: Знайдено %{version}, фонове завантаження
+  sk: Nájdená verzia %{version}, sťahuje sa na pozadí
+  cs: Nalezena verze %{version}, stahování na pozadí
 update.last_checked:
   en: "Last checked: %{when}"
   zh-TW: 上次檢查：%{when}
@@ -281,6 +521,12 @@ update.last_checked:
   fr: "Dernière vérification : %{when}"
   ko: "마지막 확인: %{when}"
   th: "ตรวจสอบล่าสุด: %{when}"
+  vi: "Kiểm tra lần cuối: %{when}"
+  it: "Ultimo controllo: %{when}"
+  pl: "Ostatnie sprawdzenie: %{when}"
+  uk: "Остання перевірка: %{when}"
+  sk: "Naposledy skontrolované: %{when}"
+  cs: "Naposledy zkontrolováno: %{when}"
 update.ahead_of_stable:
   en: "This test version is newer than the stable release; Arke switches to the stable channel when %{version} is released"
   zh-TW: 這個測試版比正式版新；%{version} 正式版推出時，Arke 會自動換到正式版通道
@@ -293,18 +539,30 @@ update.ahead_of_stable:
   fr: "Cette version de test est plus récente que la version stable ; Arke passera au canal stable à la sortie de %{version}"
   ko: "이 테스트 버전은 안정 버전보다 최신입니다. %{version}이(가) 릴리스되면 Arke가 Stable 채널로 전환됩니다"
   th: "รุ่นทดสอบนี้ใหม่กว่ารุ่น Stable โดย Arke จะสลับไปใช้ช่องทาง Stable เมื่อ %{version} เปิดตัว"
+  vi: Bản thử nghiệm này mới hơn bản ổn định; Arke sẽ chuyển sang kênh ổn định khi %{version} được phát hành
+  it: Questa versione di prova è più recente di quella stabile; Arke passa al canale stabile quando viene rilasciata la %{version}
+  pl: Ta wersja testowa jest nowsza niż wydanie stabilne; Arke przełączy się na kanał stabilny, gdy zostanie wydana wersja %{version}
+  uk: Ця тестова версія новіша за стабільну; коли вийде %{version}, Arke перейде на стабільний канал
+  sk: Táto testovacia verzia je novšia ako stabilné vydanie; Arke prejde na stabilný kanál po vydaní verzie %{version}
+  cs: Tato testovací verze je novější než stabilní vydání; Arke přepne na stabilní kanál, jakmile bude vydána verze %{version}
 update.failed:
-  en: "Couldn't update: %{error}"
-  zh-TW: 無法更新：%{error}
-  zh-CN: 无法更新：%{error}
-  de: "Update fehlgeschlagen: %{error}"
-  es: "No se pudo actualizar: %{error}"
-  pt-BR: "Não foi possível atualizar: %{error}"
-  ja: "更新できませんでした: %{error}"
-  ru: "Не удалось обновить: %{error}"
-  fr: "Échec de la mise à jour : %{error}"
-  ko: "업데이트할 수 없습니다: %{error}"
-  th: "อัปเดตไม่สำเร็จ: %{error}"
+  en: "Couldn't update"
+  zh-TW: 無法更新
+  zh-CN: 无法更新
+  de: Update fehlgeschlagen
+  es: No se pudo actualizar
+  pt-BR: Não foi possível atualizar
+  ja: 更新できませんでした
+  ru: "Не удалось обновить"
+  fr: Échec de la mise à jour
+  ko: "업데이트할 수 없습니다"
+  th: "อัปเดตไม่สำเร็จ"
+  vi: Không thể cập nhật
+  it: Impossibile aggiornare
+  pl: Nie można zaktualizować
+  uk: Не вдалося оновити
+  sk: Aktualizácia sa nepodarila
+  cs: Aktualizace se nezdařila
 update.rolled_back:
   en: "the new version couldn't start (antivirus software may have blocked it), so Arke stays on this version. Allow arke.exe in your antivirus and update again. (%{error})"
   zh-TW: 新版本無法啟動（可能被防毒軟體擋下），Arke 維持在目前版本。請在防毒軟體中允許 arke.exe 後再更新一次。（%{error}）
@@ -317,6 +575,12 @@ update.rolled_back:
   fr: "la nouvelle version n'a pas pu démarrer (un antivirus l'a peut-être bloquée), Arke reste donc sur cette version. Autorisez arke.exe dans votre antivirus et relancez la mise à jour. (%{error})"
   ko: "새 버전을 시작할 수 없어(바이러스 백신 소프트웨어가 차단했을 수 있습니다) Arke는 현재 버전을 유지합니다. 바이러스 백신에서 arke.exe를 허용한 다음 다시 업데이트하세요. (%{error})"
   th: "รุ่นใหม่เริ่มทำงานไม่ได้ (ซอฟต์แวร์ป้องกันไวรัสอาจบล็อกไว้) Arke จึงยังคงใช้รุ่นนี้ ให้อนุญาต arke.exe ในซอฟต์แวร์ป้องกันไวรัสแล้วอัปเดตอีกครั้ง (%{error})"
+  vi: phiên bản mới không thể khởi động (có thể phần mềm diệt virus đã chặn), nên Arke vẫn ở phiên bản này. Hãy cho phép arke.exe trong phần mềm diệt virus rồi cập nhật lại. (%{error})
+  it: la nuova versione non è riuscita ad avviarsi (forse un antivirus l’ha bloccata), quindi Arke resta su questa versione. Consenti arke.exe nell’antivirus e aggiorna di nuovo. (%{error})
+  pl: nowa wersja nie mogła się uruchomić (mógł ją zablokować program antywirusowy), więc Arke pozostaje przy tej wersji. Zezwól na arke.exe w programie antywirusowym i zaktualizuj ponownie. (%{error})
+  uk: нова версія не запустилася (можливо, її заблокувала антивірусна програма), тож Arke залишається на цій версії. Дозвольте arke.exe в антивірусі й оновіть ще раз. (%{error})
+  sk: nová verzia sa nemohla spustiť (mohol ju zablokovať antivírusový program), preto Arke zostáva na tejto verzii. Povoľte arke.exe v antivírusovom programe a aktualizujte znova. (%{error})
+  cs: nová verze se nemohla spustit (mohl ji zablokovat antivirový program), proto Arke zůstává u této verze. Povolte arke.exe v antivirovém programu a aktualizujte znovu. (%{error})
 update.setup_canceled:
   en: "the installer stopped before installing (for example, the Windows approval prompt was declined), so Arke stays on this version. Update again to retry."
   zh-TW: 安裝程式在安裝前就結束了（例如在 Windows 的權限確認視窗按了「否」），Arke 維持在目前版本。再更新一次即可重試。
@@ -329,6 +593,12 @@ update.setup_canceled:
   fr: "le programme d'installation s'est arrêté avant d'installer (par exemple, la demande d'autorisation de Windows a été refusée), Arke reste donc sur cette version. Relancez la mise à jour pour réessayer."
   ko: "설치하기 전에 설치 프로그램이 중지되어(예: Windows 승인 창을 거부함) Arke는 현재 버전을 유지합니다. 다시 시도하려면 한 번 더 업데이트하세요."
   th: "ตัวติดตั้งหยุดก่อนติดตั้ง (เช่น ปฏิเสธข้อความขออนุมัติของ Windows) Arke จึงยังคงใช้รุ่นนี้ อัปเดตอีกครั้งเพื่อลองใหม่"
+  vi: trình cài đặt đã dừng trước khi cài đặt (ví dụ như bạn từ chối hộp thoại phê duyệt của Windows), nên Arke vẫn ở phiên bản này. Hãy cập nhật lại để thử lần nữa.
+  it: il programma di installazione si è fermato prima di installare (ad esempio la richiesta di approvazione di Windows è stata rifiutata), quindi Arke resta su questa versione. Aggiorna di nuovo per riprovare.
+  pl: instalator zakończył działanie przed instalacją (na przykład odrzucono monit systemu Windows o zgodę), więc Arke pozostaje przy tej wersji. Zaktualizuj ponownie, aby spróbować jeszcze raz.
+  uk: інсталятор зупинився до встановлення (наприклад, ви відхилили запит Windows на підтвердження), тож Arke залишається на цій версії. Оновіть ще раз, щоб повторити спробу.
+  sk: inštalátor sa ukončil pred inštaláciou (napríklad bola zamietnutá výzva Windows na schválenie), preto Arke zostáva na tejto verzii. Skúste aktualizovať znova.
+  cs: instalační program skončil před instalací (například byla zamítnuta výzva systému Windows ke schválení), proto Arke zůstává u této verze. Opakujte aktualizaci.
 update.canceled_short:
   en: Not updated
   zh-TW: 未更新
@@ -341,18 +611,84 @@ update.canceled_short:
   fr: "Non mise à jour"
   ko: "업데이트되지 않음"
   th: "ไม่ได้อัปเดต"
+  vi: Chưa cập nhật
+  it: Non aggiornato
+  pl: Nie zaktualizowano
+  uk: Не оновлено
+  sk: Neaktualizované
+  cs: Neaktualizováno
 update.canceled:
-  en: "%{version} wasn't installed: the installer stopped before installing (for example, the Windows approval prompt was declined). Arke stays on this version."
-  zh-TW: 沒有安裝 %{version}：安裝程式在安裝前就結束了（例如在 Windows 的權限確認視窗按了「否」）。Arke 維持在目前版本。
-  zh-CN: 没有安装 %{version}：安装程序在安装前就退出了（例如在 Windows 的权限确认窗口点了“否”）。Arke 保持在当前版本。
-  de: "%{version} wurde nicht installiert: Das Installationsprogramm wurde vor der Installation beendet (z. B. weil die Windows-Bestätigung abgelehnt wurde). Arke bleibt auf dieser Version."
-  es: "%{version} no se instaló: el instalador se detuvo antes de instalar (por ejemplo, se rechazó el aviso de aprobación de Windows). Arke se queda en esta versión."
-  pt-BR: "%{version} não foi instalada: o instalador parou antes de instalar (por exemplo, a solicitação de aprovação do Windows foi recusada). O Arke permanece nesta versão."
-  ja: "%{version} はインストールされませんでした。インストールの前にインストーラーが停止しました（Windows の承認画面が拒否された場合など）。Arke はこのバージョンのままです。"
-  ru: "Версия %{version} не установлена: установщик остановился до установки (например, был отклонен запрос Windows на разрешение). Arke остается на этой версии."
-  fr: "%{version} n'a pas été installée : le programme d'installation s'est arrêté avant d'installer (par exemple, la demande d'autorisation de Windows a été refusée). Arke reste sur cette version."
-  ko: "%{version}이(가) 설치되지 않았습니다. 설치하기 전에 설치 프로그램이 중지되었습니다(예: Windows 승인 창을 거부함). Arke는 현재 버전을 유지합니다."
-  th: "ไม่ได้ติดตั้ง %{version}: ตัวติดตั้งหยุดก่อนติดตั้ง (เช่น ปฏิเสธข้อความขออนุมัติของ Windows) Arke ยังคงใช้รุ่นนี้"
+  en: "%{version} isn't installed yet"
+  zh-TW: "%{version} 還沒裝好"
+  zh-CN: "%{version} 还没装好"
+  de: "%{version} ist noch nicht installiert"
+  es: "%{version} aún no está instalada"
+  pt-BR: "%{version} ainda não foi instalada"
+  ja: "%{version} はまだインストールされていません"
+  ru: "Версия %{version} ещё не установлена"
+  fr: "%{version} n'est pas encore installée"
+  ko: "%{version}이(가) 아직 설치되지 않았습니다"
+  th: "ยังไม่ได้ติดตั้ง %{version}"
+  vi: "%{version} chưa được cài đặt"
+  it: "%{version} non è ancora installata"
+  pl: "Wersja %{version} nie jest jeszcze zainstalowana"
+  uk: "Версію %{version} ще не встановлено"
+  sk: "Verzia %{version} ešte nie je nainštalovaná"
+  cs: "Verze %{version} ještě není nainstalována"
+update.declined:
+  en: "Windows asked for permission and didn't get a “Yes”."
+  zh-TW: "Windows 詢問權限時沒有按「是」。"
+  zh-CN: "Windows 询问权限时没有点“是”。"
+  de: "Die Windows-Nachfrage wurde nicht mit „Ja“ bestätigt."
+  es: "No se pulsó «Sí» cuando Windows pidió permiso."
+  pt-BR: "O pedido de permissão do Windows não recebeu um “Sim”."
+  ja: "Windows の確認画面で [はい] が選ばれませんでした。"
+  ru: "На запрос разрешения Windows не ответили «Да»."
+  fr: "La demande d'autorisation de Windows n'a pas reçu de « Oui »."
+  ko: "Windows 권한 확인 창에서 '예'를 누르지 않았습니다."
+  th: "ไม่ได้กด “ใช่” เมื่อ Windows ขอสิทธิ์"
+  vi: "Bạn chưa chọn “Có” khi Windows hỏi quyền."
+  it: "Alla richiesta di autorizzazione di Windows non è stato risposto “Sì”."
+  pl: "Na pytanie systemu Windows o zgodę nie odpowiedziano „Tak”."
+  uk: "На запит дозволу Windows не відповіли «Так»."
+  sk: "Na otázku systému Windows o povolenie nebola odpoveď „Áno“."
+  cs: "Na dotaz systému Windows na oprávnění nebyla odpověď „Ano“."
+update.setup_stopped:
+  en: "The installer stopped before it was done."
+  zh-TW: "安裝程式中途停了。"
+  zh-CN: "安装程序中途停了。"
+  de: "Das Installationsprogramm hat vorzeitig aufgehört."
+  es: "El instalador se detuvo antes de terminar."
+  pt-BR: "O instalador parou antes de terminar."
+  ja: "インストーラーが途中で停止しました。"
+  ru: "Установщик остановился, не закончив работу."
+  fr: "Le programme d'installation s'est arrêté avant la fin."
+  ko: "설치 프로그램이 도중에 중지되었습니다."
+  th: "ตัวติดตั้งหยุดก่อนเสร็จ"
+  vi: "Trình cài đặt đã dừng giữa chừng."
+  it: "Il programma di installazione si è fermato prima della fine."
+  pl: "Instalator zatrzymał się przed końcem."
+  uk: "Інсталятор зупинився, не завершивши роботу."
+  sk: "Inštalátor sa zastavil pred dokončením."
+  cs: "Instalační program se zastavil před dokončením."
+update.stays:
+  en: "%{why} You still have %{version}."
+  zh-TW: "%{why}現在仍是 %{version}。"
+  zh-CN: "%{why}现在仍是 %{version}。"
+  de: "%{why} Sie haben weiterhin %{version}."
+  es: "%{why} Sigue teniendo la versión %{version}."
+  pt-BR: "%{why} Você continua com a versão %{version}."
+  ja: "%{why}現在は %{version} のままです。"
+  ru: "%{why} У вас по-прежнему версия %{version}."
+  fr: "%{why} Vous avez toujours la version %{version}."
+  ko: "%{why} 지금은 그대로 %{version}입니다."
+  th: "%{why} ตอนนี้ยังเป็น %{version}"
+  vi: "%{why} Hiện vẫn là %{version}."
+  it: "%{why} Hai ancora la versione %{version}."
+  pl: "%{why} Nadal masz wersję %{version}."
+  uk: "%{why} У вас досі версія %{version}."
+  sk: "%{why} Stále máte verziu %{version}."
+  cs: "%{why} Stále máte verzi %{version}."
 update.retry:
   en: Try again
   zh-TW: 再試一次
@@ -365,6 +701,12 @@ update.retry:
   fr: "Réessayer"
   ko: "다시 시도"
   th: "ลองอีกครั้ง"
+  vi: Thử lại
+  it: Riprova
+  pl: Spróbuj ponownie
+  uk: Спробувати ще раз
+  sk: Skúsiť znova
+  cs: Zkusit znovu
 update.failed_short:
   en: Couldn't check
   zh-TW: 無法檢查
@@ -377,6 +719,12 @@ update.failed_short:
   fr: "Vérification impossible"
   ko: "확인할 수 없음"
   th: "ตรวจสอบไม่สำเร็จ"
+  vi: Không thể kiểm tra
+  it: Impossibile controllare
+  pl: Nie można sprawdzić
+  uk: Не вдалося перевірити
+  sk: Kontrola sa nepodarila
+  cs: Kontrola se nezdařila
 update.managed:
   en: "Updates come through %{manager}. Run `%{command}` to update."
   zh-TW: "更新由 %{manager} 管理，請執行「%{command}」更新。"
@@ -389,6 +737,12 @@ update.managed:
   fr: "Les mises à jour passent par %{manager}. Exécutez `%{command}` pour mettre à jour."
   ko: "업데이트는 %{manager}을(를) 통해 제공됩니다. 업데이트하려면 `%{command}`을(를) 실행하세요."
   th: "การอัปเดตมาจาก %{manager} เรียกใช้ `%{command}` เพื่ออัปเดต"
+  vi: Bản cập nhật được cung cấp qua %{manager}. Hãy chạy `%{command}` để cập nhật.
+  it: Gli aggiornamenti arrivano tramite %{manager}. Esegui `%{command}` per aggiornare.
+  pl: Aktualizacje są dostarczane przez %{manager}. Uruchom `%{command}`, aby zaktualizować.
+  uk: Оновлення надходять через %{manager}. Щоб оновити, виконайте `%{command}`.
+  sk: Aktualizácie prichádzajú cez %{manager}. Aktualizujte príkazom `%{command}`.
+  cs: Aktualizace zajišťuje %{manager}. Aktualizujte příkazem `%{command}`.
 update.repository:
   en: "%{manager} sees new versions of Arke once Arke's package repository is added."
   zh-TW: "加入 Arke 的套件庫後，%{manager} 才會收到 Arke 的新版本。"
@@ -401,6 +755,12 @@ update.repository:
   fr: "%{manager} voit les nouvelles versions d'Arke une fois le dépôt de paquets d'Arke ajouté."
   ko: "Arke 패키지 저장소를 추가해야 %{manager}에서 Arke의 새 버전을 받을 수 있습니다."
   th: "%{manager} จะเห็น Arke เวอร์ชันใหม่เมื่อเพิ่มที่เก็บแพ็กเกจของ Arke แล้ว"
+  vi: "%{manager} chỉ thấy các phiên bản mới của Arke sau khi kho gói của Arke được thêm vào."
+  it: "%{manager} vede le nuove versioni di Arke solo dopo aver aggiunto il repository dei pacchetti di Arke."
+  pl: "%{manager} zobaczy nowe wersje Arke po dodaniu repozytorium pakietów Arke."
+  uk: "%{manager} побачить нові версії Arke, щойно буде додано репозиторій пакетів Arke."
+  sk: "%{manager} uvidí nové verzie Arke po pridaní balíčkového repozitára Arke."
+  cs: "%{manager} uvidí nové verze Arke, až bude přidáno úložiště balíčků Arke."
 update.repository_how:
   en: "How to add it"
   zh-TW: "如何加入"
@@ -413,6 +773,12 @@ update.repository_how:
   fr: "Comment l'ajouter"
   ko: "추가 방법"
   th: "วิธีเพิ่ม"
+  vi: Cách thêm
+  it: Come aggiungerlo
+  pl: Jak je dodać
+  uk: Як додати
+  sk: Ako ho pridať
+  cs: Jak ho přidat
 update.no_source:
   en: "This build has no update source"
   zh-TW: "這個版本沒有設定更新來源"
@@ -425,6 +791,12 @@ update.no_source:
   fr: "Ce build n'a pas de source de mise à jour"
   ko: "이 빌드에는 업데이트 소스가 없습니다"
   th: "บิลด์นี้ไม่มีแหล่งอัปเดต"
+  vi: Bản dựng này không có nguồn cập nhật
+  it: Questa build non ha un’origine per gli aggiornamenti
+  pl: Ta kompilacja nie ma źródła aktualizacji
+  uk: Для цієї збірки не вказано джерело оновлень
+  sk: Táto zostava nemá zdroj aktualizácií
+  cs: Toto sestavení nemá zdroj aktualizací
 update.bad_hash:
   en: the download doesn't match its checksum
   zh-TW: "下載的檔案與檢查碼不符"
@@ -437,6 +809,12 @@ update.bad_hash:
   fr: "le téléchargement ne correspond pas à sa somme de contrôle"
   ko: "다운로드한 파일이 체크섬과 일치하지 않습니다"
   th: "ไฟล์ที่ดาวน์โหลดไม่ตรงกับค่าตรวจสอบ"
+  vi: tệp tải xuống không khớp với mã kiểm tra của nó
+  it: il file scaricato non corrisponde al suo checksum
+  pl: pobrany plik nie zgadza się z sumą kontrolną
+  uk: завантажений файл не збігається з контрольною сумою
+  sk: stiahnutý súbor nezodpovedá kontrolnému súčtu
+  cs: stažený soubor neodpovídá kontrolnímu součtu
 update.bad_signature:
   en: the download isn't signed by Arke, so it wasn't installed
   zh-TW: "下載的檔案沒有 Arke 的簽章，所以沒有安裝"
@@ -449,6 +827,12 @@ update.bad_signature:
   fr: "le téléchargement n'est pas signé par Arke, il n'a donc pas été installé"
   ko: "다운로드한 파일에 Arke의 서명이 없어 설치하지 않았습니다"
   th: "ไฟล์ที่ดาวน์โหลดไม่ได้ลงนามโดย Arke จึงไม่ได้ติดตั้ง"
+  vi: tệp tải xuống không được Arke ký, nên đã không được cài đặt
+  it: il file scaricato non è firmato da Arke, quindi non è stato installato
+  pl: pobrany plik nie jest podpisany przez Arke, więc nie został zainstalowany
+  uk: завантажений файл не підписано Arke, тому його не встановлено
+  sk: stiahnutý súbor nie je podpísaný Arke, preto sa nenainštaloval
+  cs: stažený soubor není podepsán Arke, proto nebyl nainstalován
 update.route:
   en: Download route
   zh-TW: "下載線路"
@@ -461,6 +845,12 @@ update.route:
   fr: "Route de téléchargement"
   ko: "다운로드 경로"
   th: "เส้นทางดาวน์โหลด"
+  vi: Tuyến tải xuống
+  it: Percorso di download
+  pl: Trasa pobierania
+  uk: Маршрут завантаження
+  sk: Trasa sťahovania
+  cs: Trasa stahování
 update.route_desc:
   en: Only for updates. Empty uses GitHub directly
   zh-TW: "只用在更新。留空就直接連 GitHub"
@@ -473,6 +863,12 @@ update.route_desc:
   fr: "Uniquement pour les mises à jour. Vide : GitHub est utilisé directement"
   ko: "업데이트에만 사용됩니다. 비워 두면 GitHub에 직접 연결합니다"
   th: "ใช้กับการอัปเดตเท่านั้น หากเว้นว่างจะใช้ GitHub โดยตรง"
+  vi: Chỉ dùng cho cập nhật. Để trống sẽ kết nối thẳng đến GitHub
+  it: Solo per gli aggiornamenti. Se vuoto, usa direttamente GitHub
+  pl: Tylko dla aktualizacji. Puste pole oznacza bezpośrednie połączenie z GitHubem
+  uk: Лише для оновлень. Якщо порожньо, використовується прямий доступ до GitHub
+  sk: Iba pre aktualizácie. Prázdne pole znamená priame pripojenie ku GitHubu
+  cs: Pouze pro aktualizace. Prázdné pole znamená přímé připojení ke GitHubu
 update.route_placeholder:
   en: "https://mirror/ or host:port"
   zh-TW: "https://鏡像/ 或 主機:埠"
@@ -485,6 +881,12 @@ update.route_placeholder:
   fr: "https://miroir/ ou hôte:port"
   ko: "https://mirror/ 또는 host:port"
   th: "https://mirror/ หรือ host:port"
+  vi: https://mirror/ hoặc host:port
+  it: https://mirror/ oppure host:porta
+  pl: https://mirror/ lub host:port
+  uk: https://дзеркало/ або хост:порт
+  sk: https://mirror/ alebo host:port
+  cs: https://mirror/ nebo host:port
 update.route_not_https:
   en: "Use an https:// address, or a proxy as host:port"
   zh-TW: "請用 https:// 開頭的網址，或「主機:埠」格式的代理"
@@ -497,6 +899,12 @@ update.route_not_https:
   fr: "Utilisez une adresse https:// ou un proxy sous la forme hôte:port"
   ko: "https:// 주소 또는 host:port 형식의 프록시를 사용하세요"
   th: "ใช้ที่อยู่ https:// หรือพร็อกซีในรูปแบบ host:port"
+  vi: Hãy dùng địa chỉ https:// hoặc proxy dạng host:port
+  it: Usa un indirizzo https:// oppure un proxy come host:porta
+  pl: Użyj adresu https:// lub serwera proxy w formie host:port
+  uk: Використайте адресу https:// або проксі у форматі хост:порт
+  sk: Použite adresu https:// alebo proxy vo formáte host:port
+  cs: Použijte adresu https:// nebo proxy ve tvaru host:port
 update.route_socks:
   en: SOCKS isn't supported. Use the proxy's HTTP or mixed port
   zh-TW: "不支援 SOCKS，請改用代理程式的 HTTP 或混合埠"
@@ -509,6 +917,12 @@ update.route_socks:
   fr: "SOCKS n'est pas pris en charge. Utilisez le port HTTP ou mixte du proxy"
   ko: "SOCKS는 지원되지 않습니다. 프록시의 HTTP 포트 또는 혼합 포트를 사용하세요"
   th: "ไม่รองรับ SOCKS ให้ใช้พอร์ต HTTP หรือพอร์ตแบบผสมของพร็อกซี"
+  vi: Không hỗ trợ SOCKS. Hãy dùng cổng HTTP hoặc cổng hỗn hợp của proxy
+  it: SOCKS non è supportato. Usa la porta HTTP o mista del proxy
+  pl: SOCKS nie jest obsługiwany. Użyj portu HTTP lub mieszanego serwera proxy
+  uk: SOCKS не підтримується. Використайте HTTP- або змішаний порт проксі
+  sk: SOCKS nie je podporovaný. Použite port HTTP alebo zmiešaný port proxy
+  cs: SOCKS není podporován. Použijte port HTTP nebo smíšený port proxy
 update.route_bad:
   en: "Not an https:// address or a host:port"
   zh-TW: "不是 https:// 網址，也不是「主機:埠」"
@@ -521,6 +935,12 @@ update.route_bad:
   fr: "Ni une adresse https:// ni un hôte:port"
   ko: "https:// 주소도 host:port도 아닙니다"
   th: "ไม่ใช่ที่อยู่ https:// หรือ host:port"
+  vi: Không phải địa chỉ https:// hoặc host:port
+  it: Non è un indirizzo https:// né un host:porta
+  pl: To nie jest adres https:// ani host:port
+  uk: Це не адреса https:// і не хост:порт
+  sk: Nie je to adresa https:// ani host:port
+  cs: Není to adresa https:// ani host:port
 update.route_used:
   en: "Last update request went through %{host}"
   zh-TW: "上次更新連線經由 %{host}"
@@ -533,6 +953,12 @@ update.route_used:
   fr: "La dernière requête de mise à jour est passée par %{host}"
   ko: "마지막 업데이트 요청은 %{host}을(를) 거쳤습니다"
   th: "คำขออัปเดตครั้งล่าสุดผ่าน %{host}"
+  vi: Yêu cầu cập nhật lần trước đã đi qua %{host}
+  it: L’ultima richiesta di aggiornamento è passata da %{host}
+  pl: Ostatnie żądanie aktualizacji przeszło przez %{host}
+  uk: Останній запит оновлення пройшов через %{host}
+  sk: Posledná žiadosť o aktualizáciu prešla cez %{host}
+  cs: Poslední požadavek na aktualizaci prošel přes %{host}
 update.route_fell_back:
   en: "%{host} didn't work (%{error}), so GitHub was used directly"
   zh-TW: "%{host} 連不上（%{error}），已改直接連 GitHub"
@@ -545,6 +971,12 @@ update.route_fell_back:
   fr: "%{host} n'a pas fonctionné (%{error}), GitHub a donc été utilisé directement"
   ko: "%{host}이(가) 작동하지 않아(%{error}) GitHub에 직접 연결했습니다"
   th: "%{host} ใช้งานไม่ได้ (%{error}) จึงใช้ GitHub โดยตรง"
+  vi: "%{host} không hoạt động (%{error}), nên đã kết nối thẳng đến GitHub"
+  it: "%{host} non ha funzionato (%{error}), quindi è stato usato direttamente GitHub"
+  pl: "%{host} nie zadziałał (%{error}), więc połączono się bezpośrednio z GitHubem"
+  uk: "%{host} не спрацював (%{error}), тож використано прямий доступ до GitHub"
+  sk: "%{host} nefungoval (%{error}), preto sa použilo priame pripojenie ku GitHubu"
+  cs: "%{host} nefungoval (%{error}), proto bylo použito přímé připojení ke GitHubu"
 update.cannot_replace:
   en: "couldn't replace arke.exe (%{error}); download it from the release page instead"
   zh-TW: "無法取代 arke.exe（%{error}）；請從發行頁面手動下載"
@@ -557,6 +989,12 @@ update.cannot_replace:
   fr: "impossible de remplacer arke.exe (%{error}) ; téléchargez-le plutôt depuis la page de la version"
   ko: "arke.exe를 바꿀 수 없습니다(%{error}). 대신 릴리스 페이지에서 다운로드하세요"
   th: "แทนที่ arke.exe ไม่ได้ (%{error}) ให้ดาวน์โหลดจากหน้ารุ่นแทน"
+  vi: không thể thay thế arke.exe (%{error}); hãy tải xuống từ trang phát hành
+  it: impossibile sostituire arke.exe (%{error}); scaricalo invece dalla pagina della release
+  pl: nie można zastąpić arke.exe (%{error}); pobierz go zamiast tego ze strony wydania
+  uk: не вдалося замінити arke.exe (%{error}); натомість завантажте його зі сторінки випуску
+  sk: nepodarilo sa nahradiť arke.exe (%{error}); stiahnite ho radšej zo stránky vydania
+  cs: nelze nahradit arke.exe (%{error}); stáhněte jej místo toho ze stránky vydání
 update.badge:
   en: Update
   zh-TW: 有更新
@@ -569,6 +1007,12 @@ update.badge:
   fr: "Mise à jour"
   ko: "업데이트"
   th: "อัปเดต"
+  vi: Cập nhật
+  it: Aggiorna
+  pl: Aktualizuj
+  uk: Оновити
+  sk: Aktualizovať
+  cs: Aktualizace
 update.notice_body:
   en: "Nothing changes until you choose to update; the new version starts when Arke restarts"
   zh-TW: "按下更新之前不會有任何變動；Arke 重新啟動後才會換成新版本"
@@ -581,6 +1025,12 @@ update.notice_body:
   fr: "Rien ne change tant que vous ne choisissez pas de mettre à jour ; la nouvelle version démarre au redémarrage d'Arke"
   ko: "업데이트를 선택하기 전까지는 아무것도 바뀌지 않습니다. 새 버전은 Arke를 다시 시작할 때 시작됩니다"
   th: "จะไม่มีอะไรเปลี่ยนแปลงจนกว่าคุณจะเลือกอัปเดต รุ่นใหม่จะเริ่มทำงานเมื่อเริ่ม Arke ใหม่"
+  vi: Sẽ không có gì thay đổi cho đến khi bạn chọn cập nhật; phiên bản mới bắt đầu chạy khi Arke khởi động lại
+  it: Nulla cambia finché non scegli di aggiornare; la nuova versione si avvia al riavvio di Arke
+  pl: Nic się nie zmieni, dopóki nie wybierzesz aktualizacji; nowa wersja uruchomi się po ponownym uruchomieniu Arke
+  uk: Нічого не зміниться, доки ви не вирішите оновитися; нова версія запуститься після перезапуску Arke
+  sk: Nič sa nezmení, kým sa nerozhodnete aktualizovať; nová verzia sa spustí po reštarte Arke
+  cs: Nic se nezmění, dokud se nerozhodnete aktualizovat; nová verze se spustí po restartu Arke
 whats_new.title:
   en: "What's new"
   zh-TW: "新功能"
@@ -593,6 +1043,84 @@ whats_new.title:
   fr: "Nouveautés"
   ko: "새로운 기능"
   th: "มีอะไรใหม่"
+  vi: Có gì mới
+  it: Novità
+  pl: Co nowego
+  uk: Що нового
+  sk: Čo je nové
+  cs: Co je nového
+whats_new.in_version:
+  en: "What's new in Arke %{version}"
+  zh-TW: "Arke %{version} 的新功能"
+  zh-CN: "Arke %{version} 的新功能"
+  de: "Neu in Arke %{version}"
+  es: "Novedades de Arke %{version}"
+  pt-BR: "Novidades do Arke %{version}"
+  ja: "Arke %{version} の新機能"
+  ru: "Что нового в Arke %{version}"
+  fr: "Nouveautés d’Arke %{version}"
+  ko: "Arke %{version}의 새로운 기능"
+  th: "มีอะไรใหม่ใน Arke %{version}"
+  vi: "Có gì mới trong Arke %{version}"
+  it: "Novità di Arke %{version}"
+  pl: "Co nowego w Arke %{version}"
+  uk: "Що нового в Arke %{version}"
+  sk: "Čo je nové v Arke %{version}"
+  cs: "Co je nového v Arke %{version}"
+whats_new.try:
+  en: "Try it"
+  zh-TW: "試試看"
+  zh-CN: "试试看"
+  de: "Ausprobieren"
+  es: "Probar"
+  pt-BR: "Experimentar"
+  ja: "試してみる"
+  ru: "Попробовать"
+  fr: "Essayer"
+  ko: "사용해 보기"
+  th: "ลองใช้"
+  vi: "Dùng thử"
+  it: "Prova"
+  pl: "Wypróbuj"
+  uk: "Спробувати"
+  sk: "Vyskúšať"
+  cs: "Vyzkoušet"
+whats_new.rest:
+  en: "Everything else"
+  zh-TW: "其他更新"
+  zh-CN: "其他更新"
+  de: "Alles Weitere"
+  es: "Todo lo demás"
+  pt-BR: "Todo o resto"
+  ja: "その他の変更"
+  ru: "Всё остальное"
+  fr: "Tout le reste"
+  ko: "그 밖의 변경 사항"
+  th: "การเปลี่ยนแปลงอื่น ๆ"
+  vi: "Các thay đổi khác"
+  it: "Tutto il resto"
+  pl: "Pozostałe zmiany"
+  uk: "Усе інше"
+  sk: "Všetko ostatné"
+  cs: "Vše ostatní"
+whats_new.next:
+  en: "Next"
+  zh-TW: "下一個"
+  zh-CN: "下一个"
+  de: "Weiter"
+  es: "Siguiente"
+  pt-BR: "Avançar"
+  ja: "次へ"
+  ru: "Далее"
+  fr: "Suivant"
+  ko: "다음"
+  th: "ถัดไป"
+  vi: "Tiếp"
+  it: "Avanti"
+  pl: "Dalej"
+  uk: "Далі"
+  sk: "Ďalej"
+  cs: "Další"
 whats_new.link:
   en: "What's new in this version"
   zh-TW: "這版新功能"
@@ -605,6 +1133,12 @@ whats_new.link:
   fr: "Nouveautés de cette version"
   ko: "이 버전의 새로운 기능"
   th: "มีอะไรใหม่ในรุ่นนี้"
+  vi: Có gì mới trong phiên bản này
+  it: Novità di questa versione
+  pl: Co nowego w tej wersji
+  uk: Що нового в цій версії
+  sk: Čo je nové v tejto verzii
+  cs: Co je nového v této verzi
 whats_new.auto:
   en: "Show what's new after updating"
   zh-TW: "更新後顯示新功能"
@@ -617,6 +1151,12 @@ whats_new.auto:
   fr: "Afficher les nouveautés après la mise à jour"
   ko: "업데이트 후 새로운 기능 표시"
   th: "แสดงรายการใหม่หลังอัปเดต"
+  vi: Hiển thị điểm mới sau khi cập nhật
+  it: Mostra le novità dopo l’aggiornamento
+  pl: Pokaż nowości po aktualizacji
+  uk: Показувати, що нового, після оновлення
+  sk: Zobraziť novinky po aktualizácii
+  cs: Po aktualizaci zobrazit novinky
 whats_new.auto_desc:
   en: "After an update, opens a tab once if the new version has highlights; other updates only show a notice"
   zh-TW: "更新後若新版本有亮點，第一次啟動時開一個分頁（只開一次）；其他更新只顯示通知"
@@ -629,6 +1169,12 @@ whats_new.auto_desc:
   fr: "Après une mise à jour, ouvre un onglet une fois si la nouvelle version a des points forts ; les autres mises à jour n'affichent qu'une notification"
   ko: "업데이트 후 새 버전에 주요 변경 사항이 있으면 탭을 한 번 엽니다. 그 밖의 업데이트는 알림만 표시합니다"
   th: "หลังอัปเดต จะเปิดแท็บหนึ่งครั้งหากรุ่นใหม่มีไฮไลต์ การอัปเดตอื่นจะแสดงเพียงการแจ้งเตือน"
+  vi: Sau khi cập nhật, nếu phiên bản mới có điểm nổi bật thì mở một thẻ một lần; các bản cập nhật khác chỉ hiển thị thông báo
+  it: Dopo un aggiornamento, apre una scheda una sola volta se la nuova versione ha novità importanti; gli altri aggiornamenti mostrano solo una notifica
+  pl: Po aktualizacji otwiera raz kartę, jeśli nowa wersja ma najważniejsze zmiany; inne aktualizacje pokazują tylko powiadomienie
+  uk: Після оновлення один раз відкриває вкладку, якщо в новій версії є помітні зміни; інші оновлення показують лише сповіщення
+  sk: Po aktualizácii raz otvorí kartu, ak nová verzia obsahuje hlavné novinky; ostatné aktualizácie zobrazia iba oznámenie
+  cs: Po aktualizaci jednou otevře kartu, pokud nová verze obsahuje hlavní novinky; jiné aktualizace zobrazí jen oznámení
 whats_new.updated:
   en: "Arke is now %{version}"
   zh-TW: "Arke 已更新到 %{version}"
@@ -641,6 +1187,12 @@ whats_new.updated:
   fr: "Arke est maintenant en version %{version}"
   ko: "Arke가 %{version}이(가) 되었습니다"
   th: "Arke เป็นรุ่น %{version} แล้ว"
+  vi: Arke hiện là %{version}
+  it: Arke è ora alla versione %{version}
+  pl: Arke ma teraz wersję %{version}
+  uk: Тепер Arke версії %{version}
+  sk: Arke má teraz verziu %{version}
+  cs: Arke je nyní ve verzi %{version}
 whats_new.since:
   en: "What changed since %{version}"
   zh-TW: "自 %{version} 以來的改動"
@@ -653,6 +1205,12 @@ whats_new.since:
   fr: "Changements depuis %{version}"
   ko: "%{version} 이후 변경 사항"
   th: "มีอะไรเปลี่ยนแปลงตั้งแต่ %{version}"
+  vi: Có gì thay đổi kể từ %{version}
+  it: Cosa è cambiato dalla versione %{version}
+  pl: Co się zmieniło od wersji %{version}
+  uk: Зміни з версії %{version}
+  sk: Čo sa zmenilo od verzie %{version}
+  cs: Co se změnilo od verze %{version}
 whats_new.not_installed:
   en: "Not installed yet. The notes come from the release page, in English"
   zh-TW: "還沒安裝。說明來自發行頁面（英文）"
@@ -665,6 +1223,12 @@ whats_new.not_installed:
   fr: "Pas encore installée. Les notes viennent de la page de la version, en anglais"
   ko: "아직 설치되지 않았습니다. 노트는 릴리스 페이지의 내용이며 영어입니다"
   th: "ยังไม่ได้ติดตั้ง บันทึกมาจากหน้ารุ่นและเป็นภาษาอังกฤษ"
+  vi: Chưa được cài đặt. Ghi chú lấy từ trang phát hành, bằng tiếng Anh
+  it: Non ancora installata. Le note provengono dalla pagina della release, in inglese
+  pl: Jeszcze nie zainstalowano. Informacje pochodzą ze strony wydania, po angielsku
+  uk: Ще не встановлено. Примітки взято зі сторінки випуску, англійською мовою
+  sk: Zatiaľ nenainštalované. Poznámky pochádzajú zo stránky vydania, v angličtine
+  cs: Zatím nenainstalováno. Poznámky pocházejí ze stránky vydání, v angličtině
 whats_new.not_installed_tag:
   en: "Available"
   zh-TW: "可以更新"
@@ -677,6 +1241,12 @@ whats_new.not_installed_tag:
   fr: "Disponible"
   ko: "사용 가능"
   th: "พร้อมใช้งาน"
+  vi: Khả dụng
+  it: Disponibile
+  pl: Dostępne
+  uk: Доступно
+  sk: Dostupné
+  cs: K dispozici
 whats_new.testing:
   en: "In testing"
   zh-TW: "測試中"
@@ -689,6 +1259,12 @@ whats_new.testing:
   fr: "En test"
   ko: "테스트 중"
   th: "กำลังทดสอบ"
+  vi: Đang thử nghiệm
+  it: In fase di test
+  pl: W testach
+  uk: Тестується
+  sk: Testuje sa
+  cs: Testuje se
 whats_new.no_notes:
   en: "No notes for this version"
   zh-TW: "這個版本沒有說明"
@@ -701,6 +1277,12 @@ whats_new.no_notes:
   fr: "Aucune note pour cette version"
   ko: "이 버전에 대한 노트가 없습니다"
   th: "ไม่มีบันทึกสำหรับรุ่นนี้"
+  vi: Không có ghi chú cho phiên bản này
+  it: Nessuna nota per questa versione
+  pl: Brak informacji o tej wersji
+  uk: Для цієї версії немає приміток
+  sk: Pre túto verziu nie sú poznámky
+  cs: Pro tuto verzi nejsou žádné poznámky
 whats_new.reopen:
   en: "You can open this page again from Settings › About and updates"
   zh-TW: "之後可以從「設定 › 關於與更新」再打開這頁"
@@ -713,6 +1295,12 @@ whats_new.reopen:
   fr: "Vous pouvez rouvrir cette page depuis Paramètres › À propos et mises à jour"
   ko: "이 페이지는 설정 › 정보 및 업데이트에서 다시 열 수 있습니다"
   th: "คุณเปิดหน้านี้อีกครั้งได้จาก การตั้งค่า › เกี่ยวกับและการอัปเดต"
+  vi: Bạn có thể mở lại trang này từ Cài đặt › Giới thiệu và cập nhật
+  it: Puoi riaprire questa pagina da Impostazioni › Informazioni e aggiornamenti
+  pl: Tę stronę możesz ponownie otworzyć w obszarze Ustawienia › Informacje i aktualizacje
+  uk: Цю сторінку можна відкрити знову в розділі Налаштування › Про програму й оновлення
+  sk: Túto stránku môžete znova otvoriť v časti Nastavenia › Informácie a aktualizácie
+  cs: Tuto stránku můžete znovu otevřít v části Nastavení › O aplikaci a aktualizace
 whats_new.changelog:
   en: "Full changelog"
   zh-TW: "完整更新紀錄"
@@ -725,6 +1313,12 @@ whats_new.changelog:
   fr: "Historique complet des modifications"
   ko: "전체 변경 내역"
   th: "บันทึกการเปลี่ยนแปลงทั้งหมด"
+  vi: Nhật ký thay đổi đầy đủ
+  it: Elenco completo delle modifiche
+  pl: Pełna lista zmian
+  uk: Повний журнал змін
+  sk: Úplný zoznam zmien
+  cs: Úplný seznam změn
 whats_new.star:
   en: "If Arke is useful to you, a ⭐ on GitHub helps other people find it."
   zh-TW: "覺得 Arke 好用的話，到 GitHub 點個 ⭐，能讓更多人找到它。"
@@ -737,6 +1331,48 @@ whats_new.star:
   fr: "Si Arke vous est utile, une ⭐ sur GitHub aide d'autres personnes à le trouver."
   ko: "Arke가 도움이 되었다면 GitHub에서 ⭐를 눌러 다른 사람들이 찾을 수 있게 도와주세요."
   th: "หาก Arke มีประโยชน์กับคุณ การกด ⭐ บน GitHub ช่วยให้คนอื่นพบ Arke ได้ง่ายขึ้น"
+  vi: Nếu thấy Arke hữu ích, một ⭐ trên GitHub sẽ giúp nhiều người khác tìm thấy nó.
+  it: Se Arke ti è utile, una ⭐ su GitHub aiuta altre persone a trovarlo.
+  pl: Jeśli Arke jest przydatny, ⭐ na GitHubie pomoże innym go znaleźć.
+  uk: Якщо Arke вам корисний, ⭐ на GitHub допоможе іншим його знайти.
+  sk: Ak je Arke pre vás užitočný, ⭐ na GitHube pomôže ďalším ľuďom ho nájsť.
+  cs: Pokud je Arke užitečný, ⭐ na GitHubu pomůže ostatním ho najít.
+whats_new.highlights:
+  en: Highlights of this version
+  zh-TW: 這版重點
+  zh-CN: 本版重点
+  de: Die Höhepunkte dieser Version
+  es: Lo más destacado de esta versión
+  pt-BR: Destaques desta versão
+  ja: このバージョンの注目点
+  ru: "Главное в этой версии"
+  fr: Les points forts de cette version
+  ko: "이 버전의 주요 기능"
+  th: "ไฮไลต์ของรุ่นนี้"
+  vi: Điểm nổi bật của phiên bản này
+  it: I punti forti di questa versione
+  pl: Najważniejsze w tej wersji
+  uk: Головне в цій версії
+  sk: To hlavné v tejto verzii
+  cs: To hlavní v této verzi
+whats_new.watch_again:
+  en: See the introduction again
+  zh-TW: 再看一次介紹
+  zh-CN: 再看一次介绍
+  de: Einführung noch einmal ansehen
+  es: Ver la presentación de nuevo
+  pt-BR: Ver a apresentação de novo
+  ja: 紹介をもう一度見る
+  ru: "Посмотреть обзор ещё раз"
+  fr: Revoir la présentation
+  ko: "소개 다시 보기"
+  th: "ดูการแนะนำอีกครั้ง"
+  vi: Xem lại phần giới thiệu
+  it: Rivedi la presentazione
+  pl: Zobacz wprowadzenie jeszcze raz
+  uk: Переглянути огляд ще раз
+  sk: Pozrieť si predstavenie znova
+  cs: Podívat se na představení znovu
 whats_new.others:
   en: "Other new features and fixes"
   zh-TW: "其他新功能與修正"
@@ -749,10 +1385,16 @@ whats_new.others:
   fr: "Autres nouveautés et corrections"
   ko: "그 밖의 새로운 기능 및 수정 사항"
   th: "ฟีเจอร์ใหม่และการแก้ไขอื่น ๆ"
+  vi: Các tính năng mới và bản sửa lỗi khác
+  it: Altre novità e correzioni
+  pl: Inne nowe funkcje i poprawki
+  uk: Інші нові функції та виправлення
+  sk: Ďalšie nové funkcie a opravy
+  cs: Další novinky a opravy
 whats_new.group_count:
   en: "%{heading} %{count}"
-  zh-TW: "%{heading} %{count} 項"
-  zh-CN: "%{heading} %{count} 项"
+  zh-TW: "%{heading} %{count}"
+  zh-CN: "%{heading} %{count}"
   de: "%{heading}: %{count}"
   es: "%{heading}: %{count}"
   pt-BR: "%{heading}: %{count}"
@@ -761,6 +1403,12 @@ whats_new.group_count:
   fr: "%{heading} %{count}"
   ko: "%{heading} %{count}개"
   th: "%{heading} %{count}"
+  vi: "%{heading}: %{count}"
+  it: "%{heading} %{count}"
+  pl: "%{heading}: %{count}"
+  uk: "%{heading}: %{count}"
+  sk: "%{heading}: %{count}"
+  cs: "%{heading}: %{count}"
 whats_new.notice_title:
   en: "Updated to %{version}"
   zh-TW: "已更新到 %{version}"
@@ -773,6 +1421,12 @@ whats_new.notice_title:
   fr: "Mis à jour vers %{version}"
   ko: "%{version}(으)로 업데이트되었습니다"
   th: "อัปเดตเป็น %{version} แล้ว"
+  vi: Đã cập nhật lên %{version}
+  it: Aggiornato alla versione %{version}
+  pl: Zaktualizowano do %{version}
+  uk: Оновлено до %{version}
+  sk: Aktualizované na %{version}
+  cs: Aktualizováno na %{version}
 whats_new.notice_open:
   en: "See what changed"
   zh-TW: "看改了什麼"
@@ -785,19 +1439,13 @@ whats_new.notice_open:
   fr: "Voir ce qui a changé"
   ko: "변경 사항 보기"
   th: "ดูสิ่งที่เปลี่ยนแปลง"
-welcome.later_hint:
-  en: "You can change these later in Settings › General and Settings › Integration"
-  zh-TW: "之後可以在 設定 › 一般 與 設定 › 整合 更改"
-  zh-CN: "之后可以在 设置 › 常规 和 设置 › 集成 中更改"
-  de: "Sie können dies später unter Einstellungen › Allgemein und Einstellungen › Integration ändern"
-  es: "Puede cambiarlo más tarde en Configuración › General y Configuración › Integración"
-  pt-BR: "Você pode mudar isso depois em Configurações › Geral e Configurações › Integração"
-  ja: "後から [設定] › [全般] と [設定] › [統合] で変更できます"
-  ru: "Позже это можно изменить в разделах Параметры › Общие и Параметры › Интеграция"
-  fr: "Vous pourrez les modifier plus tard dans Paramètres › Général et Paramètres › Intégration"
-  ko: "나중에 설정 › 일반 및 설정 › 통합에서 변경할 수 있습니다"
-  th: "คุณเปลี่ยนค่าเหล่านี้ภายหลังได้ใน การตั้งค่า › ทั่วไป และ การตั้งค่า › การผสานรวม"
-# ─── Welcome page sections (first run, Settings > About, command palette)
+  vi: Xem có gì thay đổi
+  it: Scopri cosa è cambiato
+  pl: Zobacz, co się zmieniło
+  uk: Переглянути зміни
+  sk: Pozrieť, čo sa zmenilo
+  cs: Zobrazit změny
+
 onboarding.welcome:
   en: "Welcome to Arke"
   zh-TW: "歡迎使用 Arke"
@@ -810,30 +1458,14 @@ onboarding.welcome:
   fr: "Bienvenue dans Arke"
   ko: "Arke에 오신 것을 환영합니다"
   th: "ยินดีต้อนรับสู่ Arke"
-onboarding.source_title:
-  en: "Where are you coming from?"
-  zh-TW: "你之前用哪個檔案管理工具？"
-  zh-CN: "你之前用哪个文件管理器？"
-  de: "Welchen Dateimanager haben Sie bisher benutzt?"
-  es: "¿Qué administrador de archivos usaba?"
-  pt-BR: "Qual gerenciador de arquivos você usava?"
-  ja: "これまで使っていたファイル マネージャーは?"
-  ru: "Чем вы пользовались раньше?"
-  fr: "D'où venez-vous ?"
-  ko: "이전에 어떤 파일 관리자를 사용하셨나요?"
-  th: "คุณย้ายมาจากโปรแกรมใด"
-onboarding.source_desc:
-  en: "Arke can work the way you're used to. Everything can be changed later in Settings."
-  zh-TW: "Arke 可以照你習慣的方式運作。之後都能在設定裡更改。"
-  zh-CN: "Arke 可以按你习惯的方式工作。之后都能在设置中更改。"
-  de: "Arke kann so arbeiten, wie Sie es gewohnt sind. Alles lässt sich später in den Einstellungen ändern."
-  es: "Arke puede funcionar como está acostumbrado. Puede cambiarlo todo más tarde en Configuración."
-  pt-BR: "O Arke pode funcionar do jeito que você está acostumado. Tudo pode ser mudado depois em Configurações."
-  ja: "使い慣れた動作に合わせられます。あとから [設定] ですべて変更できます。"
-  ru: "Arke может работать так, как вы привыкли. Все можно изменить позже в параметрах."
-  fr: "Arke peut fonctionner comme vous en avez l'habitude. Tout peut être modifié plus tard dans les paramètres."
-  ko: "Arke는 익숙한 방식대로 동작할 수 있습니다. 모든 항목은 나중에 설정에서 변경할 수 있습니다."
-  th: "Arke ทำงานได้ตามแบบที่คุณคุ้นเคย เปลี่ยนทุกอย่างได้ภายหลังในการตั้งค่า"
+  vi: Chào mừng bạn đến với Arke
+  it: Ti diamo il benvenuto in Arke
+  pl: Witamy w Arke
+  uk: Вітаємо в Arke
+  sk: Vitajte v Arke
+  cs: Vítejte v Arke
+
+
 onboarding.from_explorer:
   en: "Windows File Explorer"
   zh-TW: "Windows 檔案總管"
@@ -846,42 +1478,15 @@ onboarding.from_explorer:
   fr: "Explorateur de fichiers Windows"
   ko: "Windows 파일 탐색기"
   th: "File Explorer ของ Windows"
-onboarding.changes:
-  en: "Get started changes:"
-  zh-TW: "按「開始使用」後會變更："
-  zh-CN: "点击“开始使用”后会更改："
-  de: "Mit „Los geht’s“ ändert sich:"
-  es: "Al pulsar Empezar cambia:"
-  pt-BR: "Ao clicar em Começar, muda:"
-  ja: "[始める] で変わる設定:"
-  ru: "Что изменится при начале работы:"
-  fr: "Ce que « Commencer » modifie :"
-  ko: "시작하기로 바뀌는 설정:"
-  th: "สิ่งที่จะเปลี่ยนเมื่อเริ่มต้นใช้งาน:"
-onboarding.no_changes:
-  en: "Arke already works this way."
-  zh-TW: "Arke 已經是這樣設定了。"
-  zh-CN: "Arke 已经是这样设置的。"
-  de: "Arke ist bereits so eingestellt."
-  es: "Arke ya funciona así."
-  pt-BR: "O Arke já funciona assim."
-  ja: "Arke はすでにこの設定です。"
-  ru: "Arke уже работает так."
-  fr: "Arke fonctionne déjà ainsi."
-  ko: "Arke는 이미 이렇게 동작합니다."
-  th: "Arke ทำงานแบบนี้อยู่แล้ว"
-onboarding.column:
-  en: "%{name} column"
-  zh-TW: "「%{name}」欄"
-  zh-CN: "“%{name}”列"
-  de: "Spalte „%{name}“"
-  es: "Columna %{name}"
-  pt-BR: "Coluna %{name}"
-  ja: "[%{name}] 列"
-  ru: "Столбец «%{name}»"
-  fr: "Colonne %{name}"
-  ko: "'%{name}' 열"
-  th: "คอลัมน์%{name}"
+  vi: Windows File Explorer
+  it: Esplora file di Windows
+  pl: Eksplorator plików systemu Windows
+  uk: Провідник Windows
+  sk: Prieskumník Windows
+  cs: Průzkumník souborů ve Windows
+
+
+
 onboarding.on:
   en: "On"
   zh-TW: "開啟"
@@ -894,6 +1499,12 @@ onboarding.on:
   fr: "Activé"
   ko: "켜짐"
   th: "เปิด"
+  vi: Bật
+  it: Attivo
+  pl: Włączone
+  uk: Увімкнено
+  sk: Zapnuté
+  cs: Zapnuto
 onboarding.off:
   en: "Off"
   zh-TW: "關閉"
@@ -906,30 +1517,48 @@ onboarding.off:
   fr: "Désactivé"
   ko: "꺼짐"
   th: "ปิด"
+  vi: Tắt
+  it: Disattivato
+  pl: Wyłączone
+  uk: Вимкнено
+  sk: Vypnuté
+  cs: Vypnuto
 onboarding.look_title:
-  en: "Pick a look"
-  zh-TW: "選擇外觀"
-  zh-CN: "选择外观"
-  de: "Aussehen wählen"
-  es: "Elija una apariencia"
-  pt-BR: "Escolha a aparência"
-  ja: "外観を選ぶ"
-  ru: "Выберите оформление"
-  fr: "Choisissez une apparence"
-  ko: "모양 선택"
-  th: "เลือกรูปลักษณ์"
+  en: "Pick a look you like"
+  zh-TW: "選個喜歡的樣子"
+  zh-CN: "选个喜欢的样子"
+  de: "Wählen Sie Ihr Aussehen"
+  es: "Elija el aspecto que le guste"
+  pt-BR: "Escolha a aparência que preferir"
+  ja: "好みの外観を選ぶ"
+  ru: "Выберите оформление по вкусу"
+  fr: "Choisissez l'apparence qui vous plaît"
+  ko: "마음에 드는 모양 선택"
+  th: "เลือกรูปลักษณ์ที่ชอบ"
+  vi: "Chọn giao diện bạn thích"
+  it: "Scegli l’aspetto che preferisci"
+  pl: "Wybierz wygląd, który lubisz"
+  uk: "Виберіть вигляд до смаку"
+  sk: "Vyberte si vzhľad"
+  cs: "Vyberte si vzhled"
 onboarding.look_desc:
-  en: "Changes show right away."
-  zh-TW: "選了馬上套用。"
-  zh-CN: "选择后立即生效。"
-  de: "Änderungen sind sofort zu sehen."
-  es: "Los cambios se ven al instante."
-  pt-BR: "As mudanças aparecem na hora."
-  ja: "選ぶとすぐに反映されます。"
-  ru: "Изменения видны сразу."
-  fr: "Les changements s'appliquent tout de suite."
-  ko: "변경 사항이 바로 표시됩니다."
-  th: "การเปลี่ยนแปลงจะแสดงทันที"
+  en: "It applies right away, to this page too."
+  zh-TW: "選了馬上套用，整頁也會跟著換。"
+  zh-CN: "选了马上生效，整页也会跟着换。"
+  de: "Es gilt sofort, auch für diese Seite."
+  es: "Se aplica al instante, también en esta página."
+  pt-BR: "A mudança vale na hora, também nesta página."
+  ja: "選ぶとすぐに、このページにも反映されます。"
+  ru: "Применяется сразу, в том числе к этой странице."
+  fr: "Le choix s'applique tout de suite, à cette page aussi."
+  ko: "고르면 이 페이지에도 바로 적용됩니다."
+  th: "มีผลทันที รวมถึงหน้านี้ด้วย"
+  vi: "Được áp dụng ngay, cả cho trang này."
+  it: "Si applica subito, anche a questa pagina."
+  pl: "Zmiana działa od razu, także na tej stronie."
+  uk: "Застосовується одразу, зокрема й до цієї сторінки."
+  sk: "Použije sa hneď, aj na tejto stránke."
+  cs: "Použije se hned, i na této stránce."
 onboarding.connect_title:
   en: "Open folders in Arke?"
   zh-TW: "要用 Arke 開啟資料夾嗎？"
@@ -942,18 +1571,13 @@ onboarding.connect_title:
   fr: "Ouvrir les dossiers dans Arke ?"
   ko: "Arke에서 폴더를 여시겠습니까?"
   th: "เปิดโฟลเดอร์ใน Arke ไหม"
-onboarding.connect_desc:
-  en: "Choose how much of File Explorer's work Arke takes on."
-  zh-TW: "選擇要讓 Arke 接手多少檔案總管的工作。"
-  zh-CN: "选择让 Arke 接手多少文件资源管理器的工作。"
-  de: "Wählen Sie, wie viel Arke vom Datei-Explorer übernimmt."
-  es: "Elija cuánto del trabajo del Explorador de archivos asume Arke."
-  pt-BR: "Escolha quanto do trabalho do Explorador de Arquivos o Arke assume."
-  ja: "エクスプローラーの役割をどこまで Arke に任せるかを選びます。"
-  ru: "Выберите, какую часть работы Проводника возьмет на себя Arke."
-  fr: "Choisissez la part du travail de l'Explorateur de fichiers qu'Arke reprend."
-  ko: "파일 탐색기의 역할을 Arke가 어디까지 맡을지 선택하세요."
-  th: "เลือกว่าจะให้ Arke รับช่วงงานของ File Explorer มากน้อยเพียงใด"
+  vi: Mở thư mục bằng Arke?
+  it: Aprire le cartelle in Arke?
+  pl: Otwierać foldery w Arke?
+  uk: Відкривати папки в Arke?
+  sk: Otvárať priečinky v Arke?
+  cs: Otevírat složky v Arke?
+
 onboarding.takeover_off:
   en: "Keep File Explorer"
   zh-TW: "繼續用檔案總管"
@@ -966,6 +1590,12 @@ onboarding.takeover_off:
   fr: "Garder l'Explorateur de fichiers"
   ko: "파일 탐색기 유지"
   th: "ใช้ File Explorer ต่อไป"
+  vi: Giữ File Explorer
+  it: Mantieni Esplora file
+  pl: Zachowaj Eksplorator plików
+  uk: Залишити Провідник
+  sk: Ponechať Prieskumník
+  cs: Ponechat Průzkumník souborů
 # The same choice on Linux, where the desktop's own file manager (GNOME Files, Dolphin...) opens
 # folders until Arke does.
 onboarding.takeover_off_linux:
@@ -980,9 +1610,15 @@ onboarding.takeover_off_linux:
   fr: "Garder le gestionnaire de fichiers actuel"
   ko: "현재 파일 관리자 유지"
   th: "ใช้ตัวจัดการไฟล์ปัจจุบันต่อไป"
+  vi: Giữ trình quản lý tệp hiện tại
+  it: Mantieni il gestore file attuale
+  pl: Zachowaj obecny menedżer plików
+  uk: Залишити поточний файловий менеджер
+  sk: Ponechať súčasného správcu súborov
+  cs: Ponechat stávající správce souborů
 onboarding.takeover_off_desc:
   en: "Arke opens only when you start it"
-  zh-TW: "只有你自己啟動時才開 Arke"
+  zh-TW: "只有自己啟動時才開 Arke"
   zh-CN: "只有你自己启动时才打开 Arke"
   de: "Arke öffnet sich nur, wenn Sie es starten"
   es: "Arke solo se abre cuando usted lo inicia"
@@ -992,9 +1628,15 @@ onboarding.takeover_off_desc:
   fr: "Arke ne s'ouvre que lorsque vous le lancez"
   ko: "Arke는 직접 실행할 때만 열립니다"
   th: "Arke จะเปิดเมื่อคุณเริ่มใช้งานเองเท่านั้น"
+  vi: Arke chỉ mở khi bạn tự khởi động nó
+  it: Arke si apre solo quando lo avvii tu
+  pl: Arke otwiera się tylko po jego uruchomieniu
+  uk: Arke відкривається, лише коли ви його запустите
+  sk: Arke sa otvorí iba po jeho spustení
+  cs: Arke se otevře, pouze když ho spustíte
 onboarding.takeover_folders_desc:
   en: "Folders from other apps open in Arke"
-  zh-TW: "其他程式開的資料夾改用 Arke 開啟"
+  zh-TW: "其他程式打開的資料夾改由 Arke 開啟"
   zh-CN: "其他程序打开的文件夹改用 Arke 打开"
   de: "Ordner aus anderen Apps öffnen sich in Arke"
   es: "Las carpetas de otras aplicaciones se abren en Arke"
@@ -1004,6 +1646,12 @@ onboarding.takeover_folders_desc:
   fr: "Les dossiers d'autres applications s'ouvrent dans Arke"
   ko: "다른 앱의 폴더를 Arke에서 엽니다"
   th: "โฟลเดอร์จากแอปอื่นจะเปิดใน Arke"
+  vi: Thư mục từ các ứng dụng khác sẽ mở trong Arke
+  it: Le cartelle aperte da altre app si aprono in Arke
+  pl: Foldery z innych aplikacji otwierają się w Arke
+  uk: Папки з інших застосунків відкриваються в Arke
+  sk: Priečinky z iných aplikácií sa otvoria v Arke
+  cs: Složky z jiných aplikací se otevřou v Arke
 onboarding.takeover_all:
   en: "Also Win+E"
   zh-TW: "連 Win+E 也是"
@@ -1016,45 +1664,17 @@ onboarding.takeover_all:
   fr: "Win+E aussi"
   ko: "Win+E도"
   th: "รวมถึง Win+E"
-onboarding.takeover_all_desc:
-  en: "Win+E and the File Explorer icon open Arke too"
-  zh-TW: "Win+E 和檔案總管圖示也開 Arke"
-  zh-CN: "Win+E 和文件资源管理器图标也打开 Arke"
-  de: "Win+E und das Datei-Explorer-Symbol öffnen ebenfalls Arke"
-  es: "Win+E y el icono del Explorador también abren Arke"
-  pt-BR: "Win+E e o ícone do Explorador também abrem o Arke"
-  ja: "Win+E とエクスプローラーのアイコンでも Arke を開きます"
-  ru: "Win+E и значок Проводника тоже открывают Arke"
-  fr: "Win+E et l'icône de l'Explorateur de fichiers ouvrent aussi Arke"
-  ko: "Win+E와 파일 탐색기 아이콘으로도 Arke를 엽니다"
-  th: "Win+E และไอคอน File Explorer จะเปิด Arke ด้วย"
-onboarding.registry_note:
-  en: "Arke registers itself for your account only, under HKEY_CURRENT_USER\\Software\\Classes. Turning it off puts back exactly what was there."
-  zh-TW: "Arke 只為你的帳戶登錄，位置在 HKEY_CURRENT_USER\\Software\\Classes。關閉時會原樣還原。"
-  zh-CN: "Arke 只为你的账户注册，位置在 HKEY_CURRENT_USER\\Software\\Classes。关闭时会原样还原。"
-  de: "Arke registriert sich nur für Ihr Konto unter HKEY_CURRENT_USER\\Software\\Classes. Beim Ausschalten wird genau der vorherige Zustand wiederhergestellt."
-  es: "Arke se registra solo para su cuenta, en HKEY_CURRENT_USER\\Software\\Classes. Al desactivarlo se restaura exactamente lo que había."
-  pt-BR: "O Arke se registra só para a sua conta, em HKEY_CURRENT_USER\\Software\\Classes. Ao desativar, tudo volta exatamente como estava."
-  ja: "Arke は HKEY_CURRENT_USER\\Software\\Classes に、このアカウントだけを対象に登録します。オフにすると元の状態にそのまま戻ります。"
-  ru: "Arke регистрируется только для вашей учетной записи, в HKEY_CURRENT_USER\\Software\\Classes. Если отключить, все возвращается точно как было."
-  fr: "Arke s'enregistre uniquement pour votre compte, sous HKEY_CURRENT_USER\\Software\\Classes. Le désactiver remet exactement ce qui était là."
-  ko: "Arke는 HKEY_CURRENT_USER\\Software\\Classes 아래에 현재 계정에 대해서만 등록됩니다. 끄면 원래 상태 그대로 되돌립니다."
-  th: "Arke ลงทะเบียนเฉพาะบัญชีของคุณ ภายใต้ HKEY_CURRENT_USER\\Software\\Classes เมื่อปิดใช้งาน ระบบจะคืนค่าเดิมทุกประการ"
-onboarding.registry_none:
-  en: "Nothing changes in Windows."
-  zh-TW: "不會變更 Windows 的任何設定。"
-  zh-CN: "不会更改 Windows 的任何设置。"
-  de: "An Windows wird nichts geändert."
-  es: "No se cambia nada en Windows."
-  pt-BR: "Nada muda no Windows."
-  ja: "Windows の設定は何も変わりません。"
-  ru: "В Windows ничего не меняется."
-  fr: "Rien ne change dans Windows."
-  ko: "Windows에서는 아무것도 바뀌지 않습니다."
-  th: "ไม่มีการเปลี่ยนแปลงใน Windows"
+  vi: Cả Win+E
+  it: Anche Win+E
+  pl: Także Win+E
+  uk: Також Win+E
+  sk: Aj Win+E
+  cs: Také Win+E
+
+
 onboarding.background_needed:
   en: "Needed to open folders in Arke"
-  zh-TW: "用 Arke 開啟資料夾時必須開著"
+  zh-TW: "用 Arke 開啟資料夾時需要開著"
   zh-CN: "用 Arke 打开文件夹时必须开启"
   de: "Nötig, um Ordner in Arke zu öffnen"
   es: "Necesario para abrir carpetas en Arke"
@@ -1064,116 +1684,21 @@ onboarding.background_needed:
   fr: "Nécessaire pour ouvrir les dossiers dans Arke"
   ko: "Arke에서 폴더를 열려면 필요합니다"
   th: "จำเป็นสำหรับการเปิดโฟลเดอร์ใน Arke"
-onboarding.pins_title:
-  en: "Bring your Quick access folders"
-  zh-TW: "帶入快速存取的資料夾"
-  zh-CN: "导入快速访问中的文件夹"
-  de: "Ordner aus dem Schnellzugriff übernehmen"
-  es: "Traiga sus carpetas de Acceso rápido"
-  pt-BR: "Traga suas pastas do Acesso rápido"
-  ja: "クイック アクセスのフォルダーを取り込む"
-  ru: "Перенести папки быстрого доступа"
-  fr: "Importer vos dossiers de l'Accès rapide"
-  ko: "빠른 실행 폴더 가져오기"
-  th: "นำโฟลเดอร์เข้าถึงด่วนของคุณมาด้วย"
-onboarding.pins_desc:
-  en: "Folders pinned in File Explorer, added to your favorites. File Explorer stays as it is."
-  zh-TW: "把檔案總管裡釘選的資料夾加到最愛。檔案總管不會被更動。"
-  zh-CN: "把文件资源管理器中固定的文件夹添加到收藏夹。文件资源管理器不会被改动。"
-  de: "In Datei-Explorer angeheftete Ordner werden zu Ihren Favoriten. Datei-Explorer bleibt, wie er ist."
-  es: "Las carpetas ancladas en el Explorador de archivos se agregan a sus favoritos. El Explorador no cambia."
-  pt-BR: "Pastas fixadas no Explorador de Arquivos entram nos seus favoritos. O Explorador fica como está."
-  ja: "エクスプローラーでピン留めしたフォルダーをお気に入りに追加します。エクスプローラーは変更しません。"
-  ru: "Папки, закрепленные в Проводнике, добавляются в избранное. Проводник остается как есть."
-  fr: "Les dossiers épinglés dans l'Explorateur de fichiers, ajoutés à vos favoris. L'Explorateur de fichiers reste tel quel."
-  ko: "파일 탐색기에 고정한 폴더를 즐겨찾기에 추가합니다. 파일 탐색기는 그대로 유지됩니다."
-  th: "โฟลเดอร์ที่ปักหมุดใน File Explorer จะถูกเพิ่มในรายการโปรดของคุณ File Explorer จะไม่เปลี่ยนแปลง"
-onboarding.pins_reading:
-  en: "Reading Quick access…"
-  zh-TW: "正在讀取快速存取…"
-  zh-CN: "正在读取快速访问…"
-  de: "Schnellzugriff wird gelesen…"
-  es: "Leyendo Acceso rápido…"
-  pt-BR: "Lendo o Acesso rápido…"
-  ja: "クイック アクセスを読み込んでいます…"
-  ru: "Чтение быстрого доступа…"
-  fr: "Lecture de l'Accès rapide…"
-  ko: "빠른 실행을 읽는 중…"
-  th: "กำลังอ่านเข้าถึงด่วน…"
-onboarding.pins_failed:
-  en: "File Explorer's Quick access couldn't be read."
-  zh-TW: "無法讀取檔案總管的快速存取。"
-  zh-CN: "无法读取文件资源管理器的快速访问。"
-  de: "Der Schnellzugriff von Datei-Explorer konnte nicht gelesen werden."
-  es: "No se pudo leer el Acceso rápido del Explorador de archivos."
-  pt-BR: "Não foi possível ler o Acesso rápido do Explorador de Arquivos."
-  ja: "エクスプローラーのクイック アクセスを読み込めませんでした。"
-  ru: "Не удалось прочитать быстрый доступ Проводника."
-  fr: "L'Accès rapide de l'Explorateur de fichiers n'a pas pu être lu."
-  ko: "파일 탐색기의 빠른 실행을 읽을 수 없습니다."
-  th: "อ่านเข้าถึงด่วนของ File Explorer ไม่ได้"
-# The same section on Linux: the folders bookmarked in the file manager (GTK's bookmarks, shared by
-# GNOME Files, Caja, Nemo and Thunar).
-onboarding.pins_title_linux:
-  en: "Bring your bookmarked folders"
-  zh-TW: "帶入書籤中的資料夾"
-  zh-CN: "导入书签中的文件夹"
-  de: "Ordner aus den Lesezeichen übernehmen"
-  es: "Traiga sus carpetas de marcadores"
-  pt-BR: "Traga as pastas dos seus marcadores"
-  ja: "ブックマークのフォルダーを取り込む"
-  ru: "Перенести папки из закладок"
-  fr: "Importer vos dossiers des signets"
-  ko: "북마크한 폴더 가져오기"
-  th: "นำโฟลเดอร์ที่บุ๊กมาร์กไว้มาด้วย"
-onboarding.pins_desc_linux:
-  en: "Folders bookmarked in your file manager, added to your favorites. The file manager stays as it is."
-  zh-TW: "把檔案管理員書籤裡的資料夾加到最愛。檔案管理員不會被更動。"
-  zh-CN: "把文件管理器书签中的文件夹添加到收藏夹。文件管理器不会被改动。"
-  de: "Im Dateimanager mit Lesezeichen versehene Ordner werden zu Ihren Favoriten. Der Dateimanager bleibt, wie er ist."
-  es: "Las carpetas de los marcadores de su gestor de archivos se agregan a sus favoritos. El gestor no cambia."
-  pt-BR: "As pastas dos marcadores do seu gerenciador de arquivos entram nos seus favoritos. O gerenciador fica como está."
-  ja: "ファイル マネージャーのブックマークにあるフォルダーをお気に入りに追加します。ファイル マネージャーは変更しません。"
-  ru: "Папки из закладок файлового менеджера добавляются в избранное. Файловый менеджер остается как есть."
-  fr: "Les dossiers des signets de votre gestionnaire de fichiers, ajoutés à vos favoris. Le gestionnaire de fichiers reste tel quel."
-  ko: "파일 관리자 북마크의 폴더를 즐겨찾기에 추가합니다. 파일 관리자는 그대로 유지됩니다."
-  th: "โฟลเดอร์ที่บุ๊กมาร์กไว้ในตัวจัดการไฟล์ของคุณจะถูกเพิ่มในรายการโปรด ตัวจัดการไฟล์จะยังคงเหมือนเดิม"
-onboarding.pins_reading_linux:
-  en: "Reading bookmarks…"
-  zh-TW: "正在讀取書籤…"
-  zh-CN: "正在读取书签…"
-  de: "Lesezeichen werden gelesen…"
-  es: "Leyendo marcadores…"
-  pt-BR: "Lendo os marcadores…"
-  ja: "ブックマークを読み込んでいます…"
-  ru: "Чтение закладок…"
-  fr: "Lecture des signets…"
-  ko: "북마크를 읽는 중…"
-  th: "กำลังอ่านบุ๊กมาร์ก…"
-onboarding.pins_failed_linux:
-  en: "The file manager's bookmarks couldn't be read."
-  zh-TW: "無法讀取檔案管理員的書籤。"
-  zh-CN: "无法读取文件管理器的书签。"
-  de: "Die Lesezeichen des Dateimanagers konnten nicht gelesen werden."
-  es: "No se pudieron leer los marcadores del gestor de archivos."
-  pt-BR: "Não foi possível ler os marcadores do gerenciador de arquivos."
-  ja: "ファイル マネージャーのブックマークを読み込めませんでした。"
-  ru: "Не удалось прочитать закладки файлового менеджера."
-  fr: "Les signets du gestionnaire de fichiers n'ont pas pu être lus."
-  ko: "파일 관리자의 북마크를 읽을 수 없습니다."
-  th: "ไม่สามารถอ่านบุ๊กมาร์กของตัวจัดการไฟล์ได้"
-onboarding.pins_none:
-  en: "Everything pinned there is already in your favorites."
-  zh-TW: "那裡釘選的資料夾都已經在最愛裡了。"
-  zh-CN: "那里固定的文件夹都已经在收藏夹中了。"
-  de: "Alles, was dort angeheftet ist, ist bereits in Ihren Favoriten."
-  es: "Todo lo anclado allí ya está en sus favoritos."
-  pt-BR: "Tudo o que está fixado lá já está nos seus favoritos."
-  ja: "そこにピン留めされたフォルダーはすべてお気に入りにあります。"
-  ru: "Все закрепленное там уже есть в вашем избранном."
-  fr: "Tout ce qui y est épinglé est déjà dans vos favoris."
-  ko: "고정된 폴더는 모두 이미 즐겨찾기에 있습니다."
-  th: "ทุกอย่างที่ปักหมุดไว้ที่นั่นอยู่ในรายการโปรดของคุณแล้ว"
+  vi: Cần có để mở thư mục bằng Arke
+  it: Necessario per aprire le cartelle in Arke
+  pl: Wymagane do otwierania folderów w Arke
+  uk: Потрібно для відкриття папок в Arke
+  sk: Potrebné na otváranie priečinkov v Arke
+  cs: Potřebné pro otevírání složek v Arke
+
+
+
+
+
+
+
+
+
 onboarding.whats_new_title:
   en: "New: the welcome page"
   zh-TW: "新功能：歡迎頁"
@@ -1186,6 +1711,12 @@ onboarding.whats_new_title:
   fr: "Nouveau : la page de bienvenue"
   ko: "새로운 기능: 시작 페이지"
   th: "ใหม่: หน้าต้อนรับ"
+  vi: "Mới: trang chào mừng"
+  it: "Novità: la pagina di benvenuto"
+  pl: "Nowość: strona powitalna"
+  uk: "Нове: вітальна сторінка"
+  sk: "Novinka: uvítacia stránka"
+  cs: "Novinka: uvítací stránka"
 onboarding.whats_new_body:
   en: "Tell Arke which file manager you used before, pick a look and where the tabs go, and choose whether Arke opens your folders."
   zh-TW: "告訴 Arke 你之前用的檔案管理工具、選擇外觀與分頁位置，並決定是否用 Arke 開啟資料夾。"
@@ -1198,6 +1729,12 @@ onboarding.whats_new_body:
   fr: "Indiquez à Arke quel gestionnaire de fichiers vous utilisiez, choisissez une apparence et l'emplacement des onglets, puis décidez si Arke ouvre vos dossiers."
   ko: "이전에 사용하던 파일 관리자를 알려 주고, 모양과 탭 위치를 고르고, Arke에서 폴더를 열지 선택하세요."
   th: "บอก Arke ว่าก่อนหน้านี้คุณใช้โปรแกรมจัดการไฟล์ใด เลือกรูปลักษณ์และตำแหน่งของแท็บ และเลือกว่าจะให้ Arke เปิดโฟลเดอร์ของคุณหรือไม่"
+  vi: Cho Arke biết trước đây bạn dùng trình quản lý tệp nào, chọn giao diện và vị trí của các thẻ, rồi chọn có để Arke mở thư mục của bạn hay không.
+  it: Indica ad Arke quale gestore file usavi prima, scegli l’aspetto e dove vanno le schede, e decidi se Arke deve aprire le tue cartelle.
+  pl: Powiedz Arke, z jakiego menedżera plików korzystano wcześniej, wybierz wygląd i miejsce kart oraz zdecyduj, czy Arke ma otwierać foldery.
+  uk: Скажіть Arke, яким файловим менеджером ви користувалися, виберіть вигляд і розташування вкладок та вирішіть, чи відкриватиме Arke ваші папки.
+  sk: Povedzte Arke, aký správca súborov ste používali predtým, vyberte vzhľad a umiestnenie kariet a rozhodnite, či má Arke otvárať vaše priečinky.
+  cs: Řekněte Arke, jaký správce souborů jste dříve používali, vyberte vzhled a umístění karet a rozhodněte, zda má Arke otevírat vaše složky.
 onboarding.whats_new_open:
   en: "Open the welcome page"
   zh-TW: "開啟歡迎頁"
@@ -1210,6 +1747,12 @@ onboarding.whats_new_open:
   fr: "Ouvrir la page de bienvenue"
   ko: "시작 페이지 열기"
   th: "เปิดหน้าต้อนรับ"
+  vi: Mở trang chào mừng
+  it: Apri la pagina di benvenuto
+  pl: Otwórz stronę powitalną
+  uk: Відкрити вітальну сторінку
+  sk: Otvoriť uvítaciu stránku
+  cs: Otevřít uvítací stránku
 onboarding.settings_title:
   en: "Welcome page"
   zh-TW: "歡迎頁"
@@ -1222,6 +1765,12 @@ onboarding.settings_title:
   fr: "Page de bienvenue"
   ko: "시작 페이지"
   th: "หน้าต้อนรับ"
+  vi: Trang chào mừng
+  it: Pagina di benvenuto
+  pl: Strona powitalna
+  uk: Вітальна сторінка
+  sk: Uvítacia stránka
+  cs: Uvítací stránka
 onboarding.settings_desc:
   en: "Where you're coming from, the look, and how Arke opens folders"
   zh-TW: "之前用的工具、外觀，以及 Arke 如何開啟資料夾"
@@ -1234,6 +1783,12 @@ onboarding.settings_desc:
   fr: "D'où vous venez, l'apparence et la façon dont Arke ouvre les dossiers"
   ko: "이전에 사용하던 도구, 모양, Arke에서 폴더를 여는 방법"
   th: "โปรแกรมที่คุณย้ายมา รูปลักษณ์ และวิธีที่ Arke เปิดโฟลเดอร์"
+  vi: Công cụ bạn dùng trước đây, giao diện và cách Arke mở thư mục
+  it: Da dove arrivi, l’aspetto e come Arke apre le cartelle
+  pl: Skąd przychodzisz, wygląd i sposób otwierania folderów przez Arke
+  uk: Звідки ви прийшли, вигляд і спосіб відкриття папок в Arke
+  sk: Odkiaľ prichádzate, vzhľad a spôsob, akým Arke otvára priečinky
+  cs: Odkud přicházíte, vzhled a způsob, jakým Arke otevírá složky
 onboarding.settings_open:
   en: "Reopen"
   zh-TW: "重新開啟"
@@ -1246,19 +1801,31 @@ onboarding.settings_open:
   fr: "Rouvrir"
   ko: "다시 열기"
   th: "เปิดอีกครั้ง"
+  vi: Mở lại
+  it: Riapri
+  pl: Otwórz ponownie
+  uk: Відкрити знову
+  sk: Otvoriť znova
+  cs: Otevřít znovu
 # ─── Welcome page (first run's first tab; `onboarding.*` above are its sections)
 welcome.lead:
-  en: "Already set the way most people like it: press Get started. You can change any of it later in Settings."
-  zh-TW: "已經照多數人的習慣選好了，按「開始使用」就好。之後都能在「設定」裡改。"
-  zh-CN: "已经按多数人的习惯选好了，点“开始使用”就好。之后都能在“设置”里改。"
-  de: "Schon so eingestellt, wie es die meisten mögen: Klicken Sie auf „Los geht’s“. Alles lässt sich später in den Einstellungen ändern."
-  es: "Ya está configurado como lo prefiere la mayoría: pulse Empezar. Puede cambiarlo todo más tarde en Configuración."
-  pt-BR: "Já está configurado como a maioria prefere: clique em Começar. Tudo pode ser mudado depois em Configurações."
-  ja: "多くの人に合う設定を選んであります。[始める] を押すだけです。あとから [設定] でいつでも変更できます。"
-  ru: "Уже настроено так, как нравится большинству: нажмите «Начать». Все это можно изменить позже в параметрах."
-  fr: "Déjà réglé comme la plupart des gens l'aiment : appuyez sur Commencer. Vous pourrez tout modifier plus tard dans les Paramètres."
-  ko: "대부분의 사람들이 선호하는 방식으로 이미 설정되어 있습니다. 시작하기를 누르세요. 나중에 설정에서 언제든지 변경할 수 있습니다."
-  th: "ตั้งค่าตามที่คนส่วนใหญ่ชอบไว้แล้ว: กด เริ่มต้นใช้งาน คุณเปลี่ยนค่าใดก็ได้ภายหลังในการตั้งค่า"
+  en: "Pick the way you like to work; the picture follows."
+  zh-TW: "先挑一個你習慣的用法，預覽會跟著變。"
+  zh-CN: "先选一个你习惯的用法，预览会跟着变。"
+  de: "Wählen Sie Ihre gewohnte Arbeitsweise, die Vorschau zeigt sie gleich."
+  es: "Elija cómo le gusta trabajar; la vista previa lo muestra."
+  pt-BR: "Escolha como você gosta de trabalhar; a prévia acompanha."
+  ja: "使い慣れた方法を選ぶと、プレビューに反映されます。"
+  ru: "Выберите привычный способ работы, и он сразу появится на картинке."
+  fr: "Choisissez votre façon de travailler, l'aperçu la suit."
+  ko: "익숙한 방식을 고르면 미리 보기에 바로 나타납니다."
+  th: "เลือกแบบที่คุณถนัด แล้วภาพตัวอย่างจะเปลี่ยนตาม"
+  vi: "Chọn cách làm việc bạn quen, hình xem trước sẽ đổi theo."
+  it: "Scegli come preferisci lavorare: l’anteprima cambia di conseguenza."
+  pl: "Wybierz sposób pracy, a podgląd od razu go pokaże."
+  uk: "Виберіть звичний спосіб роботи, і зразок одразу його покаже."
+  sk: "Vyberte si spôsob práce, ukážka sa mu prispôsobí."
+  cs: "Vyberte si způsob práce, ukázka se mu přizpůsobí."
 welcome.start:
   en: "Get started"
   zh-TW: "開始使用"
@@ -1271,30 +1838,500 @@ welcome.start:
   fr: "Commencer"
   ko: "시작하기"
   th: "เริ่มต้นใช้งาน"
-welcome.customize:
-  en: "Customize"
-  zh-TW: "自訂"
-  zh-CN: "自定义"
-  de: "Anpassen"
-  es: "Personalizar"
-  pt-BR: "Personalizar"
-  ja: "カスタマイズ"
-  ru: "Настроить"
-  fr: "Personnaliser"
-  ko: "사용자 지정"
-  th: "กำหนดเอง"
-welcome.sum_source:
-  en: "Coming from"
-  zh-TW: "之前用的工具"
-  zh-CN: "之前用的工具"
-  de: "Bisher benutzt"
-  es: "Viene de"
-  pt-BR: "Vindo de"
-  ja: "以前のツール"
-  ru: "Вы пришли из"
-  fr: "Vous venez de"
-  ko: "이전 도구"
-  th: "ย้ายมาจาก"
+  vi: Bắt đầu
+  it: Inizia
+  pl: Rozpocznij
+  uk: Почати
+  sk: Začať
+  cs: Začít
+welcome.step_habits:
+  en: "Habits"
+  zh-TW: "習慣"
+  zh-CN: "习惯"
+  de: "Arbeitsweise"
+  es: "Costumbres"
+  pt-BR: "Hábitos"
+  ja: "使い方"
+  ru: "Привычки"
+  fr: "Habitudes"
+  ko: "사용 방식"
+  th: "ความถนัด"
+  vi: "Thói quen"
+  it: "Abitudini"
+  pl: "Nawyki"
+  uk: "Звички"
+  sk: "Zvyky"
+  cs: "Zvyky"
+welcome.step_know:
+  en: "Get to know Arke"
+  zh-TW: "認識 Arke"
+  zh-CN: "认识 Arke"
+  de: "Arke kennenlernen"
+  es: "Conozca Arke"
+  pt-BR: "Conheça o Arke"
+  ja: "Arke を知る"
+  ru: "Знакомство с Arke"
+  fr: "Découvrir Arke"
+  ko: "Arke 알아보기"
+  th: "รู้จัก Arke"
+  vi: "Làm quen với Arke"
+  it: "Scopri Arke"
+  pl: "Poznaj Arke"
+  uk: "Знайомство з Arke"
+  sk: "Spoznajte Arke"
+  cs: "Poznejte Arke"
+welcome.next:
+  en: "Next"
+  zh-TW: "下一步"
+  zh-CN: "下一步"
+  de: "Weiter"
+  es: "Siguiente"
+  pt-BR: "Avançar"
+  ja: "次へ"
+  ru: "Далее"
+  fr: "Suivant"
+  ko: "다음"
+  th: "ถัดไป"
+  vi: "Tiếp theo"
+  it: "Avanti"
+  pl: "Dalej"
+  uk: "Далі"
+  sk: "Ďalej"
+  cs: "Další"
+welcome.back:
+  en: "Back"
+  zh-TW: "上一步"
+  zh-CN: "上一步"
+  de: "Zurück"
+  es: "Atrás"
+  pt-BR: "Voltar"
+  ja: "戻る"
+  ru: "Назад"
+  fr: "Précédent"
+  ko: "이전"
+  th: "ย้อนกลับ"
+  vi: "Quay lại"
+  it: "Indietro"
+  pl: "Wstecz"
+  uk: "Назад"
+  sk: "Späť"
+  cs: "Zpět"
+welcome.skip:
+  en: "Start right away"
+  zh-TW: "直接開始使用"
+  zh-CN: "直接开始使用"
+  de: "Sofort loslegen"
+  es: "Empezar ya"
+  pt-BR: "Começar agora"
+  ja: "すぐに始める"
+  ru: "Начать сразу"
+  fr: "Commencer maintenant"
+  ko: "바로 시작하기"
+  th: "เริ่มใช้งานเลย"
+  vi: "Dùng ngay"
+  it: "Inizia subito"
+  pl: "Zacznij od razu"
+  uk: "Почати одразу"
+  sk: "Začať hneď"
+  cs: "Začít hned"
+welcome.source_arke_desc:
+  en: "Tabs in the sidebar, dates like “Today” and “Yesterday”"
+  zh-TW: "分頁在側邊欄，日期寫「今天」「昨天」"
+  zh-CN: "标签页在侧边栏，日期写“今天”“昨天”"
+  de: "Registerkarten in der Seitenleiste, Daten wie „Heute“ und „Gestern“"
+  es: "Pestañas en la barra lateral, fechas como «Hoy» y «Ayer»"
+  pt-BR: "Guias na barra lateral, datas como “Hoje” e “Ontem”"
+  ja: "タブはサイドバー、日付は「今日」「昨日」"
+  ru: "Вкладки на боковой панели, даты вида «Сегодня» и «Вчера»"
+  fr: "Onglets dans la barre latérale, dates comme « Aujourd'hui » et « Hier »"
+  ko: "탭은 사이드바에, 날짜는 ‘오늘’, ‘어제’로 표시"
+  th: "แท็บอยู่ในแถบด้านข้าง วันที่แสดงเป็น “วันนี้” “เมื่อวาน”"
+  vi: "Thẻ ở thanh bên, ngày ghi “Hôm nay”, “Hôm qua”"
+  it: "Schede nella barra laterale, date come “Oggi” e “Ieri”"
+  pl: "Karty na pasku bocznym, daty jak „Dzisiaj” i „Wczoraj”"
+  uk: "Вкладки на бічній панелі, дати як «Сьогодні» і «Учора»"
+  sk: "Karty v bočnom paneli, dátumy ako „Dnes“ a „Včera“"
+  cs: "Karty v bočním panelu, data jako „Dnes“ a „Včera“"
+welcome.source_explorer_desc:
+  en: "Tabs on top, dates in full"
+  zh-TW: "分頁在上方，日期寫完整"
+  zh-CN: "标签页在顶部，日期写完整"
+  de: "Registerkarten oben, vollständige Datumsangaben"
+  es: "Pestañas arriba, fechas completas"
+  pt-BR: "Guias em cima, datas completas"
+  ja: "タブは上部、日付は省略なし"
+  ru: "Вкладки сверху, даты полностью"
+  fr: "Onglets en haut, dates complètes"
+  ko: "탭은 위쪽에, 날짜는 전체 표시"
+  th: "แท็บอยู่ด้านบน วันที่แสดงแบบเต็ม"
+  vi: "Thẻ ở trên, ngày ghi đầy đủ"
+  it: "Schede in alto, date complete"
+  pl: "Karty u góry, pełne daty"
+  uk: "Вкладки вгорі, дати повністю"
+  sk: "Karty hore, úplné dátumy"
+  cs: "Karty nahoře, úplná data"
+welcome.source_commander_desc:
+  en: "Columns for the extension and the attributes, and dragging copies"
+  zh-TW: "副檔名、屬性各自一欄，拖曳預設是複製"
+  zh-CN: "扩展名、属性各占一列，拖动默认是复制"
+  de: "Eigene Spalten für Erweiterung und Attribute, Ziehen kopiert"
+  es: "Columnas para la extensión y los atributos, y arrastrar copia"
+  pt-BR: "Colunas para a extensão e os atributos, e arrastar copia"
+  ja: "拡張子と属性は別の列、ドラッグするとコピー"
+  ru: "Отдельные столбцы для расширения и атрибутов, перетаскивание копирует"
+  fr: "Colonnes pour l'extension et les attributs, le glisser copie"
+  ko: "확장명과 특성은 별도 열, 끌면 복사"
+  th: "นามสกุลและแอตทริบิวต์แยกคอลัมน์ ลากแล้วเป็นการคัดลอก"
+  vi: "Cột riêng cho phần mở rộng và thuộc tính, kéo là sao chép"
+  it: "Colonne per estensione e attributi, il trascinamento copia"
+  pl: "Osobne kolumny rozszerzenia i atrybutów, przeciąganie kopiuje"
+  uk: "Окремі стовпці для розширення й атрибутів, перетягування копіює"
+  sk: "Samostatné stĺpce pre príponu a atribúty, ťahanie kopíruje"
+  cs: "Samostatné sloupce pro příponu a atributy, přetažení kopíruje"
+welcome.source_opus_desc:
+  en: "Tabs on top, folders always first"
+  zh-TW: "分頁在上方，資料夾永遠排最前面"
+  zh-CN: "标签页在顶部，文件夹始终排在最前"
+  de: "Registerkarten oben, Ordner immer zuerst"
+  es: "Pestañas arriba, carpetas siempre primero"
+  pt-BR: "Guias em cima, pastas sempre primeiro"
+  ja: "タブは上部、フォルダーは常に先頭"
+  ru: "Вкладки сверху, папки всегда первые"
+  fr: "Onglets en haut, dossiers toujours en premier"
+  ko: "탭은 위쪽에, 폴더는 항상 맨 앞"
+  th: "แท็บอยู่ด้านบน โฟลเดอร์มาก่อนเสมอ"
+  vi: "Thẻ ở trên, thư mục luôn đứng đầu"
+  it: "Schede in alto, cartelle sempre per prime"
+  pl: "Karty u góry, foldery zawsze na początku"
+  uk: "Вкладки вгорі, папки завжди перші"
+  sk: "Karty hore, priečinky vždy prvé"
+  cs: "Karty nahoře, složky vždy první"
+welcome.source_finder_desc:
+  en: "Large icons, folders mixed with files"
+  zh-TW: "大圖示，資料夾和檔案混著排"
+  zh-CN: "大图标，文件夹和文件混着排"
+  de: "Große Symbole, Ordner zwischen den Dateien"
+  es: "Iconos grandes, carpetas mezcladas con archivos"
+  pt-BR: "Ícones grandes, pastas misturadas com arquivos"
+  ja: "大きいアイコン、フォルダーとファイルは混在"
+  ru: "Крупные значки, папки вперемешку с файлами"
+  fr: "Grandes icônes, dossiers mêlés aux fichiers"
+  ko: "큰 아이콘, 폴더와 파일을 섞어서 정렬"
+  th: "ไอคอนใหญ่ โฟลเดอร์ปนกับไฟล์"
+  vi: "Biểu tượng lớn, thư mục xếp lẫn với tệp"
+  it: "Icone grandi, cartelle insieme ai file"
+  pl: "Duże ikony, foldery wymieszane z plikami"
+  uk: "Великі піктограми, папки впереміш із файлами"
+  sk: "Veľké ikony, priečinky medzi súbormi"
+  cs: "Velké ikony, složky mezi soubory"
+welcome.source_now:
+  en: "Keep my settings"
+  zh-TW: "維持現在的設定"
+  zh-CN: "保持现在的设置"
+  de: "Meine Einstellungen behalten"
+  es: "Mantener mi configuración"
+  pt-BR: "Manter minhas configurações"
+  ja: "今の設定のまま"
+  ru: "Оставить мои параметры"
+  fr: "Garder mes paramètres"
+  ko: "지금 설정 유지"
+  th: "คงการตั้งค่าปัจจุบัน"
+  vi: "Giữ cài đặt hiện tại"
+  it: "Mantieni le mie impostazioni"
+  pl: "Zachowaj moje ustawienia"
+  uk: "Залишити мої налаштування"
+  sk: "Ponechať moje nastavenia"
+  cs: "Ponechat moje nastavení"
+welcome.connect_lead:
+  en: "You can change it later in Settings; turning it off puts everything back."
+  zh-TW: "之後能在設定裡改，關掉就恢復原狀。"
+  zh-CN: "之后能在设置里改，关掉就恢复原样。"
+  de: "Später in den Einstellungen änderbar; beim Ausschalten ist alles wie zuvor."
+  es: "Puede cambiarlo después en Configuración; al desactivarlo, todo vuelve a como estaba."
+  pt-BR: "Você pode mudar depois em Configurações; ao desativar, tudo volta a ser como era."
+  ja: "あとから [設定] で変更できます。オフにすれば元に戻ります。"
+  ru: "Это можно изменить позже в параметрах; при отключении все вернется как было."
+  fr: "Modifiable plus tard dans les Paramètres ; en le désactivant, tout redevient comme avant."
+  ko: "나중에 설정에서 바꿀 수 있고, 끄면 원래대로 돌아갑니다."
+  th: "เปลี่ยนได้ภายหลังในการตั้งค่า เมื่อปิดแล้วทุกอย่างจะกลับเป็นเหมือนเดิม"
+  vi: "Bạn có thể đổi sau trong Cài đặt; khi tắt, mọi thứ trở lại như cũ."
+  it: "Puoi cambiarlo dopo nelle Impostazioni; disattivandolo, tutto torna com’era."
+  pl: "Możesz to później zmienić w Ustawieniach; po wyłączeniu wszystko wraca do poprzedniego stanu."
+  uk: "Це можна змінити пізніше в налаштуваннях; після вимкнення все стане як було."
+  sk: "Neskôr to môžete zmeniť v Nastaveniach; po vypnutí sa všetko vráti do pôvodného stavu."
+  cs: "Později to můžete změnit v Nastavení; po vypnutí se vše vrátí do původního stavu."
+welcome.know_lead:
+  en: "The things you'll use most. This page can be opened again any time."
+  zh-TW: "先看幾樣最常用的，這一頁之後隨時能再打開。"
+  zh-CN: "先看几样最常用的，这一页之后随时能再打开。"
+  de: "Das Wichtigste zuerst. Diese Seite lässt sich jederzeit wieder öffnen."
+  es: "Lo que más usará. Puede volver a abrir esta página cuando quiera."
+  pt-BR: "O que você mais vai usar. Esta página pode ser aberta de novo quando quiser."
+  ja: "よく使う機能を紹介します。このページはいつでも開き直せます。"
+  ru: "То, что пригодится чаще всего. Эту страницу можно открыть снова в любой момент."
+  fr: "Ce qui vous servira le plus. Cette page peut être rouverte à tout moment."
+  ko: "가장 자주 쓰는 기능입니다. 이 페이지는 언제든지 다시 열 수 있습니다."
+  th: "สิ่งที่คุณจะใช้บ่อยที่สุด เปิดหน้านี้อีกครั้งได้ทุกเมื่อ"
+  vi: "Những thứ bạn sẽ dùng nhiều nhất. Có thể mở lại trang này bất cứ lúc nào."
+  it: "Le cose che userai di più. Puoi riaprire questa pagina quando vuoi."
+  pl: "To, co przyda się najczęściej. Tę stronę można otworzyć ponownie w każdej chwili."
+  uk: "Те, що знадобиться найчастіше. Цю сторінку можна відкрити знову будь-коли."
+  sk: "To, čo využijete najčastejšie. Túto stránku môžete kedykoľvek znova otvoriť."
+  cs: "To, co využijete nejčastěji. Tuto stránku můžete kdykoli znovu otevřít."
+welcome.background_faster:
+  en: "Opens faster next time"
+  zh-TW: "下次打開更快"
+  zh-CN: "下次打开更快"
+  de: "Öffnet sich beim nächsten Mal schneller"
+  es: "La próxima vez se abre antes"
+  pt-BR: "Abre mais rápido da próxima vez"
+  ja: "次に開くときに速くなります"
+  ru: "В следующий раз откроется быстрее"
+  fr: "S'ouvre plus vite la prochaine fois"
+  ko: "다음에 더 빨리 열립니다"
+  th: "ครั้งต่อไปจะเปิดเร็วขึ้น"
+  vi: "Lần sau mở nhanh hơn"
+  it: "La prossima volta si apre prima"
+  pl: "Następnym razem otworzy się szybciej"
+  uk: "Наступного разу відкриється швидше"
+  sk: "Nabudúce sa otvorí rýchlejšie"
+  cs: "Příště se otevře rychleji"
+welcome.demo_explorer:
+  en: "File Explorer"
+  zh-TW: "檔案總管"
+  zh-CN: "文件资源管理器"
+  de: "Datei-Explorer"
+  es: "Explorador de archivos"
+  pt-BR: "Explorador de Arquivos"
+  ja: "エクスプローラー"
+  ru: "Проводник"
+  fr: "Explorateur de fichiers"
+  ko: "파일 탐색기"
+  th: "File Explorer"
+  vi: "File Explorer"
+  it: "Esplora file"
+  pl: "Eksplorator plików"
+  uk: "Провідник"
+  sk: "Prieskumník"
+  cs: "Průzkumník souborů"
+welcome.demo_browser:
+  en: "Browser"
+  zh-TW: "瀏覽器"
+  zh-CN: "浏览器"
+  de: "Browser"
+  es: "Navegador"
+  pt-BR: "Navegador"
+  ja: "ブラウザー"
+  ru: "Браузер"
+  fr: "Navigateur"
+  ko: "브라우저"
+  th: "เบราว์เซอร์"
+  vi: "Trình duyệt"
+  it: "Browser"
+  pl: "Przeglądarka"
+  uk: "Браузер"
+  sk: "Prehliadač"
+  cs: "Prohlížeč"
+welcome.demo_downloaded:
+  en: "Download complete"
+  zh-TW: "下載完成"
+  zh-CN: "下载完成"
+  de: "Download abgeschlossen"
+  es: "Descarga completada"
+  pt-BR: "Download concluído"
+  ja: "ダウンロードが完了しました"
+  ru: "Загрузка завершена"
+  fr: "Téléchargement terminé"
+  ko: "다운로드 완료"
+  th: "ดาวน์โหลดเสร็จแล้ว"
+  vi: "Đã tải xuống xong"
+  it: "Download completato"
+  pl: "Pobieranie ukończone"
+  uk: "Завантаження завершено"
+  sk: "Sťahovanie dokončené"
+  cs: "Stahování dokončeno"
+welcome.demo_show:
+  en: "Show in folder"
+  zh-TW: "在資料夾中顯示"
+  zh-CN: "在文件夹中显示"
+  de: "Im Ordner anzeigen"
+  es: "Mostrar en la carpeta"
+  pt-BR: "Mostrar na pasta"
+  ja: "フォルダーに表示"
+  ru: "Показать в папке"
+  fr: "Afficher dans le dossier"
+  ko: "폴더에 표시"
+  th: "แสดงในโฟลเดอร์"
+  vi: "Hiện trong thư mục"
+  it: "Mostra nella cartella"
+  pl: "Pokaż w folderze"
+  uk: "Показати в папці"
+  sk: "Zobraziť v priečinku"
+  cs: "Zobrazit ve složce"
+welcome.know_search:
+  en: "Search the whole computer"
+  zh-TW: "搜尋整台電腦"
+  zh-CN: "搜索整台电脑"
+  de: "Den ganzen Computer durchsuchen"
+  es: "Buscar en todo el equipo"
+  pt-BR: "Pesquisar no computador inteiro"
+  ja: "コンピューター全体を検索"
+  ru: "Поиск по всему компьютеру"
+  fr: "Rechercher dans tout l'ordinateur"
+  ko: "컴퓨터 전체 검색"
+  th: "ค้นหาทั้งคอมพิวเตอร์"
+  vi: "Tìm trên cả máy tính"
+  it: "Cerca in tutto il computer"
+  pl: "Przeszukuj cały komputer"
+  uk: "Пошук на всьому комп’ютері"
+  sk: "Hľadanie v celom počítači"
+  cs: "Hledání v celém počítači"
+welcome.know_search_text:
+  en: "Press %{keys} and type a few letters. No need to know which folder it's in."
+  zh-TW: "按 %{keys} 打幾個字，不用先找到它在哪個資料夾。"
+  zh-CN: "按 %{keys} 打几个字，不用先找到它在哪个文件夹。"
+  de: "Drücken Sie %{keys} und tippen Sie ein paar Buchstaben. Der Ordner spielt keine Rolle."
+  es: "Pulse %{keys} y escriba unas letras. No hace falta saber en qué carpeta está."
+  pt-BR: "Pressione %{keys} e digite algumas letras. Não é preciso saber em que pasta está."
+  ja: "%{keys} を押して数文字入力するだけ。どのフォルダーにあるか知らなくても見つかります。"
+  ru: "Нажмите %{keys} и введите несколько букв. Помнить, в какой папке файл, не нужно."
+  fr: "Appuyez sur %{keys} et tapez quelques lettres. Inutile de savoir dans quel dossier il se trouve."
+  ko: "%{keys} 키를 누르고 몇 글자만 입력하세요. 어느 폴더에 있는지 몰라도 됩니다."
+  th: "กด %{keys} แล้วพิมพ์ไม่กี่ตัวอักษร ไม่ต้องรู้ว่าอยู่ในโฟลเดอร์ไหน"
+  vi: "Nhấn %{keys} rồi gõ vài chữ. Không cần biết tệp nằm trong thư mục nào."
+  it: "Premi %{keys} e digita qualche lettera. Non serve sapere in quale cartella si trova."
+  pl: "Naciśnij %{keys} i wpisz kilka liter. Nie trzeba wiedzieć, w którym folderze jest plik."
+  uk: "Натисніть %{keys} і введіть кілька літер. Не потрібно знати, у якій папці файл."
+  sk: "Stlačte %{keys} a napíšte pár písmen. Nemusíte vedieť, v ktorom priečinku to je."
+  cs: "Stiskněte %{keys} a napište pár písmen. Nemusíte vědět, ve které složce to je."
+welcome.know_split:
+  en: "Two folders side by side"
+  zh-TW: "兩個資料夾並排"
+  zh-CN: "两个文件夹并排"
+  de: "Zwei Ordner nebeneinander"
+  es: "Dos carpetas en paralelo"
+  pt-BR: "Duas pastas lado a lado"
+  ja: "2 つのフォルダーを並べる"
+  ru: "Две папки рядом"
+  fr: "Deux dossiers côte à côte"
+  ko: "폴더 두 개 나란히 보기"
+  th: "สองโฟลเดอร์เคียงข้างกัน"
+  vi: "Hai thư mục cạnh nhau"
+  it: "Due cartelle affiancate"
+  pl: "Dwa foldery obok siebie"
+  uk: "Дві папки поруч"
+  sk: "Dva priečinky vedľa seba"
+  cs: "Dvě složky vedle sebe"
+welcome.know_split_text:
+  en: "Drag a tab to the right half to compare folders, and drag files straight across."
+  zh-TW: "把分頁拖到右半邊，就能對照著看、直接拖過去。"
+  zh-CN: "把标签页拖到右半边，就能对照着看、直接拖过去。"
+  de: "Ziehen Sie eine Registerkarte in die rechte Hälfte, vergleichen Sie und ziehen Sie Dateien direkt hinüber."
+  es: "Arrastre una pestaña a la mitad derecha para comparar y pasar archivos de un lado a otro."
+  pt-BR: "Arraste uma guia para a metade direita para comparar e passar arquivos de um lado para o outro."
+  ja: "タブを右半分にドラッグすると、見比べながらファイルをそのまま移せます。"
+  ru: "Перетащите вкладку в правую половину, чтобы сравнивать папки и перетаскивать файлы между ними."
+  fr: "Faites glisser un onglet vers la moitié droite pour comparer et passer des fichiers d'un côté à l'autre."
+  ko: "탭을 오른쪽 절반으로 끌면 비교하면서 파일을 바로 옮길 수 있습니다."
+  th: "ลากแท็บไปครึ่งขวาเพื่อเปรียบเทียบ แล้วลากไฟล์ข้ามไปได้เลย"
+  vi: "Kéo một thẻ sang nửa bên phải để so sánh và kéo tệp thẳng qua."
+  it: "Trascina una scheda nella metà destra per confrontare e spostare i file da una parte all’altra."
+  pl: "Przeciągnij kartę na prawą połowę, aby porównywać foldery i przeciągać pliki między nimi."
+  uk: "Перетягніть вкладку в праву половину, щоб порівнювати папки й перетягувати файли між ними."
+  sk: "Potiahnite kartu do pravej polovice, porovnávajte a presúvajte súbory priamo medzi priečinkami."
+  cs: "Přetáhněte kartu do pravé poloviny, porovnávejte a přesouvejte soubory přímo mezi složkami."
+welcome.know_tags_text:
+  en: "Drag a tag from the lower right onto a file. It stays when the file is moved or renamed."
+  zh-TW: "從右下角把標籤拖到檔案上，搬家或改名都還在。"
+  zh-CN: "从右下角把标签拖到文件上，移动或改名后都还在。"
+  de: "Ziehen Sie ein Tag von unten rechts auf eine Datei. Es bleibt auch nach Verschieben oder Umbenennen."
+  es: "Arrastre una etiqueta desde abajo a la derecha hasta un archivo. Se conserva al moverlo o cambiarle el nombre."
+  pt-BR: "Arraste uma etiqueta do canto inferior direito até um arquivo. Ela continua lá se ele for movido ou renomeado."
+  ja: "右下からタグをファイルにドラッグします。移動しても名前を変えても残ります。"
+  ru: "Перетащите метку из правого нижнего угла на файл. Она останется и после перемещения или переименования."
+  fr: "Faites glisser une étiquette d'en bas à droite sur un fichier. Elle reste, même déplacé ou renommé."
+  ko: "오른쪽 아래에서 태그를 파일로 끌어다 놓으세요. 옮기거나 이름을 바꿔도 남아 있습니다."
+  th: "ลากแท็กจากมุมขวาล่างไปวางบนไฟล์ ย้ายหรือเปลี่ยนชื่อแล้วแท็กก็ยังอยู่"
+  vi: "Kéo thẻ từ góc dưới bên phải vào tệp. Thẻ vẫn còn khi tệp được di chuyển hay đổi tên."
+  it: "Trascina un tag dall’angolo in basso a destra su un file. Resta anche se lo sposti o lo rinomini."
+  pl: "Przeciągnij tag z prawego dolnego rogu na plik. Zostaje po przeniesieniu i zmianie nazwy."
+  uk: "Перетягніть мітку з правого нижнього кута на файл. Вона лишається після переміщення й перейменування."
+  sk: "Potiahnite štítok z pravého dolného rohu na súbor. Zostane aj po presunutí či premenovaní."
+  cs: "Přetáhněte štítek z pravého dolního rohu na soubor. Zůstane i po přesunutí či přejmenování."
+welcome.know_workspaces_text:
+  en: "A set of tabs kept as one icon. Click to switch to another set."
+  zh-TW: "一組分頁存成一個圖示，點一下就換一組。"
+  zh-CN: "一组标签页存成一个图标，点一下就换一组。"
+  de: "Mehrere Registerkarten als ein Symbol. Ein Klick wechselt zur nächsten Gruppe."
+  es: "Un grupo de pestañas guardado como un icono. Un clic cambia a otro grupo."
+  pt-BR: "Um grupo de guias guardado como um ícone. Um clique troca de grupo."
+  ja: "タブの組をアイコン 1 つに保存。クリックで別の組に切り替わります。"
+  ru: "Набор вкладок под одним значком. Щелчок переключает на другой набор."
+  fr: "Un groupe d'onglets sous une seule icône. Un clic passe à un autre groupe."
+  ko: "탭 묶음을 아이콘 하나로 저장합니다. 클릭하면 다른 묶음으로 바뀝니다."
+  th: "เก็บชุดแท็บเป็นไอคอนเดียว คลิกเพื่อสลับไปอีกชุด"
+  vi: "Một nhóm thẻ lưu thành một biểu tượng. Nhấp để chuyển sang nhóm khác."
+  it: "Un gruppo di schede salvato in un’icona. Un clic passa a un altro gruppo."
+  pl: "Zestaw kart pod jedną ikoną. Kliknięcie przełącza na inny zestaw."
+  uk: "Набір вкладок під однією піктограмою. Клацання перемикає на інший набір."
+  sk: "Skupina kariet pod jednou ikonou. Kliknutím prepnete na inú skupinu."
+  cs: "Skupina karet pod jednou ikonou. Kliknutím přepnete na jinou skupinu."
+welcome.know_shelf_text:
+  en: "Collect files from different folders, then drop them all where they belong."
+  zh-TW: "從不同資料夾收集檔案，到了目的地一次放下。"
+  zh-CN: "从不同文件夹收集文件，到了目的地一次放下。"
+  de: "Sammeln Sie Dateien aus verschiedenen Ordnern und legen Sie sie am Ziel auf einmal ab."
+  es: "Reúna archivos de varias carpetas y suéltelos todos juntos en su destino."
+  pt-BR: "Junte arquivos de pastas diferentes e solte todos de uma vez no destino."
+  ja: "あちこちのフォルダーからファイルを集めて、移動先でまとめて置けます。"
+  ru: "Соберите файлы из разных папок и положите их все сразу в нужное место."
+  fr: "Réunissez des fichiers de plusieurs dossiers, puis déposez-les tous d'un coup à destination."
+  ko: "여러 폴더의 파일을 모아 두었다가 목적지에 한꺼번에 놓으세요."
+  th: "รวบรวมไฟล์จากหลายโฟลเดอร์ แล้ววางทั้งหมดที่ปลายทางในครั้งเดียว"
+  vi: "Gom tệp từ nhiều thư mục rồi thả tất cả một lần ở nơi cần đến."
+  it: "Raccogli file da cartelle diverse e rilasciali tutti insieme a destinazione."
+  pl: "Zbierz pliki z różnych folderów i upuść je wszystkie naraz w miejscu docelowym."
+  uk: "Зберіть файли з різних папок і покладіть їх усі разом у потрібне місце."
+  sk: "Zozbierajte súbory z rôznych priečinkov a v cieli ich pustite naraz."
+  cs: "Posbírejte soubory z různých složek a v cíli je pusťte najednou."
+welcome.know_menu:
+  en: "Your own right-click menu"
+  zh-TW: "自己的右鍵選單"
+  zh-CN: "自己的右键菜单"
+  de: "Ihr eigenes Kontextmenü"
+  es: "Su propio menú contextual"
+  pt-BR: "Seu próprio menu de contexto"
+  ja: "自分だけの右クリック メニュー"
+  ru: "Свое контекстное меню"
+  fr: "Votre propre menu contextuel"
+  ko: "나만의 오른쪽 클릭 메뉴"
+  th: "เมนูคลิกขวาของคุณเอง"
+  vi: "Menu chuột phải của riêng bạn"
+  it: "Il tuo menu contestuale"
+  pl: "Własne menu kontekstowe"
+  uk: "Власне контекстне меню"
+  sk: "Vlastná kontextová ponuka"
+  cs: "Vlastní místní nabídka"
+welcome.know_menu_text:
+  en: "Add your own programs and scripts, and put everything in the order you like."
+  zh-TW: "加上自己的程式或指令碼，順序也能自己排。"
+  zh-CN: "加上自己的程序或脚本，顺序也能自己排。"
+  de: "Fügen Sie eigene Programme und Skripts hinzu und ordnen Sie alles nach Wunsch."
+  es: "Añada sus programas y scripts, y ponga todo en el orden que quiera."
+  pt-BR: "Adicione seus programas e scripts e coloque tudo na ordem que quiser."
+  ja: "自分のプログラムやスクリプトを追加して、好きな順に並べられます。"
+  ru: "Добавьте свои программы и сценарии и расставьте все в удобном порядке."
+  fr: "Ajoutez vos programmes et scripts, et rangez le tout dans l'ordre voulu."
+  ko: "내 프로그램이나 스크립트를 추가하고 원하는 순서로 정렬하세요."
+  th: "เพิ่มโปรแกรมหรือสคริปต์ของคุณ และจัดลำดับได้ตามใจ"
+  vi: "Thêm chương trình hay tập lệnh của bạn và sắp xếp theo ý thích."
+  it: "Aggiungi i tuoi programmi e script e metti tutto nell’ordine che vuoi."
+  pl: "Dodaj własne programy i skrypty i ułóż wszystko w dowolnej kolejności."
+  uk: "Додайте власні програми та сценарії й розташуйте все в зручному порядку."
+  sk: "Pridajte vlastné programy a skripty a všetko si zoraďte podľa seba."
+  cs: "Přidejte vlastní programy a skripty a vše si seřaďte podle sebe."
+
+
 welcome.sum_look:
   en: "Look"
   zh-TW: "外觀"
@@ -1307,6 +2344,12 @@ welcome.sum_look:
   fr: "Apparence"
   ko: "모양"
   th: "รูปลักษณ์"
+  vi: Giao diện
+  it: Aspetto
+  pl: Wygląd
+  uk: Вигляд
+  sk: Vzhľad
+  cs: Vzhled
 welcome.sum_connect:
   en: "Opening folders"
   zh-TW: "開啟資料夾"
@@ -1319,30 +2362,31 @@ welcome.sum_connect:
   fr: "Ouverture des dossiers"
   ko: "폴더 열기"
   th: "การเปิดโฟลเดอร์"
-welcome.sum_pins:
-  en: "Quick access"
-  zh-TW: "快速存取"
-  zh-CN: "快速访问"
-  de: "Schnellzugriff"
-  es: "Acceso rápido"
-  pt-BR: "Acesso rápido"
-  ja: "クイック アクセス"
-  ru: "Быстрый доступ"
-  fr: "Accès rapide"
-  ko: "빠른 실행"
-  th: "เข้าถึงด่วน"
+  vi: Mở thư mục
+  it: Apertura delle cartelle
+  pl: Otwieranie folderów
+  uk: Відкриття папок
+  sk: Otváranie priečinkov
+  cs: Otevírání složek
+
 welcome.source_arke:
-  en: "Arke as it is"
-  zh-TW: "維持 Arke 的設定"
-  zh-CN: "保持 Arke 的设置"
-  de: "Arke, wie es ist"
-  es: "Arke tal como está"
-  pt-BR: "O Arke como está"
-  ja: "Arke のまま"
-  ru: "Arke как есть"
-  fr: "Arke tel quel"
-  ko: "Arke 그대로"
-  th: "Arke ตามค่าเดิม"
+  en: "Arke's own way"
+  zh-TW: "Arke 原本的樣子"
+  zh-CN: "Arke 原本的样子"
+  de: "Wie Arke von Haus aus ist"
+  es: "Tal como viene Arke"
+  pt-BR: "O jeito do Arke"
+  ja: "Arke の標準"
+  ru: "Как задумано в Arke"
+  fr: "Arke tel qu'il est conçu"
+  ko: "Arke 기본 방식"
+  th: "แบบของ Arke เอง"
+  vi: "Kiểu riêng của Arke"
+  it: "Lo stile di Arke"
+  pl: "Domyślny układ Arke"
+  uk: "Як задумано в Arke"
+  sk: "Pôvodný štýl Arke"
+  cs: "Původní styl Arke"
 welcome.source_keep:
   en: "Arke's settings stay as they are."
   zh-TW: "Arke 的設定維持不變。"
@@ -1355,186 +2399,27 @@ welcome.source_keep:
   fr: "Les paramètres d'Arke restent inchangés."
   ko: "Arke의 설정은 그대로 유지됩니다."
   th: "การตั้งค่าของ Arke จะไม่เปลี่ยนแปลง"
-welcome.source_sub_one:
-  en: "1 setting is set the way it works there"
-  zh-TW: "%{count} 項設定改成那邊的習慣"
-  zh-CN: "%{count} 项设置改为那边的习惯"
-  de: "1 Einstellung wird so gesetzt, wie es dort funktioniert"
-  es: "1 ajuste se configura como funciona allí"
-  pt-BR: "1 configuração fica como funciona lá"
-  ja: "%{count} 個の設定をそのツールに合わせます"
-  ru: "1 параметр настроен так, как это работает там"
-  fr: "1 paramètre est réglé comme dans ce programme"
-  ko: "설정 1개를 해당 도구에 맞춥니다"
-  th: "ตั้งค่า 1 รายการให้ทำงานแบบเดียวกับที่นั่น"
-welcome.source_sub_other:
-  en: "%{count} settings are set the way it works there"
-  zh-TW: "%{count} 項設定改成那邊的習慣"
-  zh-CN: "%{count} 项设置改为那边的习惯"
-  de: "%{count} Einstellungen werden so gesetzt, wie es dort funktioniert"
-  es: "%{count} ajustes se configuran como funciona allí"
-  pt-BR: "%{count} configurações ficam como funciona lá"
-  ja: "%{count} 個の設定をそのツールに合わせます"
-  ru: "Параметров, настроенных так, как это работает там: %{count}"
-  fr: "%{count} paramètres sont réglés comme dans ce programme"
-  ko: "설정 %{count}개를 해당 도구에 맞춥니다"
-  th: "ตั้งค่า %{count} รายการให้ทำงานแบบเดียวกับที่นั่น"
-welcome.pins_nothing:
-  en: "No folders to bring in"
-  zh-TW: "沒有要帶入的資料夾"
-  zh-CN: "没有要导入的文件夹"
-  de: "Keine Ordner zu übernehmen"
-  es: "No hay carpetas que traer"
-  pt-BR: "Nenhuma pasta para trazer"
-  ja: "取り込むフォルダーはありません"
-  ru: "Нет папок для переноса"
-  fr: "Aucun dossier à importer"
-  ko: "가져올 폴더가 없습니다"
-  th: "ไม่มีโฟลเดอร์ให้นำเข้า"
-welcome.pins_value_one:
-  en: "Bring 1 pinned folder to your favorites"
-  zh-TW: "帶入 %{count} 個釘選資料夾到最愛"
-  zh-CN: "导入 %{count} 个固定的文件夹到收藏夹"
-  de: "1 angehefteten Ordner zu den Favoriten übernehmen"
-  es: "Traer 1 carpeta anclada a sus favoritos"
-  pt-BR: "Trazer 1 pasta fixada para os favoritos"
-  ja: "ピン留めしたフォルダー %{count} 個をお気に入りに取り込む"
-  ru: "Перенести 1 закрепленную папку в избранное"
-  fr: "Importer 1 dossier épinglé dans vos favoris"
-  ko: "고정된 폴더 1개를 즐겨찾기로 가져오기"
-  th: "นำโฟลเดอร์ที่ปักหมุด 1 โฟลเดอร์เข้าสู่รายการโปรด"
-welcome.pins_value_other:
-  en: "Bring %{count} pinned folders to your favorites"
-  zh-TW: "帶入 %{count} 個釘選資料夾到最愛"
-  zh-CN: "导入 %{count} 个固定的文件夹到收藏夹"
-  de: "%{count} angeheftete Ordner zu den Favoriten übernehmen"
-  es: "Traer %{count} carpetas ancladas a sus favoritos"
-  pt-BR: "Trazer %{count} pastas fixadas para os favoritos"
-  ja: "ピン留めしたフォルダー %{count} 個をお気に入りに取り込む"
-  ru: "Перенести закрепленные папки в избранное: %{count}"
-  fr: "Importer %{count} dossiers épinglés dans vos favoris"
-  ko: "고정된 폴더 %{count}개를 즐겨찾기로 가져오기"
-  th: "นำโฟลเดอร์ที่ปักหมุด %{count} โฟลเดอร์เข้าสู่รายการโปรด"
-welcome.pins_sub:
-  en: "%{names}. File Explorer stays as it is."
-  zh-TW: "%{names}；檔案總管不會被更動。"
-  zh-CN: "%{names}；文件资源管理器不会被改动。"
-  de: "%{names}. Datei-Explorer bleibt, wie er ist."
-  es: "%{names}. El Explorador no cambia."
-  pt-BR: "%{names}. O Explorador fica como está."
-  ja: "%{names}。エクスプローラーは変更しません。"
-  ru: "%{names}. Проводник остается как есть."
-  fr: "%{names}. L'Explorateur de fichiers reste tel quel."
-  ko: "%{names}. 파일 탐색기는 그대로 유지됩니다."
-  th: "%{names} File Explorer จะไม่เปลี่ยนแปลง"
-welcome.pins_sub_linux:
-  en: "%{names}. The file manager stays as it is."
-  zh-TW: "%{names}；檔案管理員不會被更動。"
-  zh-CN: "%{names}；文件管理器不会被改动。"
-  de: "%{names}. Der Dateimanager bleibt, wie er ist."
-  es: "%{names}. El gestor de archivos no cambia."
-  pt-BR: "%{names}. O gerenciador de arquivos fica como está."
-  ja: "%{names}。ファイル マネージャーは変更しません。"
-  ru: "%{names}. Файловый менеджер остается как есть."
-  fr: "%{names}. Le gestionnaire de fichiers reste tel quel."
-  ko: "%{names}. 파일 관리자는 그대로 유지됩니다."
-  th: "%{names} ตัวจัดการไฟล์จะยังคงเหมือนเดิม"
-welcome.sum_pins_linux:
-  en: "Bookmarks"
-  zh-TW: "書籤"
-  zh-CN: "书签"
-  de: "Lesezeichen"
-  es: "Marcadores"
-  pt-BR: "Marcadores"
-  ja: "ブックマーク"
-  ru: "Закладки"
-  fr: "Signets"
-  ko: "북마크"
-  th: "บุ๊กมาร์ก"
-welcome.will_title:
-  en: "Get started will:"
-  zh-TW: "按「開始使用」會："
-  zh-CN: "点击“开始使用”会："
-  de: "„Los geht’s“ wird:"
-  es: "Empezar hará lo siguiente:"
-  pt-BR: "Começar vai:"
-  ja: "[始める] で次のようになります:"
-  ru: "При нажатии «Начать»:"
-  fr: "« Commencer » va :"
-  ko: "시작하기를 누르면:"
-  th: "เมื่อกด เริ่มต้นใช้งาน จะ:"
-welcome.will_nothing:
-  en: "Get started changes nothing: every setting stays as it is."
-  zh-TW: "按「開始使用」不會變更任何設定。"
-  zh-CN: "点击“开始使用”不会更改任何设置。"
-  de: "„Los geht’s“ ändert nichts: Alle Einstellungen bleiben, wie sie sind."
-  es: "Empezar no cambia nada: toda la configuración se queda como está."
-  pt-BR: "Começar não muda nada: todas as configurações ficam como estão."
-  ja: "[始める] を押しても設定は何も変わりません。"
-  ru: "«Начать» ничего не изменит: все параметры остаются как есть."
-  fr: "« Commencer » ne change rien : chaque paramètre reste tel quel."
-  ko: "시작하기를 눌러도 아무것도 바뀌지 않습니다. 모든 설정이 그대로 유지됩니다."
-  th: "เริ่มต้นใช้งานไม่เปลี่ยนแปลงอะไร: ทุกการตั้งค่าจะคงเดิม"
-welcome.will_preset_one:
-  en: "Set 1 setting the way %{program} works"
-  zh-TW: "把 %{count} 項設定改成 %{program} 的習慣"
-  zh-CN: "把 %{count} 项设置改为 %{program} 的习惯"
-  de: "1 Einstellung so setzen, wie %{program} arbeitet"
-  es: "Configurar 1 ajuste como funciona %{program}"
-  pt-BR: "Ajustar 1 configuração como o %{program} funciona"
-  ja: "%{count} 個の設定を %{program} に合わせる"
-  ru: "Будет настроен 1 параметр так, как работает %{program}"
-  fr: "Régler 1 paramètre comme le fait %{program}"
-  ko: "설정 1개를 %{program}에 맞추기"
-  th: "ตั้งค่า 1 รายการให้ทำงานแบบ %{program}"
-welcome.will_preset_other:
-  en: "Set %{count} settings the way %{program} works"
-  zh-TW: "把 %{count} 項設定改成 %{program} 的習慣"
-  zh-CN: "把 %{count} 项设置改为 %{program} 的习惯"
-  de: "%{count} Einstellungen so setzen, wie %{program} arbeitet"
-  es: "Configurar %{count} ajustes como funciona %{program}"
-  pt-BR: "Ajustar %{count} configurações como o %{program} funciona"
-  ja: "%{count} 個の設定を %{program} に合わせる"
-  ru: "Будут настроены параметры (%{count}) так, как работает %{program}"
-  fr: "Régler %{count} paramètres comme le fait %{program}"
-  ko: "설정 %{count}개를 %{program}에 맞추기"
-  th: "ตั้งค่า %{count} รายการให้ทำงานแบบ %{program}"
-welcome.will_setting:
-  en: "%{name}: %{value}"
-  zh-TW: "%{name}：%{value}"
-  zh-CN: "%{name}：%{value}"
-  de: "%{name}: %{value}"
-  es: "%{name}: %{value}"
-  pt-BR: "%{name}: %{value}"
-  ja: "%{name}: %{value}"
-  ru: "%{name}: %{value}"
-  fr: "%{name} : %{value}"
-  ko: "%{name}: %{value}"
-  th: "%{name}: %{value}"
-welcome.will_pins_one:
-  en: "Add 1 folder to your favorites"
-  zh-TW: "把 %{count} 個資料夾加到最愛"
-  zh-CN: "把 %{count} 个文件夹添加到收藏夹"
-  de: "1 Ordner zu den Favoriten hinzufügen"
-  es: "Agregar 1 carpeta a sus favoritos"
-  pt-BR: "Adicionar 1 pasta aos favoritos"
-  ja: "%{count} 個のフォルダーをお気に入りに追加する"
-  ru: "В избранное будет добавлена 1 папка"
-  fr: "Ajouter 1 dossier à vos favoris"
-  ko: "폴더 1개를 즐겨찾기에 추가"
-  th: "เพิ่ม 1 โฟลเดอร์ในรายการโปรดของคุณ"
-welcome.will_pins_other:
-  en: "Add %{count} folders to your favorites"
-  zh-TW: "把 %{count} 個資料夾加到最愛"
-  zh-CN: "把 %{count} 个文件夹添加到收藏夹"
-  de: "%{count} Ordner zu den Favoriten hinzufügen"
-  es: "Agregar %{count} carpetas a sus favoritos"
-  pt-BR: "Adicionar %{count} pastas aos favoritos"
-  ja: "%{count} 個のフォルダーをお気に入りに追加する"
-  ru: "В избранное будут добавлены папки: %{count}"
-  fr: "Ajouter %{count} dossiers à vos favoris"
-  ko: "폴더 %{count}개를 즐겨찾기에 추가"
-  th: "เพิ่ม %{count} โฟลเดอร์ในรายการโปรดของคุณ"
+  vi: Cài đặt của Arke được giữ nguyên.
+  it: Le impostazioni di Arke restano invariate.
+  pl: Ustawienia Arke pozostają bez zmian.
+  uk: Налаштування Arke лишаються без змін.
+  sk: Nastavenia Arke zostanú nezmenené.
+  cs: Nastavení Arke zůstanou beze změny.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 welcome.tip:
   en: "You can open the welcome page again in Settings › About and updates."
   zh-TW: "之後可以在 設定 › 關於與更新 重新開啟歡迎頁。"
@@ -1547,3 +2432,9 @@ welcome.tip:
   fr: "Vous pouvez rouvrir la page de bienvenue dans Paramètres › À propos et mises à jour."
   ko: "시작 페이지는 설정 › 정보 및 업데이트에서 다시 열 수 있습니다."
   th: "คุณเปิดหน้าต้อนรับอีกครั้งได้ใน การตั้งค่า › เกี่ยวกับและการอัปเดต"
+  vi: Bạn có thể mở lại trang chào mừng trong Cài đặt › Giới thiệu và cập nhật.
+  it: Puoi riaprire la pagina di benvenuto in Impostazioni › Informazioni e aggiornamenti.
+  pl: Stronę powitalną możesz ponownie otworzyć w obszarze Ustawienia › Informacje i aktualizacje.
+  uk: Вітальну сторінку можна відкрити знову в розділі Налаштування › Про програму й оновлення.
+  sk: Uvítaciu stránku môžete znova otvoriť v časti Nastavenia › Informácie a aktualizácie.
+  cs: Uvítací stránku můžete znovu otevřít v části Nastavení › O aplikaci a aktualizace.

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Network drives' free space, for their usage bar in the sidebar and on Home like a local
 //! drive's (#939, #863).
 //!

@@ -1,0 +1,53 @@
+Arke: `Window::key_event_is_held`, whether the key press being dispatched is a repeat of a held
+key (`KeyDownEvent::is_held`), for the handler of an action, which cannot see the event.
+
+diff --git a/src/window.rs b/src/window.rs
+index 4989c5ed4bd909f319a2380a518faf5ba867d556..d761b5e636881d607119e5d19cf82a4deaa29c28 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1301,6 +1301,7 @@ pub struct Window {
+     #[cfg(feature = "profiler")]
+     pub(crate) window_profiler: profiler::WindowProfiler,
+     last_input_modality: InputModality,
++    key_held: bool,
+     touch_gestures: TouchGestureRecognizer,
+     touch_prediction_enabled: bool,
+     long_press_timer: Option<Task<()>>,
+@@ -2539,6 +2540,7 @@ impl Window {
+             #[cfg(feature = "profiler")]
+             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
+             last_input_modality: InputModality::Mouse,
++            key_held: false,
+             touch_gestures: TouchGestureRecognizer::new(
+                 cx.platform
+                     .gestures()
+@@ -3931,6 +3933,13 @@ impl Window {
+         self.last_input_modality == InputModality::Touch
+     }
+ 
++    /// Arke: whether the key press being dispatched is the keyboard repeating a key that is held
++    /// down (`KeyDownEvent::is_held`). An action's handler can't see the event, and a repeat
++    /// should not run a command again. `false` outside the dispatch of a key press.
++    pub fn key_event_is_held(&self) -> bool {
++        self.key_held
++    }
++
+     /// The current state of the keyboard's capslock
+     pub fn capslock(&self) -> Capslock {
+         self.capslock
+@@ -6697,6 +6706,15 @@ impl Window {
+     }
+ 
+     fn dispatch_key_event(&mut self, event: &dyn Any, cx: &mut App) {
++        // Arke: what the actions and listeners of this press can ask (`key_event_is_held`).
++        self.key_held = event
++            .downcast_ref::<KeyDownEvent>()
++            .is_some_and(|key_down| key_down.is_held);
++        self.dispatch_key_event_now(event, cx);
++        self.key_held = false;
++    }
++
++    fn dispatch_key_event_now(&mut self, event: &dyn Any, cx: &mut App) {
+         if self.invalidator.is_dirty() {
+             self.draw(cx).clear(cx);
+         }

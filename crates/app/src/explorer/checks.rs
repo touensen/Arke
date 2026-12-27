@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Selection checkboxes (Files and folders > Show checkboxes, off by default).
 //!
 //! Same as Explorer's item checkboxes: a box appears left of the icon on hover or while something
@@ -16,15 +20,16 @@ use crate::theme;
 
 /// Checkbox state.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Check {
+pub(crate) enum Check {
     Off,
     /// Header select-all: partially selected
     Some,
     On,
 }
 
-/// Draw one checkbox. With `visible` false it keeps its space but stays hidden until hover.
-fn check_box(state: Check, visible: bool) -> gpui::Div {
+/// Draw one checkbox. With `visible` false it keeps its space but stays hidden until hover. Also
+/// the boxes of lists elsewhere that pick several items (Settings' busiest folders).
+pub(crate) fn check_box(state: Check, visible: bool) -> gpui::Div {
     let on = state != Check::Off;
     div()
         .size(theme::icon())

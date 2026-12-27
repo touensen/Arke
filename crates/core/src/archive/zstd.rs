@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! zstd entries of a zip (#341), decoded by ruzstd: pure Rust, where the zip crate's own zstd is
 //! the C library (and brings its encoder along). Read from the entry's raw bytes, frame after
 //! frame (a parallel compressor writes several), with the CRC-32 checked at the end as the zip

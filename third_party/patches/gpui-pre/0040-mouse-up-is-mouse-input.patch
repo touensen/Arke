@@ -1,0 +1,19 @@
+Arke: releasing a mouse button counts as mouse input (`Window::dispatch_event`'s `last_input_modality`), so a key that went down while it was held does not take the click away.
+
+diff --git a/src/window.rs b/src/window.rs
+index e489f2f3c66170e107c4c615b7c409dc6f1ba19a..7fe2a36394996a17e6329e37fe5b6473782a966a 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -6310,7 +6310,11 @@ impl Window {
+         let old_modality = self.last_input_modality;
+         self.last_input_modality = match &event {
+             PlatformInput::KeyDown(_) => InputModality::Keyboard,
+-            PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
++            // The release too: a key that went down while the button was held (a remapping tool
++            // that keeps sending one) would else leave it over nothing, and the click is lost.
++            PlatformInput::MouseMove(_)
++            | PlatformInput::MouseDown(_)
++            | PlatformInput::MouseUp(_) => InputModality::Mouse,
+             // A drag from another program moves the pointer too, without mouse moves of this
+             // window's own: else a drop right after typing hovers nothing and lands nowhere.
+             PlatformInput::FileDrop(

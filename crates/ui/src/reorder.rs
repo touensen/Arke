@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Drag to reorder, as the sidebar's favorites do: the item taken leaves its place empty while a
 //! copy of it follows the pointer, the others slide to their new places as the order changes
 //! under the drag ([`crate::motion::Flip`]), and the order is the list's own from the first move.
@@ -133,6 +137,57 @@ impl<K: Eq + Hash + Clone + 'static> Reorder<K> {
     pub fn sliding(&self) -> Vec<K> {
         self.flip.sliding()
     }
+}
+
+/// Where a dragged item lands, in every list that shows it with a mark rather than with the others
+/// making room (the favorites, Settings > Context menu's order): a short accent bar, rounded at
+/// both ends, beside an item that sits in a row of them (`vertical`) or a line over a row, laid in
+/// the item's `relative` wrapper at its start (`before`) or end. It takes no room, and it is never
+/// a bar along an item's edge, which is what marks a changed setting (#2013).
+pub fn insertion_mark(vertical: bool, before: bool) -> gpui::Div {
+    use gpui::{div, px};
+    let bar = div()
+        .absolute()
+        .rounded(crate::theme::R_FULL)
+        .bg(crate::theme::signal());
+    if vertical {
+        let bar = bar
+            .top(crate::theme::s_4())
+            .bottom(crate::theme::s_4())
+            .w(px(2.));
+        if before {
+            bar.left(px(-3.))
+        } else {
+            bar.right(px(-3.))
+        }
+    } else {
+        let bar = bar
+            .left(crate::theme::s_4())
+            .right(crate::theme::s_4())
+            .h(px(2.));
+        if before {
+            bar.top(px(-2.))
+        } else {
+            bar.bottom(px(-2.))
+        }
+    }
+}
+
+/// What follows the pointer while an item of a list that shows where it lands with
+/// [`insertion_mark`] is dragged (Settings > Context menu's rows, the details columns in Settings):
+/// `item`, below and to the right of the pointer, so that the mark is in view; that is half the
+/// item's `height` from the pointer at most. `grabbed`: where in the item the pointer took hold of
+/// it, which GPUI draws the drag's view that far up and left of the pointer.
+pub fn follow_pointer(
+    grabbed: Point<Pixels>,
+    height: Pixels,
+    item: impl gpui::IntoElement,
+) -> gpui::Div {
+    use gpui::{ParentElement as _, div};
+    div()
+        .pl(grabbed.x + crate::theme::s_12())
+        .pt(grabbed.y + height / 2. + crate::theme::s_4())
+        .child(item)
 }
 
 /// Styles an item that drags to reorder: the hand at rest, as on the favorites tiles, and its

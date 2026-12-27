@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Popups under Wayland, where the compositor places windows and tells no window where it is on
 //! the screen. A popup can't be put somewhere: it asks to be put against its anchor
 //! (`Window::place_popup`, an `xdg_positioner`), flipped or slid by the compositor to stay on the
@@ -121,7 +125,7 @@ impl Placement {
         let at = window.bounds().origin;
         let parent = match &popup.anchor {
             Anchor::Beside { parent, .. } => parent.upgrade(),
-            Anchor::At(..) | Anchor::Below { .. } => None,
+            Anchor::At(..) | Anchor::Below { .. } | Anchor::Above { .. } => None,
         };
         let (left, top) = match &parent {
             Some(parent) => {
@@ -207,6 +211,21 @@ impl Placement {
                     rect,
                     anchor,
                     gravity,
+                    Adjust::FLIP_Y | Adjust::SLIDE_X | Adjust::SLIDE_Y,
+                )
+            }
+            // Over a control, the gap kept on either side.
+            Anchor::Above { control } => {
+                let gap = px(DROP_GAP);
+                let top_left = in_owner(control.left, control.top);
+                let bottom_right = in_owner(control.right, control.bottom);
+                (
+                    Bounds::from_corners(
+                        point(top_left.x, top_left.y - gap),
+                        point(bottom_right.x, bottom_right.y + gap),
+                    ),
+                    PopupAnchor::TopLeft,
+                    PopupGravity::TopRight,
                     Adjust::FLIP_Y | Adjust::SLIDE_X | Adjust::SLIDE_Y,
                 )
             }

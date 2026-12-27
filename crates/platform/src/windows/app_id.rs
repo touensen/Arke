@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Arke's identity on the taskbar: its AppUserModelID, and what a pinned window starts (#589).
 //!
 //! Without one, Windows groups and pins a window by the process it belongs to and pins that

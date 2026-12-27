@@ -1,9 +1,17 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Protocol between Arke and `arke-indexd`.
 //!
 //! A byte stream (Windows: a byte-mode named pipe; Linux: a Unix socket); each message is
 //! prefixed with a 4-byte little-endian length. Paths are sent as the system has them: UTF-16 on
 //! Windows, bytes on Linux, since names needn't be valid Unicode on either. The first message is
-//! always [`Request::Hello`], and a version mismatch drops the connection.
+//! always [`Request::Hello`]: each side says the newest version it speaks and, from version 2 on,
+//! what it can do ([`CAPS`]). Both then use the older of the two versions and what both can do
+//! ([`answer`], [`agreed`]), so an Arke and a service of different releases keep talking without
+//! either being updated. A service of version 1 can't read a Hello with capabilities and hangs up
+//! without an answer: Arke then opens again with the Hello of version 1 ([`hello`]).
 //!
 //! Later requests ([`Request::List`]) get new tags without a version bump: an older service
 //! doesn't understand them and disconnects, and Arke falls back to its old path.
@@ -18,8 +26,97 @@ use std::path::PathBuf;
 
 use arke_core::journal::{Change, Cursor, Listed};
 
-/// Protocol version exchanged in [`Request::Hello`] / [`Reply::Hello`]; both sides must match.
-pub const VERSION: u32 = 1;
+/// Newest protocol version this side speaks, said in [`Request::Hello`] / [`Reply::Hello`].
+/// 1: the first; 2: the Hello carries capabilities ([`CAPS`]).
+pub const VERSION: u32 = 2;
+/// Oldest version still spoken: a peer of it is talked to in it.
+pub const MIN_VERSION: u32 = 1;
+/// Capability: changes may carry the folder's old path when it was renamed or moved
+/// (a [`Change`]'s `renamed_from`), so Arke moves what it has instead of listing the folder
+/// again.
+pub const CAP_RENAMES: u64 = 1;
+/// Everything this build can read and send. A service sends only what it makes (see
+/// [`answer`]): the Linux one doesn't pair renames.
+pub const CAPS: u64 = CAP_RENAMES;
+
+/// What both sides of a connection use, agreed in the Hello exchange.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Agreed {
+    /// The protocol version.
+    pub version: u32,
+    /// What both can do ([`CAPS`] bits).
+    pub caps: u64,
+}
+
+impl Agreed {
+    /// Version 1, nothing more: what a peer that predates capabilities speaks.
+    pub const LEGACY: Self = Self {
+        version: 1,
+        caps: 0,
+    };
+
+    /// Whether renamed folders come as one change with their old path ([`CAP_RENAMES`]).
+    pub const fn renames(self) -> bool {
+        self.caps & CAP_RENAMES != 0
+    }
+}
+
+/// The Hello a client opens with: the newest version and `caps`, or (`legacy`) the bytes of
+/// version 1, which every service reads (the one to fall back on when a service hung up on the
+/// newer one without answering).
+pub const fn hello(legacy: bool, caps: u64) -> Request {
+    if legacy {
+        Request::Hello {
+            version: 1,
+            caps: 0,
+        }
+    } else {
+        Request::Hello {
+            version: VERSION,
+            caps,
+        }
+    }
+}
+
+/// The service's side of the Hello exchange: the reply to `hello` (the first request) from a
+/// service that can do `own` ([`CAPS`] bits), and what both use; `None` when there is no version
+/// both speak (or it wasn't a Hello): the reply then says the service's newest, and the
+/// connection ends after it. A client of version 1 gets the reply of version 1, byte for byte.
+pub fn answer(hello: &Request, own: u64) -> (Reply, Option<Agreed>) {
+    let refuse = (
+        Reply::Hello {
+            version: VERSION,
+            caps: own & CAPS,
+        },
+        None,
+    );
+    let Request::Hello { version, caps } = *hello else {
+        return refuse;
+    };
+    if version < MIN_VERSION {
+        return refuse;
+    }
+    let version = version.min(VERSION);
+    let caps = if version >= 2 { caps & own & CAPS } else { 0 };
+    let agreed = Agreed { version, caps };
+    (Reply::Hello { version, caps }, Some(agreed))
+}
+
+/// The client's side: what the service's `reply` to `sent` (a Hello) means, `None` when there is
+/// no version both speak. A service may answer with an older version than asked (it speaks only
+/// that one), never a newer one.
+pub fn agreed(sent: &Request, reply: &Reply) -> Option<Agreed> {
+    let Request::Hello { version: asked, .. } = *sent else {
+        return None;
+    };
+    let Reply::Hello { version, caps } = *reply else {
+        return None;
+    };
+    (MIN_VERSION..=asked).contains(&version).then_some(Agreed {
+        version,
+        caps: if version >= 2 { caps & CAPS } else { 0 },
+    })
+}
 /// Pipe the installed service listens on.
 #[cfg(windows)]
 pub const PIPE_NAME: &str = r"\\.\pipe\arke-indexd";
@@ -37,8 +134,10 @@ pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 pub enum Request {
     /// First message on every connection.
     Hello {
-        /// Client's [`VERSION`].
+        /// Client's newest version ([`VERSION`]).
         version: u32,
+        /// What the client can do ([`CAPS`] bits); sent from version 2 on, 0 before.
+        caps: u64,
     },
     /// Current journal position for this root (`C:\`).
     Cursor {
@@ -68,10 +167,12 @@ pub enum Request {
 /// Message from the service to Arke.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reply {
-    /// Answer to [`Request::Hello`].
+    /// Answer to [`Request::Hello`] ([`answer`]).
     Hello {
-        /// Service's [`VERSION`].
+        /// The version both use (the service's newest when there is none).
         version: u32,
+        /// What both can do; sent from version 2 on, 0 before.
+        caps: u64,
     },
     /// `None`: unsupported (not NTFS, no journal, or not a local disk).
     Cursor(Option<Cursor>),
@@ -141,6 +242,15 @@ impl Writer {
             .extend_from_slice(&(bytes.len() as u16).to_le_bytes());
         self.0.extend_from_slice(bytes);
     }
+    /// A Hello of either side: tag, version and, from version 2 on, the capabilities (version 1
+    /// is the same bytes as before there were any).
+    fn hello(&mut self, version: u32, caps: u64) {
+        self.u8(0);
+        self.u32(version);
+        if version >= 2 {
+            self.u64(caps);
+        }
+    }
     fn listed(&mut self, l: &Listed) {
         self.u32(l.parent);
         self.u32(l.attributes);
@@ -203,6 +313,12 @@ impl Reader<'_> {
         self.0 = &self.0[len..];
         String::from_utf8(bytes.to_vec()).ok()
     }
+    /// A Hello's version and capabilities (after its tag); none sent counts as none.
+    fn hello(&mut self) -> Option<(u32, u64)> {
+        let version = self.u32()?;
+        let caps = if self.0.is_empty() { 0 } else { self.u64()? };
+        Some((version, caps))
+    }
     fn listed(&mut self) -> Option<Listed> {
         Some(Listed {
             parent: self.u32()?,
@@ -223,10 +339,7 @@ impl Request {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer(Vec::new());
         match self {
-            Self::Hello { version } => {
-                w.u8(0);
-                w.u32(*version);
-            }
+            Self::Hello { version, caps } => w.hello(*version, *caps),
             Self::Cursor { root } => {
                 w.u8(1);
                 w.path(root);
@@ -251,7 +364,10 @@ impl Request {
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut r = Reader(bytes);
         let req = match r.u8()? {
-            0 => Self::Hello { version: r.u32()? },
+            0 => {
+                let (version, caps) = r.hello()?;
+                Self::Hello { version, caps }
+            }
             1 => Self::Cursor { root: r.path()? },
             2 => Self::Follow {
                 root: r.path()?,
@@ -274,10 +390,7 @@ impl Reply {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer(Vec::new());
         match self {
-            Self::Hello { version } => {
-                w.u8(0);
-                w.u32(*version);
-            }
+            Self::Hello { version, caps } => w.hello(*version, *caps),
             Self::Cursor(cursor) => {
                 w.u8(1);
                 match cursor {
@@ -292,9 +405,16 @@ impl Reply {
                 w.u8(2);
                 w.cursor(*cursor);
                 w.u32(changes.len() as u32);
+                // A byte of flags (moved in; renamed, its old path after the path), the path.
+                // Version 1 has only the first flag: a renamed change is never sent to a client
+                // that didn't say it takes them ([`answer`]).
                 for c in changes {
-                    w.u8(u8::from(c.moved_in));
+                    let renamed = c.renamed_from.as_deref();
+                    w.u8(u8::from(c.moved_in) | (u8::from(renamed.is_some()) << 1));
                     w.path(&c.path);
+                    if let Some(from) = renamed {
+                        w.path(from);
+                    }
                 }
             }
             Self::CaughtUp => w.u8(3),
@@ -320,7 +440,10 @@ impl Reply {
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut r = Reader(bytes);
         let reply = match r.u8()? {
-            0 => Self::Hello { version: r.u32()? },
+            0 => {
+                let (version, caps) = r.hello()?;
+                Self::Hello { version, caps }
+            }
             1 => Self::Cursor(match r.u8()? {
                 0 => None,
                 1 => Some(r.cursor()?),
@@ -335,9 +458,18 @@ impl Reply {
                 }
                 let mut changes = Vec::with_capacity(n);
                 for _ in 0..n {
-                    let moved_in = r.u8()? != 0;
+                    let flags = r.u8()?;
                     let path = r.path()?;
-                    changes.push(Change { path, moved_in });
+                    let renamed_from = if flags & 2 == 0 {
+                        None
+                    } else {
+                        Some(r.path()?)
+                    };
+                    changes.push(Change {
+                        path,
+                        moved_in: flags & 1 != 0,
+                        renamed_from,
+                    });
                 }
                 Self::Changes { changes, cursor }
             }
@@ -412,7 +544,8 @@ mod tests {
         #[cfg(unix)]
         let odd = PathBuf::from(OsString::from_vec(b"/data/\xFFname".to_vec()));
         let requests = [
-            Request::Hello { version: VERSION },
+            hello(false, CAPS),
+            hello(true, CAPS),
             Request::Cursor {
                 root: PathBuf::from(r"C:\"),
             },
@@ -434,19 +567,21 @@ mod tests {
         }
         // Non-ASCII on purpose: paths go as the system has them, names as length-prefixed UTF-8.
         let replies = [
-            Reply::Hello { version: 3 },
+            Reply::Hello {
+                version: 3,
+                caps: CAP_RENAMES,
+            },
+            Reply::Hello {
+                version: 1,
+                caps: 0,
+            },
             Reply::Cursor(None),
             Reply::Cursor(Some(cursor)),
             Reply::Changes {
                 changes: vec![
-                    Change {
-                        path: PathBuf::from(r"C:\Users\me\報告.docx"),
-                        moved_in: false,
-                    },
-                    Change {
-                        path: odd,
-                        moved_in: true,
-                    },
+                    Change::at(r"C:\Users\me\報告.docx", false),
+                    Change::at(odd.clone(), true),
+                    Change::renamed(r"C:\Users\me\舊", odd),
                 ],
                 cursor,
             },
@@ -489,7 +624,7 @@ mod tests {
         assert_eq!(Request::decode(&[]), None);
         assert_eq!(Request::decode(&[9]), None);
         // Trailing bytes.
-        let mut extra = Request::Hello { version: 1 }.encode();
+        let mut extra = hello(true, 0).encode();
         extra.push(0);
         assert_eq!(Request::decode(&extra), None);
         // Path length longer than the data.
@@ -504,6 +639,97 @@ mod tests {
         lie.extend_from_slice(&1000u32.to_le_bytes());
         lie.extend_from_slice(&[0; 100]);
         assert_eq!(Reply::decode(&lie), None);
+    }
+
+    /// The Hello of version 1 as it went on the wire (tag, version).
+    const V1_HELLO: [u8; 5] = [0, 1, 0, 0, 0];
+
+    /// What a service of version 1 does with a first message: answers only a Hello it can read
+    /// (exactly a tag and a version) with its own version, and goes on only when that matched.
+    fn v1_service(bytes: &[u8]) -> Option<(Vec<u8>, bool)> {
+        (bytes.len() == 5 && bytes[0] == 0).then(|| (V1_HELLO.to_vec(), bytes == V1_HELLO))
+    }
+
+    /// A client and a service of this version use renames; one that can't send them says so.
+    #[test]
+    fn peers_of_this_version_agree_on_what_both_can_do() {
+        let sent = hello(false, CAPS);
+        let (reply, theirs) = answer(&Request::decode(&sent.encode()).unwrap(), CAPS);
+        let reply = Reply::decode(&reply.encode()).unwrap();
+        let mine = agreed(&sent, &reply).unwrap();
+        assert_eq!(theirs, Some(mine));
+        assert_eq!(mine.version, VERSION);
+        assert!(mine.renames());
+        // The Linux service pairs no renames.
+        let (reply, theirs) = answer(&sent, 0);
+        assert!(!theirs.unwrap().renames());
+        assert!(!agreed(&sent, &reply).unwrap().renames());
+    }
+
+    /// An Arke of version 1 talking to this service: the reply is the bytes it expects, and the
+    /// service goes on in version 1 with nothing more.
+    #[test]
+    fn an_older_arke_gets_the_answer_it_knows() {
+        let old = Request::decode(&V1_HELLO).unwrap();
+        let (reply, theirs) = answer(&old, CAPS);
+        assert_eq!(reply.encode(), V1_HELLO, "what version 1 reads as a match");
+        assert_eq!(theirs, Some(Agreed::LEGACY));
+    }
+
+    /// This Arke talking to a service of version 1: it hangs up on the newer Hello without an
+    /// answer, and the Hello of version 1 it falls back on is the one it knows.
+    #[test]
+    fn an_older_service_is_talked_to_in_its_version() {
+        assert_eq!(
+            v1_service(&hello(false, CAPS).encode()),
+            None,
+            "it can't read it"
+        );
+        let legacy = hello(true, CAPS);
+        let (reply, goes_on) = v1_service(&legacy.encode()).unwrap();
+        assert!(goes_on);
+        let reply = Reply::decode(&reply).unwrap();
+        assert_eq!(agreed(&legacy, &reply), Some(Agreed::LEGACY));
+    }
+
+    /// A later Arke (a newer version, capabilities this one doesn't know) gets this version and
+    /// only what this one can do; an answer newer than asked, or older than any, is refused.
+    #[test]
+    fn a_newer_peer_is_talked_to_in_this_version() {
+        let later = Request::Hello {
+            version: VERSION + 1,
+            caps: u64::MAX,
+        };
+        let (reply, theirs) = answer(&later, CAPS);
+        assert_eq!(
+            theirs,
+            Some(Agreed {
+                version: VERSION,
+                caps: CAPS
+            })
+        );
+        assert_eq!(agreed(&later, &reply), theirs);
+        let sent = hello(false, CAPS);
+        let newer = Reply::Hello {
+            version: VERSION + 1,
+            caps: 0,
+        };
+        assert_eq!(agreed(&sent, &newer), None);
+        let (_, none) = answer(
+            &Request::Hello {
+                version: 0,
+                caps: 0,
+            },
+            CAPS,
+        );
+        assert_eq!(none, None);
+        let (_, none) = answer(
+            &Request::Cursor {
+                root: PathBuf::from(r"C:\"),
+            },
+            CAPS,
+        );
+        assert_eq!(none, None, "a first message that isn't a Hello");
     }
 
     #[test]

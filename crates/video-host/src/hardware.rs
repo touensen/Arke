@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Which video decoders `playbin` picks: the GPU's where the system has them, software otherwise.
 //!
 //! `playbin` takes the decoder of the highest rank that can build the pipeline. The host raises

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "Continue as administrator" on Linux (#586): Arke's side of running an operation as root.
 //! The system's permission prompt is polkit's: Arke starts its own program as the helper
 //! (`arke_platform::linux::admin`, which checks and runs the request) through `pkexec`, whose
@@ -143,14 +147,14 @@ pub(super) fn run_program(exe: &Path, args: &str) -> io::Result<u32> {
 
 /// Whether an operation on `paths` refused for lack of permission could go through as root, as
 /// far as can be told without reading anything (it is asked on the UI thread): Arke isn't root
-/// already, and the paths are local paths, not a remote place's. The rest, which needs the disk
-/// (`pkexec` there, Arke's program safe to run as root, no share or FUSE mount on the way), is
-/// checked by [`run`] on the job's thread before anything asks for permission.
+/// already, and the paths are on this disk, not a remote place's or an archive's. The rest, which
+/// needs the disk (`pkexec` there, Arke's program safe to run as root, no share or FUSE mount on
+/// the way), is checked by [`run`] on the job's thread before anything asks for permission.
 pub(super) fn can_elevate(paths: &[PathBuf]) -> bool {
     !admin::is_root()
         && paths
             .iter()
-            .all(|path| path.is_absolute() && !arke_core::remote::is_remote(path))
+            .all(|path| path.is_absolute() && !arke_core::site::off_disk(path))
 }
 
 /// The paths of `op` as the explorer offers it for elevation, for the checks [`can_elevate`]

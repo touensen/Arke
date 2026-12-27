@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Settings search (#400): the box in the Settings title bar finds settings on every page.
 //!
 //! The index is not a list of its own: while a query is typed, every settings row the pages build
@@ -89,7 +93,7 @@ impl Search {
 
     /// The typed query, trimmed; empty shows the pages.
     pub(super) fn query(&self, cx: &App) -> String {
-        self.input.read(cx).committed_text().trim().to_owned()
+        self.input.read(cx).query_text().trim().to_owned()
     }
 
     /// Starts noting rows for this frame: all of them while `query` is typed, and the row to

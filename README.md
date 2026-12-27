@@ -34,7 +34,7 @@ GPU-rendered, written in Rust, one small exe.</p>
 | **Installer** | [arke-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe) | [arke-arm64-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64-setup.exe) |
 | **Portable** | [arke.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke.exe) | [arke-arm64.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64.exe) |
 
-Not sure which one? Most PCs are x64.
+Not sure which one? Most PCs are x64. Needs Windows 10 version 1809, Windows Server 2019 or later.
 
 [All releases](https://github.com/Koimsurai/Arke/releases) · [Scoop](#install) · [Linux preview](#linux-preview)
 
@@ -45,9 +45,9 @@ Not sure which one? Most PCs are x64.
 
 <table align="center">
   <tr>
-    <td align="center" width="25%"><h3>0.2 s</h3>20,000 files to the Recycle Bin<br><sub>File Explorer: 47 s</sub></td>
-    <td align="center" width="25%"><h3>0.7 s</h3>to open a folder of 100,000 files<br><sub>File Explorer: 2–3 s</sub></td>
-    <td align="center" width="25%"><h3>10 s</h3>to index a disk of 4 million files<br><sub>Everything: 21 s</sub></td>
+    <td align="center" width="25%"><h3>22 s</h3>to copy 20,000 small files<br><sub>File Explorer: 3½ min</sub></td>
+    <td align="center" width="25%"><h3>0.2 s</h3>a folder of 20,000 files to the Recycle Bin<br><sub>File Explorer: 22 s</sub></td>
+    <td align="center" width="25%"><h3>3 s</h3>to find a file anywhere on C:<br><sub>File Explorer: nothing after 90 s</sub></td>
     <td align="center" width="25%"><h3>0</h3>telemetry, accounts<br>or ads<br><sub>free and open source</sub></td>
   </tr>
 </table>
@@ -57,6 +57,8 @@ Not sure which one? Most PCs are x64.
 - **It stays responsive.** Listing, sorting, thumbnails, search and file operations all run off the UI
   thread. An offline network share or a folder with 100,000 files doesn't stop you from scrolling,
   typing or switching tabs.
+- **It's quick with files too.** Copies run several files at once, and a whole folder goes to the
+  Recycle Bin in one step, however many files it holds.
 - **It finds anything, instantly.** Arke keeps a file name index of your local drives, current the
   moment you open it.
 - **It's built for many folders at once.** Tabs in a vertical sidebar, workspaces, and two panes that
@@ -91,33 +93,47 @@ If Arke is useful to you, a ⭐ on GitHub helps other people find it.
 - **Files**: jobs you can pause one by one, undo and redo, batch rename, and a shelf for collecting
   files.
 - **Places**: network shares that fail fast when offline and take many small files at once, OneDrive
-  status, phones, SFTP and WebDAV (experimental), and zip, 7z, tar and RAR archives.
+  status, phones, SFTP, WebDAV and FTP (experimental), and zip, 7z, tar and RAR archives.
 - **Windows**: optionally opens folders instead of File Explorer, and scripts and launchers can talk to
   it ([integration](docs/integration.md)).
 - **Keyboard and screen readers**: everything can be reached from the keyboard, every shortcut can be
   changed ([keyboard guide](docs/keyboard.md)), and it works with screen readers (checked with NVDA).
 
-[All features](docs/features.md) · [Changelog](CHANGELOG.md)
+[All features](docs/features.md) · [Questions and known limitations](docs/faq.md) · [All documentation](docs/README.md) · [Changelog](CHANGELOG.md)
 
 ## Performance
 
-<p align="center"><img src=".github/assets/responsive.gif" alt="Arke opening a folder with 100,000 files, scrolling, re-sorting and filtering it at once, then reporting an offline server within a second while browsing goes on (real time)"></p>
+<p align="center"><img src=".github/assets/responsive.gif" alt="Arke on a folder of 100,000 files: scrolling, reversing the sort and opening search while it lists them, then reporting an offline server while browsing goes on (real time)"></p>
 
-<table>
-  <tr>
-    <td width="50%" valign="top"><img src=".github/assets/search-compare.gif" alt="Searching all of C: for one file in File Explorer, Files and Arke (3× speed; the timer shows real seconds)"><br>Finding one file on C: in File Explorer, Files and Arke</td>
-    <td width="50%" valign="top"><img src=".github/assets/delete-compare.gif" alt="Sending the same folder of 20,000 files (2.48 GB) to the Recycle Bin: Arke in 0.2 s, File Explorer in 47.3 s, then restoring it from the Recycle Bin (5× speed; the timers show real seconds)"><br>20,000 files to the Recycle Bin in Arke and File Explorer</td>
-  </tr>
-</table>
+Side by side on the same PC and the same files, each timed from the key press (the timers show real
+seconds):
 
-| | Arke | For comparison |
+<p align="center"><img src=".github/assets/copy-compare.gif" alt="Copying a folder of 20,011 files (154 MB) into another folder: Arke in 22.2 s, File Explorer in 208.1 s (8× speed; the timers show real seconds)"><br><sub>Copying 20,011 files (154 MB) into another folder · 8× speed</sub></p>
+
+<p align="center"><img src=".github/assets/delete-compare.gif" alt="Sending a folder of 20,011 files to the Recycle Bin: Arke in 0.2 s, File Explorer in 22.0 s (2× speed; the timers show real seconds)"><br><sub>Sending that folder to the Recycle Bin · 2× speed</sub></p>
+
+<p align="center"><img src=".github/assets/search-compare.gif" alt="Searching all of C: for mintty.exe, outside the folders Windows Search indexes: Arke finds it in 3.4 s, File Explorer has no result after 90 s (6× speed; the timers show real seconds)"><br><sub>Finding one file anywhere on C: · 6× speed</sub></p>
+
+| | Arke 0.14 | For comparison |
 | --- | --- | --- |
-| Build the whole-disk index from scratch (about 4 million files) | about 10 s, about 130 MB of memory afterwards | Everything 1.4.1: 21 s, about 400 MB |
-| Find one file anywhere on C: | results appear as you type | Files 4.3: about 26 s · File Explorer: no result after 30 s* |
-| Open a folder with 100,000 files | about 0.7 s, 128 MB | File Pilot 0.8.5: 1.0–1.4 s, 563 MB · File Explorer: 2–3 s |
-| Send 20,000 files (2.48 GB) to the Recycle Bin | 0.2 s | File Explorer: 47.3 s |
+| Copy 20,011 files (154 MB) into another folder | 22.2 s | File Explorer: 208.1 s |
+| Send a folder of 20,011 files to the Recycle Bin | 0.2 s | File Explorer: 22.0 s |
+| Delete a folder of 20,011 files permanently (Shift+Delete) | 9.1 s | File Explorer: 35.3 s |
+| Move 20,000 files into another folder on the same drive | 33.6 s | File Explorer: 82.1 s |
+| Extract 10,019 files from a ZIP | 7.7 s | File Explorer: 120.2 s |
+| Copy 2,050 small files to a network share‡ | 21.8 s | File Explorer: 85.5 s |
+| Copy a 1 GB text log to a network share‡ | 15.8 s | File Explorer: 46.0 s |
+| Find one file anywhere on C:\* | 3.4 s | File Explorer: no result after 90 s |
+| Open a folder with 1,000,000 files† | 2.5 s, 319 MB | File Pilot 0.8.5: 3.1 s, 667 MB · File Explorer: 5.7 s |
+| Index a ReFS drive (1.3 million items) from scratch | 10.2 s | Everything 1.4.1: 118 s |
 
-\* Outside the folders Windows Search indexes; inside them, File Explorer is much faster.
+All on one PC with company-managed antivirus, which slows every program down. With Microsoft Defender
+alone the gaps are smaller: [numbers from another PC](docs/benchmarks.md#with-microsoft-defender-alone).<br>
+\* Outside the folders Windows Search indexes; inside them, File Explorer is much faster.<br>
+† Arke's window took 2 to 4 s to appear at each start while the antivirus checked it. From the
+window appearing to the full list: Arke 0.3 s, File Pilot 2.7 s, File Explorer 5.3 s.<br>
+‡ A Windows share on a laptop over Wi-Fi (about 20 MB/s). Arke copies several files at once and asks
+for SMB compression, which helps text most; already compressed files gain less.<br>
 [How this was measured](docs/benchmarks.md)
 
 ## Install
@@ -293,5 +309,9 @@ next time you see a double one. The name is also a nod to the Arc browser.
 
 [AGPL-3.0](LICENSE). Third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), the
 dependencies' license texts in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+You can fork and change Arke. If you publish a modified version, keep the copyright notice, say that
+it is modified, and give it its own name and logo: see [NOTICE](NOTICE) and
+[TRADEMARK.md](TRADEMARK.md).
 
 Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

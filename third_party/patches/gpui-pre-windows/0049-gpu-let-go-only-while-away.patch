@@ -1,0 +1,624 @@
+Arke: extends 0044-gpu-let-go-without-window. The devices go only while the user is away (the session locked, the display off or the system asleep), watched through WTS session and console display state notifications registered when a release is first asked for; while the user is present only the idle memory is given back. As the user comes back (unlocked, display on and awake) the devices are made again ahead on a thread of their own, so the next window doesn't wait for them (#966).
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 1d835508542adb289be9b5dcc9ad572eb1c3df26..f6d5a5a4cd92997765d4e2459cad97fbc3d852b8 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -178,6 +178,8 @@ features = [
+     "Win32_System_Diagnostics_Debug",
+     "Win32_System_Memory",
+     "Win32_System_Performance",
++    # Arke: session lock and unlock for letting the GPU go while the user is away (`platform.rs`).
++    "Win32_System_RemoteDesktop",
+     "Win32_System_StationsAndDesktops",
+     "Win32_System_SystemInformation",
+     "Win32_System_SystemServices",
+diff --git a/src/platform.rs b/src/platform.rs
+index 8fffe0547b06593cd37966cd68870d64a23a310a..5ca5e7a601c8b3daca2556e88c34b865db3a1e52 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -29,8 +29,16 @@ use windows::{
+             LibraryLoader::*,
+             Ole::*,
+             Power::*,
++            // Arke: the session's lock state, for letting the GPU go while the user is away.
++            RemoteDesktop::{
++                NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification,
++                WTSUnRegisterSessionNotification,
++            },
+             SystemInformation::*,
+-            SystemServices::{GUID_POWER_SAVING_STATUS, POWER_REQUEST_CONTEXT_VERSION},
++            // Arke: `GUID_CONSOLE_DISPLAY_STATE` for the same.
++            SystemServices::{
++                GUID_CONSOLE_DISPLAY_STATE, GUID_POWER_SAVING_STATUS, POWER_REQUEST_CONTEXT_VERSION,
++            },
+             Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0},
+         },
+         UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+@@ -118,9 +126,43 @@ pub(crate) struct WindowsPlatformState {
+     /// Arke: what the closed windows left on the GPU was given back since the last window opened
+     /// (see `release_gpu_if_idle`).
+     gpu_memory_released: Cell<bool>,
++    /// Arke: whether the user is away, as the session, the display and sleep last said.
++    presence: Cell<Presence>,
++    /// Arke: the session and display notifications `presence` follows are registered (see
++    /// `watch_presence`); the display one, to unregister.
++    presence_watched: Cell<bool>,
++    display_notification: RefCell<Option<HPOWERNOTIFY>>,
+     low_power_mode_enabled: Cell<bool>,
+ }
+ 
++/// Arke: what says the user is away from the computer, for letting the GPU go
++/// (`release_gpu_if_idle`). Away while any of them holds.
++#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
++struct Presence {
++    /// The session is locked (`WTS_SESSION_LOCK`).
++    locked: bool,
++    /// The display is off (`GUID_CONSOLE_DISPLAY_STATE` 0). Dimmed counts as on: the display dims
++    /// shortly before it turns off, and the user is often still there and moves the mouse.
++    display_off: bool,
++    /// The system is going to sleep (`PBT_APMSUSPEND`), until it resumes.
++    asleep: bool,
++}
++
++impl Presence {
++    /// Why the user counts as away, or `None` while they are present.
++    fn away(self) -> Option<&'static str> {
++        if self.asleep {
++            Some("the system is going to sleep")
++        } else if self.locked {
++            Some("the session is locked")
++        } else if self.display_off {
++            Some("the display is off")
++        } else {
++            None
++        }
++    }
++}
++
+ #[derive(Default)]
+ struct PlatformCallbacks {
+     open_urls: Cell<Option<Box<dyn FnMut(Vec<String>)>>>,
+@@ -153,6 +195,9 @@ impl WindowsPlatformState {
+             attach_pending: Cell::new(false),
+             vsync_stop: RefCell::new(None),
+             gpu_memory_released: Cell::new(false),
++            presence: Cell::new(Presence::default()),
++            presence_watched: Cell::new(false),
++            display_notification: RefCell::new(None),
+             low_power_mode_enabled: Cell::new(false),
+             menus: RefCell::new(Vec::new()),
+         }
+@@ -525,16 +570,21 @@ impl WindowsPlatform {
+         }
+         .context("Creating DirectX devices")?;
+         if back.released {
++            let ms = |at: Instant| at.elapsed().as_secs_f64() * 1000.0;
++            let ahead = match (back.returned_at, back.asked_at) {
++                (Some(returned), _) => format!(
++                    "made ahead as the user came back, {:.1} ms before",
++                    ms(returned)
++                ),
++                (None, Some(asked)) => format!(
++                    "made from when a window was asked for, {:.1} ms before",
++                    ms(asked)
++                ),
++                (None, None) => "made here: nothing asked for them ahead".to_owned(),
++            };
+             log::info!(
+-                "GPU devices back for a window: the UI thread waited {:.1} ms for them{}",
+-                waiting.elapsed().as_secs_f64() * 1000.0,
+-                back.asked_at.map_or_else(
+-                    || ", made here: nothing asked for them ahead".to_owned(),
+-                    |asked| format!(
+-                        ", {:.1} ms after a window was asked for",
+-                        asked.elapsed().as_secs_f64() * 1000.0
+-                    )
+-                )
++                "GPU devices back for a window: the UI thread waited {:.1} ms for them, {ahead}",
++                ms(waiting)
+             );
+             FirstFrameAfterRelease::arm(back.asked_at.unwrap_or(waiting));
+         }
+@@ -778,7 +828,8 @@ impl Platform for WindowsPlatform {
+         on_finish_launching();
+         // Arke: if launching opened no window, the devices are taken now (see `finish_attach`),
+         // unless the app said it needs none until it asks for a window (a start in the
+-        // background): then they are let go unused, without waiting for them.
++        // background) and the user is away: then they are let go unused, without waiting for
++        // them.
+         if !self.inner.release_gpu_if_idle() {
+             self.finish_attach();
+         }
+@@ -1470,6 +1521,8 @@ impl WindowsPlatformInner {
+             | WM_GPUI_GPU_DEVICE_LOST
+             | WM_GPUI_RELEASE_GPU => self.handle_gpui_events(handle, msg, wparam, lparam),
+             WM_POWERBROADCAST => self.handle_power_broadcast(wparam, lparam),
++            // Arke: see `watch_presence`.
++            WM_WTSSESSION_CHANGE => self.handle_session_change(wparam),
+             WM_DISPLAYCHANGE => self.handle_display_change(handle),
+             WM_QUERYENDSESSION => Some(1),
+             WM_ENDSESSION if wparam.0 != 0 => self.handle_end_session(),
+@@ -1562,16 +1615,19 @@ impl WindowsPlatformInner {
+     /// drawing, Direct3D never flushes the objects released meanwhile.
+     ///
+     /// If the app said it needs no GPU until it asks for a window (`release_gpu_when_idle`: the
+-    /// last window closed and its background work is done), the devices go too, and with them
+-    /// the driver's threads, timers and memory pools: vsync stops and the platform stays windowed,
+-    /// so the next window makes them again (`finish_attach`), from devices `prepare_gpu` started
+-    /// ahead when it was asked for. Otherwise the devices stay and only the memory goes
++    /// last window closed and its background work is done) and the user is away (`Presence`:
++    /// the session locked, the display off, the system going to sleep), the devices go too, and
++    /// with them the driver's threads, timers and memory pools: vsync stops and the platform stays
++    /// windowed, so the next window makes them again (`finish_attach`), from devices made ahead
++    /// when the user came back (`user_back`) or when the window was asked for (`prepare_gpu`).
++    /// While the user is present the devices stay, since making them again is what a window
++    /// opened from the background would wait for, and only the memory goes
+     /// ([`DirectXDevices::release_idle_memory`]).
+     ///
+-    /// Called on each event that can complete "no window and nothing needs one": the last
+-    /// window's close message, the last renderer dropped (whichever comes last; the renderer can
+-    /// outlive the message), the app's request, and the end of launching. Returns whether the
+-    /// devices are let go.
++    /// Called on each event that can complete "no window, nothing needs one, and the user away":
++    /// the last window's close message, the last renderer dropped (whichever comes last; the
++    /// renderer can outlive the message), the app's request, the user going away, and the end of
++    /// launching. Returns whether the devices are let go.
+     fn release_gpu_if_idle(&self) -> bool {
+         let no_window = self
+             .raw_window_handles
+@@ -1580,9 +1636,12 @@ impl WindowsPlatformInner {
+         if !no_window || live_renderers() != 0 || !self.state.is_windowed() {
+             return false;
+         }
++        if GpuWanted::is_idle() {
++            self.watch_presence();
++        }
+         match GpuWanted::let_go() {
+             LetGo::Already => true,
+-            LetGo::Now => {
++            LetGo::Now(why) => {
+                 let started = Instant::now();
+                 // What the last frames left bound goes with the devices.
+                 if let Some(devices) = self.state.directx_devices.borrow().as_ref() {
+@@ -1593,7 +1652,8 @@ impl WindowsPlatformInner {
+                 self.state.attach_pending.set(true);
+                 self.state.gpu_memory_released.set(false);
+                 log::info!(
+-                    "no window open and none needed: GPU devices let go in {:.1} ms",
++                    "user away ({why}), no window open and none needed: GPU devices let go in \
++                     {:.1} ms",
+                     started.elapsed().as_secs_f64() * 1000.0
+                 );
+                 true
+@@ -1615,6 +1675,58 @@ impl WindowsPlatformInner {
+         }
+     }
+ 
++    /// Arke: follows the session's lock and the display's state for [`Presence`], from the first
++    /// time the app says it needs no GPU: an app that never does registers nothing. Sleep and
++    /// resume come with the suspend-resume notification GPUI registers anyway (`on_system_wake`).
++    /// Windows sends the display's state as soon as it is registered; the session is taken to be
++    /// unlocked until it says otherwise, which holds where the app asks: after its last window
++    /// closed, or at a start in the background at sign-in.
++    fn watch_presence(&self) {
++        if self.state.presence_watched.replace(true) {
++            return;
++        }
++        let hwnd = self.dispatcher.platform_window_handle.as_raw();
++        unsafe {
++            *self.state.display_notification.borrow_mut() = RegisterPowerSettingNotification(
++                HANDLE(hwnd.0),
++                &GUID_CONSOLE_DISPLAY_STATE,
++                DEVICE_NOTIFY_WINDOW_HANDLE,
++            )
++            .log_err();
++            WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION).log_err();
++        }
++    }
++
++    /// Arke: what [`Presence`] says changed. The user going away may let the devices go now
++    /// (`release_gpu_if_idle`); coming back makes them again ahead if they were let go, so the
++    /// next window finds them ready (`GpuWanted::user_back`).
++    fn presence_changed(&self, change: impl FnOnce(&mut Presence)) {
++        let before = self.state.presence.get();
++        let mut now = before;
++        change(&mut now);
++        self.state.presence.set(now);
++        match (before.away(), now.away()) {
++            (None, Some(why)) => {
++                GpuWanted::set_away(Some(why));
++                self.release_gpu_if_idle();
++            }
++            (Some(_), None) => GpuWanted::user_back(),
++            // Still away, for another reason now.
++            (Some(_), Some(why)) => GpuWanted::set_away(Some(why)),
++            (None, None) => {}
++        }
++    }
++
++    /// Arke: the session was locked or unlocked (`WTSRegisterSessionNotification`).
++    fn handle_session_change(&self, wparam: WPARAM) -> Option<isize> {
++        match wparam.0 as u32 {
++            WTS_SESSION_LOCK => self.presence_changed(|p| p.locked = true),
++            WTS_SESSION_UNLOCK => self.presence_changed(|p| p.locked = false),
++            _ => {}
++        }
++        Some(0)
++    }
++
+     fn close_one_window(&self, target_window: HWND) -> bool {
+         let Some(all_windows) = self.raw_window_handles.upgrade() else {
+             log::error!("Failed to upgrade raw window handles");
+@@ -1728,8 +1840,13 @@ impl WindowsPlatformInner {
+         match wparam.0 as u32 {
+             PBT_APMSUSPEND => {
+                 self.with_callback(|callbacks| &callbacks.system_sleep, |callback| callback());
++                // Arke: see `Presence`.
++                self.presence_changed(|p| p.asleep = true);
+             }
+             PBT_APMRESUMEAUTOMATIC => {
++                // Arke: see `Presence`. Before the app hears of it, so devices made ahead start
++                // as early as they can.
++                self.presence_changed(|p| p.asleep = false);
+                 self.with_callback(|callbacks| &callbacks.system_wake, |callback| callback());
+             }
+             PBT_POWERSETTINGCHANGE => {
+@@ -1741,6 +1858,10 @@ impl WindowsPlatformInner {
+                         );
+                     }
+                 }
++                // Arke: see `Presence`: 0 is off, 1 on, 2 dimmed.
++                if let Some(state) = unsafe { power_setting(lparam, &GUID_CONSOLE_DISPLAY_STATE) } {
++                    self.presence_changed(|p| p.display_off = state == 0);
++                }
+             }
+             _ => {}
+         }
+@@ -1761,22 +1882,28 @@ impl WindowsPlatformInner {
+ }
+ 
+ unsafe fn power_saving_status(lparam: LPARAM) -> Option<bool> {
+-    let setting = unsafe { (lparam.0 as *const POWERBROADCAST_SETTING).as_ref()? };
+-    if setting.PowerSetting != GUID_POWER_SAVING_STATUS || setting.DataLength != 4 {
+-        return None;
+-    }
+-    let data = unsafe {
+-        std::ptr::addr_of!(setting.Data)
+-            .cast::<u32>()
+-            .read_unaligned()
+-    };
+-    match data {
++    // Arke: read through `power_setting`, which the display state uses too.
++    match unsafe { power_setting(lparam, &GUID_POWER_SAVING_STATUS) }? {
+         0 => Some(false),
+         1 => Some(true),
+         _ => None,
+     }
+ }
+ 
++/// Arke: the value of the 32-bit power setting `guid` a `PBT_POWERSETTINGCHANGE` carries, or
++/// `None` if it carries another.
++unsafe fn power_setting(lparam: LPARAM, guid: &GUID) -> Option<u32> {
++    let setting = unsafe { (lparam.0 as *const POWERBROADCAST_SETTING).as_ref()? };
++    if setting.PowerSetting != *guid || setting.DataLength != 4 {
++        return None;
++    }
++    Some(unsafe {
++        std::ptr::addr_of!(setting.Data)
++            .cast::<u32>()
++            .read_unaligned()
++    })
++}
++
+ impl Drop for WindowsPlatform {
+     fn drop(&mut self) {
+         if let Some(stop) = self.inner.state.vsync_stop.borrow_mut().take() {
+@@ -1792,6 +1919,13 @@ impl Drop for WindowsPlatform {
+             if let Some(notification) = self.power_saving_notification.borrow_mut().take() {
+                 UnregisterPowerSettingNotification(notification).log_err();
+             }
++            // Arke: see `watch_presence`.
++            if let Some(notification) = self.inner.state.display_notification.borrow_mut().take() {
++                UnregisterPowerSettingNotification(notification).log_err();
++            }
++            if self.inner.state.presence_watched.get() {
++                WTSUnRegisterSessionNotification(self.handle).log_err();
++            }
+             DestroyWindow(self.handle)
+                 .context("Destroying platform window")
+                 .log_err();
+@@ -2151,19 +2285,27 @@ struct GpuWanted {
+     /// The app said it needs no GPU until it asks for a window ([`release_gpu_when_idle`]), and
+     /// no window was asked for since.
+     idle: bool,
++    /// Why the user is away (`Presence::away`), or `None` while they are present. Written by the
++    /// UI thread.
++    away: Option<&'static str>,
+     /// The platform let the devices go (`release_gpu_if_idle`); the next window makes them again.
+     released: bool,
+-    /// Started by [`prepare_gpu`] while they were let go; taken by the next `attach_gpu`.
++    /// Made again ahead while they were let go: when the user came back (`user_back`) or a
++    /// window was asked for ([`prepare_gpu`]); taken by the next `attach_gpu`.
+     ahead: Option<PendingDevices>,
+-    /// When [`prepare_gpu`] started them, for the log of the first frame after.
++    /// When a window was asked for while they were let go, for the log of the first frame after.
+     asked_at: Option<Instant>,
++    /// When the user came back and they started being made ahead, for the log.
++    returned_at: Option<Instant>,
+ }
+ 
+ static GPU_WANTED: parking_lot::Mutex<GpuWanted> = parking_lot::Mutex::new(GpuWanted {
+     idle: false,
++    away: None,
+     released: false,
+     ahead: None,
+     asked_at: None,
++    returned_at: None,
+ });
+ /// The platform window (an `HWND`) and its validation number, for messages from outside the
+ /// platform: [`release_gpu_when_idle`] and the last renderer dropped. 0 while there is none.
+@@ -2171,12 +2313,14 @@ static PLATFORM_WINDOW: AtomicIsize = AtomicIsize::new(0);
+ static PLATFORM_VALIDATION: AtomicUsize = AtomicUsize::new(0);
+ 
+ /// What `release_gpu_if_idle` is to do with the devices.
++#[derive(Debug, PartialEq, Eq)]
+ enum LetGo {
+-    /// Let them go now.
+-    Now,
++    /// Let them go now: the user is away, for this reason.
++    Now(&'static str),
+     /// They are gone already.
+     Already,
+-    /// The app needs them (it didn't say otherwise, or asked for a window since).
++    /// The app needs them (it didn't say otherwise, or asked for a window since), or the user is
++    /// present.
+     Keep,
+ }
+ 
+@@ -2187,6 +2331,7 @@ struct Returning {
+     released: bool,
+     ahead: Option<PendingDevices>,
+     asked_at: Option<Instant>,
++    returned_at: Option<Instant>,
+ }
+ 
+ impl GpuWanted {
+@@ -2229,16 +2374,47 @@ impl GpuWanted {
+         GPU_WANTED.lock().idle = false;
+     }
+ 
+-    /// Whether `release_gpu_if_idle` lets the devices go, marking them gone if so.
++    fn is_idle() -> bool {
++        GPU_WANTED.lock().idle
++    }
++
++    /// Whether `release_gpu_if_idle` lets the devices go, marking them gone if so: only while the
++    /// app needs none and the user is away. Devices made ahead for a user who is away again go as
++    /// well.
+     fn let_go() -> LetGo {
+         let mut wanted = GPU_WANTED.lock();
+-        if wanted.released {
+-            LetGo::Already
+-        } else if wanted.idle {
+-            wanted.released = true;
+-            LetGo::Now
+-        } else {
+-            LetGo::Keep
++        match (wanted.idle, wanted.away, wanted.released) {
++            (true, Some(_), true) => {
++                if wanted.ahead.take().is_some() {
++                    log::info!("user away again: the GPU devices made ahead go too");
++                }
++                wanted.returned_at = None;
++                wanted.asked_at = None;
++                LetGo::Already
++            }
++            (true, Some(why), false) => {
++                wanted.released = true;
++                LetGo::Now(why)
++            }
++            (_, _, true) => LetGo::Already,
++            (_, _, false) => LetGo::Keep,
++        }
++    }
++
++    /// The user went away (`Some`, why) or is present (`None`). UI thread.
++    fn set_away(why: Option<&'static str>) {
++        GPU_WANTED.lock().away = why;
++    }
++
++    /// The user came back: if the devices were let go, they start being made again now, on a
++    /// thread of their own, so the next window finds them ready. UI thread.
++    fn user_back() {
++        let mut wanted = GPU_WANTED.lock();
++        wanted.away = None;
++        if wanted.released && wanted.ahead.is_none() {
++            log::info!("user back: making the GPU devices again ahead of a window");
++            wanted.ahead = Some(PendingDevices::start());
++            wanted.returned_at = Some(Instant::now());
+         }
+     }
+ 
+@@ -2253,50 +2429,50 @@ impl GpuWanted {
+             released: true,
+             ahead: wanted.ahead.take(),
+             asked_at: wanted.asked_at.take(),
++            returned_at: wanted.returned_at.take(),
+         }
+     }
+ 
+     /// Headless, or the platform is gone: nothing is to be made again, and devices made ahead
+-    /// for nothing are dropped as they arrive.
++    /// for nothing are dropped as they arrive. Whether the user is away stays as it was.
+     fn forget() {
+         let mut wanted = GPU_WANTED.lock();
+         wanted.idle = false;
+         wanted.released = false;
+         wanted.ahead = None;
+         wanted.asked_at = None;
++        wanted.returned_at = None;
+     }
+ }
+ 
+-/// Arke: the app needs no GPU until it asks for a window again (the last window closed and
+-/// its background work is done). Once no window is left, the last one's renderer included, the
++/// Arke: the app needs no GPU until it asks for a window again (the last window closed and its
++/// background work is done). Once no window is left, the last one's renderer included, and while
++/// the user is away (the session locked, the display off, the system going to sleep), the
+ /// platform lets the DirectX devices go, and with them everything made on them and what the
+-/// graphics driver keeps for them (its threads, timers and memory pools). Windows can still be
+-/// opened: the next one makes the devices again, from [`prepare_gpu`] on if that was called.
+-/// Undone by [`prepare_gpu`] and by any window opening. Any thread; does nothing without a
+-/// windowed platform.
++/// graphics driver keeps for them (its threads, timers and memory pools). While the user is
++/// present they stay, and only the memory the closed windows left is given back. Windows can
++/// still be opened: the next one makes the devices again, from those started when the user came
++/// back or when [`prepare_gpu`] was called. Undone by [`prepare_gpu`] and by any window opening.
++/// Any thread; does nothing without a windowed platform.
+ pub fn release_gpu_when_idle() {
+-    {
+-        let mut wanted = GPU_WANTED.lock();
+-        wanted.idle = true;
+-        // Asked back for a window that never came (the request opened none): dropped as they
+-        // arrive.
+-        wanted.ahead = None;
+-        wanted.asked_at = None;
+-    }
++    GPU_WANTED.lock().idle = true;
+     GpuWanted::post_release_check();
+ }
+ 
+ /// Arke: a window is about to be asked for. If the DirectX devices were let go
+-/// ([`release_gpu_when_idle`]), they start being made again now, on a thread of their own, so the
+-/// window waits only for what isn't ready by the time it is made; otherwise this only keeps them.
+-/// Any thread, as early as the request is known.
++/// ([`release_gpu_when_idle`]) and nothing started them again since, they start being made now,
++/// on a thread of their own, so the window waits only for what isn't ready by the time it is
++/// made; otherwise this only keeps them. Any thread, as early as the request is known.
+ pub fn prepare_gpu() {
+     let mut wanted = GPU_WANTED.lock();
+     wanted.idle = false;
+-    if wanted.released && wanted.ahead.is_none() {
++    if !wanted.released {
++        return;
++    }
++    wanted.asked_at = Some(Instant::now());
++    if wanted.ahead.is_none() {
+         log::info!("a window is asked for: making the GPU devices again");
+         wanted.ahead = Some(PendingDevices::start());
+-        wanted.asked_at = Some(Instant::now());
+     }
+ }
+ 
+@@ -2473,26 +2649,89 @@ mod tests {
+     use super::{encode_restart_arguments, username_and_password};
+ 
+     /// Arke: whether the devices go with no window follows what the app last said
+-    /// (`release_gpu_when_idle`, a window opening), and the next window finds them let go once.
++    /// (`release_gpu_when_idle`, a window opening) and whether the user is away; they come back
++    /// ahead when the user does, and the next window finds them let go once.
+     #[test]
+     fn letting_the_gpu_go_follows_the_app() {
+-        use super::{GpuWanted, LetGo, release_gpu_when_idle};
++        use super::{GPU_WANTED, GpuWanted, LetGo, release_gpu_when_idle};
+ 
++        const LOCKED: &str = "the session is locked";
+         GpuWanted::forget();
+-        assert!(matches!(GpuWanted::let_go(), LetGo::Keep), "never asked");
++        GpuWanted::set_away(None);
++        assert_eq!(GpuWanted::let_go(), LetGo::Keep, "never asked");
++
++        // Resident while the user is present: kept for the next window.
+         // No platform window in a test: nothing is posted.
+         release_gpu_when_idle();
+-        GpuWanted::not_idle();
+-        assert!(matches!(GpuWanted::let_go(), LetGo::Keep), "a window opened");
++        assert_eq!(GpuWanted::let_go(), LetGo::Keep, "the user is present");
+ 
++        // A window opening undoes the request, also while away.
++        GpuWanted::set_away(Some(LOCKED));
++        GpuWanted::not_idle();
++        assert_eq!(GpuWanted::let_go(), LetGo::Keep, "a window opened");
++
++        // Resident while away (whichever came last): let go once.
+         release_gpu_when_idle();
+-        assert!(matches!(GpuWanted::let_go(), LetGo::Now));
+-        assert!(matches!(GpuWanted::let_go(), LetGo::Already));
++        assert_eq!(GpuWanted::let_go(), LetGo::Now(LOCKED));
++        assert_eq!(GpuWanted::let_go(), LetGo::Already);
++
++        // Back: made ahead at once, and gone again if the user leaves before a window opens.
++        GpuWanted::user_back();
++        assert!(GPU_WANTED.lock().ahead.is_some(), "made ahead as the user came back");
++        assert_eq!(GpuWanted::let_go(), LetGo::Already, "present: the ones made ahead stay");
++        assert!(GPU_WANTED.lock().ahead.is_some());
++        GpuWanted::set_away(Some(LOCKED));
++        assert_eq!(GpuWanted::let_go(), LetGo::Already);
++        assert!(GPU_WANTED.lock().ahead.is_none(), "away again: they go too");
++
++        // Back, and a window takes what was made ahead.
++        GpuWanted::user_back();
+         let back = GpuWanted::window_opens();
+-        assert!(back.released && back.ahead.is_none() && back.asked_at.is_none());
++        assert!(back.released && back.ahead.is_some() && back.returned_at.is_some());
++        assert!(back.asked_at.is_none(), "no window was asked for before");
++        drop(back);
+         assert!(!GpuWanted::window_opens().released, "only the first window makes them");
+-        assert!(matches!(GpuWanted::let_go(), LetGo::Keep), "a window opened");
++        assert_eq!(GpuWanted::let_go(), LetGo::Keep, "a window opened");
++
++        // The last window closes while the user is away: let go.
++        GpuWanted::set_away(Some("the display is off"));
++        release_gpu_when_idle();
++        assert_eq!(GpuWanted::let_go(), LetGo::Now("the display is off"));
+         GpuWanted::forget();
++        GpuWanted::set_away(None);
++    }
++
++    /// Arke: the user is away while any of the session's lock, the display being off or sleep
++    /// holds.
++    #[test]
++    fn away_while_locked_dark_or_asleep() {
++        use super::Presence;
++
++        assert_eq!(Presence::default().away(), None);
++        let locked = Presence {
++            locked: true,
++            ..Presence::default()
++        };
++        assert_eq!(locked.away(), Some("the session is locked"));
++        let dark = Presence {
++            display_off: true,
++            ..Presence::default()
++        };
++        assert_eq!(dark.away(), Some("the display is off"));
++        // Unlocked, the display still off: away.
++        assert!(
++            Presence {
++                locked: false,
++                ..dark
++            }
++            .away()
++            .is_some()
++        );
++        let asleep = Presence {
++            asleep: true,
++            ..locked
++        };
++        assert_eq!(asleep.away(), Some("the system is going to sleep"));
+     }
+ 
+     #[test]
+diff --git a/src/ui_activity.rs b/src/ui_activity.rs
+index 8b5a5b0339a48215d0956d790e8ea8a1f3d8a508..9affebf0f6157c0b6db7c32e31a1c3ab9fb893ca 100644
+--- a/src/ui_activity.rs
++++ b/src/ui_activity.rs
+@@ -226,6 +226,7 @@ pub fn message_name(message: u32) -> Option<&'static str> {
+         WM_GETOBJECT => "WM_GETOBJECT",
+         WM_COPYDATA => "WM_COPYDATA",
+         WM_POWERBROADCAST => "WM_POWERBROADCAST",
++        WM_WTSSESSION_CHANGE => "WM_WTSSESSION_CHANGE",
+         WM_QUERYENDSESSION => "WM_QUERYENDSESSION",
+         WM_ENDSESSION => "WM_ENDSESSION",
+         WM_GPUI_CURSOR_STYLE_CHANGED => "GPUI cursor change",

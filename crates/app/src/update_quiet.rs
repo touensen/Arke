@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Quiet updates: with "Update automatically" on, a new version found by the check downloads in
 //! the background and goes in at the next natural restart, the way browsers do it.
 //!
@@ -42,7 +46,9 @@ const RETRY_WAITS: [Duration; 3] = [
     Duration::from_hours(1),
 ];
 /// Minutes with no window open (in the background) and no file operation running before the
-/// update goes in by itself, when it could not go in at once (a copy was still running).
+/// update goes in by itself, when it could not go in at once (a copy was still running). A
+/// grace time the user gets, not a wait for something to happen: the events (the last window
+/// closed, the last copy done) start it, and it only runs while an update waits to go in.
 pub(crate) const IDLE_MINUTES: u32 = 1;
 const MINUTE: Duration = Duration::from_mins(1);
 /// Wait after the last window closes before a downloaded update goes in, so a window opened
@@ -86,6 +92,20 @@ pub(crate) enum Applied {
     Interrupted,
 }
 
+/// What [`Host::apply_as_admin`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AsAdmin {
+    /// The update is in and the new version starts: quit now.
+    Quit,
+    /// Nothing changed: Windows asked for approval and didn't get it.
+    Declined,
+    /// Nothing changed: the installer couldn't be started, or stopped before it was done (it puts
+    /// the old version back itself). Why, for the log.
+    NotInstalled(String),
+    /// The update is in, but the new version didn't start; why.
+    NotStarted(String),
+}
+
 /// Network, files and processes. [`RealHost`] in the app, a fake in tests.
 pub(crate) trait Host: Send + Sync {
     /// Asks GitHub for a release newer than this one on `channel`. Blocks on the network: only
@@ -113,6 +133,12 @@ pub(crate) trait Host: Send + Sync {
     /// [`Launch::Background`] a background thread calls it, and it stops and undoes what it did
     /// once a window is asked for ([`window_wanted`]).
     fn apply(&self, file: &Path, launch: Launch) -> Result<Applied, UpdateError>;
+    /// Runs the installer `file` as administrator, which Windows asks approval for, and waits for
+    /// it to end: for a copy whose folder can't be written without approval (#2165), and only when
+    /// the user asks ("Update as administrator"). The installer doesn't start Arke afterwards: it
+    /// would run as administrator, or as the account whose password was typed in. Once the update
+    /// is in, the new version is started here, as this user. Blocks: a background thread calls it.
+    fn apply_as_admin(&self, file: &Path) -> AsAdmin;
     /// Deletes a download that is no longer wanted.
     fn discard(&self, file: &Path);
 }
@@ -571,6 +597,17 @@ pub(crate) fn note_quit(reason: QuitReason) {
     QUIT_REASON.store(reason as u8, Ordering::Relaxed);
 }
 
+/// Why Arke is quitting, as noted ([`note_quit`]); `None` when nothing was (Windows ending the
+/// session, a quit that didn't say). Read before [`on_quit`], which uses it up.
+pub(crate) fn quit_reason() -> Option<QuitReason> {
+    match QUIT_REASON.load(Ordering::Relaxed) {
+        1 => Some(QuitReason::User),
+        2 => Some(QuitReason::Update),
+        3 => Some(QuitReason::Other),
+        _ => None,
+    }
+}
+
 /// The download to put in place when Arke quits.
 fn to_apply(cx: &App) -> Option<PathBuf> {
     let ready = cx.try_global::<Quiet>().and_then(|q| q.ready.clone());
@@ -623,7 +660,14 @@ pub(crate) fn on_quit(cx: &mut App) {
     if update::is_setup(&file) && (session_end || !host.installs_silently()) {
         // Windows may end the installer halfway through shutting down, and one that asks for
         // approval would ask out of nowhere: both wait for a start of their own.
-        log::info!("update: the installer waits for the next start");
+        log::info!(
+            "update: the installer waits for the next start ({})",
+            if session_end {
+                "Windows is shutting down"
+            } else {
+                "Arke's folder can't be written without approval: only \"Restart now\" runs it"
+            }
+        );
         return;
     }
     match host.apply(&file, Launch::Nothing) {
@@ -633,8 +677,15 @@ pub(crate) fn on_quit(cx: &mut App) {
 }
 
 /// "Restart now" for a background download: puts it in place and starts it with the tabs that
-/// were open. While file operations run it waits for them.
+/// were open. While file operations run it waits for them. An installer for a folder that can't be
+/// written without approval runs as administrator instead (`update::update_as_admin`, #2165).
 pub(crate) fn restart_now(cx: &mut App) {
+    if let Some((_, file)) = cx.try_global::<Quiet>().and_then(|q| q.ready.clone())
+        && update::needs_admin(&file, cx)
+    {
+        update::update_as_admin(&file, cx);
+        return;
+    }
     restart_when_done(apply_with_window, cx);
 }
 
@@ -967,8 +1018,7 @@ impl Host for RealHost {
             if interrupted(launch) {
                 return Ok(Applied::Interrupted);
             }
-            let mut setup = std::process::Command::new(file);
-            setup.args(update::setup_flags(self.installs_silently()));
+            let mut setup = update::setup_command(file, self.installs_silently());
             match launch {
                 Launch::Nothing => {}
                 Launch::Background => {
@@ -1004,6 +1054,41 @@ impl Host for RealHost {
                 let _ = update::roll_back(&exe);
                 Err(UpdateError::NotStarted(err))
             }
+        }
+    }
+
+    fn apply_as_admin(&self, file: &Path) -> AsAdmin {
+        let checked = match update::check_download(file) {
+            Ok(checked) => checked,
+            Err(err) => return AsAdmin::NotInstalled(err.to_string()),
+        };
+        // The flags of any other run, without /LAUNCH: what the installer started would run as
+        // administrator. The install mode stays the one Arke was installed in: the installer goes
+        // by the install it finds; approval only lets it write to the folder.
+        let args = update::setup_args(file, self.installs_silently(), true).join(" ");
+        let ran = crate::platform::sys::run_elevated(file, &args);
+        drop(checked);
+        match ran {
+            Ok(0) => {}
+            Ok(code) => {
+                return AsAdmin::NotInstalled(format!(
+                    "the installer exited with {code}; its log, when it failed: {}",
+                    update::setup_failed_log()
+                        .map_or_else(|| "?".to_owned(), |log| log.display().to_string())
+                ));
+            }
+            Err(err) if crate::platform::sys::elevation_declined(&err) => {
+                return AsAdmin::Declined;
+            }
+            Err(err) => return AsAdmin::NotInstalled(err.to_string()),
+        }
+        let exe = match std::env::current_exe() {
+            Ok(exe) => exe,
+            Err(err) => return AsAdmin::NotStarted(err.to_string()),
+        };
+        match new_copy(&exe).spawn() {
+            Ok(_) => AsAdmin::Quit,
+            Err(err) => AsAdmin::NotStarted(err.to_string()),
         }
     }
 

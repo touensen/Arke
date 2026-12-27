@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for the Settings search box (#400, `workspace/settings_panel/search.rs`).
 
 use super::*;
@@ -283,6 +287,9 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
                 "settings.sidebar_peek",
                 "settings.sidebar_follow",
                 "settings.recycle_pinned",
+                "home.title",
+                "home.drives",
+                "home.recent",
             ],
         ),
         (

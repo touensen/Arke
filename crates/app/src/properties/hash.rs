@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The SHA-256 checksum the user asks for: the file is read on one thread and hashed on
 //! another, so disk and CPU work overlap.
 

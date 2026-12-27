@@ -1,8 +1,8 @@
 _version: 2
 # UI text: the menus (right-click menus, access keys, drag-and-drop, Open with, the tray, the
 # window menu). The UI text is split by topic over the files of this folder; rust-i18n reads them
-# all. To add a language, add a line under each key in every file (e.g. ja: ...) and map it in
-# arke_platform::locale::locale_for.
+# all. To add a language, run `cargo xtask i18n add <code>` (CONTRIBUTING.md): it adds the
+# language to crates/lang and writes the texts to translate.
 # %{name} is substituted; %USERPROFILE% (no braces) is left as is.
 
 # ─── Window menu (right-click the title bar)
@@ -18,6 +18,12 @@ window.minimize:
   fr: "Réduire"
   ko: "최소화"
   th: "ย่อเล็กสุด"
+  vi: Thu nhỏ
+  it: Riduci a icona
+  pl: Minimalizuj
+  uk: Згорнути
+  sk: Minimalizovať
+  cs: Minimalizovat
 window.maximize:
   en: Maximize
   zh-TW: 最大化
@@ -30,6 +36,12 @@ window.maximize:
   fr: "Agrandir"
   ko: "최대화"
   th: "ขยายใหญ่สุด"
+  vi: Phóng to
+  it: Ingrandisci
+  pl: Maksymalizuj
+  uk: Розгорнути
+  sk: Maximalizovať
+  cs: Maximalizovat
 window.restore:
   en: Restore
   zh-TW: 還原
@@ -42,6 +54,12 @@ window.restore:
   fr: "Restaurer"
   ko: "이전 크기로"
   th: "คืนค่า"
+  vi: Khôi phục
+  it: Ripristina
+  pl: Przywróć
+  uk: Відновити
+  sk: Obnoviť
+  cs: Obnovit
 window.close:
   en: Close window
   zh-TW: 關閉視窗
@@ -54,6 +72,12 @@ window.close:
   fr: "Fermer la fenêtre"
   ko: "창 닫기"
   th: "ปิดหน้าต่าง"
+  vi: Đóng cửa sổ
+  it: Chiudi finestra
+  pl: Zamknij okno
+  uk: Закрити вікно
+  sk: Zavrieť okno
+  cs: Zavřít okno
 # ─── Context bar
 ctx.paste:
   en: Paste
@@ -67,6 +91,12 @@ ctx.paste:
   fr: "Coller"
   ko: "붙여넣기"
   th: "วาง"
+  vi: Dán
+  it: Incolla
+  pl: Wklej
+  uk: Вставити
+  sk: Prilepiť
+  cs: Vložit
 ctx.new_folder:
   en: New folder
   zh-TW: "新增資料夾"
@@ -79,78 +109,120 @@ ctx.new_folder:
   fr: "Nouveau dossier"
   ko: "새 폴더"
   th: "โฟลเดอร์ใหม่"
+  vi: Thư mục mới
+  it: Nuova cartella
+  pl: Nowy folder
+  uk: Нова папка
+  sk: Nový priečinok
+  cs: Nová složka
 ctx.new_folder_tip:
-  en: New folder (Ctrl+Shift+N)
-  zh-TW: 新增資料夾（Ctrl+Shift+N）
-  zh-CN: 新建文件夹（Ctrl+Shift+N）
-  de: Neuer Ordner (Strg+Umschalt+N)
-  es: Nueva carpeta (Ctrl+Shift+N)
-  pt-BR: Nova pasta (Ctrl+Shift+N)
-  ja: 新しいフォルダー (Ctrl+Shift+N)
-  ru: "Новая папка (Ctrl+Shift+N)"
-  fr: "Nouveau dossier (Ctrl+Shift+N)"
-  ko: "새 폴더 (Ctrl+Shift+N)"
-  th: "โฟลเดอร์ใหม่ (Ctrl+Shift+N)"
+  en: New folder
+  zh-TW: 新增資料夾
+  zh-CN: 新建文件夹
+  de: Neuer Ordner
+  es: Nueva carpeta
+  pt-BR: Nova pasta
+  ja: 新しいフォルダー
+  ru: "Новая папка"
+  fr: "Nouveau dossier"
+  ko: "새 폴더"
+  th: "โฟลเดอร์ใหม่"
+  vi: Thư mục mới
+  it: Nuova cartella
+  pl: Nowy folder
+  uk: Нова папка
+  sk: Nový priečinok
+  cs: Nová složka
 ctx.view_details:
-  en: Details (Ctrl+Shift+6)
-  zh-TW: 詳細資料（Ctrl+Shift+6）
-  zh-CN: 详细信息（Ctrl+Shift+6）
-  de: Details (Strg+Umschalt+6)
-  es: Detalles (Ctrl+Shift+6)
-  pt-BR: Detalhes (Ctrl+Shift+6)
-  ja: 詳細 (Ctrl+Shift+6)
-  ru: "Таблица (Ctrl+Shift+6)"
-  fr: "Détails (Ctrl+Shift+6)"
-  ko: "자세히 (Ctrl+Shift+6)"
-  th: "รายละเอียด (Ctrl+Shift+6)"
+  en: Details
+  zh-TW: 詳細資料
+  zh-CN: 详细信息
+  de: Details
+  es: Detalles
+  pt-BR: Detalhes
+  ja: 詳細
+  ru: "Таблица"
+  fr: "Détails"
+  ko: "자세히"
+  th: "รายละเอียด"
+  vi: Chi tiết
+  it: Dettagli
+  pl: Szczegóły
+  uk: Подробиці
+  sk: Podrobnosti
+  cs: Podrobnosti
 ctx.view_icons:
-  en: Large icons (Ctrl+Shift+2)
-  zh-TW: 大圖示（Ctrl+Shift+2）
-  zh-CN: 大图标（Ctrl+Shift+2）
-  de: Große Symbole (Strg+Umschalt+2)
-  es: Iconos grandes (Ctrl+Shift+2)
-  pt-BR: Ícones grandes (Ctrl+Shift+2)
-  ja: 大アイコン (Ctrl+Shift+2)
-  ru: "Крупные значки (Ctrl+Shift+2)"
-  fr: "Grandes icônes (Ctrl+Shift+2)"
-  ko: "큰 아이콘 (Ctrl+Shift+2)"
-  th: "ไอคอนขนาดใหญ่ (Ctrl+Shift+2)"
+  en: Large icons
+  zh-TW: 大圖示
+  zh-CN: 大图标
+  de: Große Symbole
+  es: Iconos grandes
+  pt-BR: Ícones grandes
+  ja: 大アイコン
+  ru: "Крупные значки"
+  fr: "Grandes icônes"
+  ko: "큰 아이콘"
+  th: "ไอคอนขนาดใหญ่"
+  vi: Biểu tượng lớn
+  it: Icone grandi
+  pl: Duże ikony
+  uk: Великі значки
+  sk: Veľké ikony
+  cs: Velké ikony
 ctx.view_icons_xl:
-  en: Extra large icons (Ctrl+Shift+1)
-  zh-TW: 超大圖示（Ctrl+Shift+1）
-  zh-CN: 超大图标（Ctrl+Shift+1）
-  de: Extragroße Symbole (Strg+Umschalt+1)
-  es: Iconos extragrandes (Ctrl+Shift+1)
-  pt-BR: Ícones extragrandes (Ctrl+Shift+1)
-  ja: 特大アイコン (Ctrl+Shift+1)
-  ru: "Огромные значки (Ctrl+Shift+1)"
-  fr: "Très grandes icônes (Ctrl+Shift+1)"
-  ko: "아주 큰 아이콘 (Ctrl+Shift+1)"
-  th: "ไอคอนขนาดใหญ่พิเศษ (Ctrl+Shift+1)"
+  en: Extra large icons
+  zh-TW: 超大圖示
+  zh-CN: 超大图标
+  de: Extragroße Symbole
+  es: Iconos extragrandes
+  pt-BR: Ícones extragrandes
+  ja: 特大アイコン
+  ru: "Огромные значки"
+  fr: "Très grandes icônes"
+  ko: "아주 큰 아이콘"
+  th: "ไอคอนขนาดใหญ่พิเศษ"
+  vi: Biểu tượng rất lớn
+  it: Icone molto grandi
+  pl: Bardzo duże ikony
+  uk: Дуже великі значки
+  sk: Extra veľké ikony
+  cs: Extra velké ikony
 ctx.view_icons_medium:
-  en: Medium icons (Ctrl+Shift+3)
-  zh-TW: 中圖示（Ctrl+Shift+3）
-  zh-CN: 中图标（Ctrl+Shift+3）
-  de: Mittelgroße Symbole (Strg+Umschalt+3)
-  es: Iconos medianos (Ctrl+Shift+3)
-  pt-BR: Ícones médios (Ctrl+Shift+3)
-  ja: 中アイコン (Ctrl+Shift+3)
-  ru: "Обычные значки (Ctrl+Shift+3)"
-  fr: "Icônes moyennes (Ctrl+Shift+3)"
-  ko: "보통 아이콘 (Ctrl+Shift+3)"
-  th: "ไอคอนขนาดกลาง (Ctrl+Shift+3)"
+  en: Medium icons
+  zh-TW: 中圖示
+  zh-CN: 中图标
+  de: Mittelgroße Symbole
+  es: Iconos medianos
+  pt-BR: Ícones médios
+  ja: 中アイコン
+  ru: "Обычные значки"
+  fr: "Icônes moyennes"
+  ko: "보통 아이콘"
+  th: "ไอคอนขนาดกลาง"
+  vi: Biểu tượng vừa
+  it: Icone medie
+  pl: Średnie ikony
+  uk: Середні значки
+  sk: Stredné ikony
+  cs: Střední ikony
 ctx.view_icons_small:
-  en: Small icons (Ctrl+Shift+4)
-  zh-TW: 小圖示（Ctrl+Shift+4）
-  zh-CN: 小图标（Ctrl+Shift+4）
-  de: Kleine Symbole (Strg+Umschalt+4)
-  es: Iconos pequeños (Ctrl+Shift+4)
-  pt-BR: Ícones pequenos (Ctrl+Shift+4)
-  ja: 小アイコン (Ctrl+Shift+4)
-  ru: "Мелкие значки (Ctrl+Shift+4)"
-  fr: "Petites icônes (Ctrl+Shift+4)"
-  ko: "작은 아이콘 (Ctrl+Shift+4)"
-  th: "ไอคอนขนาดเล็ก (Ctrl+Shift+4)"
+  en: Small icons
+  zh-TW: 小圖示
+  zh-CN: 小图标
+  de: Kleine Symbole
+  es: Iconos pequeños
+  pt-BR: Ícones pequenos
+  ja: 小アイコン
+  ru: "Мелкие значки"
+  fr: "Petites icônes"
+  ko: "작은 아이콘"
+  th: "ไอคอนขนาดเล็ก"
+  vi: Biểu tượng nhỏ
+  it: Icone piccole
+  pl: Małe ikony
+  uk: Дрібні значки
+  sk: Malé ikony
+  cs: Malé ikony
 ctx.view_icons_custom:
   en: "Icons, %{px} px"
   zh-TW: "圖示，%{px} px"
@@ -163,6 +235,12 @@ ctx.view_icons_custom:
   fr: "Icônes, %{px} px"
   ko: "아이콘, %{px}px"
   th: "ไอคอน %{px} px"
+  vi: Biểu tượng, %{px} px
+  it: Icone, %{px} px
+  pl: Ikony, %{px} px
+  uk: Значки, %{px} px
+  sk: Ikony, %{px} px
+  cs: Ikony, %{px} px
 ctx.split_on:
   en: "Split into two panes"
   zh-TW: "分割成兩個窗格"
@@ -175,6 +253,12 @@ ctx.split_on:
   fr: "Diviser en deux volets"
   ko: "창 2개로 나누기"
   th: "แยกเป็นสองบานหน้าต่าง"
+  vi: Chia thành hai ngăn
+  it: Dividi in due riquadri
+  pl: Podziel na dwa okienka
+  uk: Розділити на дві панелі
+  sk: Rozdeliť na dva panely
+  cs: Rozdělit na dva panely
 ctx.split_off:
   en: "Back to one pane"
   zh-TW: "取消分割"
@@ -187,6 +271,12 @@ ctx.split_off:
   fr: "Revenir à un seul volet"
   ko: "창 1개로 되돌리기"
   th: "กลับเป็นบานหน้าต่างเดียว"
+  vi: Quay lại một ngăn
+  it: Torna a un solo riquadro
+  pl: Wróć do jednego okienka
+  uk: Повернутися до однієї панелі
+  sk: Späť na jeden panel
+  cs: Zpět na jeden panel
 menu.set_background:
   en: Set as Arke background
   zh-TW: "設為 Arke 背景"
@@ -199,6 +289,12 @@ menu.set_background:
   fr: "Définir comme arrière-plan d'Arke"
   ko: "Arke 배경으로 설정"
   th: "ตั้งเป็นพื้นหลังของ Arke"
+  vi: Đặt làm nền của Arke
+  it: Imposta come sfondo di Arke
+  pl: Ustaw jako tło Arke
+  uk: Зробити фоном Arke
+  sk: Nastaviť ako pozadie Arke
+  cs: Nastavit jako pozadí Arke
 menu.import_settings:
   en: Import as Arke settings
   zh-TW: 匯入 Arke 設定
@@ -211,6 +307,12 @@ menu.import_settings:
   fr: "Importer comme paramètres d'Arke"
   ko: "Arke 설정으로 가져오기"
   th: "นำเข้าเป็นการตั้งค่าของ Arke"
+  vi: Nhập làm cài đặt Arke
+  it: Importa come impostazioni di Arke
+  pl: Importuj jako ustawienia Arke
+  uk: Імпортувати як налаштування Arke
+  sk: Importovať ako nastavenia Arke
+  cs: Importovat jako nastavení Arke
 openwith.title:
   en: Open with
   zh-TW: 「以…開啟」的程式
@@ -223,6 +325,12 @@ openwith.title:
   fr: "Ouvrir avec"
   ko: "연결 프로그램"
   th: "เปิดด้วย"
+  vi: Mở bằng
+  it: Apri con
+  pl: Otwórz za pomocą
+  uk: Відкрити за допомогою
+  sk: Otvoriť v programe
+  cs: Otevřít v programu
 openwith.placeholder:
   en: Path to a program (.exe) to add
   zh-TW: "要加入的程式路徑（.exe）"
@@ -235,6 +343,12 @@ openwith.placeholder:
   fr: "Chemin d'un programme (.exe) à ajouter"
   ko: "추가할 프로그램(.exe)의 경로"
   th: "พาธของโปรแกรม (.exe) ที่จะเพิ่ม"
+  vi: Đường dẫn đến chương trình (.exe) cần thêm
+  it: Percorso di un programma (.exe) da aggiungere
+  pl: Ścieżka do programu (.exe), który chcesz dodać
+  uk: Шлях до програми (.exe), яку потрібно додати
+  sk: Cesta k programu (.exe), ktorý chcete pridať
+  cs: Cesta k programu (.exe), který chcete přidat
 openwith.add:
   en: Add another program
   zh-TW: 加入其他程式
@@ -247,6 +361,12 @@ openwith.add:
   fr: "Ajouter un autre programme"
   ko: "다른 프로그램 추가"
   th: "เพิ่มโปรแกรมอื่น"
+  vi: Thêm chương trình khác
+  it: Aggiungi un altro programma
+  pl: Dodaj inny program
+  uk: Додати іншу програму
+  sk: Pridať ďalší program
+  cs: Přidat další program
 openwith.pick_title:
   en: Choose a program
   zh-TW: 選擇程式
@@ -259,6 +379,12 @@ openwith.pick_title:
   fr: "Choisir un programme"
   ko: "프로그램 선택"
   th: "เลือกโปรแกรม"
+  vi: Chọn chương trình
+  it: Scegli un programma
+  pl: Wybierz program
+  uk: Виберіть програму
+  sk: Vybrať program
+  cs: Vyberte program
 openwith.filter:
   en: Programs
   zh-TW: 程式
@@ -271,6 +397,12 @@ openwith.filter:
   fr: "Programmes"
   ko: "프로그램"
   th: "โปรแกรม"
+  vi: Chương trình
+  it: Programmi
+  pl: Programy
+  uk: Програми
+  sk: Programy
+  cs: Programy
 openwith.remove:
   en: Remove
   zh-TW: 移除
@@ -283,6 +415,588 @@ openwith.remove:
   fr: "Supprimer"
   ko: "제거"
   th: "เอาออก"
+  vi: Loại bỏ
+  it: Rimuovi
+  pl: Usuń
+  uk: Вилучити
+  sk: Odstrániť
+  cs: Odebrat
+owncmd.title:
+  en: "Custom commands"
+  zh-TW: "自訂命令"
+  zh-CN: "自定义命令"
+  de: "Eigene Befehle"
+  es: "Comandos personalizados"
+  pt-BR: "Comandos personalizados"
+  ja: "カスタム コマンド"
+  ru: "Свои команды"
+  fr: "Commandes personnalisées"
+  ko: "사용자 지정 명령"
+  th: "คำสั่งที่กำหนดเอง"
+  vi: "Lệnh tùy chỉnh"
+  it: "Comandi personalizzati"
+  pl: "Własne polecenia"
+  uk: "Власні команди"
+  sk: Vlastné príkazy
+  cs: Vlastní příkazy
+owncmd.add:
+  en: "Add a command"
+  zh-TW: "新增命令"
+  zh-CN: "添加命令"
+  de: "Befehl hinzufügen"
+  es: "Agregar un comando"
+  pt-BR: "Adicionar um comando"
+  ja: "コマンドを追加"
+  ru: "Добавить команду"
+  fr: "Ajouter une commande"
+  ko: "명령 추가"
+  th: "เพิ่มคำสั่ง"
+  vi: "Thêm lệnh"
+  it: "Aggiungi un comando"
+  pl: "Dodaj polecenie"
+  uk: "Додати команду"
+  sk: Pridať príkaz
+  cs: Přidat příkaz
+owncmd.add_desc:
+  en: "Runs a program or script on what is selected, from the context menu, the command palette or a shortcut"
+  zh-TW: "用程式或指令碼處理所選項目，可從右鍵選單、命令面板或快捷鍵執行"
+  zh-CN: "用程序或脚本处理所选项目，可从右键菜单、命令面板或快捷键运行"
+  de: "Führt ein Programm oder Skript mit der Auswahl aus: über das Kontextmenü, die Befehlspalette oder ein Tastenkürzel"
+  es: "Ejecuta un programa o script con lo seleccionado, desde el menú contextual, la paleta de comandos o un atajo"
+  pt-BR: "Executa um programa ou script com o que está selecionado, pelo menu de contexto, pela paleta de comandos ou por um atalho"
+  ja: "選択した項目に対してプログラムやスクリプトを実行します。コンテキスト メニュー、コマンド パレット、ショートカットから使えます"
+  ru: "Запускает программу или скрипт для выбранного: из контекстного меню, палитры команд или сочетанием клавиш"
+  fr: "Exécute un programme ou un script sur la sélection, depuis le menu contextuel, la palette de commandes ou un raccourci"
+  ko: "선택한 항목에 프로그램이나 스크립트를 실행합니다. 상황에 맞는 메뉴, 명령 팔레트, 바로 가기 키에서 쓸 수 있습니다"
+  th: "เรียกใช้โปรแกรมหรือสคริปต์กับรายการที่เลือก จากเมนูบริบท ชุดคำสั่ง หรือทางลัด"
+  vi: "Chạy một chương trình hoặc tập lệnh trên mục đã chọn, từ menu ngữ cảnh, bảng lệnh hoặc phím tắt"
+  it: "Esegue un programma o uno script sulla selezione, dal menu contestuale, dalla tavolozza dei comandi o con una scorciatoia"
+  pl: "Uruchamia program lub skrypt na zaznaczonych elementach: z menu kontekstowego, palety poleceń lub skrótem"
+  uk: "Запускає програму або скрипт для вибраного: з контекстного меню, палітри команд або сполученням клавіш"
+  sk: Spustí program alebo skript na vybraných položkách z kontextovej ponuky, palety príkazov alebo klávesovou skratkou
+  cs: "Spustí program nebo skript pro vybrané položky: z místní nabídky, palety příkazů nebo zkratkou"
+owncmd.add_button:
+  en: "Add…"
+  zh-TW: "新增…"
+  zh-CN: "添加…"
+  de: "Hinzufügen…"
+  es: "Agregar…"
+  pt-BR: "Adicionar…"
+  ja: "追加…"
+  ru: "Добавить…"
+  fr: "Ajouter…"
+  ko: "추가…"
+  th: "เพิ่ม…"
+  vi: "Thêm…"
+  it: "Aggiungi…"
+  pl: "Dodaj…"
+  uk: "Додати…"
+  sk: Pridať…
+  cs: Přidat…
+owncmd.edit:
+  en: "Edit"
+  zh-TW: "編輯"
+  zh-CN: "编辑"
+  de: "Bearbeiten"
+  es: "Editar"
+  pt-BR: "Editar"
+  ja: "編集"
+  ru: "Изменить"
+  fr: "Modifier"
+  ko: "편집"
+  th: "แก้ไข"
+  vi: "Sửa"
+  it: "Modifica"
+  pl: "Edytuj"
+  uk: "Змінити"
+  sk: Upraviť
+  cs: Upravit
+owncmd.removed:
+  en: "Removed “%{name}”"
+  zh-TW: "已移除「%{name}」"
+  zh-CN: "已移除“%{name}”"
+  de: "„%{name}“ entfernt"
+  es: "Se quitó “%{name}”"
+  pt-BR: "“%{name}” removido"
+  ja: "「%{name}」を削除しました"
+  ru: "Команда «%{name}» удалена"
+  fr: "« %{name} » supprimée"
+  ko: "“%{name}”을(를) 제거했습니다"
+  th: "เอา “%{name}” ออกแล้ว"
+  vi: "Đã loại bỏ “%{name}”"
+  it: "“%{name}” rimosso"
+  pl: "Usunięto „%{name}”"
+  uk: "Команду «%{name}» вилучено"
+  sk: "Odstránené: „%{name}“"
+  cs: "Odebráno: „%{name}“"
+owncmd.name:
+  en: "Name"
+  zh-TW: "名稱"
+  zh-CN: "名称"
+  de: "Name"
+  es: "Nombre"
+  pt-BR: "Nome"
+  ja: "名前"
+  ru: "Название"
+  fr: "Nom"
+  ko: "이름"
+  th: "ชื่อ"
+  vi: "Tên"
+  it: "Nome"
+  pl: "Nazwa"
+  uk: "Назва"
+  sk: Názov
+  cs: Název
+owncmd.name_hint:
+  en: "What the menu shows"
+  zh-TW: "選單上顯示的文字"
+  zh-CN: "菜单上显示的文字"
+  de: "So steht er im Menü"
+  es: "Lo que muestra el menú"
+  pt-BR: "O que o menu mostra"
+  ja: "メニューに表示する文字"
+  ru: "Как она названа в меню"
+  fr: "Ce que le menu affiche"
+  ko: "메뉴에 표시할 이름"
+  th: "ข้อความที่แสดงในเมนู"
+  vi: "Tên hiển thị trong menu"
+  it: "Ciò che mostra il menu"
+  pl: "Tekst w menu"
+  uk: "Як вона названа в меню"
+  sk: Čo zobrazuje ponuka
+  cs: Text zobrazený v nabídce
+owncmd.run:
+  en: "Command"
+  zh-TW: "命令"
+  zh-CN: "命令"
+  de: "Befehl"
+  es: "Comando"
+  pt-BR: "Comando"
+  ja: "コマンド"
+  ru: "Команда"
+  fr: "Commande"
+  ko: "명령"
+  th: "คำสั่ง"
+  vi: "Lệnh"
+  it: "Comando"
+  pl: "Polecenie"
+  uk: "Команда"
+  sk: Príkaz
+  cs: Příkaz
+owncmd.run_hint:
+  en: "Program and its arguments"
+  zh-TW: "程式與參數"
+  zh-CN: "程序与参数"
+  de: "Programm und Argumente"
+  es: "Programa y sus argumentos"
+  pt-BR: "Programa e seus argumentos"
+  ja: "プログラムと引数"
+  ru: "Программа и её аргументы"
+  fr: "Programme et ses arguments"
+  ko: "프로그램과 인수"
+  th: "โปรแกรมและอาร์กิวเมนต์"
+  vi: "Chương trình và các đối số"
+  it: "Programma e argomenti"
+  pl: "Program i jego argumenty"
+  uk: "Програма та її аргументи"
+  sk: Program a jeho argumenty
+  cs: Program a jeho argumenty
+owncmd.ph_sources:
+  en: "All selected items"
+  zh-TW: "所有選取的項目"
+  zh-CN: "所有选中的项目"
+  de: "Alle ausgewählten Elemente"
+  es: "Todo lo seleccionado"
+  pt-BR: "Todos os itens selecionados"
+  ja: "選択したすべての項目"
+  ru: "Все выбранные элементы"
+  fr: "Tous les éléments sélectionnés"
+  ko: "선택한 모든 항목"
+  th: "รายการที่เลือกทั้งหมด"
+  vi: "Tất cả mục đã chọn"
+  it: "Tutti gli elementi selezionati"
+  pl: "Wszystkie zaznaczone elementy"
+  uk: "Усі вибрані елементи"
+  sk: Všetky vybraté položky
+  cs: Všechny vybrané položky
+owncmd.ph_file:
+  en: "One item"
+  zh-TW: "單一項目"
+  zh-CN: "单个项目"
+  de: "Ein Element"
+  es: "Un elemento"
+  pt-BR: "Um item"
+  ja: "1 つの項目"
+  ru: "Один элемент"
+  fr: "Un seul élément"
+  ko: "항목 하나"
+  th: "รายการเดียว"
+  vi: "Một mục"
+  it: "Un elemento"
+  pl: "Jeden element"
+  uk: "Один елемент"
+  sk: Jedna položka
+  cs: Jedna položka
+owncmd.ph_dir:
+  en: "Folder they are in"
+  zh-TW: "所在的資料夾"
+  zh-CN: "所在的文件夹"
+  de: "Ihr Ordner"
+  es: "Carpeta donde están"
+  pt-BR: "Pasta onde estão"
+  ja: "項目があるフォルダー"
+  ru: "Папка, где они лежат"
+  fr: "Dossier où ils se trouvent"
+  ko: "항목이 있는 폴더"
+  th: "โฟลเดอร์ที่รายการอยู่"
+  vi: "Thư mục chứa chúng"
+  it: "Cartella in cui si trovano"
+  pl: "Folder, w którym są"
+  uk: "Папка, де вони містяться"
+  sk: Priečinok, v ktorom sa nachádzajú
+  cs: Složka, ve které jsou
+owncmd.ph_list:
+  en: "Text file listing the items"
+  zh-TW: "列出項目的文字檔"
+  zh-CN: "列出项目的文本文件"
+  de: "Textdatei mit der Liste der Elemente"
+  es: "Archivo de texto con la lista"
+  pt-BR: "Arquivo de texto com a lista"
+  ja: "項目を並べたテキスト ファイル"
+  ru: "Текстовый файл со списком"
+  fr: "Fichier texte listant les éléments"
+  ko: "항목 목록이 든 텍스트 파일"
+  th: "ไฟล์ข้อความที่มีรายชื่อรายการ"
+  vi: "Tệp văn bản liệt kê các mục"
+  it: "File di testo con l'elenco"
+  pl: "Plik tekstowy z listą elementów"
+  uk: "Текстовий файл зі списком"
+  sk: Textový súbor so zoznamom položiek
+  cs: Textový soubor se seznamem položek
+owncmd.shown_on:
+  en: "Show for"
+  zh-TW: "顯示在"
+  zh-CN: "显示在"
+  de: "Anzeigen für"
+  es: "Mostrar para"
+  pt-BR: "Mostrar para"
+  ja: "表示する対象"
+  ru: "Показывать для"
+  fr: "Afficher pour"
+  ko: "표시 대상"
+  th: "แสดงสำหรับ"
+  vi: "Hiển thị cho"
+  it: "Mostra per"
+  pl: "Pokazuj dla"
+  uk: "Показувати для"
+  sk: Zobrazovať pre
+  cs: Zobrazit pro
+owncmd.on_files:
+  en: "Files"
+  zh-TW: "檔案"
+  zh-CN: "文件"
+  de: "Dateien"
+  es: "Archivos"
+  pt-BR: "Arquivos"
+  ja: "ファイル"
+  ru: "Файлы"
+  fr: "Fichiers"
+  ko: "파일"
+  th: "ไฟล์"
+  vi: "Tệp"
+  it: "File"
+  pl: "Pliki"
+  uk: "Файли"
+  sk: Súbory
+  cs: Soubory
+owncmd.on_folders:
+  en: "Folders"
+  zh-TW: "資料夾"
+  zh-CN: "文件夹"
+  de: "Ordner"
+  es: "Carpetas"
+  pt-BR: "Pastas"
+  ja: "フォルダー"
+  ru: "Папки"
+  fr: "Dossiers"
+  ko: "폴더"
+  th: "โฟลเดอร์"
+  vi: "Thư mục"
+  it: "Cartelle"
+  pl: "Foldery"
+  uk: "Папки"
+  sk: Priečinky
+  cs: Složky
+owncmd.on_background:
+  en: "Empty space in a folder"
+  zh-TW: "資料夾的空白處"
+  zh-CN: "文件夹的空白处"
+  de: "Leerer Bereich eines Ordners"
+  es: "Espacio vacío de una carpeta"
+  pt-BR: "Espaço vazio de uma pasta"
+  ja: "フォルダーの空いている場所"
+  ru: "Пустое место в папке"
+  fr: "Espace vide d'un dossier"
+  ko: "폴더의 빈 공간"
+  th: "พื้นที่ว่างในโฟลเดอร์"
+  vi: "Khoảng trống trong thư mục"
+  it: "Spazio vuoto di una cartella"
+  pl: "Puste miejsce w folderze"
+  uk: "Порожнє місце в папці"
+  sk: Prázdne miesto v priečinku
+  cs: Prázdné místo ve složce
+owncmd.types:
+  en: "File types"
+  zh-TW: "檔案類型"
+  zh-CN: "文件类型"
+  de: "Dateitypen"
+  es: "Tipos de archivo"
+  pt-BR: "Tipos de arquivo"
+  ja: "ファイルの種類"
+  ru: "Типы файлов"
+  fr: "Types de fichiers"
+  ko: "파일 형식"
+  th: "ชนิดไฟล์"
+  vi: "Loại tệp"
+  it: "Tipi di file"
+  pl: "Typy plików"
+  uk: "Типи файлів"
+  sk: Typy súborov
+  cs: Typy souborů
+owncmd.types_hint:
+  en: "All types, or for example: jpg, png"
+  zh-TW: "所有類型，或例如：jpg, png"
+  zh-CN: "所有类型，或例如：jpg, png"
+  de: "Alle Typen oder zum Beispiel: jpg, png"
+  es: "Todos los tipos o, por ejemplo: jpg, png"
+  pt-BR: "Todos os tipos ou, por exemplo: jpg, png"
+  ja: "すべての種類。または例: jpg, png"
+  ru: "Все типы или, например: jpg, png"
+  fr: "Tous les types ou, par exemple : jpg, png"
+  ko: "모든 형식 또는 예: jpg, png"
+  th: "ทุกชนิด หรือเช่น: jpg, png"
+  vi: "Mọi loại, hoặc ví dụ: jpg, png"
+  it: "Tutti i tipi o, ad esempio: jpg, png"
+  pl: "Wszystkie typy lub na przykład: jpg, png"
+  uk: "Усі типи або, наприклад: jpg, png"
+  sk: "Všetky typy alebo napríklad: jpg, png"
+  cs: "Všechny typy nebo například: jpg, png"
+owncmd.save:
+  en: "Save"
+  zh-TW: "儲存"
+  zh-CN: "保存"
+  de: "Speichern"
+  es: "Guardar"
+  pt-BR: "Salvar"
+  ja: "保存"
+  ru: "Сохранить"
+  fr: "Enregistrer"
+  ko: "저장"
+  th: "บันทึก"
+  vi: "Lưu"
+  it: "Salva"
+  pl: "Zapisz"
+  uk: "Зберегти"
+  sk: Uložiť
+  cs: Uložit
+owncmd.filter:
+  en: "Programs and scripts"
+  zh-TW: "程式與指令碼"
+  zh-CN: "程序和脚本"
+  de: "Programme und Skripts"
+  es: "Programas y scripts"
+  pt-BR: "Programas e scripts"
+  ja: "プログラムとスクリプト"
+  ru: "Программы и скрипты"
+  fr: "Programmes et scripts"
+  ko: "프로그램 및 스크립트"
+  th: "โปรแกรมและสคริปต์"
+  vi: "Chương trình và tập lệnh"
+  it: "Programmi e script"
+  pl: "Programy i skrypty"
+  uk: "Програми та скрипти"
+  sk: Programy a skripty
+  cs: Programy a skripty
+owncmd.no_name:
+  en: "Give the command a name."
+  zh-TW: "請輸入命令的名稱。"
+  zh-CN: "请输入命令的名称。"
+  de: "Geben Sie dem Befehl einen Namen."
+  es: "Asigna un nombre al comando."
+  pt-BR: "Dê um nome ao comando."
+  ja: "コマンドの名前を入力してください。"
+  ru: "Укажите название команды."
+  fr: "Donnez un nom à la commande."
+  ko: "명령의 이름을 입력하세요."
+  th: "ใส่ชื่อคำสั่ง"
+  vi: "Hãy đặt tên cho lệnh."
+  it: "Assegna un nome al comando."
+  pl: "Podaj nazwę polecenia."
+  uk: "Укажіть назву команди."
+  sk: Zadajte názov príkazu.
+  cs: Zadejte název příkazu.
+owncmd.no_program:
+  en: "Enter the program to run."
+  zh-TW: "請輸入要執行的程式。"
+  zh-CN: "请输入要运行的程序。"
+  de: "Geben Sie das auszuführende Programm ein."
+  es: "Escribe el programa que se ejecutará."
+  pt-BR: "Informe o programa a executar."
+  ja: "実行するプログラムを入力してください。"
+  ru: "Укажите программу для запуска."
+  fr: "Indiquez le programme à exécuter."
+  ko: "실행할 프로그램을 입력하세요."
+  th: "ใส่โปรแกรมที่จะเรียกใช้"
+  vi: "Hãy nhập chương trình cần chạy."
+  it: "Inserisci il programma da eseguire."
+  pl: "Podaj program do uruchomienia."
+  uk: "Укажіть програму для запуску."
+  sk: Zadajte program, ktorý sa má spustiť.
+  cs: Zadejte program ke spuštění.
+owncmd.nowhere:
+  en: "Choose at least one thing to show it for."
+  zh-TW: "請至少選擇一種要顯示的地方。"
+  zh-CN: "请至少选择一种要显示的地方。"
+  de: "Wählen Sie mindestens eine Stelle, an der er angezeigt wird."
+  es: "Elige al menos un lugar donde mostrarlo."
+  pt-BR: "Escolha pelo menos um lugar onde mostrá-lo."
+  ja: "表示する対象を 1 つ以上選んでください。"
+  ru: "Выберите, для чего её показывать."
+  fr: "Choisissez au moins un endroit où l'afficher."
+  ko: "표시할 대상을 하나 이상 선택하세요."
+  th: "เลือกอย่างน้อยหนึ่งอย่างที่จะให้แสดง"
+  vi: "Chọn ít nhất một nơi để hiển thị."
+  it: "Scegli almeno un elemento per cui mostrarlo."
+  pl: "Wybierz co najmniej jedno miejsce, w którym ma się pokazywać."
+  uk: "Виберіть, для чого її показувати."
+  sk: Vyberte aspoň jedno miesto, kde sa má zobrazovať.
+  cs: Vyberte alespoň jedno místo, kde se má příkaz zobrazit.
+owncmd.unknown:
+  en: "{%{name}} isn't a placeholder. For a brace itself, write it twice."
+  zh-TW: "沒有 {%{name}} 這個代號。要輸入大括號本身，請連打兩個。"
+  zh-CN: "没有 {%{name}} 这个占位符。要输入大括号本身，请连写两个。"
+  de: "{%{name}} ist kein Platzhalter. Für eine geschweifte Klammer selbst schreiben Sie sie doppelt."
+  es: "{%{name}} no es un marcador. Para una llave literal, escríbela dos veces."
+  pt-BR: "{%{name}} não é um marcador. Para usar a própria chave, escreva-a duas vezes."
+  ja: "{%{name}} という置き換え記号はありません。波かっこそのものは 2 つ続けて書きます。"
+  ru: "Нет подстановки {%{name}}. Саму фигурную скобку пишите дважды."
+  fr: "{%{name}} n'est pas un repère. Pour une accolade elle-même, écrivez-la deux fois."
+  ko: "{%{name}} 자리 표시자는 없습니다. 중괄호 자체는 두 번 쓰세요."
+  th: "ไม่มีตัวแทน {%{name}} หากต้องการวงเล็บปีกกาจริง ให้พิมพ์สองครั้ง"
+  vi: "Không có ký hiệu {%{name}}. Để viết chính dấu ngoặc nhọn, hãy viết hai lần."
+  it: "{%{name}} non è un segnaposto. Per una parentesi graffa vera e propria, scrivila due volte."
+  pl: "Nie ma symbolu {%{name}}. Sam nawias klamrowy zapisz podwójnie."
+  uk: "Немає підстановки {%{name}}. Саму фігурну дужку пишіть двічі."
+  sk: "{%{name}} nie je zástupný symbol. Samotnú zloženú zátvorku zapíšte dvakrát."
+  cs: "{%{name}} není zástupný symbol. Samotnou složenou závorku zapište dvakrát."
+owncmd.braces:
+  en: "A brace has no partner. For a brace itself, write it twice."
+  zh-TW: "大括號沒有成對。要輸入大括號本身，請連打兩個。"
+  zh-CN: "大括号没有成对。要输入大括号本身，请连写两个。"
+  de: "Eine geschweifte Klammer hat kein Gegenstück. Für die Klammer selbst schreiben Sie sie doppelt."
+  es: "Falta la pareja de una llave. Para una llave literal, escríbela dos veces."
+  pt-BR: "Uma chave está sem par. Para usar a própria chave, escreva-a duas vezes."
+  ja: "波かっこが対になっていません。波かっこそのものは 2 つ続けて書きます。"
+  ru: "У фигурной скобки нет пары. Саму скобку пишите дважды."
+  fr: "Une accolade n'a pas sa paire. Pour une accolade elle-même, écrivez-la deux fois."
+  ko: "중괄호의 짝이 맞지 않습니다. 중괄호 자체는 두 번 쓰세요."
+  th: "วงเล็บปีกกาไม่ครบคู่ หากต้องการวงเล็บปีกกาจริง ให้พิมพ์สองครั้ง"
+  vi: "Một dấu ngoặc nhọn thiếu cặp. Để viết chính dấu ngoặc nhọn, hãy viết hai lần."
+  it: "Una parentesi graffa è senza coppia. Per la parentesi stessa, scrivila due volte."
+  pl: "Nawias klamrowy nie ma pary. Sam nawias zapisz podwójnie."
+  uk: "Фігурна дужка не має пари. Саму дужку пишіть двічі."
+  sk: Zložená zátvorka nemá pár. Samotnú zloženú zátvorku zapíšte dvakrát.
+  cs: Složená závorka nemá protějšek. Samotnou složenou závorku zapište dvakrát.
+owncmd.failed:
+  en: "Couldn't run “%{name}”: %{error}"
+  zh-TW: "無法執行「%{name}」：%{error}"
+  zh-CN: "无法运行“%{name}”：%{error}"
+  de: "„%{name}“ konnte nicht ausgeführt werden: %{error}"
+  es: "No se pudo ejecutar “%{name}”: %{error}"
+  pt-BR: "Não foi possível executar “%{name}”: %{error}"
+  ja: "「%{name}」を実行できませんでした: %{error}"
+  ru: "Не удалось выполнить «%{name}»: %{error}"
+  fr: "Impossible d'exécuter « %{name} » : %{error}"
+  ko: "“%{name}”을(를) 실행할 수 없습니다: %{error}"
+  th: "เรียกใช้ “%{name}” ไม่ได้: %{error}"
+  vi: "Không thể chạy “%{name}”: %{error}"
+  it: "Impossibile eseguire “%{name}”: %{error}"
+  pl: "Nie można uruchomić „%{name}”: %{error}"
+  uk: "Не вдалося виконати «%{name}»: %{error}"
+  sk: "Nepodarilo sa spustiť „%{name}“: %{error}"
+  cs: "Nelze spustit „%{name}“: %{error}"
+owncmd.too_many:
+  en: "Too many items for one command line. Select fewer, or use {list} in the command."
+  zh-TW: "項目太多，一行命令放不下。請少選一些，或在命令中改用 {list}。"
+  zh-CN: "项目太多，一行命令放不下。请少选一些，或在命令中改用 {list}。"
+  de: "Zu viele Elemente für eine Befehlszeile. Wählen Sie weniger aus oder verwenden Sie {list} im Befehl."
+  es: "Demasiados elementos para una línea de comandos. Seleccione menos o use {list} en el comando."
+  pt-BR: "Itens demais para uma linha de comando. Selecione menos ou use {list} no comando."
+  ja: "項目が多すぎて 1 つのコマンド ラインに入りません。選択を減らすか、コマンドで {list} を使ってください。"
+  ru: "Слишком много элементов для одной командной строки. Выберите меньше или используйте {list} в команде."
+  fr: "Trop d'éléments pour une seule ligne de commande. Sélectionnez-en moins ou utilisez {list} dans la commande."
+  ko: "항목이 너무 많아 명령줄 하나에 들어가지 않습니다. 더 적게 선택하거나 명령에 {list}를 사용하세요."
+  th: "รายการมากเกินไปสำหรับบรรทัดคำสั่งเดียว เลือกให้น้อยลง หรือใช้ {list} ในคำสั่ง"
+  vi: "Quá nhiều mục cho một dòng lệnh. Hãy chọn ít hơn hoặc dùng {list} trong lệnh."
+  it: "Troppi elementi per una sola riga di comando. Selezionane meno o usa {list} nel comando."
+  pl: "Zbyt wiele elementów na jeden wiersz polecenia. Zaznacz mniej lub użyj {list} w poleceniu."
+  uk: "Забагато елементів для одного командного рядка. Виберіть менше або використайте {list} у команді."
+  sk: "Príliš veľa položiek na jeden príkazový riadok. Vyberte menej alebo v príkaze použite {list}."
+  cs: "Příliš mnoho položek na jeden příkazový řádek. Vyberte méně, nebo v příkazu použijte {list}."
+owncmd.not_for_this:
+  en: "“%{name}” isn't for what is selected"
+  zh-TW: "「%{name}」不適用於目前選取的項目"
+  zh-CN: "“%{name}”不适用于当前选中的项目"
+  de: "„%{name}“ ist nicht für die Auswahl gedacht"
+  es: "“%{name}” no es para lo seleccionado"
+  pt-BR: "“%{name}” não serve para o que está selecionado"
+  ja: "「%{name}」は選択中の項目には使えません"
+  ru: "«%{name}» не подходит для выбранного"
+  fr: "« %{name} » ne s'applique pas à la sélection"
+  ko: "“%{name}”은(는) 선택한 항목에 쓸 수 없습니다"
+  th: "“%{name}” ใช้กับรายการที่เลือกไม่ได้"
+  vi: "“%{name}” không dùng cho mục đã chọn"
+  it: "“%{name}” non è adatto alla selezione"
+  pl: "„%{name}” nie jest dla zaznaczonych elementów"
+  uk: "«%{name}» не підходить для вибраного"
+  sk: "„%{name}“ nie je určený pre vybraté položky"
+  cs: "„%{name}“ není určen pro vybrané položky"
+owncmd.import_title:
+  en: "The file also has these commands. Each runs a program on this PC, so add them only if you trust the file."
+  zh-TW: "這個檔案還帶有下列命令。每個命令都會在這台電腦執行程式，信任檔案來源再加入。"
+  zh-CN: "此文件还带有下列命令。每个命令都会在这台电脑上运行程序，信任文件来源后再添加。"
+  de: "Die Datei enthält auch diese Befehle. Jeder führt ein Programm auf diesem PC aus. Fügen Sie sie nur hinzu, wenn Sie der Datei vertrauen."
+  es: "El archivo también incluye estos comandos. Cada uno ejecuta un programa en este equipo: agrégalos solo si confías en el archivo."
+  pt-BR: "O arquivo também tem estes comandos. Cada um executa um programa neste PC; adicione-os somente se confiar no arquivo."
+  ja: "このファイルには次のコマンドも含まれています。どれもこの PC でプログラムを実行するので、信頼できるファイルの場合だけ追加してください。"
+  ru: "В файле есть и эти команды. Каждая запускает программу на этом компьютере: добавляйте их, только если доверяете файлу."
+  fr: "Le fichier contient aussi ces commandes. Chacune exécute un programme sur ce PC : ne les ajoutez que si vous faites confiance au fichier."
+  ko: "이 파일에는 다음 명령도 들어 있습니다. 모두 이 PC에서 프로그램을 실행하므로 파일을 신뢰할 때만 추가하세요."
+  th: "ไฟล์นี้มีคำสั่งเหล่านี้ด้วย แต่ละคำสั่งเรียกใช้โปรแกรมบนพีซีเครื่องนี้ เพิ่มเฉพาะเมื่อคุณเชื่อถือไฟล์"
+  vi: "Tệp này còn có các lệnh sau. Mỗi lệnh chạy một chương trình trên PC này, nên chỉ thêm nếu bạn tin cậy tệp."
+  it: "Il file contiene anche questi comandi. Ognuno esegue un programma su questo PC: aggiungili solo se ti fidi del file."
+  pl: "Plik zawiera też te polecenia. Każde uruchamia program na tym komputerze, więc dodaj je tylko, jeśli ufasz plikowi."
+  uk: "У файлі є й ці команди. Кожна запускає програму на цьому комп'ютері: додавайте їх, лише якщо довіряєте файлу."
+  sk: Súbor obsahuje aj tieto príkazy. Každý spustí program v tomto počítači, preto ich pridajte, iba ak súboru dôverujete.
+  cs: Soubor obsahuje také tyto příkazy. Každý spouští program v tomto počítači, proto je přidejte, pouze pokud souboru důvěřujete.
+owncmd.import_add:
+  en: "Add these commands"
+  zh-TW: "加入這些命令"
+  zh-CN: "添加这些命令"
+  de: "Diese Befehle hinzufügen"
+  es: "Agregar estos comandos"
+  pt-BR: "Adicionar estes comandos"
+  ja: "これらのコマンドを追加"
+  ru: "Добавить эти команды"
+  fr: "Ajouter ces commandes"
+  ko: "이 명령 추가"
+  th: "เพิ่มคำสั่งเหล่านี้"
+  vi: "Thêm các lệnh này"
+  it: "Aggiungi questi comandi"
+  pl: "Dodaj te polecenia"
+  uk: "Додати ці команди"
+  sk: Pridať tieto príkazy
+  cs: Přidat tyto příkazy
 menu.open_terminal:
   en: "Open in Terminal"
   zh-TW: "在終端機開啟"
@@ -295,6 +1009,12 @@ menu.open_terminal:
   fr: "Ouvrir dans Terminal"
   ko: "터미널에서 열기"
   th: "เปิดใน Terminal"
+  vi: Mở trong Terminal
+  it: Apri nel Terminale
+  pl: Otwórz w terminalu
+  uk: Відкрити в терміналі
+  sk: Otvoriť v termináli
+  cs: Otevřít v terminálu
 menu.fit_column:
   en: Size column to fit
   zh-TW: 調整此欄寬度以符合內容
@@ -307,6 +1027,12 @@ menu.fit_column:
   fr: "Ajuster la colonne au contenu"
   ko: "열 너비를 내용에 맞추기"
   th: "ปรับขนาดคอลัมน์นี้ให้พอดี"
+  vi: Vừa cột theo nội dung
+  it: Adatta larghezza colonna
+  pl: Dopasuj rozmiar kolumny
+  uk: Стовпець по розміру вмісту
+  sk: Prispôsobiť šírku stĺpca
+  cs: Přizpůsobit šířku sloupce
 menu.fit_columns:
   en: Size all columns to fit
   zh-TW: 調整所有欄位寬度以符合內容
@@ -319,6 +1045,12 @@ menu.fit_columns:
   fr: "Ajuster toutes les colonnes au contenu"
   ko: "모든 열 너비를 내용에 맞추기"
   th: "ปรับขนาดทุกคอลัมน์ให้พอดี"
+  vi: Căn chỉnh lại chiều rộng cột
+  it: Adatta tutte le colonne
+  pl: Dopasuj rozmiar wszystkich kolumn
+  uk: Стовпці по розміру вмісту
+  sk: Prispôsobiť šírku všetkých stĺpcov
+  cs: Přizpůsobit šířku všech sloupců
 menu.reset_column_order:
   en: Reset column order
   zh-TW: 重設欄位順序
@@ -331,6 +1063,12 @@ menu.reset_column_order:
   fr: "Réinitialiser l'ordre des colonnes"
   ko: "열 순서 초기화"
   th: "รีเซ็ตลำดับคอลัมน์"
+  vi: Đặt lại thứ tự cột
+  it: Ripristina ordine colonne
+  pl: Zresetuj kolejność kolumn
+  uk: Скинути порядок стовпців
+  sk: Obnoviť poradie stĺpcov
+  cs: Obnovit pořadí sloupců
 # ─── Grouping: "Group by" under "Sort by" and in the sort flyout, a group header's menu (#402, #489)
 menu.group_by:
   en: Group by
@@ -344,6 +1082,12 @@ menu.group_by:
   fr: "Grouper par"
   ko: "그룹화 기준"
   th: "จัดกลุ่มตาม"
+  vi: Nhóm theo
+  it: Raggruppa per
+  pl: Grupuj według
+  uk: Групувати за
+  sk: Zoskupiť podľa
+  cs: Seskupit podle
 menu.group_none:
   en: None
   zh-TW: 不分組
@@ -356,6 +1100,12 @@ menu.group_none:
   fr: "Aucun"
   ko: "없음"
   th: "ไม่มี"
+  it: Nessuno
+  pl: Brak
+  vi: Không
+  uk: Без групування
+  sk: Žiadne
+  cs: Žádné
 menu.group_same_as_sort:
   en: Same as sort
   zh-TW: 跟排序相同
@@ -368,6 +1118,102 @@ menu.group_same_as_sort:
   fr: "Comme le tri"
   ko: "정렬과 같게"
   th: "เหมือนการเรียงลำดับ"
+  vi: Giống cách sắp xếp
+  it: Come l’ordinamento
+  pl: Tak jak sortowanie
+  uk: Як у сортуванні
+  sk: Rovnako ako zoradenie
+  cs: Stejně jako řazení
+menu.group_other:
+  en: Other
+  zh-TW: 其他
+  zh-CN: 其他
+  de: Andere
+  es: Otra
+  pt-BR: Outra
+  ja: その他
+  ru: "Другое"
+  fr: "Autre"
+  ko: "기타"
+  th: "อื่นๆ"
+  vi: Khác
+  it: Altro
+  pl: Inne
+  uk: Інше
+  sk: Iné
+  cs: Jiné
+sort.folders_follow:
+  en: Follow sort
+  zh-TW: 跟著排序
+  zh-CN: 跟随排序
+  de: Wie Sortierung
+  es: Según el orden
+  pt-BR: Seguir a ordem
+  ja: 並べ替えに従う
+  ru: "По сортировке"
+  fr: "Suivre le tri"
+  ko: "정렬을 따름"
+  th: "ตามการเรียง"
+  vi: Theo sắp xếp
+  it: Segui l’ordine
+  pl: Jak sortowanie
+  uk: За сортуванням
+  sk: Podľa zoradenia
+  cs: Podle řazení
+sort.folders_mixed:
+  en: Mixed
+  zh-TW: 混在一起
+  zh-CN: 混在一起
+  de: Gemischt
+  es: Mezcladas
+  pt-BR: Misturadas
+  ja: 混在
+  ru: "Вместе"
+  fr: "Mêlés"
+  ko: "섞기"
+  th: "ปะปน"
+  vi: Trộn lẫn
+  it: Mescolate
+  pl: Wymieszane
+  uk: Разом
+  sk: Zmiešané
+  cs: Smíchané
+sort.subfolders:
+  en: Also apply to subfolders
+  zh-TW: 也套用到子資料夾
+  zh-CN: 也应用到子文件夹
+  de: Auch auf Unterordner anwenden
+  es: Aplicar también a las subcarpetas
+  pt-BR: Aplicar também às subpastas
+  ja: サブフォルダーにも適用
+  ru: "Применять и к вложенным папкам"
+  fr: "Appliquer aussi aux sous-dossiers"
+  ko: "하위 폴더에도 적용"
+  th: "ใช้กับโฟลเดอร์ย่อยด้วย"
+  vi: Áp dụng cho cả thư mục con
+  it: Applica anche alle sottocartelle
+  pl: Zastosuj też do podfolderów
+  uk: Застосовувати й до вкладених папок
+  sk: Použiť aj na podpriečinky
+  cs: Použít i na podsložky
+sort.subfolders_desc:
+  en: The view, sort, grouping and columns shown here, for every folder inside that has none of its own
+  zh-TW: 裡面沒有另外設定過的資料夾，都用這裡的檢視、排序、分組與欄位
+  zh-CN: 里面没有单独设置过的文件夹，都用这里的视图、排序、分组和列
+  de: Ansicht, Sortierung, Gruppierung und Spalten von hier für alle Ordner darin, die keine eigenen haben
+  es: La vista, el orden, la agrupación y las columnas de aquí, para todas las carpetas que contiene y no tienen los suyos
+  pt-BR: A exibição, a ordenação, o agrupamento e as colunas daqui, para todas as pastas dentro dela que não têm os seus
+  ja: ここの表示、並べ替え、グループ化、列を、個別に設定していない中のフォルダーすべてに使います
+  ru: "Вид, сортировка, группировка и столбцы отсюда — для всех папок внутри, у которых нет своих"
+  fr: "L'affichage, le tri, le regroupement et les colonnes d'ici, pour tous les dossiers qu'il contient et qui n'ont pas les leurs"
+  ko: "따로 설정하지 않은 안의 모든 폴더에 여기의 보기, 정렬, 그룹화와 열을 사용합니다"
+  th: "ใช้มุมมอง การเรียงลำดับ การจัดกลุ่ม และคอลัมน์ของที่นี่กับทุกโฟลเดอร์ภายในที่ไม่ได้ตั้งค่าไว้เอง"
+  vi: Dùng dạng xem, cách sắp xếp, nhóm và cột ở đây cho mọi thư mục bên trong chưa được đặt riêng
+  it: Visualizzazione, ordinamento, raggruppamento e colonne di questa cartella, per tutte quelle al suo interno che non ne hanno di proprie
+  pl: Widok, sortowanie, grupowanie i kolumny stąd dla wszystkich folderów w środku, które nie mają własnych
+  uk: Подання, сортування, групування та стовпці звідси — для всіх папок усередині, які не мають власних
+  sk: Zobrazenie, zoradenie, zoskupenie a stĺpce odtiaľto pre všetky priečinky vnútri, ktoré nemajú vlastné
+  cs: Zobrazení, řazení, seskupení a sloupce odsud pro všechny složky uvnitř, které nemají vlastní
 menu.folders_own_group:
   en: Folders as their own group
   zh-TW: 資料夾自成一組
@@ -380,6 +1226,12 @@ menu.folders_own_group:
   fr: "Dossiers dans un groupe à part"
   ko: "폴더를 별도 그룹으로"
   th: "แยกโฟลเดอร์เป็นกลุ่มของตัวเอง"
+  vi: Thư mục thành một nhóm riêng
+  it: Cartelle in un gruppo a parte
+  pl: Foldery jako osobna grupa
+  uk: Папки окремою групою
+  sk: Priečinky ako samostatná skupina
+  cs: Složky jako samostatná skupina
 menu.collapse_all_groups:
   en: Collapse all groups
   zh-TW: 摺疊所有分組
@@ -392,6 +1244,12 @@ menu.collapse_all_groups:
   fr: "Réduire tous les groupes"
   ko: "모든 그룹 접기"
   th: "ยุบทุกกลุ่ม"
+  vi: Thu gọn tất cả nhóm
+  it: Comprimi tutti i gruppi
+  pl: Zwiń wszystkie grupy
+  uk: Згорнути всі групи
+  sk: Zbaliť všetky skupiny
+  cs: Sbalit všechny skupiny
 menu.expand_all_groups:
   en: Expand all groups
   zh-TW: 展開所有分組
@@ -404,6 +1262,12 @@ menu.expand_all_groups:
   fr: "Développer tous les groupes"
   ko: "모든 그룹 펼치기"
   th: "ขยายทุกกลุ่ม"
+  vi: Mở rộng tất cả nhóm
+  it: Espandi tutti i gruppi
+  pl: Rozwiń wszystkie grupy
+  uk: Розгорнути всі групи
+  sk: Rozbaliť všetky skupiny
+  cs: Rozbalit všechny skupiny
 # ─── Context menu
 menu.new:
   en: New
@@ -417,6 +1281,12 @@ menu.new:
   fr: "Nouveau"
   ko: "새로 만들기"
   th: "ใหม่"
+  vi: Mới
+  it: Nuovo
+  pl: Nowy
+  uk: Створити
+  sk: Nový
+  cs: Nový
 menu.new_folder:
   en: New folder
   zh-TW: 新增資料夾
@@ -429,6 +1299,12 @@ menu.new_folder:
   fr: "Nouveau dossier"
   ko: "새 폴더"
   th: "โฟลเดอร์ใหม่"
+  vi: Thư mục mới
+  it: Nuova cartella
+  pl: Nowy folder
+  uk: Нова папка
+  sk: Nový priečinok
+  cs: Nová složka
 menu.new_sub_folder:
   en: Folder
   zh-TW: 資料夾
@@ -441,6 +1317,12 @@ menu.new_sub_folder:
   fr: "Dossier"
   ko: "폴더"
   th: "โฟลเดอร์"
+  vi: Thư mục
+  it: Cartella
+  pl: Folder
+  uk: Папка
+  sk: Priečinok
+  cs: Složka
 menu.new_shortcut:
   en: Shortcut
   zh-TW: 捷徑
@@ -453,6 +1335,12 @@ menu.new_shortcut:
   fr: "Raccourci"
   ko: "바로 가기"
   th: "ทางลัด"
+  vi: Lối tắt
+  it: Collegamento
+  pl: Skrót
+  uk: Ярлик
+  sk: Odkaz
+  cs: Zástupce
 menu.new_file_in:
   en: "New file…"
   zh-TW: "新增檔案…"
@@ -465,6 +1353,12 @@ menu.new_file_in:
   fr: "Nouveau fichier…"
   ko: "새 파일…"
   th: "ไฟล์ใหม่…"
+  vi: Tệp mới…
+  it: Nuovo file…
+  pl: Nowy plik…
+  uk: Створити файл…
+  sk: Nový súbor…
+  cs: Nový soubor…
 menu.new_folder_in:
   en: "New folder…"
   zh-TW: "新增資料夾…"
@@ -477,6 +1371,12 @@ menu.new_folder_in:
   fr: "Nouveau dossier…"
   ko: "새 폴더…"
   th: "โฟลเดอร์ใหม่…"
+  vi: Thư mục mới…
+  it: Nuova cartella…
+  pl: Nowy folder…
+  uk: Створити папку…
+  sk: Nový priečinok…
+  cs: Nová složka…
 menu.search_in_folder:
   en: "Search in this folder"
   zh-TW: "在此資料夾中搜尋"
@@ -489,6 +1389,12 @@ menu.search_in_folder:
   fr: "Rechercher dans ce dossier"
   ko: "이 폴더에서 검색"
   th: "ค้นหาในโฟลเดอร์นี้"
+  vi: Tìm trong thư mục này
+  it: Cerca in questa cartella
+  pl: Szukaj w tym folderze
+  uk: Шукати в цій папці
+  sk: Hľadať v tomto priečinku
+  cs: Hledat v této složce
 menu.copy_relative_path:
   en: "Copy relative path"
   zh-TW: "複製相對路徑"
@@ -501,6 +1407,12 @@ menu.copy_relative_path:
   fr: "Copier le chemin relatif"
   ko: "상대 경로 복사"
   th: "คัดลอกพาธสัมพัทธ์"
+  vi: Sao chép đường dẫn tương đối
+  it: Copia percorso relativo
+  pl: Kopiuj ścieżkę względną
+  uk: Копіювати відносний шлях
+  sk: Kopírovať relatívnu cestu
+  cs: Kopírovat relativní cestu
 menu.paste:
   en: Paste
   zh-TW: 貼上
@@ -513,6 +1425,48 @@ menu.paste:
   fr: "Coller"
   ko: "붙여넣기"
   th: "วาง"
+  vi: Dán
+  it: Incolla
+  pl: Wklej
+  uk: Вставити
+  sk: Prilepiť
+  cs: Vložit
+menu.paste_shortcut:
+  en: Paste shortcut
+  zh-TW: 貼上捷徑
+  zh-CN: 粘贴快捷方式
+  de: Verknüpfung einfügen
+  es: Pegar acceso directo
+  pt-BR: Colar atalho
+  ja: ショートカットの貼り付け
+  ru: "Вставить ярлык"
+  fr: "Coller le raccourci"
+  ko: "바로 가기 붙여넣기"
+  th: "วางทางลัด"
+  vi: Dán lối tắt
+  it: Incolla collegamento
+  pl: Wklej skrót
+  uk: Вставити ярлик
+  sk: Prilepiť odkaz
+  cs: Vložit zástupce
+menu.paste_into:
+  en: Paste into folder
+  zh-TW: 貼到資料夾
+  zh-CN: 粘贴到文件夹
+  de: In Ordner einfügen
+  es: Pegar en la carpeta
+  pt-BR: Colar na pasta
+  ja: フォルダーに貼り付け
+  ru: "Вставить в папку"
+  fr: "Coller dans le dossier"
+  ko: "폴더에 붙여넣기"
+  th: "วางลงในโฟลเดอร์"
+  vi: Dán vào thư mục
+  it: Incolla nella cartella
+  pl: Wklej do folderu
+  uk: Вставити в папку
+  sk: Prilepiť do priečinka
+  cs: Vložit do složky
 menu.view_details:
   en: Details
   zh-TW: 詳細資料
@@ -525,6 +1479,12 @@ menu.view_details:
   fr: "Détails"
   ko: "자세히"
   th: "รายละเอียด"
+  vi: Chi tiết
+  it: Dettagli
+  pl: Szczegóły
+  uk: Подробиці
+  sk: Podrobnosti
+  cs: Podrobnosti
 menu.view_icons:
   en: Large icons
   zh-TW: 大圖示
@@ -537,6 +1497,12 @@ menu.view_icons:
   fr: "Grandes icônes"
   ko: "큰 아이콘"
   th: "ไอคอนขนาดใหญ่"
+  vi: Biểu tượng lớn
+  it: Icone grandi
+  pl: Duże ikony
+  uk: Великі значки
+  sk: Veľké ikony
+  cs: Velké ikony
 menu.view_icons_xl:
   en: Extra large icons
   zh-TW: 超大圖示
@@ -549,6 +1515,12 @@ menu.view_icons_xl:
   fr: "Très grandes icônes"
   ko: "아주 큰 아이콘"
   th: "ไอคอนขนาดใหญ่พิเศษ"
+  vi: Biểu tượng rất lớn
+  it: Icone molto grandi
+  pl: Bardzo duże ikony
+  uk: Дуже великі значки
+  sk: Extra veľké ikony
+  cs: Extra velké ikony
 menu.view_icons_medium:
   en: Medium icons
   zh-TW: 中圖示
@@ -561,6 +1533,12 @@ menu.view_icons_medium:
   fr: "Icônes moyennes"
   ko: "보통 아이콘"
   th: "ไอคอนขนาดกลาง"
+  vi: Biểu tượng vừa
+  it: Icone medie
+  pl: Średnie ikony
+  uk: Середні значки
+  sk: Stredné ikony
+  cs: Střední ikony
 menu.view_icons_small:
   en: Small icons
   zh-TW: 小圖示
@@ -573,6 +1551,12 @@ menu.view_icons_small:
   fr: "Petites icônes"
   ko: "작은 아이콘"
   th: "ไอคอนขนาดเล็ก"
+  vi: Biểu tượng nhỏ
+  it: Icone piccole
+  pl: Małe ikony
+  uk: Дрібні значки
+  sk: Malé ikony
+  cs: Malé ikony
 menu.view:
   en: View
   zh-TW: 檢視
@@ -585,6 +1569,12 @@ menu.view:
   fr: "Affichage"
   ko: "보기"
   th: "มุมมอง"
+  vi: Xem
+  it: Visualizza
+  pl: Widok
+  uk: Подання
+  sk: Zobraziť
+  cs: Zobrazit
 menu.refresh:
   en: Refresh
   zh-TW: 重新整理
@@ -597,6 +1587,12 @@ menu.refresh:
   fr: "Actualiser"
   ko: "새로 고침"
   th: "รีเฟรช"
+  vi: Làm mới
+  it: Aggiorna
+  pl: Odśwież
+  uk: Оновити
+  sk: Obnoviť
+  cs: Aktualizovat
 menu.copy_path:
   en: Copy path
   zh-TW: 複製路徑
@@ -609,6 +1605,12 @@ menu.copy_path:
   fr: "Copier le chemin"
   ko: "경로 복사"
   th: "คัดลอกเป็นพาธ"
+  vi: Sao chép đường dẫn
+  it: Copia percorso
+  pl: Kopiuj ścieżkę
+  uk: Копіювати шлях
+  sk: Kopírovať cestu
+  cs: Kopírovat cestu
 menu.open_in_explorer:
   en: Open in Windows File Explorer
   zh-TW: 在 Windows 檔案總管中開啟
@@ -621,6 +1623,12 @@ menu.open_in_explorer:
   fr: "Ouvrir dans l'Explorateur de fichiers Windows"
   ko: "Windows 파일 탐색기에서 열기"
   th: "เปิดใน File Explorer ของ Windows"
+  vi: Mở trong Windows File Explorer
+  it: Apri in Esplora file di Windows
+  pl: Otwórz w Eksploratorze plików systemu Windows
+  uk: Відкрити у Провіднику Windows
+  sk: Otvoriť v Prieskumníkovi Windows
+  cs: Otevřít v Průzkumníku souborů
 menu.reveal_in_explorer:
   en: Show in Windows File Explorer
   zh-TW: 在 Windows 檔案總管中顯示
@@ -633,6 +1641,12 @@ menu.reveal_in_explorer:
   fr: "Afficher dans l'Explorateur de fichiers Windows"
   ko: "Windows 파일 탐색기에서 표시"
   th: "แสดงใน File Explorer ของ Windows"
+  vi: Hiển thị trong Windows File Explorer
+  it: Mostra in Esplora file di Windows
+  pl: Pokaż w Eksploratorze plików systemu Windows
+  uk: Показати у Провіднику Windows
+  sk: Zobraziť v Prieskumníkovi Windows
+  cs: Zobrazit v Průzkumníku souborů
 menu.open_in_file_manager:
   en: Open in File Manager
   zh-TW: 在檔案管理員中開啟
@@ -645,6 +1659,12 @@ menu.open_in_file_manager:
   fr: "Ouvrir dans le gestionnaire de fichiers"
   ko: "파일 관리자에서 열기"
   th: "เปิดในตัวจัดการไฟล์"
+  vi: Mở trong trình quản lý tệp
+  it: Apri nel gestore file
+  pl: Otwórz w menedżerze plików
+  uk: Відкрити у файловому менеджері
+  sk: Otvoriť v správcovi súborov
+  cs: Otevřít ve správci souborů
 menu.reveal_in_file_manager:
   en: Show in File Manager
   zh-TW: 在檔案管理員中顯示
@@ -657,6 +1677,12 @@ menu.reveal_in_file_manager:
   fr: "Afficher dans le gestionnaire de fichiers"
   ko: "파일 관리자에서 표시"
   th: "แสดงในตัวจัดการไฟล์"
+  vi: Hiển thị trong trình quản lý tệp
+  it: Mostra nel gestore file
+  pl: Pokaż w menedżerze plików
+  uk: Показати у файловому менеджері
+  sk: Zobraziť v správcovi súborov
+  cs: Zobrazit ve správci souborů
 menu.scripts:
   en: Scripts
   zh-TW: 命令稿
@@ -669,6 +1695,12 @@ menu.scripts:
   fr: Scripts
   ko: "스크립트"
   th: "สคริปต์"
+  vi: Tập lệnh
+  it: Script
+  pl: Skrypty
+  uk: Скрипти
+  sk: Skripty
+  cs: Skripty
 menu.open:
   en: Open
   zh-TW: 開啟
@@ -681,6 +1713,30 @@ menu.open:
   fr: "Ouvrir"
   ko: "열기"
   th: "เปิด"
+  vi: Mở
+  it: Apri
+  pl: Otwórz
+  uk: Відкрити
+  sk: Otvoriť
+  cs: Otevřít
+menu.open_as_folder:
+  en: Open as a folder
+  zh-TW: 當成資料夾開啟
+  zh-CN: 作为文件夹打开
+  de: Als Ordner öffnen
+  es: Abrir como carpeta
+  pt-BR: Abrir como pasta
+  ja: フォルダーとして開く
+  ru: "Открыть как папку"
+  fr: "Ouvrir comme un dossier"
+  ko: "폴더로 열기"
+  th: "เปิดเป็นโฟลเดอร์"
+  vi: Mở như một thư mục
+  it: Apri come cartella
+  pl: Otwórz jako folder
+  uk: Відкрити як папку
+  sk: Otvoriť ako priečinok
+  cs: Otevřít jako složku
 menu.open_in_new_tab:
   en: Open in new tab
   zh-TW: 在新分頁開啟
@@ -693,6 +1749,12 @@ menu.open_in_new_tab:
   fr: "Ouvrir dans un nouvel onglet"
   ko: "새 탭에서 열기"
   th: "เปิดในแท็บใหม่"
+  vi: Mở trong thẻ mới
+  it: Apri in una nuova scheda
+  pl: Otwórz w nowej karcie
+  uk: Відкрити в новій вкладці
+  sk: Otvoriť na novej karte
+  cs: Otevřít na nové kartě
 menu.ctrl_click:
   en: Ctrl+click
   zh-TW: Ctrl+按一下
@@ -705,6 +1767,12 @@ menu.ctrl_click:
   fr: "Ctrl+clic"
   ko: "Ctrl+클릭"
   th: "Ctrl+คลิก"
+  vi: Ctrl+bấm
+  it: Ctrl+clic
+  pl: Ctrl+kliknięcie
+  uk: Ctrl+клацання
+  sk: Ctrl+kliknutie
+  cs: Ctrl+kliknutí
 menu.extract_to:
   en: "Extract to “%{name}\\”"
   zh-TW: 解壓縮到「%{name}\」
@@ -717,6 +1785,12 @@ menu.extract_to:
   fr: "Extraire vers « %{name}\\ »"
   ko: "“%{name}\\”에 압축 풀기"
   th: "แตกไฟล์ไปที่ “%{name}\\”"
+  vi: "Giải nén vào “%{name}\\”"
+  it: "Estrai in “%{name}\\”"
+  pl: "Wypakuj do „%{name}\\”"
+  uk: "Видобути до «%{name}\\»"
+  sk: "Extrahovať do „%{name}\\“"
+  cs: "Extrahovat do „%{name}\\“"
 menu.extract_each:
   en: Extract each to its own folder
   zh-TW: 分別解壓縮到各自的資料夾
@@ -729,6 +1803,12 @@ menu.extract_each:
   fr: "Extraire chacun dans son propre dossier"
   ko: "각각 별도의 폴더에 압축 풀기"
   th: "แตกไฟล์แต่ละไฟล์ไปยังโฟลเดอร์ของตัวเอง"
+  vi: Giải nén từng tệp vào thư mục riêng
+  it: Estrai ogni file nella propria cartella
+  pl: Wypakuj każde do osobnego folderu
+  uk: Видобути кожен до окремої папки
+  sk: Extrahovať každý do vlastného priečinka
+  cs: Extrahovat každý do vlastní složky
 menu.extract_here:
   en: Extract here
   zh-TW: 解壓縮到此處
@@ -741,6 +1821,12 @@ menu.extract_here:
   fr: "Extraire ici"
   ko: "여기에 압축 풀기"
   th: "แตกไฟล์ที่นี่"
+  vi: Giải nén tại đây
+  it: Estrai qui
+  pl: Wypakuj tutaj
+  uk: Видобути тут
+  sk: Extrahovať sem
+  cs: Extrahovat sem
 menu.cut:
   en: Cut
   zh-TW: 剪下
@@ -753,6 +1839,12 @@ menu.cut:
   fr: "Couper"
   ko: "잘라내기"
   th: "ตัด"
+  vi: Cắt
+  it: Taglia
+  pl: Wytnij
+  uk: Вирізати
+  sk: Vystrihnúť
+  cs: Vyjmout
 menu.copy:
   en: Copy
   zh-TW: 複製
@@ -765,6 +1857,12 @@ menu.copy:
   fr: "Copier"
   ko: "복사"
   th: "คัดลอก"
+  vi: Sao chép
+  it: Copia
+  pl: Kopiuj
+  uk: Копіювати
+  sk: Kopírovať
+  cs: Kopírovat
 menu.rename:
   en: Rename
   zh-TW: 重新命名
@@ -777,6 +1875,12 @@ menu.rename:
   fr: "Renommer"
   ko: "이름 바꾸기"
   th: "เปลี่ยนชื่อ"
+  vi: Đổi tên
+  it: Rinomina
+  pl: Zmień nazwę
+  uk: Перейменувати
+  sk: Premenovať
+  cs: Přejmenovat
 menu.delete:
   en: Delete
   zh-TW: 刪除
@@ -789,6 +1893,12 @@ menu.delete:
   fr: "Supprimer"
   ko: "삭제"
   th: "ลบ"
+  vi: Xóa bỏ
+  it: Elimina
+  pl: Usuń
+  uk: Видалити
+  sk: Odstrániť
+  cs: Odstranit
 menu.select_all:
   en: Select all
   zh-TW: 全選
@@ -801,6 +1911,12 @@ menu.select_all:
   fr: "Tout sélectionner"
   ko: "모두 선택"
   th: "เลือกทั้งหมด"
+  vi: Chọn tất cả
+  it: Seleziona tutti
+  pl: Zaznacz wszystko
+  uk: Вибрати все
+  sk: Vybrať všetko
+  cs: Vybrat vše
 menu.move_to_new_folder:
   en: Move to new folder
   zh-TW: 移到新資料夾
@@ -813,6 +1929,48 @@ menu.move_to_new_folder:
   fr: "Déplacer vers un nouveau dossier"
   ko: "새 폴더로 이동"
   th: "ย้ายไปยังโฟลเดอร์ใหม่"
+  vi: Di chuyển vào thư mục mới
+  it: Sposta in nuova cartella
+  pl: Przenieś do nowego folderu
+  uk: Перемістити до нової папки
+  sk: Presunúť do nového priečinka
+  cs: Přesunout do nové složky
+menu.extract_to_other_pane:
+  en: Extract to other pane
+  zh-TW: 解壓縮到另一個窗格
+  zh-CN: 解压到另一个窗格
+  de: In anderen Bereich extrahieren
+  es: Extraer en el otro panel
+  pt-BR: Extrair para o outro painel
+  ja: もう一方のペインに展開
+  ru: "Извлечь в другую панель"
+  fr: "Extraire vers l'autre volet"
+  ko: "다른 창에 압축 풀기"
+  th: "แตกไฟล์ไปยังอีกบานหน้าต่าง"
+  vi: Giải nén sang ngăn kia
+  it: Estrai nell’altro riquadro
+  pl: Wypakuj do drugiego okienka
+  uk: Видобути до іншої панелі
+  sk: Extrahovať do druhého panela
+  cs: Extrahovat do druhého panelu
+menu.compress_to_other_pane:
+  en: Compress to other pane
+  zh-TW: 壓縮到另一個窗格
+  zh-CN: 压缩到另一个窗格
+  de: In anderen Bereich komprimieren
+  es: Comprimir en el otro panel
+  pt-BR: Compactar para o outro painel
+  ja: もう一方のペインに圧縮
+  ru: "Сжать в другую панель"
+  fr: "Compresser vers l'autre volet"
+  ko: "다른 창에 압축"
+  th: "บีบอัดไปยังอีกบานหน้าต่าง"
+  vi: Nén sang ngăn kia
+  it: Comprimi nell’altro riquadro
+  pl: Spakuj do drugiego okienka
+  uk: Стиснути до іншої панелі
+  sk: Komprimovať do druhého panela
+  cs: Komprimovat do druhého panelu
 menu.copy_to_other_pane:
   en: Copy to other pane
   zh-TW: 複製到另一個窗格
@@ -825,6 +1983,12 @@ menu.copy_to_other_pane:
   fr: "Copier vers l'autre volet"
   ko: "다른 창으로 복사"
   th: "คัดลอกไปยังอีกบานหน้าต่าง"
+  vi: Sao chép sang ngăn kia
+  it: Copia nell’altro riquadro
+  pl: Kopiuj do drugiego okienka
+  uk: Копіювати до іншої панелі
+  sk: Kopírovať do druhého panela
+  cs: Kopírovat do druhého panelu
 menu.move_to_other_pane:
   en: Move to other pane
   zh-TW: 移到另一個窗格
@@ -837,6 +2001,12 @@ menu.move_to_other_pane:
   fr: "Déplacer vers l'autre volet"
   ko: "다른 창으로 이동"
   th: "ย้ายไปยังอีกบานหน้าต่าง"
+  vi: Di chuyển sang ngăn kia
+  it: Sposta nell’altro riquadro
+  pl: Przenieś do drugiego okienka
+  uk: Перемістити до іншої панелі
+  sk: Presunúť do druhého panela
+  cs: Přesunout do druhého panelu
 menu.new_text_file:
   en: New text document
   zh-TW: 新增文字文件
@@ -849,6 +2019,12 @@ menu.new_text_file:
   fr: "Nouveau document texte"
   ko: "새 텍스트 문서"
   th: "เอกสารข้อความใหม่"
+  vi: Tài liệu văn bản mới
+  it: Nuovo documento di testo
+  pl: Nowy dokument tekstowy
+  uk: Новий текстовий документ
+  sk: Nový textový dokument
+  cs: Nový textový dokument
 menu.more_options:
   en: More options
   zh-TW: 更多選項
@@ -861,6 +2037,12 @@ menu.more_options:
   fr: "Plus d'options"
   ko: "추가 옵션"
   th: "ตัวเลือกเพิ่มเติม"
+  vi: Tùy chọn khác
+  it: Altre opzioni
+  pl: Więcej opcji
+  uk: Додаткові параметри
+  sk: Ďalšie možnosti
+  cs: Další možnosti
 menu.choose_app:
   en: Open with…
   zh-TW: 開啟檔案的方式…
@@ -873,6 +2055,12 @@ menu.choose_app:
   fr: "Ouvrir avec…"
   ko: "연결 프로그램…"
   th: "เปิดด้วย…"
+  vi: Mở bằng…
+  it: Apri con…
+  pl: Otwórz za pomocą…
+  uk: Відкрити за допомогою…
+  sk: Otvoriť v programe…
+  cs: Otevřít v programu…
 # A file's "Open with" submenu (#821): the apps for its type, then "Choose another app", as in
 # File Explorer.
 menu.open_with_menu:
@@ -887,6 +2075,12 @@ menu.open_with_menu:
   fr: "Ouvrir avec"
   ko: "연결 프로그램"
   th: "เปิดด้วย"
+  vi: Mở bằng
+  it: Apri con
+  pl: Otwórz za pomocą
+  uk: Відкрити за допомогою
+  sk: Otvoriť v programe
+  cs: Otevřít v programu
 menu.choose_another_app:
   en: Choose another app
   zh-TW: 選擇其他應用程式
@@ -899,6 +2093,12 @@ menu.choose_another_app:
   fr: "Choisir une autre application"
   ko: "다른 앱 선택"
   th: "เลือกแอปอื่น"
+  vi: Chọn ứng dụng khác
+  it: "Scegli un'altra applicazione"
+  pl: Wybierz inną aplikację
+  uk: Виберіть інший застосунок
+  sk: Vybrať inú aplikáciu
+  cs: Vybrat jinou aplikaci
 menu.open_file_location:
   en: Open file location
   zh-TW: 開啟檔案位置
@@ -911,6 +2111,12 @@ menu.open_file_location:
   fr: "Ouvrir l'emplacement du fichier"
   ko: "파일 위치 열기"
   th: "เปิดตำแหน่งไฟล์"
+  vi: Mở vị trí tệp
+  it: Apri percorso file
+  pl: Otwórz lokalizację pliku
+  uk: Відкрити розташування файлу
+  sk: Otvoriť umiestnenie súboru
+  cs: Otevřít umístění souboru
 menu.remove_recent:
   en: Remove from recent files
   zh-TW: 從最近使用的檔案中移除
@@ -923,6 +2129,12 @@ menu.remove_recent:
   fr: "Supprimer des fichiers récents"
   ko: "최근 파일에서 제거"
   th: "เอาออกจากไฟล์ล่าสุด"
+  vi: Loại bỏ khỏi tệp gần đây
+  it: Rimuovi dai file recenti
+  pl: Usuń z ostatnio używanych plików
+  uk: Вилучити з недавніх файлів
+  sk: Odstrániť z posledných súborov
+  cs: Odebrat z nedávných souborů
 menu.open_file_location_new_tab:
   en: Open file location in new tab
   zh-TW: 在新分頁開啟檔案位置
@@ -935,6 +2147,12 @@ menu.open_file_location_new_tab:
   fr: "Ouvrir l'emplacement du fichier dans un nouvel onglet"
   ko: "새 탭에서 파일 위치 열기"
   th: "เปิดตำแหน่งไฟล์ในแท็บใหม่"
+  vi: Mở vị trí tệp trong thẻ mới
+  it: Apri percorso file in una nuova scheda
+  pl: Otwórz lokalizację pliku w nowej karcie
+  uk: Відкрити розташування файлу в новій вкладці
+  sk: Otvoriť umiestnenie súboru na novej karte
+  cs: Otevřít umístění souboru na nové kartě
 menu.go_to_link_target:
   en: Go to link target
   zh-TW: 前往連結目標
@@ -947,6 +2165,12 @@ menu.go_to_link_target:
   fr: "Aller à la cible du lien"
   ko: "링크 대상으로 이동"
   th: "ไปยังเป้าหมายของลิงก์"
+  vi: Đi đến đích của liên kết
+  it: Vai alla destinazione del collegamento
+  pl: Przejdź do celu łącza
+  uk: Перейти до цілі посилання
+  sk: Prejsť na cieľ prepojenia
+  cs: Přejít na cíl odkazu
 menu.keep_on_device:
   en: Always keep on this device
   zh-TW: 一律保留在此裝置
@@ -959,6 +2183,12 @@ menu.keep_on_device:
   fr: "Toujours conserver sur cet appareil"
   ko: "항상 이 장치에 유지"
   th: "เก็บไว้ในอุปกรณ์นี้เสมอ"
+  vi: Luôn giữ trên thiết bị này
+  it: Mantieni sempre su questo dispositivo
+  pl: Zawsze zachowaj na tym urządzeniu
+  uk: Завжди зберігати на цьому пристрої
+  sk: Vždy ponechať v tomto zariadení
+  cs: Vždy ponechat v tomto zařízení
 menu.free_up_space:
   en: Free up space
   zh-TW: 釋放空間
@@ -971,6 +2201,12 @@ menu.free_up_space:
   fr: "Libérer de l'espace"
   ko: "공간 확보"
   th: "เพิ่มพื้นที่ว่าง"
+  vi: Giải phóng dung lượng
+  it: Libera spazio
+  pl: Zwolnij miejsce
+  uk: Звільнити місце
+  sk: Uvoľniť miesto
+  cs: Uvolnit místo
 menu.pin_hint:
   en: Click a command's pin to keep it in the menu
   zh-TW: 按命令旁的圖釘可固定到主選單
@@ -983,6 +2219,12 @@ menu.pin_hint:
   fr: "Cliquez sur l'épingle d'une commande pour la garder dans le menu"
   ko: "명령의 핀을 클릭하면 메뉴에 유지됩니다"
   th: "คลิกหมุดของคำสั่งเพื่อเก็บไว้ในเมนู"
+  vi: Bấm biểu tượng ghim của một lệnh để giữ nó trong menu
+  it: Fai clic sul segno di fissaggio di un comando per tenerlo nel menu
+  pl: Kliknij pinezkę polecenia, aby zachować je w menu
+  uk: Натисніть значок закріплення біля команди, щоб залишити її в меню
+  sk: Kliknutím na špendlík príkazu ho ponecháte v ponuke
+  cs: Kliknutím na špendlík příkazu jej ponecháte v nabídce
 menu.pin_tip:
   en: Pin a command to keep it at the top, ready without waiting
   zh-TW: 按圖釘，這個指令會排到最上面，而且不用等讀取
@@ -995,6 +2237,12 @@ menu.pin_tip:
   fr: "Épinglez une commande pour la garder en haut, prête sans attendre"
   ko: "명령을 고정하면 맨 위에 두고 기다리지 않고 바로 사용할 수 있습니다"
   th: "ปักหมุดคำสั่งไว้ด้านบนเพื่อใช้ได้ทันทีโดยไม่ต้องรอ"
+  vi: Ghim một lệnh để giữ nó ở trên cùng, sẵn sàng mà không phải chờ
+  it: Fissa un comando per tenerlo in alto, pronto senza attese
+  pl: Przypnij polecenie, aby zostało na górze i było gotowe bez czekania
+  uk: Закріпіть команду, щоб вона була вгорі та відкривалася без очікування
+  sk: Pripnite príkaz, aby zostal navrchu a bol pripravený bez čakania
+  cs: Připněte příkaz, aby zůstal nahoře a byl připraven bez čekání
 menu.pin_tip_ok:
   en: Got it
   zh-TW: 知道了
@@ -1007,6 +2255,12 @@ menu.pin_tip_ok:
   fr: "Compris"
   ko: "확인"
   th: "เข้าใจแล้ว"
+  vi: Đã hiểu
+  it: Ho capito
+  pl: Rozumiem
+  uk: Зрозуміло
+  sk: Rozumiem
+  cs: Rozumím
 menu.reading_others:
   en: Reading other programs' items…
   zh-TW: 正在讀取其他程式的項目…
@@ -1019,6 +2273,12 @@ menu.reading_others:
   fr: "Lecture des éléments des autres programmes…"
   ko: "다른 프로그램의 항목을 읽는 중…"
   th: "กำลังอ่านรายการของโปรแกรมอื่น…"
+  vi: Đang đọc các mục của chương trình khác…
+  it: Lettura degli elementi di altri programmi…
+  pl: Odczytywanie elementów innych programów…
+  uk: Читання елементів інших програм…
+  sk: Čítajú sa položky iných programov…
+  cs: Čtení položek jiných programů…
 menu.pin_command:
   en: Pin to the main menu
   zh-TW: 釘到主選單
@@ -1031,6 +2291,12 @@ menu.pin_command:
   fr: "Épingler au menu principal"
   ko: "주 메뉴에 고정"
   th: "ปักหมุดในเมนูหลัก"
+  vi: Ghim vào menu chính
+  it: Fissa al menu principale
+  pl: Przypnij do menu głównego
+  uk: Закріпити в головному меню
+  sk: Pripnúť do hlavnej ponuky
+  cs: Připnout do hlavní nabídky
 menu.unpin_command:
   en: Unpin from the main menu
   zh-TW: 從主選單取消釘選
@@ -1043,6 +2309,12 @@ menu.unpin_command:
   fr: "Désépingler du menu principal"
   ko: "주 메뉴에서 고정 해제"
   th: "เลิกปักหมุดจากเมนูหลัก"
+  vi: Bỏ ghim khỏi menu chính
+  it: Rimuovi dal menu principale
+  pl: Odepnij od menu głównego
+  uk: Відкріпити від головного меню
+  sk: Odopnúť z hlavnej ponuky
+  cs: Odepnout z hlavní nabídky
 menu.host_start_failed:
   en: "Couldn't load the Windows menu: %{error}"
   zh-TW: "無法載入 Windows 選單：%{error}"
@@ -1055,6 +2327,12 @@ menu.host_start_failed:
   fr: "Impossible de charger le menu Windows : %{error}"
   ko: "Windows 메뉴를 불러올 수 없습니다: %{error}"
   th: "โหลดเมนู Windows ไม่สำเร็จ: %{error}"
+  vi: "Không thể tải menu Windows: %{error}"
+  it: "Impossibile caricare il menu di Windows: %{error}"
+  pl: "Nie można wczytać menu systemu Windows: %{error}"
+  uk: "Не вдалося завантажити меню Windows: %{error}"
+  sk: "Ponuku systému Windows sa nepodarilo načítať: %{error}"
+  cs: "Nabídku Windows se nepodařilo načíst: %{error}"
 jumplist.recent:
   en: Recent
   zh-TW: 最近
@@ -1067,6 +2345,12 @@ jumplist.recent:
   fr: "Récents"
   ko: "최근 항목"
   th: "ล่าสุด"
+  vi: Gần đây
+  it: Recenti
+  pl: Ostatnio używane
+  uk: Недавні
+  sk: Nedávne
+  cs: Nedávné
 tray.open:
   en: New window
   zh-TW: 開新視窗
@@ -1079,6 +2363,12 @@ tray.open:
   fr: "Nouvelle fenêtre"
   ko: "새 창"
   th: "หน้าต่างใหม่"
+  vi: Cửa sổ mới
+  it: Nuova finestra
+  pl: Nowe okno
+  uk: Створити вікно
+  sk: Nové okno
+  cs: Nové okno
 tray.takeover:
   en: Open folders in Arke
   zh-TW: 用 Arke 開啟資料夾
@@ -1091,6 +2381,12 @@ tray.takeover:
   fr: "Ouvrir les dossiers dans Arke"
   ko: "Arke에서 폴더 열기"
   th: "เปิดโฟลเดอร์ใน Arke"
+  vi: Mở thư mục bằng Arke
+  it: Apri le cartelle in Arke
+  pl: Otwieraj foldery w Arke
+  uk: Відкривати папки в Arke
+  sk: Otvárať priečinky v Arke
+  cs: Otevírat složky v Arke
 tray.quit:
   en: Quit Arke
   zh-TW: 結束 Arke
@@ -1103,6 +2399,12 @@ tray.quit:
   fr: "Quitter Arke"
   ko: "Arke 종료"
   th: "ออกจาก Arke"
+  vi: Thoát Arke
+  it: Esci da Arke
+  pl: Zakończ Arke
+  uk: Вийти з Arke
+  sk: Ukončiť Arke
+  cs: Ukončit Arke
 tray.update:
   en: "Update to Arke %{version}"
   zh-TW: "更新到 Arke %{version}"
@@ -1115,6 +2417,12 @@ tray.update:
   fr: "Mettre à jour vers Arke %{version}"
   ko: "Arke %{version}(으)로 업데이트"
   th: "อัปเดตเป็น Arke %{version}"
+  vi: Cập nhật lên Arke %{version}
+  it: Aggiorna ad Arke %{version}
+  pl: Zaktualizuj do Arke %{version}
+  uk: Оновити до Arke %{version}
+  sk: Aktualizovať na Arke %{version}
+  cs: Aktualizovat na Arke %{version}
 menu.host_blocked:
   en: "The Windows menu was blocked (usually by antivirus)"
   zh-TW: "Windows 選單遭到封鎖（通常是防毒軟體）"
@@ -1127,6 +2435,12 @@ menu.host_blocked:
   fr: "Le menu Windows a été bloqué (généralement par un antivirus)"
   ko: "Windows 메뉴가 차단되었습니다(대개 바이러스 백신 때문입니다)"
   th: "เมนู Windows ถูกบล็อก (มักเกิดจากโปรแกรมป้องกันไวรัส)"
+  vi: Menu Windows đã bị chặn (thường là do phần mềm diệt virus)
+  it: Il menu di Windows è stato bloccato (di solito da un antivirus)
+  pl: Menu systemu Windows zostało zablokowane (zwykle przez program antywirusowy)
+  uk: Меню Windows заблоковано (зазвичай антивірусом)
+  sk: Ponuka systému Windows bola zablokovaná (zvyčajne antivírusovým programom)
+  cs: Nabídka Windows byla zablokována (obvykle antivirovým programem)
 menu.host_gone:
   en: "The Windows menu closed; try again"
   zh-TW: "Windows 選單已關閉，請再試一次"
@@ -1139,6 +2453,12 @@ menu.host_gone:
   fr: "Le menu Windows s'est fermé ; réessayez"
   ko: "Windows 메뉴가 닫혔습니다. 다시 시도하세요"
   th: "เมนู Windows ปิดไปแล้ว ลองอีกครั้ง"
+  vi: Menu Windows đã đóng; hãy thử lại
+  it: "Il menu di Windows si è chiuso: riprova"
+  pl: Menu systemu Windows zostało zamknięte; spróbuj ponownie
+  uk: Меню Windows закрилося; спробуйте ще раз
+  sk: Ponuka systému Windows sa zavrela; skúste to znova
+  cs: Nabídka Windows se zavřela; zkuste to znovu
 menu.host_timeout:
   en: "The Windows menu took too long"
   zh-TW: "Windows 選單回應逾時"
@@ -1151,6 +2471,12 @@ menu.host_timeout:
   fr: "Le menu Windows a mis trop de temps"
   ko: "Windows 메뉴에서 시간이 너무 오래 걸렸습니다"
   th: "เมนู Windows ใช้เวลานานเกินไป"
+  vi: Menu Windows mất quá nhiều thời gian
+  it: Il menu di Windows ha impiegato troppo tempo
+  pl: Menu systemu Windows odpowiadało zbyt długo
+  uk: Меню Windows відповідає надто довго
+  sk: Ponuka systému Windows odpovedala príliš dlho
+  cs: Nabídka Windows odpovídala příliš dlouho
 menu.load_failed:
   en: "Couldn't read: %{error}"
   zh-TW: 讀取失敗：%{error}
@@ -1163,6 +2489,12 @@ menu.load_failed:
   fr: "Lecture impossible : %{error}"
   ko: "읽을 수 없습니다: %{error}"
   th: "อ่านไม่สำเร็จ: %{error}"
+  vi: "Không thể đọc: %{error}"
+  it: "Impossibile leggere: %{error}"
+  pl: "Nie można odczytać: %{error}"
+  uk: "Не вдалося прочитати: %{error}"
+  sk: "Nepodarilo sa prečítať: %{error}"
+  cs: "Nelze přečíst: %{error}"
 menu.thread_start_failed:
   en: "Couldn't load the Windows menu"
   zh-TW: "無法載入 Windows 選單"
@@ -1175,6 +2507,12 @@ menu.thread_start_failed:
   fr: "Impossible de charger le menu Windows"
   ko: "Windows 메뉴를 불러올 수 없습니다"
   th: "โหลดเมนู Windows ไม่สำเร็จ"
+  vi: Không thể tải menu Windows
+  it: Impossibile caricare il menu di Windows
+  pl: Nie można wczytać menu systemu Windows
+  uk: Не вдалося завантажити меню Windows
+  sk: Ponuku systému Windows sa nepodarilo načítať
+  cs: Nabídku Windows se nepodařilo načíst
 menu.thread_gone:
   en: "The Windows menu closed"
   zh-TW: "Windows 選單已關閉"
@@ -1187,6 +2525,12 @@ menu.thread_gone:
   fr: "Le menu Windows s'est fermé"
   ko: "Windows 메뉴가 닫혔습니다"
   th: "เมนู Windows ปิดไปแล้ว"
+  vi: Menu Windows đã đóng
+  it: Il menu di Windows si è chiuso
+  pl: Menu systemu Windows zostało zamknięte
+  uk: Меню Windows закрилося
+  sk: Ponuka systému Windows sa zavrela
+  cs: Nabídka Windows se zavřela
 menu.thread_no_reply:
   en: "The Windows menu isn't responding"
   zh-TW: "Windows 選單沒有回應"
@@ -1199,6 +2543,12 @@ menu.thread_no_reply:
   fr: "Le menu Windows ne répond pas"
   ko: "Windows 메뉴가 응답하지 않습니다"
   th: "เมนู Windows ไม่ตอบสนอง"
+  vi: Menu Windows không phản hồi
+  it: Il menu di Windows non risponde
+  pl: Menu systemu Windows nie odpowiada
+  uk: Меню Windows не відповідає
+  sk: Ponuka systému Windows neodpovedá
+  cs: Nabídka Windows neodpovídá
 menu.expired:
   en: This menu has expired; open it again
   zh-TW: 這個選單已經失效，請重新開啟
@@ -1211,6 +2561,12 @@ menu.expired:
   fr: "Ce menu a expiré ; rouvrez-le"
   ko: "이 메뉴는 만료되었습니다. 다시 여세요"
   th: "เมนูนี้หมดอายุแล้ว เปิดใหม่อีกครั้ง"
+  vi: Menu này đã hết hạn; hãy mở lại
+  it: "Questo menu è scaduto: aprilo di nuovo"
+  pl: To menu wygasło; otwórz je ponownie
+  uk: Це меню втратило чинність; відкрийте його знову
+  sk: Platnosť tejto ponuky vypršala; otvorte ju znova
+  cs: Platnost této nabídky vypršela; otevřete ji znovu
 menu.loading:
   en: Loading…
   zh-TW: 載入中…
@@ -1223,6 +2579,12 @@ menu.loading:
   fr: "Chargement…"
   ko: "로드하는 중…"
   th: "กำลังโหลด…"
+  vi: Đang tải…
+  it: Caricamento…
+  pl: Wczytywanie…
+  uk: Завантаження…
+  sk: Načítava sa…
+  cs: Načítání…
 menu.no_more_options:
   en: No other options
   zh-TW: 沒有其他選項
@@ -1235,6 +2597,12 @@ menu.no_more_options:
   fr: "Aucune autre option"
   ko: "다른 옵션이 없습니다"
   th: "ไม่มีตัวเลือกอื่น"
+  vi: Không có tùy chọn khác
+  it: Nessun’altra opzione
+  pl: Brak innych opcji
+  uk: Інших параметрів немає
+  sk: Žiadne ďalšie možnosti
+  cs: Žádné další možnosti
 menu.submenu_empty:
   en: (Empty)
   zh-TW: （空的）
@@ -1247,6 +2615,12 @@ menu.submenu_empty:
   fr: "(Vide)"
   ko: "(비어 있음)"
   th: "(ว่างเปล่า)"
+  vi: "(Trống)"
+  it: "(Vuoto)"
+  pl: "(Puste)"
+  uk: "(Порожньо)"
+  sk: "(Prázdne)"
+  cs: "(Prázdné)"
 menu.copy_address:
   en: Copy address
   zh-TW: 複製位址
@@ -1259,6 +2633,12 @@ menu.copy_address:
   fr: "Copier l'adresse"
   ko: "주소 복사"
   th: "คัดลอกที่อยู่"
+  vi: Sao chép địa chỉ
+  it: Copia indirizzo
+  pl: Kopiuj adres
+  uk: Копіювати адресу
+  sk: Kopírovať adresu
+  cs: Kopírovat adresu
 menu.copy_as_path:
   en: Copy as path
   zh-TW: 複製為路徑
@@ -1271,6 +2651,12 @@ menu.copy_as_path:
   fr: "Copier en tant que chemin"
   ko: "경로로 복사"
   th: "คัดลอกเป็นพาธ"
+  vi: Sao chép dưới dạng đường dẫn
+  it: Copia come percorso
+  pl: Kopiuj jako ścieżkę
+  uk: Копіювати як шлях
+  sk: Kopírovať ako cestu
+  cs: Kopírovat jako cestu
 menu.edit_address:
   en: Edit address
   zh-TW: 編輯位址
@@ -1283,6 +2669,12 @@ menu.edit_address:
   fr: "Modifier l'adresse"
   ko: "주소 편집"
   th: "แก้ไขที่อยู่"
+  vi: Chỉnh sửa địa chỉ
+  it: Modifica indirizzo
+  pl: Edytuj adres
+  uk: Редагувати адресу
+  sk: Upraviť adresu
+  cs: Upravit adresu
 menu.clear_history:
   en: "Clear history"
   zh-TW: "清除瀏覽記錄"
@@ -1295,6 +2687,12 @@ menu.clear_history:
   fr: "Effacer l'historique"
   ko: "기록 지우기"
   th: "ล้างประวัติ"
+  vi: Xóa lịch sử
+  it: Cancella cronologia
+  pl: Wyczyść historię
+  uk: Очистити журнал
+  sk: Vymazať históriu
+  cs: Vymazat historii
 menu.undo:
   en: Undo
   zh-TW: 復原
@@ -1307,6 +2705,12 @@ menu.undo:
   fr: "Annuler"
   ko: "실행 취소"
   th: "เลิกทำ"
+  vi: Hoàn tác
+  it: Annulla
+  pl: Cofnij
+  uk: Скасувати
+  sk: Vrátiť späť
+  cs: Zpět
 menu.undo_op:
   en: "Undo %{op}"
   zh-TW: "復原「%{op}」"
@@ -1319,6 +2723,12 @@ menu.undo_op:
   fr: "Annuler %{op}"
   ko: "%{op} 실행 취소"
   th: "เลิกทำ%{op}"
+  vi: Hoàn tác %{op}
+  it: Annulla %{op}
+  pl: Cofnij „%{op}”
+  uk: Скасувати «%{op}»
+  sk: "Vrátiť späť: „%{op}“"
+  cs: "Zpět: „%{op}“"
 menu.open_new_window:
   en: Open in new window
   zh-TW: 在新視窗開啟
@@ -1331,6 +2741,12 @@ menu.open_new_window:
   fr: "Ouvrir dans une nouvelle fenêtre"
   ko: "새 창에서 열기"
   th: "เปิดในหน้าต่างใหม่"
+  vi: Mở trong cửa sổ mới
+  it: Apri in una nuova finestra
+  pl: Otwórz w nowym oknie
+  uk: Відкрити в новому вікні
+  sk: Otvoriť v novom okne
+  cs: Otevřít v novém okně
 menu.open_in_split:
   en: Open in split pane
   zh-TW: 在分割窗格開啟
@@ -1343,6 +2759,12 @@ menu.open_in_split:
   fr: "Ouvrir dans le volet divisé"
   ko: "분할 창에서 열기"
   th: "เปิดในบานหน้าต่างที่แยก"
+  vi: Mở trong ngăn chia đôi
+  it: Apri nel riquadro diviso
+  pl: Otwórz w podzielonym okienku
+  uk: Відкрити в розділеній панелі
+  sk: Otvoriť v rozdelenom paneli
+  cs: Otevřít v rozděleném panelu
 menu.format_drive:
   en: Format…
   zh-TW: 格式化…
@@ -1355,6 +2777,12 @@ menu.format_drive:
   fr: "Formater…"
   ko: "포맷…"
   th: "ฟอร์แมต…"
+  vi: Định dạng…
+  it: Formatta…
+  pl: Formatuj…
+  uk: Форматувати…
+  sk: Formátovať…
+  cs: Formátovat…
 menu.disk_cleanup:
   en: Disk Cleanup
   zh-TW: 磁碟清理
@@ -1367,6 +2795,48 @@ menu.disk_cleanup:
   fr: "Nettoyage de disque"
   ko: "디스크 정리"
   th: "ล้างข้อมูลบนดิสก์"
+  vi: Dọn dẹp ổ đĩa
+  it: Pulizia disco
+  pl: Oczyszczanie dysku
+  uk: Очищення диска
+  sk: Vyčistenie disku
+  cs: Vyčištění disku
+menu.add_to_start:
+  en: Add to Start menu
+  zh-TW: 加到開始功能表
+  zh-CN: 添加到“开始”菜单
+  de: Zum Startmenü hinzufügen
+  es: Añadir al menú Inicio
+  pt-BR: Adicionar ao menu Iniciar
+  ja: スタート メニューに追加
+  ru: Добавить в меню «Пуск»
+  fr: Ajouter au menu Démarrer
+  ko: 시작 메뉴에 추가
+  th: เพิ่มไปยังเมนูเริ่ม
+  vi: Thêm vào menu Bắt đầu
+  it: Aggiungi al menu Start
+  pl: Dodaj do menu Start
+  uk: Додати до меню «Пуск»
+  sk: Pridať do ponuky Štart
+  cs: Přidat do nabídky Start
+menu.added_to_start:
+  en: "It's in the Start menu now, in the list of all apps. Right-click it there to pin it."
+  zh-TW: 已在開始功能表的「所有應用程式」清單裡，要釘選請在那裡按右鍵
+  zh-CN: 已在“开始”菜单的“所有应用”列表里，要固定请在那里右键单击
+  de: "Es steht jetzt im Startmenü in der Liste aller Apps. Zum Anheften dort mit der rechten Maustaste klicken."
+  es: "Ya está en el menú Inicio, en la lista de todas las aplicaciones. Para anclarlo, haz clic derecho en él."
+  pt-BR: "Agora está no menu Iniciar, na lista de todos os aplicativos. Para fixar, clique nele com o botão direito."
+  ja: スタート メニューの「すべてのアプリ」に入りました。ピン留めするには、そこで右クリックします
+  ru: "Теперь это в меню «Пуск», в списке всех приложений. Чтобы закрепить, щёлкните там правой кнопкой мыши."
+  fr: "L'élément est maintenant dans le menu Démarrer, dans la liste de toutes les applications. Cliquez dessus avec le bouton droit pour l'épingler."
+  ko: "이제 시작 메뉴의 모든 앱 목록에 있습니다. 고정하려면 그곳에서 마우스 오른쪽 단추로 클릭하세요."
+  th: "อยู่ในเมนูเริ่ม ในรายการแอปทั้งหมดแล้ว หากต้องการปักหมุด ให้คลิกขวาที่รายการนั้น"
+  vi: "Mục này đã có trong menu Bắt đầu, ở danh sách tất cả ứng dụng. Để ghim, hãy nhấp chuột phải vào mục đó."
+  it: "Ora è nel menu Start, nell'elenco di tutte le app. Per aggiungerlo a Start, fai clic con il pulsante destro."
+  pl: "Jest teraz w menu Start, na liście wszystkich aplikacji. Aby przypiąć, kliknij tam prawym przyciskiem myszy."
+  uk: "Тепер це в меню «Пуск», у списку всіх програм. Щоб закріпити, клацніть там правою кнопкою миші."
+  sk: Je teraz v ponuke Štart, v zozname všetkých aplikácií. Ak ho chcete pripnúť, kliknite naň tam pravým tlačidlom myši.
+  cs: Je nyní v nabídce Start, v seznamu všech aplikací. Chcete-li ji připnout, klikněte tam pravým tlačítkem myši.
 menu.properties:
   en: Properties
   zh-TW: 內容
@@ -1379,6 +2849,12 @@ menu.properties:
   fr: "Propriétés"
   ko: "속성"
   th: "คุณสมบัติ"
+  vi: Thuộc tính
+  it: Proprietà
+  pl: Właściwości
+  uk: Властивості
+  sk: Vlastnosti
+  cs: Vlastnosti
 menu.open_with:
   en: "Open with %{name}"
   zh-TW: "以 %{name} 開啟"
@@ -1391,6 +2867,12 @@ menu.open_with:
   fr: "Ouvrir avec %{name}"
   ko: "%{name}(으)로 열기"
   th: "เปิดด้วย %{name}"
+  vi: Mở bằng %{name}
+  it: Apri con %{name}
+  pl: "Otwórz za pomocą: %{name}"
+  uk: "Відкрити за допомогою: %{name}"
+  sk: "Otvoriť v programe: %{name}"
+  cs: "Otevřít v programu: %{name}"
 menu.compress:
   en: "Compress to “%{name}”"
   zh-TW: "壓縮成「%{name}」"
@@ -1403,6 +2885,12 @@ menu.compress:
   fr: "Compresser en « %{name} »"
   ko: "“%{name}”(으)로 압축"
   th: "บีบอัดเป็น “%{name}”"
+  vi: Nén thành “%{name}”
+  it: Comprimi in “%{name}”
+  pl: Skompresuj do „%{name}”
+  uk: Стиснути до «%{name}»
+  sk: Komprimovať do „%{name}“
+  cs: Komprimovat do „%{name}“
 # ─── Drag and drop
 dnd.items_one:
   en: "1 item"
@@ -1416,6 +2904,12 @@ dnd.items_one:
   fr: "1 élément"
   ko: "항목 1개"
   th: "1 รายการ"
+  vi: "%{count} mục"
+  it: 1 elemento
+  pl: 1 element
+  uk: 1 елемент
+  sk: 1 položka
+  cs: 1 položka
 dnd.items_other:
   en: "%{count} items"
   zh-TW: "%{count} 個項目"
@@ -1428,6 +2922,30 @@ dnd.items_other:
   fr: "%{count} éléments"
   ko: "항목 %{count}개"
   th: "%{count} รายการ"
+  vi: "%{count} mục"
+  it: "%{count} elementi"
+  pl: "Elementy: %{count}"
+  uk: "Елементи: %{count}"
+  sk: "Položky: %{count}"
+  cs: "Položky: %{count}"
+dnd.set_icon:
+  en: "Use as its icon"
+  zh-TW: "用作它的圖示"
+  zh-CN: "用作它的图标"
+  de: "Als Symbol verwenden"
+  es: "Usar como icono"
+  pt-BR: "Usar como ícone"
+  ja: "アイコンとして使う"
+  ru: "Сделать значком"
+  fr: "Utiliser comme icône"
+  ko: "아이콘으로 사용"
+  th: "ใช้เป็นไอคอน"
+  vi: "Dùng làm biểu tượng"
+  it: "Usa come icona"
+  pl: "Użyj jako ikony"
+  uk: "Зробити піктограмою"
+  sk: "Použiť ako ikonu"
+  cs: "Použít jako ikonu"
 dnd.menu_move:
   en: Move to %{dest}
   zh-TW: 移動到「%{dest}」
@@ -1440,6 +2958,12 @@ dnd.menu_move:
   fr: "Déplacer vers %{dest}"
   ko: "%{dest}(으)로 이동"
   th: "ย้ายไปที่ %{dest}"
+  vi: Di chuyển đến “%{dest}”
+  it: Sposta in “%{dest}”
+  pl: Przenieś do „%{dest}”
+  uk: Перемістити до «%{dest}»
+  sk: "Presunúť do: „%{dest}“"
+  cs: Přesunout do „%{dest}“
 dnd.menu_copy:
   en: Copy to %{dest}
   zh-TW: 複製到「%{dest}」
@@ -1452,6 +2976,12 @@ dnd.menu_copy:
   fr: "Copier vers %{dest}"
   ko: "%{dest}(으)로 복사"
   th: "คัดลอกไปที่ %{dest}"
+  vi: Sao chép đến “%{dest}”
+  it: Copia in “%{dest}”
+  pl: Kopiuj do „%{dest}”
+  uk: Копіювати до «%{dest}»
+  sk: "Kopírovať do: „%{dest}“"
+  cs: Kopírovat do „%{dest}“
 dnd.menu_shortcut:
   en: Create shortcuts here
   zh-TW: 在這裡建立捷徑
@@ -1464,6 +2994,12 @@ dnd.menu_shortcut:
   fr: "Créer des raccourcis ici"
   ko: "여기에 바로 가기 만들기"
   th: "สร้างทางลัดที่นี่"
+  vi: Tạo lối tắt tại đây
+  it: Crea collegamenti qui
+  pl: Utwórz skróty tutaj
+  uk: Створити ярлики тут
+  sk: Vytvoriť odkazy tu
+  cs: Zde vytvořit zástupce
 dnd.menu_cancel:
   en: Cancel
   zh-TW: 取消
@@ -1476,6 +3012,12 @@ dnd.menu_cancel:
   fr: "Annuler"
   ko: "취소"
   th: "ยกเลิก"
+  vi: Hủy bỏ
+  it: Annulla
+  pl: Anuluj
+  uk: Скасувати
+  sk: Zrušiť
+  cs: Zrušit
 dnd.shortcut_name:
   en: "%{name} - Shortcut"
   zh-TW: "%{name} - 捷徑"
@@ -1488,6 +3030,12 @@ dnd.shortcut_name:
   fr: "%{name} - Raccourci"
   ko: "%{name} - 바로 가기"
   th: "%{name} - ทางลัด"
+  vi: "%{name} - Lối tắt"
+  it: "%{name} - Collegamento"
+  pl: "%{name} - Skrót"
+  uk: "%{name} - ярлик"
+  sk: "%{name} - Odkaz"
+  cs: "%{name} - Zástupce"
 dnd.link_name:
   en: "Link to %{name}"
   zh-TW: "%{name} 的連結"
@@ -1500,6 +3048,12 @@ dnd.link_name:
   fr: "Lien vers %{name}"
   ko: "%{name}에 대한 링크"
   th: "ลิงก์ไปยัง %{name}"
+  vi: Liên kết đến %{name}
+  it: Collegamento a %{name}
+  pl: "Łącze: %{name}"
+  uk: Посилання на %{name}
+  sk: Prepojenie na %{name}
+  cs: Odkaz na %{name}
 dnd.shortcut_failed:
   en: "Couldn't create the shortcut: %{error}"
   zh-TW: 無法建立捷徑：%{error}
@@ -1512,6 +3066,12 @@ dnd.shortcut_failed:
   fr: "Impossible de créer le raccourci : %{error}"
   ko: "바로 가기를 만들 수 없습니다: %{error}"
   th: "สร้างทางลัดไม่สำเร็จ: %{error}"
+  vi: "Không thể tạo lối tắt: %{error}"
+  it: "Impossibile creare il collegamento: %{error}"
+  pl: "Nie można utworzyć skrótu: %{error}"
+  uk: "Не вдалося створити ярлик: %{error}"
+  sk: "Odkaz sa nepodarilo vytvoriť: %{error}"
+  cs: "Zástupce se nepodařilo vytvořit: %{error}"
 dnd.keys:
   en: "Ctrl copy · Shift move · Alt choose"
   zh-TW: "Ctrl 複製 · Shift 移動 · Alt 選擇"
@@ -1524,6 +3084,12 @@ dnd.keys:
   fr: "Ctrl copier · Shift déplacer · Alt choisir"
   ko: "Ctrl: 복사 · Shift: 이동 · Alt: 선택"
   th: "Ctrl คัดลอก · Shift ย้าย · Alt เลือก"
+  vi: Ctrl sao chép · Shift di chuyển · Alt chọn
+  it: Ctrl copia · Maiusc sposta · Alt sceglie
+  pl: "Ctrl: kopiuj · Shift: przenieś · Alt: wybierz"
+  uk: Ctrl — копіювати · Shift — перемістити · Alt — вибрати
+  sk: "Ctrl: kopírovať · Shift: presunúť · Alt: vybrať"
+  cs: "Ctrl: kopírovat · Shift: přesunout · Alt: vybrat"
 dnd.keys_delete:
   en: "Shift delete permanently · Alt choose"
   zh-TW: "Shift 永久刪除 · Alt 選擇"
@@ -1536,6 +3102,12 @@ dnd.keys_delete:
   fr: "Shift supprimer définitivement · Alt choisir"
   ko: "Shift: 영구 삭제 · Alt: 선택"
   th: "Shift ลบถาวร · Alt เลือก"
+  vi: Shift xóa vĩnh viễn · Alt chọn
+  it: Maiusc elimina permanentemente · Alt sceglie
+  pl: "Shift: usuń na stałe · Alt: wybierz"
+  uk: Shift — видалити безповоротно · Alt — вибрати
+  sk: "Shift: odstrániť natrvalo · Alt: vybrať"
+  cs: "Shift: odstranit trvale · Alt: vybrat"
 dnd.will_ask:
   en: "Release to choose an action"
   zh-TW: "放開後選擇要做什麼"
@@ -1548,6 +3120,48 @@ dnd.will_ask:
   fr: "Relâchez pour choisir une action"
   ko: "놓으면 작업을 선택할 수 있습니다"
   th: "ปล่อยเพื่อเลือกการดำเนินการ"
+  vi: Thả để chọn một thao tác
+  it: Rilascia per scegliere un’azione
+  pl: Zwolnij, aby wybrać akcję
+  uk: Відпустіть, щоб вибрати дію
+  sk: Uvoľnením vyberiete akciu
+  cs: Uvolněním vyberete akci
+dnd.archive_fixed:
+  en: This archive can't be changed
+  zh-TW: 無法更動這個壓縮檔
+  zh-CN: 无法更改此压缩文件
+  de: Dieses Archiv kann nicht geändert werden
+  es: Este archivo no se puede modificar
+  pt-BR: Este arquivo não pode ser alterado
+  ja: このアーカイブは変更できません
+  ru: "Этот архив нельзя изменить"
+  fr: "Cette archive ne peut pas être modifiée"
+  ko: "이 압축 파일은 변경할 수 없습니다"
+  th: "เปลี่ยนไฟล์บีบอัดนี้ไม่ได้"
+  vi: Không thể thay đổi tệp nén này
+  it: Questo archivio non può essere modificato
+  pl: Tego archiwum nie można zmienić
+  uk: Цей архів не можна змінити
+  sk: Tento archív sa nedá zmeniť
+  cs: Tento archiv nelze změnit
+dnd.phone_fixed:
+  en: The device doesn't take files here
+  zh-TW: 裝置不允許在這裡放入檔案
+  zh-CN: 设备不允许在这里放入文件
+  de: Das Gerät nimmt hier keine Dateien an
+  es: El dispositivo no admite archivos aquí
+  pt-BR: O dispositivo não aceita arquivos aqui
+  ja: このデバイスはここにファイルを受け付けません
+  ru: "Устройство не принимает сюда файлы"
+  fr: "L'appareil n'accepte pas de fichiers ici"
+  ko: "장치가 여기에 파일을 받지 않습니다"
+  th: "อุปกรณ์ไม่รับไฟล์ที่นี่"
+  vi: Thiết bị không nhận tệp tại đây
+  it: Il dispositivo non accetta file qui
+  pl: Urządzenie nie przyjmuje tutaj plików
+  uk: Пристрій не приймає тут файли
+  sk: Zariadenie tu neprijíma súbory
+  cs: Zařízení sem soubory nepřijímá
 dnd.no_target:
   en: Drag onto a folder
   zh-TW: 拖到資料夾上
@@ -1560,6 +3174,48 @@ dnd.no_target:
   fr: "Faites glisser sur un dossier"
   ko: "폴더 위로 끌어 놓으세요"
   th: "ลากไปวางบนโฟลเดอร์"
+  vi: Kéo vào một thư mục
+  it: Trascina su una cartella
+  pl: Przeciągnij na folder
+  uk: Перетягніть на папку
+  sk: Presuňte na priečinok
+  cs: Přetáhněte na složku
+dnd.reading_shortcut:
+  en: "Reading the shortcut…"
+  zh-TW: "正在讀取捷徑…"
+  zh-CN: "正在读取快捷方式…"
+  de: "Verknüpfung wird gelesen…"
+  es: "Leyendo el acceso directo…"
+  pt-BR: "Lendo o atalho…"
+  ja: "ショートカットを読み取り中…"
+  ru: "Чтение ярлыка…"
+  fr: "Lecture du raccourci…"
+  ko: "바로 가기를 읽는 중…"
+  th: "กำลังอ่านทางลัด…"
+  vi: Đang đọc lối tắt…
+  it: Lettura del collegamento…
+  pl: Odczytywanie skrótu…
+  uk: Читання ярлика…
+  sk: Číta sa odkaz…
+  cs: Čtení zástupce…
+dnd.open_beside:
+  en: Open side by side
+  zh-TW: 並排開啟
+  zh-CN: 并排打开
+  de: Nebeneinander öffnen
+  es: Abrir en paralelo
+  pt-BR: Abrir lado a lado
+  ja: 並べて開く
+  ru: "Открыть рядом"
+  fr: "Ouvrir côte à côte"
+  ko: "나란히 열기"
+  th: "เปิดเคียงข้างกัน"
+  vi: Mở cạnh nhau
+  it: Apri affiancati
+  pl: Otwórz obok siebie
+  uk: Відкрити поруч
+  sk: Otvoriť vedľa seba
+  cs: Otevřít vedle sebe
 dnd.open_with:
   en: Open with %{dest}
   zh-TW: 以「%{dest}」開啟
@@ -1572,45 +3228,69 @@ dnd.open_with:
   fr: "Ouvrir avec %{dest}"
   ko: "%{dest}(으)로 열기"
   th: "เปิดด้วย %{dest}"
+  vi: Mở bằng “%{dest}”
+  it: Apri con “%{dest}”
+  pl: "Otwórz za pomocą: „%{dest}”"
+  uk: "Відкрити за допомогою: «%{dest}»"
+  sk: "Otvoriť v programe: „%{dest}“"
+  cs: "Otevřít v: „%{dest}“"
 # ─── Preview
 ctx.preview:
-  en: "Preview pane (Space for quick look)"
-  zh-TW: "預覽窗格（空白鍵快速預覽）"
-  zh-CN: "预览窗格（空格键快速预览）"
-  de: Vorschaubereich (Leertaste für Schnellansicht)
-  es: Panel de vista previa (Espacio para vista rápida)
-  pt-BR: Painel de visualização (Espaço para visualização rápida)
-  ja: プレビュー ウィンドウ (スペース キーでクイック表示)
-  ru: "Область просмотра (пробел — быстрый просмотр)"
-  fr: "Volet d'aperçu (Espace pour l'aperçu rapide)"
-  ko: "미리 보기 창 (Space: 빠른 미리 보기)"
-  th: "บานหน้าต่างแสดงตัวอย่าง (Space เพื่อดูด่วน)"
+  en: "Preview pane (%{shortcut} for quick look)"
+  zh-TW: "預覽窗格（%{shortcut} 快速預覽）"
+  zh-CN: "预览窗格（%{shortcut} 快速预览）"
+  de: Vorschaubereich (%{shortcut} für Schnellansicht)
+  es: Panel de vista previa (%{shortcut} para vista rápida)
+  pt-BR: Painel de visualização (%{shortcut} para visualização rápida)
+  ja: プレビュー ウィンドウ (%{shortcut} でクイック表示)
+  ru: "Область просмотра (%{shortcut} — быстрый просмотр)"
+  fr: "Volet d'aperçu (%{shortcut} pour l'aperçu rapide)"
+  ko: "미리 보기 창 (%{shortcut}: 빠른 미리 보기)"
+  th: "บานหน้าต่างแสดงตัวอย่าง (%{shortcut} เพื่อดูด่วน)"
+  vi: Ngăn xem trước (%{shortcut} để xem nhanh)
+  it: Riquadro di anteprima (%{shortcut} per l’anteprima rapida)
+  pl: "Okienko podglądu (%{shortcut}: szybki podgląd)"
+  uk: Область перегляду (%{shortcut} — швидкий перегляд)
+  sk: Panel ukážky (%{shortcut} – rýchla ukážka)
+  cs: "Panel náhledu (%{shortcut}: rychlý náhled)"
 # ─── Photo wall (#289)
 ctx.view_photos:
-  en: "Photos (Ctrl+Shift+9)"
-  zh-TW: "相片（Ctrl+Shift+9）"
-  zh-CN: "照片（Ctrl+Shift+9）"
-  de: "Fotos (Strg+Umschalt+9)"
-  es: "Fotos (Ctrl+Shift+9)"
-  pt-BR: "Fotos (Ctrl+Shift+9)"
-  ja: "写真 (Ctrl+Shift+9)"
-  ru: "Фото (Ctrl+Shift+9)"
-  fr: "Photos (Ctrl+Shift+9)"
-  ko: "사진 (Ctrl+Shift+9)"
-  th: "รูปภาพ (Ctrl+Shift+9)"
+  en: "Photos"
+  zh-TW: "相片"
+  zh-CN: "照片"
+  de: "Fotos"
+  es: "Fotos"
+  pt-BR: "Fotos"
+  ja: "写真"
+  ru: "Фото"
+  fr: "Photos"
+  ko: "사진"
+  th: "รูปภาพ"
+  vi: Ảnh
+  it: Foto
+  pl: Zdjęcia
+  uk: Фотографії
+  sk: Fotografie
+  cs: Fotografie
 # ─── List view (#364)
 ctx.view_list:
-  en: "List (Ctrl+Shift+5)"
-  zh-TW: "清單（Ctrl+Shift+5）"
-  zh-CN: "列表（Ctrl+Shift+5）"
-  de: "Liste (Strg+Umschalt+5)"
-  es: "Lista (Ctrl+Shift+5)"
-  pt-BR: "Lista (Ctrl+Shift+5)"
-  ja: "一覧 (Ctrl+Shift+5)"
-  ru: "Список (Ctrl+Shift+5)"
-  fr: "Liste (Ctrl+Shift+5)"
-  ko: "목록 (Ctrl+Shift+5)"
-  th: "รายการ (Ctrl+Shift+5)"
+  en: "List"
+  zh-TW: "清單"
+  zh-CN: "列表"
+  de: "Liste"
+  es: "Lista"
+  pt-BR: "Lista"
+  ja: "一覧"
+  ru: "Список"
+  fr: "Liste"
+  ko: "목록"
+  th: "รายการ"
+  vi: D.sách
+  it: Elenco
+  pl: Lista
+  uk: Список
+  sk: Zoznam
+  cs: Seznam
 # ─── Columns view
 ctx.view_columns:
   en: "Columns"
@@ -1624,6 +3304,12 @@ ctx.view_columns:
   fr: "Colonnes"
   ko: "열"
   th: "คอลัมน์"
+  vi: Cột
+  it: Colonne
+  pl: Kolumny
+  uk: Стовпці
+  sk: Stĺpce
+  cs: Sloupce
 menu.redo_op:
   en: "Redo %{op}"
   zh-TW: "重做「%{op}」"
@@ -1636,6 +3322,12 @@ menu.redo_op:
   fr: "Rétablir %{op}"
   ko: "%{op} 다시 실행"
   th: "ทำซ้ำ%{op}"
+  vi: Làm lại %{op}
+  it: Ripeti %{op}
+  pl: Ponów „%{op}”
+  uk: Повторити «%{op}»
+  sk: "Opakovať: „%{op}“"
+  cs: "Znovu: „%{op}“"
 # ─── Shelf
 menu.add_to_shelf:
   en: Add to shelf
@@ -1649,6 +3341,12 @@ menu.add_to_shelf:
   fr: "Ajouter à l'étagère"
   ko: "임시 보관함에 추가"
   th: "เพิ่มลงในชั้นวาง"
+  vi: Thêm vào ngăn tạm
+  it: Aggiungi allo scaffale
+  pl: Dodaj do półki
+  uk: Додати на полицю
+  sk: Pridať na odkladaciu políciu
+  cs: Přidat do odkládací police
 # ─── Access keys of Arke's own context menus: the letter only, in every language. The key is the
 # first such letter in the matching menu.* label (the key names are in the access_tests of
 # explorer/menu/access.rs); Chinese and Japanese write it after the text, as "(C)". "-" is no key.
@@ -1665,6 +3363,12 @@ access.open:
   fr: "O"
   ko: "O"
   th: "O"
+  vi: M
+  it: A
+  pl: O
+  uk: В
+  sk: O
+  cs: O
 access.open_tab:
   en: "B"
   zh-TW: "B"
@@ -1677,6 +3381,12 @@ access.open_tab:
   fr: "G"
   ko: "B"
   th: "B"
+  vi: O
+  it: H
+  pl: R
+  uk: Й
+  sk: "N"
+  cs: "N"
 access.new:
   en: "W"
   zh-TW: "W"
@@ -1689,18 +3399,30 @@ access.new:
   fr: "N"
   ko: "W"
   th: "W"
+  vi: I
+  it: "N"
+  pl: W
+  uk: С
+  sk: V
+  cs: V
 access.new_folder:
   en: "N"
   zh-TW: "N"
   zh-CN: "N"
   de: "O"
-  es: "T"
+  es: "E"
   pt-BR: "T"
   ja: "N"
-  ru: "Н"
-  fr: "N"
+  ru: "Я"
+  fr: "V"
   ko: "N"
   th: "N"
+  vi: T
+  it: C
+  pl: "Y"
+  uk: Н
+  sk: E
+  cs: S
 access.new_sub_folder:
   en: "F"
   zh-TW: "F"
@@ -1713,6 +3435,12 @@ access.new_sub_folder:
   fr: "D"
   ko: "F"
   th: "F"
+  vi: T
+  it: A
+  pl: F
+  uk: П
+  sk: P
+  cs: S
 access.new_shortcut:
   en: "S"
   zh-TW: "S"
@@ -1725,6 +3453,12 @@ access.new_shortcut:
   fr: "R"
   ko: "S"
   th: "S"
+  vi: L
+  it: O
+  pl: S
+  uk: Я
+  sk: O
+  cs: Z
 access.new_text:
   en: "T"
   zh-TW: "T"
@@ -1737,6 +3471,12 @@ access.new_text:
   fr: "N"
   ko: "T"
   th: "T"
+  vi: V
+  it: "N"
+  pl: T
+  uk: Н
+  sk: "N"
+  cs: "N"
 access.new_file_in:
   en: "N"
   zh-TW: "N"
@@ -1749,6 +3489,12 @@ access.new_file_in:
   fr: "F"
   ko: "N"
   th: "N"
+  vi: T
+  it: "N"
+  pl: "N"
+  uk: С
+  sk: "N"
+  cs: "N"
 access.new_folder_in:
   en: "F"
   zh-TW: "F"
@@ -1761,6 +3507,12 @@ access.new_folder_in:
   fr: "D"
   ko: "F"
   th: "F"
+  vi: M
+  it: C
+  pl: F
+  uk: Т
+  sk: P
+  cs: S
 access.search_folder:
   en: "S"
   zh-TW: "S"
@@ -1773,6 +3525,12 @@ access.search_folder:
   fr: "H"
   ko: "S"
   th: "S"
+  vi: G
+  it: Q
+  pl: S
+  uk: Ц
+  sk: H
+  cs: H
 access.fav_add:
   en: "Q"
   zh-TW: "Q"
@@ -1785,6 +3543,12 @@ access.fav_add:
   fr: "F"
   ko: "Q"
   th: "Q"
+  vi: "Y"
+  it: U
+  pl: U
+  uk: Д
+  sk: P
+  cs: B
 access.fav_remove:
   en: "Q"
   zh-TW: "Q"
@@ -1797,6 +3561,12 @@ access.fav_remove:
   fr: "F"
   ko: "Q"
   th: "Q"
+  vi: "Y"
+  it: U
+  pl: U
+  uk: Ч
+  sk: S
+  cs: B
 # The same rows in a file's menu (#348), whose own rows take other letters: "Set as background"
 # is A in German and F in Portuguese and French. In French every letter of "Retirer des favoris"
 # is taken by a file's rows, so it has none.
@@ -1812,6 +3582,12 @@ access.fav_file_add:
   fr: "U"
   ko: "Q"
   th: "Q"
+  vi: "Y"
+  it: U
+  pl: U
+  uk: Б
+  sk: P
+  cs: T
 access.fav_file_remove:
   en: "Q"
   zh-TW: "Q"
@@ -1824,6 +3600,12 @@ access.fav_file_remove:
   fr: "-"
   ko: "Q"
   th: "Q"
+  vi: "Y"
+  it: U
+  pl: U
+  uk: У
+  sk: T
+  cs: B
 access.terminal:
   en: "T"
   zh-TW: "T"
@@ -1836,6 +3618,12 @@ access.terminal:
   fr: "T"
   ko: "T"
   th: "T"
+  vi: R
+  it: T
+  pl: T
+  uk: Т
+  sk: T
+  cs: T
 access.extract_to:
   en: "T"
   zh-TW: "T"
@@ -1848,6 +3636,12 @@ access.extract_to:
   fr: "T"
   ko: "T"
   th: "T"
+  vi: I
+  it: T
+  pl: W
+  uk: И
+  sk: X
+  cs: E
 access.extract_each:
   en: "T"
   zh-TW: "T"
@@ -1860,6 +3654,12 @@ access.extract_each:
   fr: "T"
   ko: "T"
   th: "T"
+  vi: R
+  it: E
+  pl: W
+  uk: Д
+  sk: V
+  cs: E
 access.extract_here:
   en: "E"
   zh-TW: "E"
@@ -1872,6 +3672,12 @@ access.extract_here:
   fr: "E"
   ko: "E"
   th: "E"
+  vi: G
+  it: Q
+  pl: T
+  uk: Т
+  sk: S
+  cs: S
 access.set_bg:
   en: "S"
   zh-TW: "S"
@@ -1884,6 +3690,12 @@ access.set_bg:
   fr: "F"
   ko: "S"
   th: "S"
+  vi: A
+  it: I
+  pl: S
+  uk: Ф
+  sk: "N"
+  cs: "N"
 access.import:
   en: "S"
   zh-TW: "S"
@@ -1896,6 +3708,12 @@ access.import:
   fr: "T"
   ko: "S"
   th: "S"
+  vi: A
+  it: I
+  pl: "N"
+  uk: Н
+  sk: "N"
+  cs: J
 access.compress:
   en: "P"
   zh-TW: "P"
@@ -1908,6 +3726,12 @@ access.compress:
   fr: "M"
   ko: "P"
   th: "P"
+  vi: "N"
+  it: M
+  pl: K
+  uk: О
+  sk: K
+  cs: K
 access.move_new:
   en: "F"
   zh-TW: "F"
@@ -1920,6 +3744,12 @@ access.move_new:
   fr: "D"
   ko: "F"
   th: "F"
+  vi: V
+  it: V
+  pl: P
+  uk: Ї
+  sk: D
+  cs: D
 access.new_window:
   en: "E"
   zh-TW: "E"
@@ -1932,6 +3762,12 @@ access.new_window:
   fr: "E"
   ko: "E"
   th: "E"
+  vi: A
+  it: I
+  pl: "N"
+  uk: И
+  sk: R
+  cs: E
 access.open_split:
   en: "S"
   zh-TW: "S"
@@ -1944,6 +3780,12 @@ access.open_split:
   fr: "D"
   ko: "S"
   th: "S"
+  vi: M
+  it: A
+  pl: L
+  uk: П
+  sk: O
+  cs: O
 access.hide_place:
   en: "H"
   zh-TW: "H"
@@ -1956,6 +3798,12 @@ access.hide_place:
   fr: "A"
   ko: "H"
   th: "H"
+  vi: K
+  it: "N"
+  pl: S
+  uk: П
+  sk: S
+  cs: S
 access.link:
   en: "G"
   zh-TW: "G"
@@ -1968,6 +3816,12 @@ access.link:
   fr: "B"
   ko: "G"
   th: "G"
+  vi: K
+  it: E
+  pl: L
+  uk: Е
+  sk: J
+  cs: L
 access.file_location:
   en: "E"
   zh-TW: "E"
@@ -1980,6 +3834,12 @@ access.file_location:
   fr: "H"
   ko: "E"
   th: "E"
+  vi: R
+  it: I
+  pl: T
+  uk: Ф
+  sk: S
+  cs: S
 access.choose_app:
   en: "H"
   zh-TW: "H"
@@ -1992,6 +3852,12 @@ access.choose_app:
   fr: "V"
   ko: "H"
   th: "H"
+  vi: B
+  it: C
+  pl: Z
+  uk: Д
+  sk: V
+  cs: V
 # "Choose another app" in a file's "Open with" submenu (#821), C as in File Explorer.
 access.choose_other:
   en: "C"
@@ -2005,6 +3871,66 @@ access.choose_other:
   fr: "C"
   ko: "C"
   th: "C"
+  vi: C
+  it: S
+  pl: W
+  uk: В
+  sk: V
+  cs: V
+access.tags:
+  en: "-"
+  zh-TW: "J"
+  zh-CN: "J"
+  de: "-"
+  es: "I"
+  pt-BR: "I"
+  ja: "J"
+  ru: "-"
+  fr: "Q"
+  ko: "J"
+  th: "J"
+  vi: "-"
+  it: "-"
+  pl: "I"
+  uk: "-"
+  sk: "Y"
+  cs: "Y"
+access.tags_off:
+  en: "T"
+  zh-TW: "T"
+  zh-CN: "T"
+  de: "T"
+  es: "D"
+  pt-BR: "D"
+  ja: "T"
+  ru: "В"
+  fr: "D"
+  ko: "T"
+  th: "T"
+  vi: "T"
+  it: "D"
+  pl: "W"
+  uk: "В"
+  sk: V
+  cs: V
+access.tags_on:
+  en: "T"
+  zh-TW: "T"
+  zh-CN: "T"
+  de: "T"
+  es: "A"
+  pt-BR: "A"
+  ja: "T"
+  ru: "В"
+  fr: "A"
+  ko: "T"
+  th: "T"
+  vi: "B"
+  it: "A"
+  pl: "W"
+  uk: "У"
+  sk: Z
+  cs: Z
 access.shelf:
   en: "L"
   zh-TW: "L"
@@ -2017,6 +3943,12 @@ access.shelf:
   fr: "L"
   ko: "L"
   th: "L"
+  vi: H
+  it: G
+  pl: D
+  uk: Ю
+  sk: I
+  cs: I
 access.copy_path:
   en: "A"
   zh-TW: "A"
@@ -2029,6 +3961,12 @@ access.copy_path:
   fr: "P"
   ko: "A"
   th: "A"
+  vi: S
+  it: P
+  pl: C
+  uk: Ш
+  sk: C
+  cs: C
 access.copy_rel:
   en: "V"
   zh-TW: "V"
@@ -2041,6 +3979,12 @@ access.copy_rel:
   fr: "A"
   ko: "V"
   th: "V"
+  vi: D
+  it: R
+  pl: G
+  uk: Л
+  sk: L
+  cs: R
 access.reveal:
   en: "X"
   zh-TW: "X"
@@ -2053,9 +3997,15 @@ access.reveal:
   fr: "X"
   ko: "X"
   th: "X"
+  vi: W
+  it: W
+  pl: E
+  uk: П
+  sk: Z
+  cs: Z
 # access.reveal on Linux, where the row names the desktop's file manager: a letter of those words
-# that no other row of the file menus has. English, German and French have none left and keep
-# File Explorer's X after the text, as "Add to favorites" keeps its Q.
+# that no other row of the file menus has. English, German, French and Italian have none left and
+# keep File Explorer's X after the text, as "Add to favorites" keeps its Q.
 access.reveal_linux:
   en: "X"
   zh-TW: "X"
@@ -2068,6 +4018,12 @@ access.reveal_linux:
   fr: "X"
   ko: "X"
   th: "X"
+  vi: Q
+  it: "X"
+  pl: E
+  uk: П
+  sk: Z
+  cs: Z
 access.props:
   en: "R"
   zh-TW: "R"
@@ -2080,6 +4036,12 @@ access.props:
   fr: "R"
   ko: "R"
   th: "R"
+  vi: U
+  it: O
+  pl: A
+  uk: І
+  sk: A
+  cs: A
 access.more:
   en: "I"
   zh-TW: "I"
@@ -2092,6 +4054,12 @@ access.more:
   fr: "I"
   ko: "I"
   th: "I"
+  vi: C
+  it: L
+  pl: J
+  uk: Р
+  sk: M
+  cs: M
 access.keep:
   en: "K"
   zh-TW: "K"
@@ -2104,6 +4072,12 @@ access.keep:
   fr: "J"
   ko: "K"
   th: "K"
+  vi: L
+  it: D
+  pl: H
+  uk: Г
+  sk: Ž
+  cs: Ž
 access.free:
   en: "U"
   zh-TW: "U"
@@ -2116,6 +4090,12 @@ access.free:
   fr: "S"
   ko: "U"
   th: "U"
+  vi: P
+  it: Z
+  pl: M
+  uk: З
+  sk: U
+  cs: U
 access.cut:
   en: "T"
   zh-TW: "T"
@@ -2128,6 +4108,12 @@ access.cut:
   fr: "U"
   ko: "T"
   th: "T"
+  vi: C
+  it: T
+  pl: I
+  uk: А
+  sk: V
+  cs: V
 access.copy:
   en: "C"
   zh-TW: "C"
@@ -2140,6 +4126,12 @@ access.copy:
   fr: "C"
   ko: "C"
   th: "C"
+  vi: S
+  it: C
+  pl: K
+  uk: К
+  sk: K
+  cs: K
 # "Copy" in a sidebar folder's menu (D#774): a row there, apart from the list's Copy button, so
 # its letter is clear of the rows it shows with ("Move to the tiles" is K in German).
 access.copy_item:
@@ -2154,6 +4146,12 @@ access.copy_item:
   fr: "C"
   ko: "C"
   th: "C"
+  vi: A
+  it: C
+  pl: P
+  uk: К
+  sk: K
+  cs: K
 access.select_all:
   en: "A"
   zh-TW: "A"
@@ -2166,6 +4164,12 @@ access.select_all:
   fr: "T"
   ko: "A"
   th: "A"
+  vi: C
+  it: S
+  pl: Z
+  uk: В
+  sk: V
+  cs: V
 access.rename:
   en: "M"
   zh-TW: "M"
@@ -2178,6 +4182,12 @@ access.rename:
   fr: "M"
   ko: "M"
   th: "M"
+  vi: T
+  it: R
+  pl: Z
+  uk: М
+  sk: P
+  cs: P
 access.delete:
   en: "D"
   zh-TW: "D"
@@ -2190,6 +4200,30 @@ access.delete:
   fr: "S"
   ko: "D"
   th: "D"
+  vi: X
+  it: E
+  pl: S
+  uk: В
+  sk: O
+  cs: O
+access.paste_shortcut:
+  en: "S"
+  zh-TW: "S"
+  zh-CN: "S"
+  de: "V"
+  es: "E"
+  pt-BR: "H"
+  ja: "S"
+  ru: "Я"
+  fr: "O"
+  ko: "S"
+  th: "S"
+  vi: "N"
+  it: C
+  pl: R
+  uk: Л
+  sk: K
+  cs: U
 access.paste:
   en: "P"
   zh-TW: "P"
@@ -2202,6 +4236,12 @@ access.paste:
   fr: "L"
   ko: "P"
   th: "P"
+  vi: D
+  it: I
+  pl: K
+  uk: В
+  sk: R
+  cs: L
 access.undo:
   en: "U"
   zh-TW: "U"
@@ -2214,6 +4254,12 @@ access.undo:
   fr: "U"
   ko: "U"
   th: "U"
+  vi: H
+  it: A
+  pl: "N"
+  uk: К
+  sk: I
+  cs: Ě
 access.undo_op:
   en: "U"
   zh-TW: "U"
@@ -2226,6 +4272,12 @@ access.undo_op:
   fr: "U"
   ko: "U"
   th: "U"
+  vi: H
+  it: A
+  pl: "N"
+  uk: А
+  sk: I
+  cs: Ě
 access.redo_op:
   en: "D"
   zh-TW: "D"
@@ -2238,6 +4290,12 @@ access.redo_op:
   fr: "B"
   ko: "D"
   th: "D"
+  vi: L
+  it: R
+  pl: P
+  uk: И
+  sk: O
+  cs: Z
 access.refresh:
   en: "E"
   zh-TW: "E"
@@ -2250,6 +4308,12 @@ access.refresh:
   fr: "S"
   ko: "E"
   th: "E"
+  vi: M
+  it: G
+  pl: O
+  uk: О
+  sk: B
+  cs: O
 access.open_explorer:
   en: "X"
   zh-TW: "X"
@@ -2262,19 +4326,31 @@ access.open_explorer:
   fr: "X"
   ko: "X"
   th: "X"
+  vi: W
+  it: E
+  pl: E
+  uk: У
+  sk: W
+  cs: R
 # access.open_explorer on Linux, as access.reveal_linux.
 access.open_explorer_linux:
-  en: "F"
+  en: "N"
   zh-TW: "X"
   zh-CN: "X"
   de: "I"
-  es: "G"
+  es: "H"
   pt-BR: "N"
   ja: "X"
   ru: "Ы"
   fr: "H"
   ko: "X"
   th: "X"
+  vi: Q
+  it: E
+  pl: E
+  uk: У
+  sk: Ť
+  cs: R
 access.view:
   en: "V"
   zh-TW: "V"
@@ -2287,6 +4363,12 @@ access.view:
   fr: "A"
   ko: "V"
   th: "V"
+  vi: E
+  it: V
+  pl: I
+  uk: П
+  sk: Z
+  cs: I
 access.view_details:
   en: "D"
   zh-TW: "D"
@@ -2299,6 +4381,12 @@ access.view_details:
   fr: "D"
   ko: "D"
   th: "D"
+  vi: T
+  it: D
+  pl: S
+  uk: П
+  sk: P
+  cs: P
 access.view_icons:
   en: "I"
   zh-TW: "I"
@@ -2311,6 +4399,12 @@ access.view_icons:
   fr: "I"
   ko: "I"
   th: "I"
+  vi: B
+  it: I
+  pl: I
+  uk: З
+  sk: I
+  cs: I
 access.view_list:
   en: "L"
   zh-TW: "L"
@@ -2323,6 +4417,12 @@ access.view_list:
   fr: "L"
   ko: "L"
   th: "L"
+  vi: D
+  it: E
+  pl: L
+  uk: С
+  sk: Z
+  cs: S
 access.view_columns:
   en: "C"
   zh-TW: "C"
@@ -2335,6 +4435,12 @@ access.view_columns:
   fr: "C"
   ko: "C"
   th: "C"
+  vi: C
+  it: C
+  pl: K
+  uk: В
+  sk: S
+  cs: L
 access.view_photos:
   en: "P"
   zh-TW: "P"
@@ -2347,6 +4453,12 @@ access.view_photos:
   fr: "P"
   ko: "P"
   th: "P"
+  vi: "N"
+  it: O
+  pl: Z
+  uk: Ф
+  sk: F
+  cs: F
 access.sort_by:
   en: "O"
   zh-TW: "O"
@@ -2359,6 +4471,12 @@ access.sort_by:
   fr: "E"
   ko: "O"
   th: "O"
+  vi: X
+  it: D
+  pl: S
+  uk: Н
+  sk: D
+  cs: S
 access.asc:
   en: "A"
   zh-TW: "A"
@@ -2371,6 +4489,12 @@ access.asc:
   fr: "A"
   ko: "A"
   th: "A"
+  vi: T
+  it: C
+  pl: R
+  uk: Р
+  sk: V
+  cs: V
 access.desc:
   en: "D"
   zh-TW: "D"
@@ -2383,6 +4507,12 @@ access.desc:
   fr: "D"
   ko: "D"
   th: "D"
+  vi: G
+  it: D
+  pl: M
+  uk: З
+  sk: Z
+  cs: S
 access.copy_address:
   en: "A"
   zh-TW: "A"
@@ -2395,6 +4525,12 @@ access.copy_address:
   fr: "A"
   ko: "A"
   th: "A"
+  vi: S
+  it: I
+  pl: A
+  uk: А
+  sk: K
+  cs: K
 access.copy_as_path:
   en: "C"
   zh-TW: "C"
@@ -2407,6 +4543,12 @@ access.copy_as_path:
   fr: "C"
   ko: "C"
   th: "C"
+  vi: C
+  it: P
+  pl: K
+  uk: К
+  sk: A
+  cs: J
 access.edit_address:
   en: "E"
   zh-TW: "E"
@@ -2419,6 +4561,12 @@ access.edit_address:
   fr: "M"
   ko: "E"
   th: "E"
+  vi: H
+  it: M
+  pl: E
+  uk: Р
+  sk: U
+  cs: U
 access.clear_history:
   en: "H"
   zh-TW: "H"
@@ -2431,6 +4579,12 @@ access.clear_history:
   fr: "H"
   ko: "H"
   th: "H"
+  vi: X
+  it: C
+  pl: H
+  uk: О
+  sk: V
+  cs: V
 access.fit_col:
   en: "S"
   zh-TW: "S"
@@ -2443,6 +4597,12 @@ access.fit_col:
   fr: "C"
   ko: "S"
   th: "S"
+  vi: C
+  it: L
+  pl: D
+  uk: С
+  sk: P
+  cs: P
 access.fit_cols:
   en: "A"
   zh-TW: "F"
@@ -2455,6 +4615,12 @@ access.fit_cols:
   fr: "A"
   ko: "F"
   th: "F"
+  vi: L
+  it: A
+  pl: W
+  uk: В
+  sk: V
+  cs: V
 access.reset_cols:
   en: "R"
   zh-TW: "R"
@@ -2467,6 +4633,12 @@ access.reset_cols:
   fr: "R"
   ko: "R"
   th: "R"
+  vi: T
+  it: R
+  pl: Z
+  uk: К
+  sk: O
+  cs: O
 access.drop_move:
   en: "M"
   zh-TW: "M"
@@ -2479,6 +4651,12 @@ access.drop_move:
   fr: "D"
   ko: "M"
   th: "M"
+  vi: D
+  it: S
+  pl: P
+  uk: Д
+  sk: P
+  cs: P
 access.drop_copy:
   en: "C"
   zh-TW: "C"
@@ -2491,6 +4669,12 @@ access.drop_copy:
   fr: "C"
   ko: "C"
   th: "C"
+  vi: S
+  it: C
+  pl: K
+  uk: К
+  sk: K
+  cs: K
 access.drop_shortcut:
   en: "S"
   zh-TW: "S"
@@ -2503,6 +4687,12 @@ access.drop_shortcut:
   fr: "R"
   ko: "S"
   th: "S"
+  vi: T
+  it: Q
+  pl: U
+  uk: Т
+  sk: V
+  cs: Z
 access.drop_recycle:
   en: "R"
   zh-TW: "R"
@@ -2515,6 +4705,12 @@ access.drop_recycle:
   fr: "B"
   ko: "R"
   th: "R"
+  vi: C
+  it: "N"
+  pl: R
+  uk: П
+  sk: P
+  cs: P
 access.drop_delete:
   en: "D"
   zh-TW: "D"
@@ -2527,6 +4723,12 @@ access.drop_delete:
   fr: "S"
   ko: "D"
   th: "D"
+  vi: X
+  it: E
+  pl: "N"
+  uk: В
+  sk: O
+  cs: O
 access.drop_cancel:
   en: "A"
   zh-TW: "A"
@@ -2539,23 +4741,35 @@ access.drop_cancel:
   fr: "A"
   ko: "A"
   th: "A"
+  vi: H
+  it: A
+  pl: A
+  uk: С
+  sk: Z
+  cs: R
 access.sync:
-  en: "N"
-  zh-TW: "N"
-  zh-CN: "N"
+  en: "Y"
+  zh-TW: "Y"
+  zh-CN: "Y"
   de: "Y"
   es: "Z"
   pt-BR: "Z"
-  ja: "N"
+  ja: "Y"
   ru: "Х"
   fr: "Y"
-  ko: "N"
-  th: "N"
+  ko: "Y"
+  th: "Y"
+  vi: Đ
+  it: S
+  pl: "-"
+  uk: Х
+  sk: É
+  cs: É
 access.compare:
   en: "M"
   zh-TW: "M"
   zh-CN: "M"
-  de: "O"
+  de: "L"
   es: "-"
   pt-BR: "-"
   ja: "M"
@@ -2563,6 +4777,12 @@ access.compare:
   fr: "C"
   ko: "M"
   th: "M"
+  vi: Ư
+  it: F
+  pl: F
+  uk: Я
+  sk: Č
+  cs: P
 access.move_list:
   en: "L"
   zh-TW: "L"
@@ -2575,6 +4795,12 @@ access.move_list:
   fr: "L"
   ko: "L"
   th: "L"
+  vi: C
+  it: "N"
+  pl: L
+  uk: С
+  sk: D
+  cs: P
 access.move_tiles:
   en: "V"
   zh-TW: "V"
@@ -2587,6 +4813,66 @@ access.move_tiles:
   fr: "V"
   ko: "V"
   th: "V"
+  vi: L
+  it: A
+  pl: K
+  uk: П
+  sk: R
+  cs: D
+access.move_group:
+  en: "U"
+  zh-TW: "U"
+  zh-CN: "U"
+  de: "V"
+  es: "P"
+  pt-BR: "-"
+  ja: "U"
+  ru: "Г"
+  fr: "-"
+  ko: "U"
+  th: "U"
+  vi: "-"
+  it: "-"
+  pl: G
+  uk: Г
+  sk: U
+  cs: Ř
+access.change_icon:
+  en: "G"
+  zh-TW: "G"
+  zh-CN: "G"
+  de: "Y"
+  es: "G"
+  pt-BR: "H"
+  ja: "G"
+  ru: "З"
+  fr: "A"
+  ko: "G"
+  th: "G"
+  vi: B
+  it: B
+  pl: I
+  uk: А
+  sk: I
+  cs: I
+access.reset_icon:
+  en: "F"
+  zh-TW: "F"
+  zh-CN: "F"
+  de: "H"
+  es: "Z"
+  pt-BR: "U"
+  ja: "F"
+  ru: "А"
+  fr: "B"
+  ko: "F"
+  th: "F"
+  vi: P
+  it: G
+  pl: S
+  uk: Н
+  sk: P
+  cs: V
 access.disconnect:
   en: "D"
   zh-TW: "D"
@@ -2599,6 +4885,12 @@ access.disconnect:
   fr: "D"
   ko: "D"
   th: "D"
+  vi: "N"
+  it: D
+  pl: D
+  uk: В
+  sk: J
+  cs: S
 access.eject:
   en: "E"
   zh-TW: "E"
@@ -2611,6 +4903,12 @@ access.eject:
   fr: "E"
   ko: "E"
   th: "E"
+  vi: G
+  it: S
+  pl: W
+  uk: И
+  sk: "Y"
+  cs: U
 access.format:
   en: "O"
   zh-TW: "O"
@@ -2623,6 +4921,12 @@ access.format:
   fr: "O"
   ko: "O"
   th: "O"
+  vi: H
+  it: F
+  pl: F
+  uk: Ф
+  sk: F
+  cs: F
 access.cleanup:
   en: "C"
   zh-TW: "C"
@@ -2635,6 +4939,12 @@ access.cleanup:
   fr: "N"
   ko: "C"
   th: "C"
+  vi: D
+  it: L
+  pl: O
+  uk: О
+  sk: V
+  cs: "Y"
 access.search_net:
   en: "P"
   zh-TW: "P"
@@ -2647,6 +4957,12 @@ access.search_net:
   fr: "C"
   ko: "P"
   th: "P"
+  vi: V
+  it: I
+  pl: M
+  uk: Л
+  sk: Z
+  cs: Z
 access.forget:
   en: "H"
   zh-TW: "H"
@@ -2659,6 +4975,12 @@ access.forget:
   fr: "S"
   ko: "H"
   th: "H"
+  vi: K
+  it: Q
+  pl: "Y"
+  uk: Ц
+  sk: O
+  cs: O
 access.secure:
   en: "S"
   zh-TW: "S"
@@ -2671,6 +4993,12 @@ access.secure:
   fr: "U"
   ko: "S"
   th: "S"
+  vi: A
+  it: R
+  pl: P
+  uk: З
+  sk: B
+  cs: E
 access.pin_tab:
   en: "P"
   zh-TW: "P"
@@ -2683,6 +5011,12 @@ access.pin_tab:
   fr: "P"
   ko: "P"
   th: "P"
+  vi: G
+  it: F
+  pl: P
+  uk: Т
+  sk: I
+  cs: P
 access.dup_tab:
   en: "D"
   zh-TW: "D"
@@ -2695,6 +5029,12 @@ access.dup_tab:
   fr: "D"
   ko: "D"
   th: "D"
+  vi: H
+  it: P
+  pl: D
+  uk: И
+  sk: D
+  cs: D
 access.close_tab:
   en: "C"
   zh-TW: "C"
@@ -2707,6 +5047,12 @@ access.close_tab:
   fr: "T"
   ko: "C"
   th: "C"
+  vi: "N"
+  it: C
+  pl: Z
+  uk: З
+  sk: K
+  cs: K
 access.close_others:
   en: "O"
   zh-TW: "O"
@@ -2719,6 +5065,12 @@ access.close_others:
   fr: "A"
   ko: "O"
   th: "O"
+  vi: C
+  it: A
+  pl: I
+  uk: І
+  sk: O
+  cs: S
 access.close_all:
   en: "T"
   zh-TW: "T"
@@ -2731,6 +5083,12 @@ access.close_all:
   fr: "S"
   ko: "T"
   th: "T"
+  vi: T
+  it: T
+  pl: W
+  uk: К
+  sk: R
+  cs: V
 access.close_right:
   en: "L"
   zh-TW: "L"
@@ -2743,6 +5101,12 @@ access.close_right:
   fr: "I"
   ko: "L"
   th: "L"
+  vi: P
+  it: S
+  pl: E
+  uk: В
+  sk: V
+  cs: T
 access.close_dups:
   en: "U"
   zh-TW: "U"
@@ -2755,6 +5119,12 @@ access.close_dups:
   fr: "U"
   ko: "U"
   th: "U"
+  vi: L
+  it: D
+  pl: L
+  uk: Н
+  sk: L
+  cs: L
 access.rename_tab:
   en: "M"
   zh-TW: "M"
@@ -2767,6 +5137,12 @@ access.rename_tab:
   fr: "M"
   ko: "M"
   th: "M"
+  vi: I
+  it: R
+  pl: "N"
+  uk: М
+  sk: "N"
+  cs: E
 access.reopen_tab:
   en: "R"
   zh-TW: "R"
@@ -2779,6 +5155,12 @@ access.reopen_tab:
   fr: "R"
   ko: "R"
   th: "R"
+  vi: M
+  it: I
+  pl: O
+  uk: П
+  sk: T
+  cs: Z
 access.unsplit:
   en: "B"
   zh-TW: "B"
@@ -2791,6 +5173,66 @@ access.unsplit:
   fr: "V"
   ko: "B"
   th: "B"
+  vi: Q
+  it: "N"
+  pl: R
+  uk: Р
+  sk: J
+  cs: J
+access.tab_side:
+  en: "S"
+  zh-TW: "S"
+  zh-CN: "S"
+  de: "V"
+  es: "L"
+  pt-BR: "L"
+  ja: "S"
+  ru: "Т"
+  fr: "L"
+  ko: "S"
+  th: "S"
+  vi: S
+  it: "O"
+  pl: S
+  uk: Б
+  sk: E
+  cs: "N"
+access.tab_beside:
+  en: "S"
+  zh-TW: "S"
+  zh-CN: "S"
+  de: "K"
+  es: "J"
+  pt-BR: "L"
+  ja: "S"
+  ru: "Т"
+  fr: "L"
+  ko: "S"
+  th: "S"
+  vi: X
+  it: M
+  pl: K
+  uk: А
+  sk: Z
+  cs: A
+access.tab_copy_side:
+  en: "N"
+  zh-TW: "N"
+  zh-CN: "N"
+  de: "F"
+  es: "B"
+  pt-BR: "B"
+  ja: "N"
+  ru: "К"
+  fr: "O"
+  ko: "N"
+  th: "N"
+  vi: B
+  it: H
+  pl: T
+  uk: Ж
+  sk: A
+  cs: O
 access.close_side:
   en: "S"
   zh-TW: "S"
@@ -2803,6 +5245,12 @@ access.close_side:
   fr: "C"
   ko: "S"
   th: "S"
+  vi: A
+  it: L
+  pl: S
+  uk: С
+  sk: Z
+  cs: A
 access.save_ws:
   en: "W"
   zh-TW: "W"
@@ -2815,6 +5263,12 @@ access.save_ws:
   fr: "E"
   ko: "W"
   th: "W"
+  vi: K
+  it: V
+  pl: J
+  uk: О
+  sk: U
+  cs: U
 access.win_min:
   en: "M"
   zh-TW: "M"
@@ -2827,6 +5281,12 @@ access.win_min:
   fr: "D"
   ko: "M"
   th: "M"
+  vi: T
+  it: D
+  pl: M
+  uk: З
+  sk: I
+  cs: I
 access.win_max:
   en: "A"
   zh-TW: "A"
@@ -2839,6 +5299,12 @@ access.win_max:
   fr: "A"
   ko: "A"
   th: "A"
+  vi: P
+  it: G
+  pl: A
+  uk: Р
+  sk: M
+  cs: M
 access.win_restore:
   en: "E"
   zh-TW: "E"
@@ -2851,6 +5317,12 @@ access.win_restore:
   fr: "S"
   ko: "E"
   th: "E"
+  vi: K
+  it: R
+  pl: P
+  uk: В
+  sk: O
+  cs: O
 access.win_close:
   en: "C"
   zh-TW: "C"
@@ -2863,6 +5335,12 @@ access.win_close:
   fr: "F"
   ko: "C"
   th: "C"
+  vi: S
+  it: C
+  pl: Z
+  uk: О
+  sk: Z
+  cs: A
 access.settings:
   en: "S"
   zh-TW: "S"
@@ -2875,6 +5353,12 @@ access.settings:
   fr: "P"
   ko: "S"
   th: "S"
+  vi: C
+  it: M
+  pl: U
+  uk: Н
+  sk: "N"
+  cs: "N"
 # The Recycle Bin's menu (#844): Delete permanently takes the key a folder's Delete has.
 access.restore:
   en: "E"
@@ -2888,6 +5372,12 @@ access.restore:
   fr: "R"
   ko: "E"
   th: "E"
+  vi: K
+  it: R
+  pl: P
+  uk: В
+  sk: O
+  cs: B
 access.open_from:
   en: "O"
   zh-TW: "O"
@@ -2900,6 +5390,12 @@ access.open_from:
   fr: "O"
   ko: "O"
   th: "O"
+  vi: M
+  it: A
+  pl: O
+  uk: П
+  sk: P
+  cs: O
 access.purge:
   en: "D"
   zh-TW: "D"
@@ -2912,6 +5408,12 @@ access.purge:
   fr: "D"
   ko: "D"
   th: "D"
+  vi: X
+  it: E
+  pl: U
+  uk: Е
+  sk: "N"
+  cs: T
 # Cut in the bin's item menu (#739): its own key, since the file list's Cut key is taken there
 # in German by Open original location.
 access.recycle_cut:
@@ -2926,6 +5428,12 @@ access.recycle_cut:
   fr: "U"
   ko: "T"
   th: "T"
+  vi: C
+  it: T
+  pl: T
+  uk: І
+  sk: V
+  cs: V
 # The Recycle Bin row's menu in the sidebar (#679).
 access.restore_all:
   en: "R"
@@ -2939,6 +5447,12 @@ access.restore_all:
   fr: "T"
   ko: "R"
   th: "R"
+  vi: P
+  it: R
+  pl: W
+  uk: Н
+  sk: O
+  cs: O
 access.empty_bin:
   en: "E"
   zh-TW: "E"
@@ -2951,3 +5465,9 @@ access.empty_bin:
   fr: "V"
   ko: "E"
   th: "E"
+  vi: D
+  it: S
+  pl: K
+  uk: О
+  sk: V
+  cs: V

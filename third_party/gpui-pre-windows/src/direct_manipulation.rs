@@ -22,7 +22,9 @@ pub(crate) struct DirectManipulationHandler {
     manager: IDirectManipulationManager,
     update_manager: IDirectManipulationUpdateManager,
     viewport: IDirectManipulationViewport,
-    _handler_cookie: u32,
+    handler_cookie: u32,
+    /// Arke: [`Self::release`] ran; nothing is asked of Direct Manipulation after it.
+    released: Cell<bool>,
     window: HWND,
     scale_factor: Rc<Cell<f32>>,
     pending_events: Rc<RefCell<Vec<PlatformInput>>>,
@@ -86,7 +88,8 @@ impl DirectManipulationHandler {
                 manager,
                 update_manager,
                 viewport,
-                _handler_cookie: handler_cookie,
+                handler_cookie,
+                released: Cell::new(false),
                 window,
                 scale_factor,
                 pending_events,
@@ -100,6 +103,9 @@ impl DirectManipulationHandler {
     }
 
     pub fn on_pointer_hit_test(&self, wparam: WPARAM) {
+        if self.released.get() {
+            return;
+        }
         unsafe {
             let pointer_id = wparam.loword() as u32;
             let mut pointer_type = POINTER_INPUT_TYPE::default();
@@ -111,8 +117,31 @@ impl DirectManipulationHandler {
     }
 
     pub fn update(&self) {
+        if self.released.get() {
+            return;
+        }
         unsafe {
             self.update_manager.Update(None).log_err();
+        }
+    }
+
+    /// Arke: stops any gesture and lets Direct Manipulation go of the window, in the order it
+    /// expects: the viewport stopped and its event handler removed before it is abandoned, then
+    /// the manager deactivated for the window. Called from `WM_DESTROY`, while the window still
+    /// exists (`release_window_resources`); upstream did it only as the window's state was
+    /// dropped, after the window was gone, and never removed the handler, whose callbacks go
+    /// through that window (#1409). Once: later calls, and the drop, do nothing.
+    pub fn release(&self) {
+        if self.released.replace(true) {
+            return;
+        }
+        unsafe {
+            self.viewport.Stop().log_err();
+            self.viewport
+                .RemoveEventHandler(self.handler_cookie)
+                .log_err();
+            self.viewport.Abandon().log_err();
+            self.manager.Deactivate(self.window).log_err();
         }
     }
 
@@ -130,11 +159,8 @@ impl DirectManipulationHandler {
 
 impl Drop for DirectManipulationHandler {
     fn drop(&mut self) {
-        unsafe {
-            self.viewport.Stop().log_err();
-            self.viewport.Abandon().log_err();
-            self.manager.Deactivate(self.window).log_err();
-        }
+        // Arke: a window that got `WM_DESTROY` has done this already.
+        self.release();
     }
 }
 

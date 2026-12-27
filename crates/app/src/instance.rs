@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Single instance and background residency.
 //!
 //! The first Arke creates a named pipe and stays resident after its last window closes. Later
@@ -37,6 +41,23 @@ pub(crate) use crate::platform::sys::{
 /// `arke.exe --new-window [path]`: a window of its own even in single window mode.
 pub(crate) const NEW_WINDOW_ARG: &str = "--new-window";
 
+/// Before a place that is no folder on the disk (a phone, a server, a place in an archive), in
+/// Arke's own spelling: it is shown as it is. Without it `mtp://…` reads as a folder argument
+/// Arke can't show and goes to File Explorer, which asks for an app to open the link.
+pub(crate) const PLACE_ARG: &str = "--place";
+
+/// What [`open_new_window`] starts Arke with.
+fn new_window_args(path: Option<&Path>) -> Vec<std::ffi::OsString> {
+    let mut args = vec![NEW_WINDOW_ARG.into()];
+    if let Some(path) = path {
+        if arke_core::site::off_disk(path) {
+            args.push(PLACE_ARG.into());
+        }
+        args.push(path.into());
+    }
+    args
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OpenRequest {
     pub(crate) path: Option<PathBuf>,
@@ -49,8 +70,9 @@ pub(crate) struct OpenRequest {
     /// A window of its own even in single window mode ("Open in new window", the jump list's
     /// New window)
     pub(crate) new_window: bool,
-    /// Asked for by the shell through the folder handler (`folder_com.rs`), not by a launch: only
-    /// for the log, which says where a window came from.
+    /// Asked for by the shell through the folder handler (`folder_com.rs`), not by a launch: the
+    /// log says where a window came from, and single window mode overrides `new_window` there
+    /// (`open_request::handle_open`).
     pub(crate) from_handler: bool,
 }
 
@@ -94,6 +116,11 @@ pub(crate) enum Request {
 /// The status byte that answers [`Request::Quit`] when file operations are running: Arke quits
 /// once they are done (#1078).
 pub(crate) const QUITS_LATER: u8 = 2;
+
+/// The status byte that answers [`Request::Quit`] while the update Arke started as administrator
+/// runs: Arke stays and starts the new version itself once that ends, so the installer that asked
+/// needn't wait for it to be gone (#2165).
+pub(crate) const STAYS_FOR_UPDATE: u8 = 3;
 
 /// What the resident process answers a request with.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -308,12 +335,9 @@ pub(crate) fn open_new_window(path: Option<PathBuf>) {
     NEW_WINDOWS.with(|asked| asked.borrow_mut().push(path));
     #[cfg(not(test))]
     crate::explorer::spawn_thread("new-window", move || {
-        let spawned = std::env::current_exe().and_then(|exe| {
+        let spawned = crate::paths::own_exe().and_then(|exe| {
             let mut command = std::process::Command::new(exe);
-            command.arg(NEW_WINDOW_ARG);
-            if let Some(path) = &path {
-                command.arg(path);
-            }
+            command.args(new_window_args(path.as_deref()));
             command.spawn()
         });
         match spawned {
@@ -346,6 +370,25 @@ pub(crate) fn take_new_windows() -> Vec<Option<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Open in new window" on a phone or server folder: the Arke started for it takes the place
+    /// as it is, not as a link to hand to File Explorer.
+    #[test]
+    fn a_new_window_keeps_a_place_that_is_on_no_disk() {
+        for place in [
+            "mtp://Phone/Internal%20storage/DCIM",
+            "sftp://me@host/home/me",
+            "https://host/dav",
+        ] {
+            let args =
+                crate::cli::parse_args_from(new_window_args(Some(Path::new(place))).into_iter());
+            assert!(args.new_window && args.own_place, "{place}");
+            let shown = arke_core::site::canonical(PathBuf::from(place));
+            assert_eq!(args.path, Some(shown), "{place}");
+        }
+        let folder = new_window_args(Some(Path::new(r"C:\work")));
+        assert!(!crate::cli::parse_args_from(folder.into_iter()).own_place);
+    }
 
     #[test]
     fn protocol_round_trip() {

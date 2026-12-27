@@ -1,11 +1,16 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "External copy program" and "External preview program": copies and moves, or Space, handed to
 //! a program the user names, through one generic command line. There is no code for any one
 //! program; `legacy_tools.rs` only converts the TeraCopy and QuickLook switches of older versions.
 //!
 //! A setting is a command line: the program, then its argument template, for example
 //! `"C:\Program Files\TeraCopy\TeraCopy.exe" {op} *{list} {dest}`. The program is the quoted text
-//! at the start; unquoted, it runs up to the first `.exe` followed by a space or the end (so a
-//! pasted `C:\Program Files\...\x.exe` works), or else up to the first space.
+//! at the start; unquoted, it runs up to the first `.exe`, `.bat`, `.cmd` or `.ps1` followed by a
+//! space or the end (so a pasted `C:\Program Files\...\x.exe` works), or else up to the first
+//! space.
 //!
 //! Placeholders in the template:
 //! - `{file}` (preview): the item Space was pressed on.
@@ -16,18 +21,25 @@
 //! - `{dest}` (copy): the destination folder.
 //! - `{op}` (copy): `Copy` or `Move`. Moves go to the program only when the template has `{op}`,
 //!   since it couldn't tell them from copies otherwise; without it Arke moves by itself.
-//! - `{sid}` (both): the current user's SID as text, for programs that name things after it.
+//! - `{sid}` (all): the current user's SID as text, for programs that name things after it.
 //! - `{{` and `}}`: a literal `{` or `}`.
 //!
 //! A template without any path placeholder gets them at the end: `{file}` for preview,
 //! `{sources} {dest}` for copy. Any other text is passed as written.
+//!
+//! The user's own commands (`custom_commands.rs`) are written the same way, with `{file}` (the
+//! one item), `{sources}`, `{list}` and `{dir}`, the folder shown. They differ in three things:
+//! nothing is added to a template without a placeholder, `%NAME%` is an environment variable, and
+//! a placeholder may be inside quotes (`"{file}"`, `"{file}.bak"`), where paths bring none.
 //!
 //! Every path is quoted so that any Windows command-line parser reads it back the same: in double
 //! quotes, except a drive root (`D:\`), which goes bare because `\"` reads as an escaped quote to
 //! programs that follow the C runtime's rules; folders lose a trailing backslash. A Windows path
 //! can't contain `"`, so nothing inside the quotes needs escaping (a path that has one is
 //! refused). The program is started directly with this command line (`CreateProcess`), never
-//! through `cmd` or another shell, so `&`, `|`, `%` and `^` in names mean nothing.
+//! through `cmd` or another shell, so `&`, `|`, `%` and `^` in names mean nothing. Windows Terminal
+//! takes a `;` for the end of a command, so for it one in a path is escaped
+//! (`arke_platform::terminal`).
 //!
 //! # Named pipe form (preview only)
 //!
@@ -59,6 +71,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use arke_platform::terminal::argument;
+
 use crate::shell::{FileOp, Shell, ShellError};
 
 /// List files older than this are left over from earlier hand-offs and removed.
@@ -73,6 +87,8 @@ pub(crate) enum Use {
     Copy,
     /// Space: `{file}`.
     Preview,
+    /// A command of the user's own on what is selected: `{file}`, `{sources}`, `{list}`, `{dir}`.
+    Items,
 }
 
 /// One part of an argument template.
@@ -174,7 +190,7 @@ impl Command {
             return Err(TemplateError::NoProgram);
         }
         let mut pieces = template(args.trim(), usage)?;
-        if !pieces.iter().any(Piece::is_path) {
+        if usage != Use::Items && !pieces.iter().any(Piece::is_path) {
             let space = || Piece::Text(" ".to_owned());
             if !pieces.is_empty() {
                 pieces.push(space());
@@ -182,6 +198,7 @@ impl Command {
             match usage {
                 Use::Preview => pieces.push(Piece::File),
                 Use::Copy => pieces.extend([Piece::Sources, space(), Piece::Dest]),
+                Use::Items => {}
             }
         }
         Ok(Self {
@@ -263,16 +280,29 @@ impl Command {
                         if ix > 0 {
                             out.push(" ");
                         }
-                        out.push(quote(source)?);
+                        out.push(self.quoted(source)?);
                     }
                 }
-                Piece::List => push_quoted(&mut out, paths.list)?,
-                Piece::Dest => push_quoted(&mut out, paths.dest)?,
-                Piece::File => push_quoted(&mut out, paths.file)?,
+                Piece::List => self.push_quoted(&mut out, paths.list)?,
+                Piece::Dest => self.push_quoted(&mut out, paths.dest)?,
+                Piece::File => self.push_quoted(&mut out, paths.file)?,
                 Piece::Sid => out.push(paths.sid.ok_or(TemplateError::NoSid)?),
             }
         }
         Ok(out)
+    }
+
+    /// `path` as an argument of the program: [`quote`]d, and as Windows Terminal takes it when
+    /// that is the program.
+    fn quoted(&self, path: &Path) -> Result<OsString, TemplateError> {
+        Ok(argument(&self.program, quote(path)?))
+    }
+
+    fn push_quoted(&self, out: &mut OsString, path: Option<&Path>) -> Result<(), TemplateError> {
+        if let Some(path) = path {
+            out.push(self.quoted(path)?);
+        }
+        Ok(())
     }
 
     /// Starts the program for a copy or move: writes the list file first if the template has
@@ -292,6 +322,116 @@ impl Command {
             .ok_or(ShellError::Unsupported)??;
         shell.run_program(&self.program, &args)
     }
+
+    /// Whether the template is about one item: it has `{file}` and nothing that takes several.
+    pub(crate) fn takes_one(&self) -> bool {
+        self.pieces.contains(&Piece::File)
+            && !self.pieces.contains(&Piece::Sources)
+            && !self.pieces.contains(&Piece::List)
+    }
+
+    /// The arguments for `items` in the folder `dir` (`list`: the list file, when the template
+    /// has `{list}`).
+    pub(crate) fn item_args(
+        &self,
+        items: &[PathBuf],
+        dir: &Path,
+        list: Option<&Path>,
+    ) -> Result<OsString, TemplateError> {
+        let mut out = OsString::new();
+        // Inside quotes the user wrote.
+        let mut open = false;
+        for (ix, piece) in self.pieces.iter().enumerate() {
+            let paths: Vec<&Path> = match piece {
+                Piece::Text(text) => {
+                    open ^= text.matches('"').count() % 2 == 1;
+                    out.push(text);
+                    continue;
+                }
+                Piece::Sid => {
+                    out.push(self.sid().ok_or(TemplateError::NoSid)?);
+                    continue;
+                }
+                Piece::Op => continue,
+                Piece::Sources => items.iter().map(PathBuf::as_path).collect(),
+                Piece::File => items.first().map(PathBuf::as_path).into_iter().collect(),
+                Piece::List => list.into_iter().collect(),
+                Piece::Dest => vec![dir],
+            };
+            if open {
+                let next = self.pieces.get(ix + 1);
+                let closed = matches!(next, Some(Piece::Text(text)) if text.starts_with('"'));
+                out.push(argument(&self.program, within_quotes(&paths, closed)?));
+                continue;
+            }
+            for (ix, path) in paths.into_iter().enumerate() {
+                if ix > 0 {
+                    out.push(" ");
+                }
+                out.push(self.quoted(path)?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Starts a command of the user's own on `items` in the folder `dir`. Returns once it has
+    /// started. Background thread.
+    pub(crate) fn run_on(
+        &self,
+        shell: &dyn Shell,
+        items: &[PathBuf],
+        dir: &Path,
+    ) -> Result<(), ShellError> {
+        // The variables of what the user wrote, before any path is in it.
+        let expand = |text: &str| {
+            if text.contains('%') {
+                shell.expand_env(text)
+            } else {
+                text.to_owned()
+            }
+        };
+        let filled = Self {
+            program: PathBuf::from(expand(&self.program.to_string_lossy())),
+            pieces: self
+                .pieces
+                .iter()
+                .map(|piece| match piece {
+                    Piece::Text(text) => Piece::Text(expand(text)),
+                    other => other.clone(),
+                })
+                .collect(),
+        };
+        let list = if self.pieces.contains(&Piece::List) {
+            Some(write_list(items)?)
+        } else {
+            None
+        };
+        let args = filled.item_args(items, dir, list.as_deref())?;
+        shell.run_command(&filled.program, &args, dir)
+    }
+}
+
+/// `paths` for a place already inside quotes, which one reader takes as one argument with the text
+/// around it: several close those quotes between them. `closed`: a quote comes right after.
+fn within_quotes(paths: &[&Path], closed: bool) -> Result<OsString, TemplateError> {
+    const BACKSLASH: u16 = 0x5C;
+    const QUOTE: u16 = 0x22;
+    let mut out = OsString::new();
+    for (ix, path) in paths.iter().enumerate() {
+        if ix > 0 {
+            out.push("\" \"");
+        }
+        let quoted = crate::platform::sys::os_str_to_wide(&quote(path)?);
+        let bare = (quoted.strip_prefix(&[QUOTE]))
+            .and_then(|rest| rest.strip_suffix(&[QUOTE]))
+            .unwrap_or(&quoted);
+        out.push(crate::platform::sys::os_string_from_wide(bare));
+        // `D:\` before a quote would escape it.
+        if bare.last() == Some(&BACKSLASH) && (closed || ix + 1 < paths.len()) {
+            out.push("\\");
+        }
+    }
+    Ok(out)
 }
 
 /// The pipe form starts with this (any letter case).
@@ -537,13 +677,14 @@ fn split_program(line: &str) -> (&str, &str) {
     }
     // Lowercasing ASCII keeps every byte where it was, so offsets match `line`.
     let lower = line.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(at) = lower[from..].find(".exe") {
-        let end = from + at + ".exe".len();
-        if lower[end..].chars().next().is_none_or(char::is_whitespace) {
-            return line.split_at(end);
-        }
-        from = end;
+    let end = [".exe", ".bat", ".cmd", ".ps1"]
+        .iter()
+        .flat_map(|ending| lower.match_indices(ending))
+        .map(|(at, ending)| at + ending.len())
+        .filter(|end| lower[*end..].chars().next().is_none_or(char::is_whitespace))
+        .min();
+    if let Some(end) = end {
+        return line.split_at(end);
     }
     line.split_once(char::is_whitespace).unwrap_or((line, ""))
 }
@@ -594,20 +735,13 @@ fn template(text: &str, usage: Use) -> Result<Vec<Piece>, TemplateError> {
 fn placeholder(name: &str, usage: Use) -> Option<Piece> {
     Some(match (usage, name) {
         (_, "sid") => Piece::Sid,
-        (Use::Preview, "file") => Piece::File,
+        (Use::Preview | Use::Items, "file") => Piece::File,
         (Use::Copy, "op") => Piece::Op,
-        (Use::Copy, "sources") => Piece::Sources,
-        (Use::Copy, "list") => Piece::List,
-        (Use::Copy, "dest") => Piece::Dest,
+        (Use::Copy | Use::Items, "sources") => Piece::Sources,
+        (Use::Copy | Use::Items, "list") => Piece::List,
+        (Use::Copy, "dest") | (Use::Items, "dir") => Piece::Dest,
         _ => return None,
     })
-}
-
-fn push_quoted(out: &mut OsString, path: Option<&Path>) -> Result<(), TemplateError> {
-    if let Some(path) = path {
-        out.push(quote(path)?);
-    }
-    Ok(())
 }
 
 /// One path as an argument (see the module notes): quoted, a drive root bare, no trailing
@@ -723,6 +857,110 @@ mod tests {
             sources: sources.iter().map(PathBuf::from).collect(),
             dest: PathBuf::from(dest),
         }
+    }
+
+    /// `line`, a command of the user's own, filled for `items` in `C:\here`.
+    fn items(line: &str, items: &[&str]) -> String {
+        let items: Vec<PathBuf> = items.iter().map(PathBuf::from).collect();
+        Command::parse(line, Use::Items)
+            .expect("not empty")
+            .expect("valid")
+            .item_args(&items, Path::new(r"C:\here"), None)
+            .expect("expands")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[test]
+    fn a_command_of_the_users_own_gets_what_it_names_and_no_more() {
+        let two = [r"C:\here\a b.txt", r"C:\here\c.txt"];
+        assert_eq!(items("wt -d {dir}", &two), r#"-d "C:\here""#);
+        assert_eq!(items("code -n", &two), "-n");
+        assert_eq!(
+            items("code {sources}", &two),
+            r#""C:\here\a b.txt" "C:\here\c.txt""#
+        );
+        assert_eq!(items("vim {file}", &two[..1]), r#""C:\here\a b.txt""#);
+    }
+
+    /// Paths bring their quotes, except where the user already wrote some: they stay one argument
+    /// with the text beside them.
+    #[test]
+    fn quotes_around_a_placeholder_arent_doubled() {
+        let one = [r"C:\here\a b.txt"];
+        assert_eq!(items(r#"x "{file}""#, &one), r#""C:\here\a b.txt""#);
+        assert_eq!(
+            items(r#"x -a "{file}" -b "{dir}" c"#, &one),
+            r#"-a "C:\here\a b.txt" -b "C:\here" c"#
+        );
+        assert_eq!(
+            items(r#"x "one" {file} "two""#, &one),
+            r#""one" "C:\here\a b.txt" "two""#
+        );
+        assert_eq!(
+            items(r#"x "-o{file}.bak""#, &one),
+            r#""-oC:\here\a b.txt.bak""#
+        );
+        assert_eq!(
+            items(r#"x "{sources}""#, &[r"C:\a b", r"D:\"]),
+            r#""C:\a b" "D:\\""#
+        );
+    }
+
+    /// Windows Terminal would take a `;` in a folder's name for the end of its command and run the
+    /// rest as another; one the user wrote still is that.
+    #[test]
+    #[cfg_attr(not(windows), ignore = "Windows' terminal")]
+    fn a_semicolon_in_a_path_doesnt_end_windows_terminals_command() {
+        let one = [r"C:\x;calc"];
+        assert_eq!(items("wt -d {file}", &one), r#"-d "C:\x\;calc""#);
+        assert_eq!(
+            items(
+                r#""C:\Apps\WindowsTerminal.exe" -d "{file}" ; nt -d {dir}"#,
+                &one
+            ),
+            r#"-d "C:\x\;calc" ; nt -d "C:\here""#
+        );
+        assert_eq!(items("code {file}", &one), r#""C:\x;calc""#);
+        assert_eq!(
+            preview("wt.exe -d {file}")
+                .preview_args(Path::new(r"C:\x;calc"))
+                .unwrap(),
+            OsString::from(r#"-d "C:\x\;calc""#)
+        );
+    }
+
+    #[test]
+    fn a_command_about_one_item_says_so() {
+        let one = |line: &str| {
+            Command::parse(line, Use::Items)
+                .expect("not empty")
+                .expect("valid")
+                .takes_one()
+        };
+        assert!(one("x {file}"));
+        assert!(one("x {file} {dir}"));
+        assert!(!one("x {sources}"));
+        assert!(!one("x {file} {list}"));
+        assert!(!one("x"));
+    }
+
+    #[test]
+    fn a_pasted_script_with_spaces_in_its_path_is_the_program() {
+        let script = |line: &str| {
+            Command::parse(line, Use::Items)
+                .expect("not empty")
+                .expect("valid")
+                .program
+        };
+        assert_eq!(
+            script(r"C:\My Scripts\go.ps1 {file}"),
+            PathBuf::from(r"C:\My Scripts\go.ps1")
+        );
+        assert_eq!(
+            script(r"C:\My Scripts\go.bat x.exe"),
+            PathBuf::from(r"C:\My Scripts\go.bat")
+        );
     }
 
     #[test]

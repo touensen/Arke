@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Tests of roots that can't be listed (#1499): the rest is indexed, and nothing rebuilds over and
 //! over because of them.
 

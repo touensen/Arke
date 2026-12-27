@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Renaming the item in the window, by the same steps as in the list: a new extension is asked
 //! about first, the rename runs as the list's does, tabs and favorites follow it, and one refused
 //! for lack of permission is offered as administrator (#586). What there is to ask is asked in
@@ -5,8 +9,8 @@
 
 use arke_core::filetype::{FileKind, file_kind};
 use gpui::{
-    AnyElement, ClickEvent, Context, MouseDownEvent, Window, anchored, deferred, point, prelude::*,
-    px,
+    AnyElement, App, ClickEvent, Context, MouseDownEvent, Window, anchored, deferred, point,
+    prelude::*, px,
 };
 use rust_i18n::t;
 
@@ -96,7 +100,7 @@ impl Properties {
         if new_extension && warn {
             self.ask_about_rename(op, About::Extension, cx);
         } else {
-            self.run_rename(op, false, window);
+            self.run_rename(op, false, window, cx);
         }
     }
 
@@ -106,9 +110,9 @@ impl Properties {
         cx.notify();
     }
 
-    fn run_rename(&mut self, op: FileOp, as_admin: bool, window: &Window) {
+    fn run_rename(&mut self, op: FileOp, as_admin: bool, window: &Window, cx: &App) {
         self.rename.running = true;
-        let env = JobEnv::outside_pane(&self.services, Explorer::owner_from(window));
+        let env = JobEnv::outside_pane(&self.services, Explorer::owner_from(window), cx);
         let tx = self.tx.clone();
         spawn_thread("properties-rename", move || {
             let end = env.rename(&op, as_admin);
@@ -186,13 +190,13 @@ impl Properties {
         match &mut ask.about {
             About::Extension => {
                 self.rename.ask = None;
-                self.run_rename(op, false, window);
+                self.run_rename(op, false, window, cx);
             }
             About::Admin { waiting, .. } => {
                 if std::mem::replace(waiting, true) {
                     return;
                 }
-                self.run_rename(op, true, window);
+                self.run_rename(op, true, window, cx);
             }
         }
         cx.notify();
@@ -222,6 +226,8 @@ impl Properties {
         match button {
             ConfirmButton::Ok => self.rename_yes(window, cx),
             ConfirmButton::Cancel => self.rename_no(cx),
+            // It has only those two.
+            ConfirmButton::Between => {}
         }
     }
 

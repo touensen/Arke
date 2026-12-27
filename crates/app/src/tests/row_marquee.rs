@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Where a press and drag on a row starts decides what it does, as in File Explorer (#917, #871):
 //! on the item's icon or on the text of one of its cells it drags the item; on the row's blank
 //! space (after a short name, the empty part of the right-aligned Size cell) it draws a marquee,
@@ -209,7 +213,7 @@ fn a_selected_row_drags_from_its_blank_space(cx: &mut TestAppContext) {
     press_and_move(&view, cx, second);
     assert!(cx.update(|_, cx| cx.has_active_drag()), "the files drag");
     assert!(!view.update(cx, |v, _| v.marquee_started_for_test()));
-    let dragged = view.update(cx, |v, _| v.dragged(1, false).paths.len());
+    let dragged = view.update(cx, |v, _| v.dragged(1, None).paths.len());
     assert_eq!(dragged, 3, "all the selected files");
     release(&view, cx, second);
 
@@ -246,7 +250,7 @@ fn a_ctrl_drag_takes_the_whole_selection(cx: &mut TestAppContext) {
         cx.simulate_mouse_move(to, Some(MouseButton::Left), ctrl);
         cx.run_until_parked();
         assert!(cx.update(|_, cx| cx.has_active_drag()), "the files drag");
-        assert_eq!(view.update(cx, |v, _| v.dragged(1, false).paths.len()), 3);
+        assert_eq!(view.update(cx, |v, _| v.dragged(1, None).paths.len()), 3);
         cx.simulate_keystrokes("escape");
         cx.simulate_mouse_up(to, MouseButton::Left, ctrl);
         cx.run_until_parked();

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! File operations on Linux: copying, moving, renaming, deleting (to the trash or for good), new
 //! folders and files, and undoing them. There is no system copy engine to hand them to, so they
 //! run here, item by item. Name conflicts are settled with the user before ([`SettledOp`]) and
@@ -145,9 +149,7 @@ pub fn run_with(
     let mut cancelled = false;
     match op {
         FileOp::Delete { paths, recycle } => {
-            progress
-                .work_total
-                .store(paths.len() as u64, Ordering::Relaxed);
+            progress.set_work_total(paths.len() as u64, false);
             for path in paths {
                 if run.cancelled() {
                     cancelled = true;
@@ -245,9 +247,7 @@ pub fn undo(
     words: &Words,
 ) -> Result<OpOutcome, PlatformError> {
     let mut run = Run::new(progress, words, Rules::USER);
-    progress
-        .work_total
-        .store(undo.len() as u64, Ordering::Relaxed);
+    progress.set_work_total(undo.len() as u64, false);
     match undo {
         Undo::PutBack(items) => {
             if let Some(gone) = items
@@ -344,7 +344,7 @@ impl<'a> Run<'a> {
     fn item_done(&self) {
         if !self.in_bytes {
             self.progress.done.fetch_add(1, Ordering::Relaxed);
-            self.progress.work_done.fetch_add(1, Ordering::Relaxed);
+            self.progress.add_work_done(1);
         }
     }
 
@@ -358,7 +358,7 @@ impl<'a> Run<'a> {
     /// `n` more bytes written.
     fn wrote(&self, n: u64) {
         if self.in_bytes {
-            self.progress.work_done.fetch_add(n, Ordering::Relaxed);
+            self.progress.add_work_done(n);
         }
     }
 
@@ -988,17 +988,15 @@ fn start(items: &[Placed], is_move: bool, progress: &Arc<OpProgress>) -> bool {
         .map(|item| item.source.clone())
         .collect();
     if copied.is_empty() {
-        progress
-            .work_total
-            .store(items.len() as u64, Ordering::Relaxed);
+        progress.set_work_total(items.len() as u64, false);
         return false;
     }
-    progress.work_in_bytes.store(true, Ordering::Relaxed);
+    progress.set_work_total(0, true);
     let progress = Arc::clone(progress);
     crate::spawn_thread("op-size", move || {
         if let Some(total) = tree_size(&copied) {
             progress.bytes_total.store(total, Ordering::Relaxed);
-            progress.work_total.store(total, Ordering::Relaxed);
+            progress.set_work_total(total, true);
         }
     });
     true
@@ -1719,8 +1717,8 @@ mod tests {
         check_tree(&dest.join("dir"), then);
         assert_eq!(names(&dest), ["dir"], "no temporary file left");
         assert_eq!(undo, Some(Undo::Remove(vec![dest.join("dir")])));
-        assert!(progress.work_in_bytes.load(Ordering::Relaxed));
-        assert!(progress.work_done.load(Ordering::Relaxed) >= (RANGE_STEP + 5) as u64);
+        assert!(progress.work().in_bytes);
+        assert!(progress.work().done >= (RANGE_STEP + 5) as u64);
         assert_eq!(
             progress.done.load(Ordering::Relaxed),
             6,

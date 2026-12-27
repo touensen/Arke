@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Compression methods and passwords (#341, #346): every method the zip and 7z tools people use
 //! write, and archives that ask for a password.
 //!
@@ -67,11 +71,11 @@ use zip::CompressionMethod;
 
 const BODY: &[u8] = b"Arke reads this back unchanged. ";
 
-fn body() -> Vec<u8> {
+pub(super) fn body() -> Vec<u8> {
     BODY.repeat(500)
 }
 
-fn fixture(name: &str) -> PathBuf {
+pub(super) fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src/archive/tests/fixtures")
         .join(name)
@@ -231,17 +235,11 @@ fn an_item_stops_at_the_size_the_archive_gives() {
     let cancel = AtomicBool::new(false);
     let options = opts(&cancel, &|_| {});
     let path = sb.0.join("a.bin");
-    let err = write_new_file(
-        &path,
-        &[7u8; 100][..],
-        Some(10),
-        None,
-        &mut |_| {},
-        &options,
-    );
+    let new = (Some(10), None, &mark::NO_MARK);
+    let err = write_new_file(&path, &[7u8; 100][..], new, &mut |_| {}, &options);
     assert!(matches!(err, Err(ArchiveError::Read { .. })));
     assert!(!path.exists(), "nothing of it is left");
-    let done = write_new_file(&path, &[7u8; 10][..], Some(10), None, &mut |_| {}, &options);
+    let done = write_new_file(&path, &[7u8; 10][..], new, &mut |_| {}, &options);
     assert!(matches!(done, Ok(Written::Done)));
     assert_eq!(fs::read(&path).unwrap().len(), 10);
 }
@@ -268,14 +266,8 @@ fn extracting_stops_before_the_drive_fills() {
     };
     let big = sb.0.join("big.bin");
     let size = SPACE_CHECK_EVERY;
-    let result = write_new_file(
-        &big,
-        io::repeat(1).take(size),
-        Some(size),
-        None,
-        &mut |_| {},
-        &options,
-    );
+    let new = (Some(size), None, &mark::NO_MARK);
+    let result = write_new_file(&big, io::repeat(1).take(size), new, &mut |_| {}, &options);
     assert!(disk_full(result));
     assert!(!big.exists());
     // Small ones, of no stated size: the room left is asked about as they add up.
@@ -283,14 +275,9 @@ fn extracting_stops_before_the_drive_fills() {
     let mut stopped = false;
     for i in 0..(SPACE_CHECK_EVERY / (4 << 20) + 2) {
         let path = sb.0.join(format!("small{i}.bin"));
-        if disk_full(write_new_file(
-            &path,
-            io::repeat(1).take(4 << 20),
-            None,
-            None,
-            &mut |_| {},
-            &options,
-        )) {
+        let small = io::repeat(1).take(4 << 20);
+        let new = (None, None, &mark::NO_MARK);
+        if disk_full(write_new_file(&path, small, new, &mut |_| {}, &options)) {
             stopped = true;
             break;
         }
@@ -299,6 +286,7 @@ fn extracting_stops_before_the_drive_fills() {
     // Elsewhere, with room, nothing stops.
     let roomy = Sandbox::new("roomy");
     let path = roomy.0.join("a.bin");
-    let done = write_new_file(&path, &[1u8; 10][..], Some(10), None, &mut |_| {}, &options);
+    let new = (Some(10), None, &mark::NO_MARK);
+    let done = write_new_file(&path, &[1u8; 10][..], new, &mut |_| {}, &options);
     assert!(matches!(done, Ok(Written::Done)));
 }

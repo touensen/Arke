@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The 12-05 top layout: the tab strip in the title bar (tabs on top) and the navigation group
 //! at the title bar's start (`workspace/title_bar.rs`). With the tabs there the title row holds
 //! them, the strip's own row goes, and the search moves into each pane's path box
@@ -131,9 +135,10 @@ fn open_tabs(ws: &Entity<Workspace>, cx: &mut VisualTestContext, count: usize) {
 
 // ───────────────────────── The rows of each layout ─────────────────────────
 
-/// Mockup Ⓐ: the title row holds the Workspaces button, the tabs, "+" right after them, the drag
-/// area and the window buttons; the pane row comes right under it, its path box ending in a
-/// magnifier; no search box in the title row and no row of its own for the strip.
+/// Mockup Ⓐ: the title row holds the tabs, "+" right after them, the drag area and the window
+/// buttons; the pane row comes right under it, its path box ending in a magnifier; no search box
+/// in the title row and no row of its own for the strip. The workspaces are in the sidebar's
+/// bottom row.
 #[gpui::test]
 fn tabs_in_the_title_bar_share_its_row(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
@@ -144,11 +149,7 @@ fn tabs_in_the_title_bar_share_its_row(cx: &mut TestAppContext) {
         strip.top() >= title.top() - px(0.5) && strip.bottom() <= title.bottom() + px(0.5),
         "the tabs are in the title row: {strip:?} in {title:?}"
     );
-    let workspaces = bounds(cx, "open-workspaces");
-    assert!(
-        workspaces.right() <= strip.left() + px(0.5),
-        "the Workspaces button is left of the tabs"
-    );
+    assert!(!drawn(cx, "open-workspaces") && drawn(cx, "foot-save-workspace"));
     let tab = bounds(cx, "tab-0");
     let plus = bounds(cx, "strip-new-tab");
     assert!(
@@ -625,7 +626,6 @@ fn a_narrow_window_keeps_the_drag_area(cx: &mut TestAppContext) {
         "the tabs shrank first: {tab:?}"
     );
 
-    let workspaces_shown = drawn(cx, "open-workspaces");
     let at = bounds(cx, "all-tabs").center();
     click(cx, at);
     let labels = super::side_menus::labels(cx).expect("the list opens");
@@ -635,12 +635,7 @@ fn a_narrow_window_keeps_the_drag_area(cx: &mut TestAppContext) {
         "every tab is listed: {labels:?}"
     );
     assert!(labels.iter().any(|l| l == "reports"), "{labels:?}");
-    let workspaces = t!("workspaces.title").into_owned();
-    assert_eq!(
-        labels.iter().any(|l| l.starts_with(&workspaces)),
-        !workspaces_shown,
-        "the Workspaces button is in the row or in the list: {labels:?}"
-    );
+
     // A tab picked in the list becomes the active one.
     let pick = labels
         .iter()

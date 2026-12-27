@@ -311,6 +311,11 @@ impl A11y {
     pub(crate) fn debug_tree_json(&self) -> Option<String> {
         self.debug.to_json()
     }
+
+    /// Arke: see [`crate::Window::set_a11y_debug_tree`].
+    pub(crate) fn set_debug_tree(&mut self, enabled: bool) {
+        self.debug.set_enabled(enabled);
+    }
 }
 
 /// Builder API for synthetic children. See the docs for

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! `arke [folder] --bench list [--bench-out file]`: list and sort a folder of 100,000 items,
 //! headless, and report the timings and the peak memory. It is the CI performance gate's
 //! benchmark (`.github/workflows/perf.yml`); no window or GPU is needed.
@@ -8,6 +12,9 @@
 //! - The listing and the sort are the ones the app uses: [`RealFs::read_dir`] and
 //!   [`SortSpec::sort`] (Name, ascending, folders first). Settings, logs and the user's folders
 //!   are not touched.
+//! - The `service_` lines are the same folder listed by [`DirService`], as a window does it (the
+//!   hiding rules, the snapshots of a slow folder, the sort keys), and what giving the list up
+//!   again costs: the medians of [`ROUNDS`] listings, after the one above has warmed the cache.
 //! - Output is `key: value` lines, to the launching terminal like `--bench index`, and appended
 //!   to `--bench-out` when given.
 
@@ -15,10 +22,12 @@ use std::fmt::Write as _;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arke_core::fs::{Fs as _, RealFs};
 use arke_core::sort::SortSpec;
+use arke_core::{DirService, IoEvent, ListOptions};
 
 use crate::bench_index::{console, peak_working_set};
 
@@ -28,6 +37,8 @@ const ITEMS: usize = 100_000;
 const FOLDER_EVERY: usize = 10;
 /// Threads creating the files.
 const WRITERS: usize = 4;
+/// Listings through [`DirService`].
+const ROUNDS: usize = 9;
 
 /// Runs the benchmark and returns the process exit code.
 pub(crate) fn run(folder: Option<&Path>, out: Option<&Path>) -> ExitCode {
@@ -55,7 +66,8 @@ pub(crate) fn run(folder: Option<&Path>, out: Option<&Path>) -> ExitCode {
     }
 }
 
-fn append(path: &Path, text: &str) -> io::Result<()> {
+/// Adds `text` to the end of the file at `path`, making it if it isn't there.
+pub(crate) fn append(path: &Path, text: &str) -> io::Result<()> {
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -71,6 +83,18 @@ struct Report {
     sort: Duration,
     /// Highest working set of the process, in bytes; `None` when Windows didn't say.
     peak_working_set: Option<u64>,
+    service: ServiceTimes,
+}
+
+/// Medians of [`ROUNDS`] listings through [`DirService`].
+#[derive(Debug, Clone, Copy)]
+struct ServiceTimes {
+    enumerate: Duration,
+    sort: Duration,
+    /// From the request to the complete listing.
+    total: Duration,
+    /// Dropping the list, as leaving the folder does.
+    free: Duration,
 }
 
 impl Report {
@@ -87,6 +111,11 @@ impl Report {
             self.peak_working_set
                 .map_or(-1, |b| i64::try_from(b).unwrap_or(-1))
         );
+        let service = self.service;
+        let _ = writeln!(s, "service_enumerate_ms: {:.1}", ms(service.enumerate));
+        let _ = writeln!(s, "service_sort_ms: {:.1}", ms(service.sort));
+        let _ = writeln!(s, "service_total_ms: {:.1}", ms(service.total));
+        let _ = writeln!(s, "service_free_ms: {:.1}", ms(service.free));
         s
     }
 }
@@ -114,11 +143,69 @@ fn time_listing(dir: &Path) -> io::Result<Report> {
     let started = Instant::now();
     SortSpec::default().sort(&mut entries);
     let sort = started.elapsed();
+    let items = entries.len();
+    // Read before the listings below: the gate compares one listing's.
+    let peak_working_set = peak_working_set();
+    drop(entries);
     Ok(Report {
-        items: entries.len(),
+        items,
         enumerate,
         sort,
-        peak_working_set: peak_working_set(),
+        peak_working_set,
+        service: time_service(dir)?,
+    })
+}
+
+/// Lists `dir` [`ROUNDS`] times through [`DirService`].
+fn time_service(dir: &Path) -> io::Result<ServiceTimes> {
+    let (events, received) = flume::unbounded();
+    let service = DirService::new(
+        Arc::new(RealFs),
+        Arc::new(move |event| {
+            let _ = events.send(event);
+        }),
+    );
+    let options = ListOptions {
+        sort: SortSpec::default(),
+        show_hidden: false,
+        watch: false,
+        follow_shortcut: false,
+    };
+    // Enumerating, sorting, the whole of it, dropping the list.
+    let mut took = [const { Vec::<Duration>::new() }; 4];
+    for _ in 0..ROUNDS {
+        service.navigate(dir.to_path_buf(), options);
+        loop {
+            match received.recv().map_err(io::Error::other)? {
+                IoEvent::Listing {
+                    complete: true,
+                    entries,
+                    timing,
+                    ..
+                } => {
+                    let started = Instant::now();
+                    drop(entries);
+                    let free = started.elapsed();
+                    let round = [timing.enumerate, timing.sort, timing.total, free];
+                    for (all, one) in took.iter_mut().zip(round) {
+                        all.push(one);
+                    }
+                    break;
+                }
+                IoEvent::ListFailed { error, .. } => return Err(io::Error::other(error)),
+                _ => {}
+            }
+        }
+    }
+    let [enumerate, sort, total, free] = took.map(|mut all| {
+        all.sort_unstable();
+        all[all.len() / 2]
+    });
+    Ok(ServiceTimes {
+        enumerate,
+        sort,
+        total,
+        free,
     })
 }
 
@@ -194,6 +281,7 @@ mod tests {
         let report = time_listing(&dir).expect("listing");
         assert_eq!(report.items, 25);
         assert!(report.body().contains("items: 25\n"));
+        assert!(report.body().contains("service_total_ms: "));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

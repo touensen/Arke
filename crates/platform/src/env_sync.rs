@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What a program started by Arke gets when the system or user environment variables changed
 //! while Arke ran (Windows: `windows/env_sync.rs`, #1568): which of the process's own variables
 //! to set or remove, kept pure so it can be tested.

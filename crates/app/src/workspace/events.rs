@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What a pane asks of its window: its events, signing in to network and remote folders, and a
 //! path bar folder's menu.
 
@@ -6,7 +10,8 @@ use std::path::{Path, PathBuf};
 use arke_core::NavKind;
 use gpui::{Context, Entity, Window};
 
-use super::{Workspace, home, sidebar};
+use super::sides::Spot;
+use super::{Workspace, sidebar};
 use crate::explorer::{Explorer, ExplorerEvent};
 use crate::net_dialog::NetDialogKind;
 use crate::settings::SettingsStore;
@@ -115,14 +120,11 @@ impl Workspace {
         }
         self.history_landed(source.entity_id(), kind, cx);
         crate::search_history::SearchHistory::record(path, true, cx);
+        // The recent folders and the Network list change in memory only, written at the next
+        // moment that saves the session (`session_state.rs`); no setting changes.
         SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(
-                |st| {
-                    st.remember(path);
-                    st.remember_share(path);
-                },
-                cx,
-            );
+            s.state.remember(path, s.settings.remember_folders);
+            s.remember_share(path, cx);
         });
         self.pane_navigated(tab_ix, pane_ix, path, cx);
     }
@@ -189,6 +191,9 @@ impl Workspace {
             ExplorerEvent::OpenInSplit { path } => {
                 self.open_in_split(tab_ix, pane_ix, path.clone(), window, cx);
             }
+            ExplorerEvent::OpenBeside { folders } => {
+                self.open_beside(source, folders, window, cx);
+            }
             ExplorerEvent::LockedNav { path, select } => {
                 self.open_child_tab(tab_ix, path.clone(), true, window, cx);
                 if !select.is_empty() {
@@ -206,15 +211,14 @@ impl Workspace {
                     .update(cx, |e, cx| e.create_on_arrival(kind, dir, cx));
             }
             ExplorerEvent::ToggleSplit => {
-                if self.tabs[tab_ix].is_split() {
-                    self.unsplit(tab_ix, pane_ix, window, cx);
-                } else {
-                    let path = source
-                        .read(cx)
-                        .display_path()
-                        .map_or_else(home, Path::to_path_buf);
-                    self.split(tab_ix, path, window, cx);
-                }
+                self.toggle_split(
+                    Spot {
+                        tab: tab_ix,
+                        pane: pane_ix,
+                    },
+                    window,
+                    cx,
+                );
             }
             ExplorerEvent::Activated => self.activate_pane(tab_ix, pane_ix, window, cx),
             // The question is drawn over the pane that asks: its tab comes forward (#642).
@@ -229,8 +233,10 @@ impl Workspace {
             ExplorerEvent::NetLogin(path) => {
                 // The pane that asked (`locate` found it at tab_ix, pane_ix) reopens the path.
                 let view = Some(source.clone());
-                // Log in to the share root (\\server\share), not a folder below it.
-                let share = arke_core::net::share_root(path).unwrap_or_else(|| path.clone());
+                // Log in to the share root (\\server\share), not a folder below it; for an
+                // archive, to the share its file is on.
+                let file = arke_core::archive_path::holding_file(path);
+                let share = arke_core::net::share_root(&file).unwrap_or(file);
                 self.open_net_dialog(
                     NetDialogKind::Login { share },
                     view.map(|v| (v, path.clone())),
@@ -241,6 +247,18 @@ impl Workspace {
             // Record once per real navigation. Doing this in observe would make two panes trigger each other via settings.
             ExplorerEvent::PageShown { .. } | ExplorerEvent::PageHidden { .. } => {
                 self.on_history_page(source, event, window, cx);
+            }
+            // In a pane not looked at, the folder under the page shows, as when a page closes.
+            ExplorerEvent::PageBack(page) => {
+                if self.active_view().entity_id() == source.entity_id() && !self.page_shown() {
+                    self.show_history_page(source, *page, window, cx);
+                }
+            }
+            // The bin is the page with a listing of its own to read again.
+            ExplorerEvent::RefreshPage(page) => {
+                if *page == arke_core::NavPage::RecycleBin {
+                    self.recycle_reload(source, cx);
+                }
             }
             ExplorerEvent::OpenHome => self.open_home(false, window, cx),
             ExplorerEvent::UpToHome(drive) => self.open_home_from_drive(drive, window, cx),
@@ -257,13 +275,13 @@ impl Workspace {
                 window,
                 cx,
             ),
-            ExplorerEvent::ToggleSync => self.toggle_sync(tab_ix, cx),
+            ExplorerEvent::ToggleSync => self.toggle_sync(cx),
             ExplorerEvent::RenamePlace(path) => self.rename_shown_place(path, window, cx),
             ExplorerEvent::FolderMenu { path, position } => {
                 self.show_folder_menu(path, *position, window, cx);
             }
-            ExplorerEvent::ToggleCompare => self.toggle_compare(tab_ix, cx),
-            ExplorerEvent::SelectDifferences => self.select_differences(tab_ix, cx),
+            ExplorerEvent::ToggleCompare => self.toggle_compare(cx),
+            ExplorerEvent::SelectDifferences => self.select_differences(cx),
             ExplorerEvent::RemoteChanged(path) => self.reload_remote(path, Some(source), cx),
             ExplorerEvent::FoldersChanged { dir, gone, new } => {
                 self.tree_names_changed(dir, gone, new, cx);
@@ -288,36 +306,37 @@ impl Workspace {
                 self.import_settings_from_menu(path.clone(), window, cx);
             }
             ExplorerEvent::FocusOtherPane => {
-                self.activate_pane(tab_ix, 1 - pane_ix.min(1), window, cx);
+                if let Some(beside) = self.beside(Spot {
+                    tab: tab_ix,
+                    pane: pane_ix,
+                }) {
+                    self.activate_pane(beside.tab, beside.pane, window, cx);
+                }
             }
             ExplorerEvent::StepStop(forward) => {
                 self.step_stop(*forward, window, cx);
             }
             ExplorerEvent::Arrived { dir, names } => {
-                self.select_arrived_beside(tab_ix, pane_ix, dir, names, cx);
+                let spot = Spot {
+                    tab: tab_ix,
+                    pane: pane_ix,
+                };
+                self.select_arrived_beside(spot, dir, names, cx);
             }
         }
     }
 
-    /// A copy or move from pane `pane_ix` landed in `dir`: if the other side of the split shows
+    /// A copy or move from the pane `from` landed in `dir`: if the other side of the split shows
     /// it, select the items there, so Copy to/Move to and drags across show their result.
     fn select_arrived_beside(
         &self,
-        tab_ix: usize,
-        pane_ix: usize,
+        from: Spot,
         dir: &Path,
         names: &[std::sync::Arc<str>],
         cx: &mut Context<Self>,
     ) {
-        let others: Vec<Entity<Explorer>> = self.tabs[tab_ix]
-            .panes
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != pane_ix)
-            .map(|(_, p)| p.view.clone())
-            .collect();
-        for view in others {
-            view.update(cx, |e, cx| {
+        if let Some(beside) = self.beside(from) {
+            self.view_at(beside).update(cx, |e, cx| {
                 if e.current_path() == Some(dir) {
                     e.select_arrived(names.to_vec(), cx);
                 }

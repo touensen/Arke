@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Dual pane tools on each pane: the synchronized browsing and compare toggles next to the split
 //! button, the badges a folder comparison puts on items, and the "N differ · Select" chip.
 //!
@@ -121,7 +125,7 @@ impl Explorer {
             "toggle-sync",
             Icon::Link,
             self.pane.synced,
-            format!("{} (Ctrl+Shift+S)", t!("compare.sync_tip")),
+            crate::commands::with_key(t!("compare.sync_tip"), "toggle_sync_browsing", cx),
             cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ExplorerEvent::ToggleSync)),
         )
         .into_any_element()
@@ -133,7 +137,7 @@ impl Explorer {
             "toggle-compare",
             Icon::Compare,
             self.pane.comparing,
-            format!("{} (Ctrl+Shift+D)", t!("compare.compare_tip")),
+            crate::commands::with_key(t!("compare.compare_tip"), "compare_folders", cx),
             cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ExplorerEvent::ToggleCompare)),
         )
         .into_any_element()

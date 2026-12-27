@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Counting the space under the items, on a background thread: from the search index, the
 //! drive's file table or a walk, with the progress reports cut down to what the window draws.
 
@@ -19,7 +23,7 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(120);
 /// The faster ways to count a folder than walking it.
 pub(super) struct Fast<'a> {
     /// The search index, when it follows the folder's drive live: one pass in memory.
-    pub(super) index: Option<&'a arke_core::index_service::IndexService>,
+    pub(super) index: Option<&'a arke_core::index_service::IndexSet>,
     /// The index service, which reads a drive's whole file table ($MFT) in seconds, as WizTree
     /// does (admin rights, which it has as a service).
     pub(super) table: Option<&'a dyn arke_core::journal::Journal>,
@@ -118,8 +122,24 @@ fn count_folder(
     tx: &flume::Sender<Msg>,
     progress: &mut dyn FnMut(&Space),
 ) -> Option<Space> {
+    count_folder_marked(fs, fast, dir, cluster, cancel, tx, progress).0
+}
+
+/// [`count_folder`], and whether its space on disk is only an estimate: counted from the search
+/// index, which knows each file's size and nothing of what the file system stores for it, so a
+/// compressed or sparse file counts as whole clusters of its full size ([`refine_on_disk`]).
+fn count_folder_marked(
+    fs: &dyn arke_core::fs::Fs,
+    fast: &Fast,
+    dir: &Path,
+    cluster: u64,
+    cancel: &AtomicBool,
+    tx: &flume::Sender<Msg>,
+    progress: &mut dyn FnMut(&Space),
+) -> (Option<Space>, bool) {
     let began = Instant::now();
     let (space, how) = count_folder_by(fs, fast, dir, cluster, cancel, tx, progress);
+    let estimated = how == INDEX;
     let ms = began.elapsed().as_millis();
     match &space {
         Some(space) => log::info!(
@@ -135,7 +155,44 @@ fn count_folder(
             dir.display()
         ),
     }
-    space
+    (space, estimated)
+}
+
+/// How a count from the search index is named in [`count_folder_by`].
+const INDEX: &str = "search index";
+
+/// The space on disk of `dir` as the file system has it, for a folder counted from the search
+/// index: the file table's listing (its attributes say which files are compressed, sparse or
+/// compressed by Windows, and only those are asked), else a walk (the same files). Quiet: the
+/// numbers shown stay as they are until this is done. `None` when stopped or not counted.
+fn refine_on_disk(
+    fs: &dyn arke_core::fs::Fs,
+    fast: &Fast,
+    dir: &Path,
+    cluster: u64,
+    cancel: &AtomicBool,
+    tx: &flume::Sender<Msg>,
+) -> Option<u64> {
+    let without_index = Fast {
+        index: None,
+        table: fast.table,
+        table_times: fast.table_times,
+        profiles: fast.profiles,
+        seeks: fast.seeks,
+    };
+    count_folder(fs, &without_index, dir, cluster, cancel, tx, &mut |_| {})
+        .filter(|space| !space.usage.partial)
+        .map(|space| space.usage.on_disk)
+}
+
+/// `shown` with its space on disk made `before` less than it was counted as plus `after`, when
+/// that changes it: the folder's index estimate swapped for the file system's number. Sizes,
+/// counts and categories stay what the index said.
+fn with_refined_on_disk(shown: &Usage, before: u64, after: u64) -> Option<Usage> {
+    (before != after).then(|| Usage {
+        on_disk: shown.on_disk.saturating_sub(before).saturating_add(after),
+        ..*shown
+    })
 }
 
 /// [`count_folder`], and which way it was counted (`"index"`, `"file table"`, `"walk"`, ...).
@@ -158,7 +215,7 @@ fn count_folder_by(
         .index
         .and_then(|ix| ix.usage_below(dir, cluster, profiles, cancel, progress))
     {
-        return (Some(space), "search index");
+        return (Some(space), INDEX);
     }
     let table = fast.table.zip(drive_root(dir));
     let Some((table, root)) = table else {
@@ -320,7 +377,12 @@ pub(super) fn count_space(
     let mut base = Usage::default();
     for row in rows.iter().filter(|r| !r.entry.is_dir_like()) {
         let before = base.on_disk;
-        dirsize::count_file(&mut base, &row.entry, cluster);
+        // The folder it is in: a compressed file takes what the file system stores for it.
+        let dir = row
+            .path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new(""));
+        dirsize::count_file_in(&mut base, &row.entry, dir, cluster);
         if single {
             base.on_disk = before + on_disk_of(&row.entry, details, cluster);
         }
@@ -330,9 +392,11 @@ pub(super) fn count_space(
         children: Vec::new(),
     };
     let mut throttle = Throttle::new(PROGRESS_EVERY);
+    // Folders counted from the search index, with the space on disk it estimated for each.
+    let mut from_index: Vec<(PathBuf, u64)> = Vec::new();
     for row in rows.iter().filter(|r| r.entry.is_dir_like()) {
         let before = done.clone();
-        let walked = count_folder(
+        let (walked, estimated) = count_folder_marked(
             &*services.fs,
             fast,
             &row.path,
@@ -354,6 +418,9 @@ pub(super) fn count_space(
         );
         match walked {
             Some(space) => {
+                if estimated && space.usage.files > 0 {
+                    from_index.push((row.path.clone(), space.usage.on_disk));
+                }
                 done.usage += space.usage;
                 if single {
                     done.children = space.children;
@@ -365,7 +432,19 @@ pub(super) fn count_space(
             None => return,
         }
     }
-    let _ = tx.send(Msg::Space(done, Counting::Done));
+    // What the index said is shown at once; its space on disk is the cluster estimate.
+    let _ = tx.send(Msg::Space(done.clone(), Counting::Done));
+    // Then the file system's number replaces it, when it differs (compressed or sparse files).
+    // Nothing changes on screen otherwise.
+    for (path, estimate) in from_index {
+        let Some(real) = refine_on_disk(&*services.fs, fast, &path, cluster, cancel, tx) else {
+            continue;
+        };
+        if let Some(better) = with_refined_on_disk(&done.usage, estimate, real) {
+            done.usage = better;
+            let _ = tx.send(Msg::Space(done.clone(), Counting::Done));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -505,6 +584,48 @@ mod count_folder_tests {
             seeks,
             dir,
         )
+    }
+
+    /// #1995: a folder counted from the search index shows its estimate at once (whole clusters of
+    /// each file's size); the file system's number replaces only the space on disk, and only when
+    /// it differs.
+    #[test]
+    fn the_index_estimate_of_the_space_on_disk_is_swapped_for_the_real_one() {
+        let shown = Usage {
+            bytes: 13_600_000,
+            on_disk: 13_926_400 + 4096,
+            files: 201,
+            ..Usage::default()
+        };
+        // 200 compressed files stored in 2,457,600 bytes took 13,926,400 as estimated; one more
+        // file elsewhere in the selection (4096) isn't part of it.
+        let better = with_refined_on_disk(&shown, 13_926_400, 2_457_600).unwrap();
+        assert_eq!(better.on_disk, 2_457_600 + 4096);
+        assert_eq!((better.bytes, better.files), (13_600_000, 201));
+        assert!(
+            with_refined_on_disk(&shown, 13_926_400, 13_926_400).is_none(),
+            "nothing changes on screen when the estimate was right"
+        );
+    }
+
+    /// The refinement counts without the index, quietly, and keeps the file system's number.
+    #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
+    fn the_refinement_counts_the_folder_without_the_index() {
+        let (fs, journal) = setup();
+        let times = parking_lot::Mutex::new(BTreeMap::new());
+        let fast = Fast {
+            index: None,
+            table: Some(&*journal),
+            table_times: &times,
+            profiles: None,
+            seeks: ssd,
+        };
+        let (tx, _rx) = flume::unbounded();
+        let cancel = AtomicBool::new(false);
+        let real = refine_on_disk(&*fs, &fast, Path::new(r"C:\x"), 4096, &cancel, &tx);
+        // b.txt (7 bytes) takes a cluster.
+        assert_eq!(real, Some(4096));
     }
 
     /// A file table whose read panics, as a bug in it would.

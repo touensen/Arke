@@ -1,6 +1,11 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The system's mounts (`/proc/self/mountinfo`) and what the service makes of them: which file
 //! system a root is on, whether it can follow it, and the path a changed item has where Arke sees
-//! it.
+//! it. The table and its readings are `arke_core::mounts`, shared with the index walk and the
+//! platform layer.
 //!
 //! fanotify names a changed item by its folder's handle; the service opens that handle through
 //! the mount it marked and reads the folder's path there. That path is turned into the item's
@@ -9,155 +14,10 @@
 //! service, while Arke sees subvolumes mounted elsewhere (`/` is the subvolume `/root`).
 
 use std::ffi::OsString;
-use std::io;
-use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
-use std::path::{Path, PathBuf};
+use std::os::unix::ffi::OsStrExt as _;
+use std::path::PathBuf;
 
-/// One line of mountinfo.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Mount {
-    /// The device number, `major:minor` (btrfs gives each subvolume its own).
-    pub(crate) dev: String,
-    /// The folder of the file system this mount shows (`/` for all of it; a subvolume or a bind
-    /// mount's folder otherwise).
-    pub(crate) root: PathBuf,
-    /// Where it is mounted.
-    pub(crate) point: PathBuf,
-    pub(crate) fstype: String,
-    /// What is mounted: the device for a disk.
-    pub(crate) source: String,
-}
-
-impl Mount {
-    /// Where `path`, which is at or below this mount's point, is inside the file system.
-    pub(crate) fn inner(&self, path: &Path) -> Option<PathBuf> {
-        let rest = path.strip_prefix(&self.point).ok()?;
-        Some(if rest.as_os_str().is_empty() {
-            self.root.clone()
-        } else {
-            self.root.join(rest)
-        })
-    }
-
-    /// The same file system as `other`: for btrfs the same device (its subvolumes have device
-    /// numbers of their own), otherwise the same device number.
-    pub(crate) fn same_fs(&self, other: &Self) -> bool {
-        if self.fstype == "btrfs" && other.fstype == "btrfs" {
-            return self.source == other.source;
-        }
-        self.dev == other.dev
-    }
-
-    /// A local disk's file system, which fanotify can follow with folder handles. Network and
-    /// FUSE file systems aren't (their changes happen on another machine, or in a program's
-    /// answers), nor the kernel's own.
-    pub(crate) fn followable(&self) -> bool {
-        const LOCAL: &[&str] = &[
-            "ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "bcachefs", "jfs", "reiserfs",
-            "nilfs2", "tmpfs", "ntfs3", "exfat", "vfat",
-        ];
-        LOCAL.contains(&self.fstype.as_str())
-    }
-}
-
-/// The mounts at one moment.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Mounts(pub(crate) Vec<Mount>);
-
-impl Mounts {
-    /// This process's mounts now.
-    pub(crate) fn read() -> io::Result<Self> {
-        Ok(Self::parse(&std::fs::read("/proc/self/mountinfo")?))
-    }
-
-    /// Parses mountinfo; lines it can't read are left out.
-    pub(crate) fn parse(text: &[u8]) -> Self {
-        Self(text.split(|b| *b == b'\n').filter_map(parse_line).collect())
-    }
-
-    /// The mount `path` is on: the one with the longest mount point holding it (the last
-    /// mounted, when several are on the same point).
-    pub(crate) fn of(&self, path: &Path) -> Option<&Mount> {
-        self.0
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| path.starts_with(&m.point))
-            .max_by_key(|(i, m)| (m.point.as_os_str().len(), *i))
-            .map(|(_, m)| m)
-    }
-
-    /// Where Arke sees the item at `inner` inside the file system of `fs`: under the mount of that
-    /// file system whose root holds it most closely. `None` when no mount shows it (a btrfs
-    /// snapshot nobody mounted). `ours` holds the service's own mounts, which Arke doesn't see.
-    pub(crate) fn visible(
-        &self,
-        fs: &Mount,
-        inner: &Path,
-        ours: impl AsRef<Path>,
-    ) -> Option<PathBuf> {
-        let ours = ours.as_ref();
-        let mount = self
-            .0
-            .iter()
-            .filter(|m| m.same_fs(fs) && inner.starts_with(&m.root))
-            .filter(|m| !m.point.starts_with(ours))
-            .max_by_key(|m| m.root.as_os_str().len())?;
-        let rest = inner.strip_prefix(&mount.root).ok()?;
-        Some(if rest.as_os_str().is_empty() {
-            mount.point.clone()
-        } else {
-            mount.point.join(rest)
-        })
-    }
-}
-
-fn parse_line(line: &[u8]) -> Option<Mount> {
-    let mut fields = line.split(|b| *b == b' ');
-    let _id = fields.next()?;
-    let _parent = fields.next()?;
-    let dev = String::from_utf8(fields.next()?.to_vec()).ok()?;
-    let root = unescape(fields.next()?);
-    let point = unescape(fields.next()?);
-    // Mount options, then optional fields up to "-".
-    for field in fields.by_ref() {
-        if field == b"-" {
-            break;
-        }
-    }
-    let fstype = String::from_utf8(fields.next()?.to_vec()).ok()?;
-    let source = String::from_utf8_lossy(fields.next()?).into_owned();
-    Some(Mount {
-        dev,
-        root,
-        point,
-        fstype,
-        source,
-    })
-}
-
-/// mountinfo writes a space, tab, newline and backslash in a path as `\040`, `\011`, `\012`,
-/// `\134`.
-fn unescape(field: &[u8]) -> PathBuf {
-    let mut out = Vec::with_capacity(field.len());
-    let mut i = 0;
-    while i < field.len() {
-        if field[i] == b'\\'
-            && let Some(octal) = field.get(i + 1..i + 4)
-            && octal.iter().all(|b| (b'0'..=b'7').contains(b))
-        {
-            out.push(
-                octal
-                    .iter()
-                    .fold(0u8, |acc, b| acc.wrapping_mul(8).wrapping_add(b - b'0')),
-            );
-            i += 4;
-        } else {
-            out.push(field[i]);
-            i += 1;
-        }
-    }
-    PathBuf::from(OsString::from_vec(out))
-}
+pub(crate) use arke_core::mounts::{Mount, Mounts};
 
 /// The file system's UUID, from `/dev/disk/by-uuid`: what names a disk across boots (device names
 /// like `/dev/sdb1` can change). `None` for what has none (tmpfs).
@@ -177,8 +37,8 @@ pub(crate) fn uuid_of(source: &str) -> Option<String> {
 /// number, which holds only until the next boot (fine: such a disk is gone by then).
 pub(crate) fn volume_key(mount: &Mount) -> String {
     match uuid_of(&mount.source) {
-        Some(uuid) => format!("{}:{uuid}", mount.fstype),
-        None => format!("{}:dev:{}", mount.fstype, mount.dev),
+        Some(uuid) => format!("{}:{uuid}", mount.fs_type),
+        None => format!("{}:dev:{}", mount.fs_type, mount.dev),
     }
 }
 
@@ -190,6 +50,8 @@ pub(crate) fn live_path(link: OsString) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     /// Fedora's layout: one btrfs file system, `/` the subvolume `/root` and `/home` the
@@ -214,7 +76,7 @@ mod tests {
         assert_eq!(m.0.len(), 5);
         assert_eq!(m.0[2].point, Path::new("/mnt/data disk"));
         assert_eq!(m.0[0].root, Path::new("/root"));
-        assert_eq!(m.0[0].fstype, "btrfs");
+        assert_eq!(m.0[0].fs_type, "btrfs");
         assert_eq!(m.0[2].source, "/dev/sdb1");
     }
 
@@ -226,7 +88,7 @@ mod tests {
             Path::new("/home")
         );
         assert_eq!(m.of(Path::new("/etc/hosts")).unwrap().point, Path::new("/"));
-        assert_eq!(m.of(Path::new("/mnt/data disk/x")).unwrap().fstype, "ext4");
+        assert_eq!(m.of(Path::new("/mnt/data disk/x")).unwrap().fs_type, "ext4");
     }
 
     #[test]
@@ -279,7 +141,7 @@ mod tests {
         assert!(m.0[2].followable());
         assert!(!m.0[3].followable(), "proc");
         let nfs = Mount {
-            fstype: "nfs4".into(),
+            fs_type: "nfs4".into(),
             ..m.0[2].clone()
         };
         assert!(!nfs.followable());

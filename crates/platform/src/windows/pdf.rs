@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! PDF pages for the preview pane and Quick Look, rendered by Windows itself (`Windows.Data.Pdf`,
 //! built into Windows 10 and 11). No third-party PDF library: the page is rendered to PNG in an
 //! in-memory stream and decoded with the `image` crate. Background threads only.

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Back and forward across tabs, in the order things happened.
 //!
 //! Each pane keeps its own folder history (`history.rs`). The timeline records the order of the
@@ -61,6 +65,28 @@ impl<P: Copy + Eq> Timeline<P> {
             self.steps.remove(0);
         }
         self.done = self.steps.len();
+    }
+
+    /// Panes that arrive with a history of their own (a closed tab reopened, a tab from another
+    /// window), each as (pane, navigations back, navigations forward): back undoes the last
+    /// pane's first, forward redoes the last pane's first.
+    pub fn restore(&mut self, panes: &[(P, usize, usize)]) {
+        if panes.iter().all(|&(_, back, forward)| back + forward == 0) {
+            return;
+        }
+        self.steps.truncate(self.done);
+        for &(pane, back, _) in panes {
+            self.steps
+                .extend(std::iter::repeat_n(Step::Nav(pane), back));
+        }
+        self.done = self.steps.len();
+        for &(pane, _, forward) in panes.iter().rev() {
+            self.steps
+                .extend(std::iter::repeat_n(Step::Nav(pane), forward));
+        }
+        let over = self.steps.len().saturating_sub(MAX_STEPS);
+        self.steps.drain(..over);
+        self.done = self.done.saturating_sub(over);
     }
 
     /// The step back undoes, which is then no longer done.
@@ -210,6 +236,29 @@ mod tests {
         t.shift('a', 2, false);
         assert_eq!(t.ahead().count(), 0);
         assert_eq!(t.behind().count(), 4);
+    }
+
+    #[test]
+    fn restored_histories_step_back_and_forward() {
+        let mut t = Timeline::default();
+        t.record_switch('a', 'b');
+        t.restore(&[('c', 1, 1), ('b', 2, 1)]);
+        assert_eq!(
+            t.behind().copied().collect::<Vec<_>>(),
+            [
+                Step::Nav('b'),
+                Step::Nav('b'),
+                Step::Nav('c'),
+                Step::Switch { from: 'a', to: 'b' }
+            ]
+        );
+        assert_eq!(
+            t.ahead().copied().collect::<Vec<_>>(),
+            [Step::Nav('b'), Step::Nav('c')]
+        );
+        // Nothing to add leaves what forward could redo.
+        t.restore(&[('d', 0, 0)]);
+        assert_eq!(t.ahead().count(), 2);
     }
 
     #[test]

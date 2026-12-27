@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What the system knows about a video or audio file (#574): its picture size, length, bitrate
 //! and frame rate, as File Explorer's Details show them. Read by the platform (Windows: the
 //! property system, in the thumbnail host process) and shown in the preview's details.
@@ -41,6 +45,17 @@ impl MediaDetails {
         }
     }
 
+    /// The details of a video stored turned by `degrees` (clockwise or not, any multiple of 90)
+    /// and shown upright: a quarter turn swaps the picture's width and height, so a phone's
+    /// 1920 × 1080 clip filmed upright is the 1080 × 1920 one sees.
+    #[must_use]
+    pub const fn turned(mut self, degrees: i64) -> Self {
+        if degrees.rem_euclid(180) == 90 {
+            std::mem::swap(&mut self.width, &mut self.height);
+        }
+        self
+    }
+
     /// Nothing is known.
     pub const fn is_empty(&self) -> bool {
         self.width.is_none()
@@ -71,9 +86,10 @@ pub fn format_duration(ms: u64) -> String {
     }
 }
 
-/// A bitrate in kilobits per second, as File Explorer shows it (`128 kbps`, `4,500 kbps`).
+/// A bitrate in whole kilobits per second, cut rather than rounded as File Explorer does
+/// (`128 kbps`, `4,500 kbps`).
 pub fn format_bitrate(bits_per_second: u32) -> String {
-    let kbps = (u64::from(bits_per_second) + 500) / 1000;
+    let kbps = bits_per_second / 1000;
     format!("{} kbps", crate::format::format_count(kbps as usize))
 }
 
@@ -112,6 +128,18 @@ mod tests {
         assert!(!MediaDetails::from_raw(0, 0, 0, 0, 25_000).is_empty());
         // Half a size isn't a size.
         assert_eq!(MediaDetails::from_raw(1920, 0, 0, 0, 0).width, None);
+    }
+
+    #[test]
+    fn a_quarter_turn_swaps_the_size() {
+        let clip = MediaDetails::from_raw(1920, 1080, 0, 0, 0);
+        for degrees in [90, 270, -90, -270, 450] {
+            assert_eq!(clip.turned(degrees).resolution(), Some((1080, 1920)));
+        }
+        for degrees in [0, 180, -180, 360] {
+            assert_eq!(clip.turned(degrees).resolution(), Some((1920, 1080)));
+        }
+        assert_eq!(MediaDetails::default().turned(90), MediaDetails::default());
     }
 
     #[test]

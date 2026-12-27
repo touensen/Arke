@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The tab's event loop: results from the background (listings, watcher changes, places,
 //! search, folder sizes...) handled on the UI thread, and arriving at a folder once its listing
 //! is in.
@@ -18,6 +22,25 @@ use super::{
     cloud, short_path, spawn_thread,
 };
 use crate::shell::{Place, PlaceKind};
+
+/// Why `path` couldn't be opened, for the message over the folder that stays on screen.
+fn refused_text(path: &Path, error: String, kind: FailKind) -> String {
+    if kind == FailKind::Offline {
+        // The reason names the server already; with the path in front as well, the toast runs past
+        // its four lines and gets cut off.
+        return error;
+    }
+    t!("error.open_failed", name = short_path(path), error = error).into_owned()
+}
+
+/// What helps with `path` that couldn't be opened, if anything does.
+fn refused_action(path: &Path, kind: FailKind) -> Option<ErrorAction> {
+    match kind {
+        FailKind::Offline => Some(ErrorAction::Retry(path.to_path_buf())),
+        FailKind::NeedsLogin => Some(ErrorAction::Login(path.to_path_buf())),
+        FailKind::Declined | FailKind::Other => None,
+    }
+}
 
 impl Explorer {
     #[expect(clippy::too_many_lines, reason = "one short arm per background event")]
@@ -50,11 +73,15 @@ impl Explorer {
                         *space = known;
                     }
                 }
-                self.places = places.into();
+                self.set_places(places.into());
                 self.refresh_network_space();
-                self.refresh_locked_drives();
+                crate::drive_looks::refresh(&self.services.shell, &self.places, cx);
                 self.folder_view_on_places(cx);
                 cx.notify();
+            }
+            AppEvent::ShellCommandDone => {
+                let places = self.places.to_vec();
+                crate::quick_access::refresh_after_command(&self.services.shell, places, cx);
             }
             AppEvent::DiskSpace(spaces) => {
                 // A drive's new space, where it changed.
@@ -80,10 +107,10 @@ impl Explorer {
             }
             AppEvent::DriveLocked(path) => self.drive_is_locked(&path, cx),
             AppEvent::DriveNotLocked => self.restore_after_failed_drive(cx),
-            AppEvent::LockedDrivesChanged => cx.notify(),
+            AppEvent::DriveBroken { root, fault } => self.drive_is_broken(&root, &fault, cx),
             AppEvent::FolderGone { gone, to } => self.leave_gone_folder(&gone, to, cx),
             AppEvent::DriveUnlocked(path) => {
-                crate::locked_drives::set(&path, false);
+                crate::drive_looks::set_locked(&path, false, cx);
                 cx.notify();
                 // Only while this is still what failed: not after another folder was opened.
                 let waiting = self.failed.as_ref().is_some_and(|f| f.path == path)
@@ -117,30 +144,46 @@ impl Explorer {
                 cx.notify();
             }
             AppEvent::OpenFolder(path) => self.navigate(path, NavKind::New, cx),
-            AppEvent::ShortcutTarget { target, token } => {
+            AppEvent::EnterArchives { folders, how } => Self::enter_archives(folders, how, cx),
+            AppEvent::ArchiveFacts {
+                dir,
+                folder,
+                generation,
+                facts,
+            } => self.handle_archive_facts(&dir, &folder, generation, facts, cx),
+            AppEvent::ArchiveOpens {
+                generation,
+                path,
+                folder,
+            } => self.archive_opens(generation, path, folder, cx),
+            AppEvent::ShortcutTarget {
+                from,
+                target,
+                token,
+            } => {
                 // Not when another folder was opened while a slow server answered.
                 if self.retry_token == token {
                     if !self.shortcut_targets.contains(&target) {
                         self.shortcut_targets.push(target.clone());
                     }
+                    self.shortcut_origins.retain(|(f, _)| *f != from);
+                    self.shortcut_origins.push((from, target.clone()));
                     self.navigate(target, NavKind::New, cx);
                 }
             }
-            AppEvent::RevealPath(path) => match (path.parent(), path.file_name()) {
-                (Some(parent), Some(name)) => self.navigate_selecting(
-                    parent.to_path_buf(),
-                    NavKind::New,
-                    Some(name.to_string_lossy().into()),
-                    cx,
-                ),
+            AppEvent::RevealPath(path) => match arke_core::path::folder_and_name(&path) {
+                Some((parent, name)) => {
+                    self.navigate_selecting(parent, NavKind::New, Some(name.into()), cx);
+                }
                 // Drive root: open it directly.
-                _ => self.navigate(path, NavKind::New, cx),
+                None => self.navigate(path, NavKind::New, cx),
             },
             AppEvent::Io(event) => self.handle_io(event, cx),
             AppEvent::CloudScan { dir, version, scan } => {
                 self.handle_cloud_scan(dir, version, scan, cx);
             }
             AppEvent::CloudFolderHint(dir) => self.cloud_folder_hint(&dir),
+            AppEvent::CloudPinned(paths) => self.cloud_pinned(&paths),
             AppEvent::CloudItems {
                 dir,
                 checked,
@@ -172,12 +215,16 @@ impl Explorer {
                 parent,
                 names,
             } => self.handle_clipboard_set(result, cut, count, parent, names, cx),
+            AppEvent::CutLeft { from, seq, left } => {
+                super::ops::CutMarks::keep(from, seq, &left, cx);
+            }
             AppEvent::OpFinished {
                 verb,
                 result,
                 follow,
             } => self.handle_op_finished(verb, result, *follow, cx),
             AppEvent::ConflictAsk(ask) => self.handle_conflict_ask(ask, cx),
+            AppEvent::BinAsk(ask) => self.handle_bin_ask(ask, cx),
             AppEvent::Notice(Ok(msg)) => {
                 self.notice.text = Some(msg);
                 cx.notify();
@@ -207,26 +254,41 @@ impl Explorer {
                 result,
                 name,
                 dest,
+                placed,
             } => {
-                self.handle_compress_done(job, result, name, dest, cx);
+                if !self.placing_refused(job, &placed, cx) {
+                    let undo = !matches!(placed, super::menu::Placed::AsAdmin(_));
+                    self.handle_compress_done(job, result, name, dest, undo, cx);
+                }
             }
             AppEvent::ExtractDone {
                 job,
                 result,
                 folder,
+                placed,
                 undo,
             } => {
-                self.handle_extract_done(job, result, folder, undo, cx);
+                if !self.placing_refused(job, &placed, cx) {
+                    self.handle_extract_done(job, result, folder, undo, cx);
+                }
+            }
+            AppEvent::ArchiveJobPlacing(job) => {
+                crate::op_center::OpCenter::placing(cx, job);
+                cx.notify();
             }
             AppEvent::ArchiveJobDropped(job) => self.handle_archive_job_dropped(job, cx),
+            AppEvent::ArchiveUnlocked => self.handle_archive_unlocked(cx),
             event @ (AppEvent::Preview { .. }
+            | AppEvent::PreviewUnpacked { .. }
             | AppEvent::PanePdfPage(_)
             | AppEvent::PreviewText { .. }
             | AppEvent::PreviewCreated { .. }
             | AppEvent::PreviewMedia { .. }
+            | AppEvent::PreviewProgram { .. }
             | AppEvent::PreviewImages { .. }
             | AppEvent::PreviewFolderTotal { .. }
-            | AppEvent::ZoomImage { .. }) => self.preview_result(event, cx),
+            | AppEvent::ZoomImage { .. }
+            | AppEvent::ZoomSvg { .. }) => self.preview_result(event, cx),
             AppEvent::PathFolders {
                 request,
                 dir,
@@ -239,11 +301,11 @@ impl Explorer {
             AppEvent::ShellMenu(event) => self.handle_shell_menu_event(event, cx),
             AppEvent::Tree { node, rel, event } => self.handle_tree_io(node, &rel, event, cx),
             AppEvent::PhotoHeaders { job, batch } => self.photo_headers_arrived(job, batch, cx),
-            AppEvent::Dimensions { token, found } => self.dimensions_arrived(token, found, cx),
+            AppEvent::MediaReads { token, found } => self.reads_arrived(token, found, cx),
         }
     }
 
-    fn handle_io(&mut self, event: IoEvent, cx: &mut Context<Self>) {
+    pub(super) fn handle_io(&mut self, event: IoEvent, cx: &mut Context<Self>) {
         let current = self.dir_service.current_gen();
         match event {
             IoEvent::Listing {
@@ -283,6 +345,7 @@ impl Explorer {
                             self.metrics.clock = StartClock::Untimed;
                         }
                         self.metrics.listing_ready = true;
+                        self.metrics.listed.get_or_insert_with(Instant::now);
                     }
                     // Full content replaced: drop selections that no longer exist (nested tree
                     // rows included, so the whole list).
@@ -303,6 +366,7 @@ impl Explorer {
                 if complete {
                     // Mostly pictures and videos: Icons (#916), from this listing.
                     self.folder_view_on_listed(cx);
+                    self.hand_over_printers();
                 }
             }
             IoEvent::ListFailed {
@@ -319,6 +383,9 @@ impl Explorer {
             }
             IoEvent::IsFile { generation, path } if generation == current => {
                 self.arrived_at_file(path, cx);
+            }
+            IoEvent::InArchive { generation, place } if generation == current => {
+                self.go_on_to(place, cx);
             }
             IoEvent::FolderShortcut { generation, path } if generation == current => {
                 self.arrived_at_folder_shortcut(path, cx);
@@ -352,6 +419,7 @@ impl Explorer {
             return;
         }
         self.announce_folders(&delta, cx);
+        self.tags_appeared(&delta, cx);
         // With folders expanded, rows above the screen may come and go: keep the view.
         let anchor = self.scroll_anchor(None);
         let Some(model) = self.model.as_mut().filter(|m| m.generation == generation) else {
@@ -530,24 +598,30 @@ impl Explorer {
                 path: path.clone(),
                 reason: error,
             });
-        } else if kind == FailKind::Offline {
-            // The reason names the server already; with the path in front as well, the toast
-            // runs past its four lines and gets cut off.
-            self.error = Some(error);
+        } else if kind == FailKind::Declined {
+            // The user said no to the question for an archive's password: everything stays as it
+            // was, and nothing went wrong.
+            self.error = None;
         } else {
-            self.error =
-                Some(t!("error.open_failed", name = short_path(&path), error = error).into_owned());
+            self.error = Some(refused_text(&path, error, kind));
         }
         self.error_action = match kind {
-            FailKind::Offline => Some(ErrorAction::Retry(path.clone())),
-            FailKind::NeedsLogin => Some(ErrorAction::Login(path.clone())),
-            FailKind::Other => None,
+            // The page in its place offers to ask again.
+            FailKind::Declined if self.failed.is_some() => Some(ErrorAction::Retry(path.clone())),
+            _ => refused_action(&path, kind),
         };
         let offline = kind == FailKind::Offline;
         if offline && let Some(failed) = self.failed.as_mut() {
             failed.reason.push_str(&t!("error.auto_retry"));
         } else if offline && let Some(error) = self.error.as_mut() {
             error.push_str(&t!("error.auto_retry"));
+        }
+        // Opened from a page (Home): that is where the pane was, not the folder under it.
+        if restore
+            && self.model.is_some()
+            && let Some(page) = self.page
+        {
+            cx.emit(ExplorerEvent::PageBack(page));
         }
         // A drive that wouldn't list may be a locked BitLocker drive, which gets its own page
         // (with Unlock) instead of the folder it was opened from: that is only known once asked,
@@ -568,6 +642,11 @@ impl Explorer {
         if kind == FailKind::Other && !drive_failed {
             self.ask_folder_access(path.clone());
         }
+        // A drive that wouldn't open may be gone without a notice: then it is listed no longer
+        // (#1782). A folder that failed goes its own way below, at once.
+        if drive_failed {
+            crate::drive_check::check(&self.services.shell, cx);
+        }
         // Server unreachable: reopen automatically when it comes back (e.g. VPN connects).
         if offline {
             self.schedule_auto_retry(path, cx);
@@ -578,6 +657,20 @@ impl Explorer {
             // Listing the folder shown again failed: it may have been deleted.
             self.ask_if_gone(path);
         }
+        cx.notify();
+    }
+
+    /// The sidebar's tree couldn't connect the drive `path` the user expanded there (#1972): what
+    /// the pane shows stays, and it says why, with what helps.
+    pub(crate) fn expand_failed(
+        &mut self,
+        path: &Path,
+        error: String,
+        kind: FailKind,
+        cx: &mut Context<Self>,
+    ) {
+        self.error = Some(refused_text(path, error, kind));
+        self.error_action = refused_action(path, kind);
         cx.notify();
     }
 
@@ -605,11 +698,9 @@ impl Explorer {
             if !missing {
                 return;
             }
-            let to = path
-                .ancestors()
-                .skip(1)
-                .find(|p| fs.stat(p).is_ok_and(|e| e.is_dir_like()))
-                .map(Path::to_path_buf);
+            let above = |path: &PathBuf| arke_core::path::folder_of(path);
+            let to = std::iter::successors(above(&path), above)
+                .find(|p| fs.stat(p).is_ok_and(|e| e.is_dir_like()));
             if let Some(to) = to {
                 let _ = tx.send(AppEvent::FolderGone { gone: path, to });
             }
@@ -635,8 +726,20 @@ impl Explorer {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
         spawn_thread("drive-locked", move || {
-            if shell.is_drive_locked(&root) {
+            // Neither is asked about the network: a mapped drive that couldn't be connected has
+            // said why already, and has no disk here to unlock or format.
+            let network = shell
+                .net_probe()
+                .is_some_and(|probe| probe.unc(&root).is_some());
+            if network {
+                if restore {
+                    let _ = tx.send(AppEvent::DriveNotLocked);
+                }
+            } else if shell.is_drive_locked(&root) {
                 let _ = tx.send(AppEvent::DriveLocked(root));
+            } else if let Some(fault) = shell.drive_fault(&root) {
+                // A failing drive may take many seconds to answer: here, on a thread of its own.
+                let _ = tx.send(AppEvent::DriveBroken { root, fault });
             } else if restore {
                 let _ = tx.send(AppEvent::DriveNotLocked);
             }
@@ -660,9 +763,39 @@ impl Explorer {
     /// This PC) lands on that page too, as File Explorer lands on its unlock prompt, instead of
     /// staying where it was.
     fn drive_is_locked(&mut self, path: &Path, cx: &mut Context<Self>) {
-        crate::locked_drives::set(path, true);
+        crate::drive_looks::set_locked(path, true, cx);
+        let action = ErrorAction::Unlock(path.to_path_buf());
+        self.drive_page(path, t!("error.drive_locked").into_owned(), action, cx);
+    }
+
+    /// `path` is a drive Windows can't read (#1516): its page says why, with Try again and Format.
+    /// Reached as for a locked drive.
+    fn drive_is_broken(
+        &mut self,
+        path: &Path,
+        fault: &crate::shell::DriveFault,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::shell::DriveFault;
+        let reason = match fault {
+            DriveFault::Unformatted => t!("error.drive_unformatted").into_owned(),
+            DriveFault::Unreadable(why) => t!("error.drive_unreadable", error = why).into_owned(),
+        };
+        let action = ErrorAction::BrokenDrive(path.to_path_buf());
+        self.drive_page(path, reason, action, cx);
+    }
+
+    /// The page of a drive that can't be listed, with `reason` and `action`: on the page already, or
+    /// landed on from the folder the drive was opened from.
+    fn drive_page(
+        &mut self,
+        path: &Path,
+        reason: String,
+        action: ErrorAction,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(failed) = self.failed.as_mut().filter(|f| f.path == path) {
-            failed.reason = t!("error.drive_locked").into_owned();
+            failed.reason = reason;
         } else if self.pending.is_none()
             && self.model.is_some()
             && self
@@ -670,18 +803,24 @@ impl Explorer {
                 .as_ref()
                 .is_some_and(|e| e.contains(&short_path(path)))
         {
-            self.land_on_locked_drive(path, cx);
+            self.land_on_drive_page(path, reason, action, cx);
             return;
         } else {
             return;
         }
-        self.error_action = Some(ErrorAction::Unlock(path.to_path_buf()));
+        self.error_action = Some(action);
         cx.notify();
     }
 
-    /// Leaves the folder shown for the page of the locked drive `path`: the history takes the step
-    /// as for any folder opened, and the list is dropped as when a drive is gone.
-    fn land_on_locked_drive(&mut self, path: &Path, cx: &mut Context<Self>) {
+    /// Leaves the folder shown for the page of the drive `path` that can't be listed: the history
+    /// takes the step as for any folder opened, and the list is dropped as when a drive is gone.
+    fn land_on_drive_page(
+        &mut self,
+        path: &Path,
+        reason: String,
+        action: ErrorAction,
+        cx: &mut Context<Self>,
+    ) {
         let from = self.here();
         let to = Location::Folder(path.to_path_buf());
         let stepped = from.as_ref().is_some_and(|from| *from != to);
@@ -690,14 +829,15 @@ impl Explorer {
         self.model = None;
         self.selection = Selection::default();
         self.cursor = None;
+        self.stop_filling_tags();
         self.tree_clear();
         self.filter.result = None;
         self.error = None;
         self.failed = Some(FailedNav {
             path: path.to_path_buf(),
-            reason: t!("error.drive_locked").into_owned(),
+            reason,
         });
-        self.error_action = Some(ErrorAction::Unlock(path.to_path_buf()));
+        self.error_action = Some(action);
         cx.emit(ExplorerEvent::Navigated {
             path: path.to_path_buf(),
             stepped,
@@ -707,9 +847,21 @@ impl Explorer {
     }
 
     /// The location opened was a file (a full path typed or pasted in the path bar, a command line
-    /// argument...): open it with its default app and show its folder with it selected, like
-    /// Explorer.
+    /// argument...). An archive may be one to go into.
     fn arrived_at_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let refresh = self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.kind == NavKind::Refresh);
+        match super::enter::as_folder(&path) {
+            Some(folder) if !refresh => self.arrived_at_archive(path, folder),
+            _ => self.arrived_at_plain_file(path, cx),
+        }
+    }
+
+    /// The location opened was a file to open with its default app; its folder shows with it
+    /// selected, like Explorer.
+    pub(super) fn arrived_at_plain_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let pending = self.pending.take();
         let kind = pending.as_ref().map_or(NavKind::New, |p| p.kind);
         if let Some(pending) = pending {
@@ -760,7 +912,11 @@ impl Explorer {
         let token = self.retry_token;
         spawn_thread("folder-shortcut", move || {
             if let Some((target, _)) = shell.shortcut_target(&lnk) {
-                let _ = tx.send(AppEvent::ShortcutTarget { target, token });
+                let _ = tx.send(AppEvent::ShortcutTarget {
+                    from: path,
+                    target,
+                    token,
+                });
             } else if let Err(error) = shell.open(&lnk, None) {
                 let _ = tx.send(AppEvent::OpenFailed { path: lnk, error });
             }
@@ -802,9 +958,11 @@ impl Explorer {
         }
         if pending.kind != NavKind::Refresh {
             // Going up selects the folder we came from (not from a page, Home: the folder under
-            // it was not entered from); "Open file location" selects the given item.
+            // it was not entered from); "Open file location" selects the given item. Going up by a
+            // click in a column of the column view leaves the folder clicked the one picked.
             let mut keep = pending.select;
             if keep.is_empty()
+                && !self.has_level_pick()
                 && let Some(came_from) = previous
                     .as_deref()
                     .filter(|_| !from_page)
@@ -823,6 +981,7 @@ impl Explorer {
                 self.selection.set_cursor_name(Some(first));
             }
             self.cursor = None;
+            self.stop_filling_tags();
             self.tree_clear();
         } else if !pending.select.is_empty() {
             // A "Show in folder" came while the refresh was listing: it asked to select these
@@ -836,11 +995,10 @@ impl Explorer {
             self.cursor = None;
         }
         // Otherwise a refresh keeps the selection.
-        self.model = Some(DirModel::new(
-            path.to_path_buf(),
-            pending.generation,
-            sorted_by,
-        ));
+        let arrived = DirModel::new(path.to_path_buf(), pending.generation, sorted_by);
+        if let Some(left) = self.model.replace(arrived) {
+            arke_core::model::free_aside(left.entries);
+        }
         self.filter.result = None;
         self.show_loading = false;
         self.loading_task = None;
@@ -872,7 +1030,8 @@ impl Explorer {
 }
 
 /// The item in `dir` on the way to `inner`: going up or back to any ancestor selects the folder
-/// you came from, as in File Explorer (#7). Paths compare ignoring case, like Windows does.
+/// you came from, as in File Explorer (#7). Paths compare ignoring case, like Windows does. Out of
+/// an archive it is the archive file.
 fn child_toward(dir: &Path, inner: &Path) -> Option<Arc<str>> {
     if inner.parent() == Some(dir) {
         return inner
@@ -882,6 +1041,8 @@ fn child_toward(dir: &Path, inner: &Path) -> Option<Arc<str>> {
     if !arke_core::path::is_within(inner, dir) || arke_core::path::same(inner, dir) {
         return None;
     }
+    // Shown, what is in an archive is a path through the archive file.
+    let (dir, inner) = (arke_core::path::shown(dir), arke_core::path::shown(inner));
     // By names rather than text: `inner` may be spelled unlike `dir` (`/`, `\\?\`), and the
     // prefix (drive, share) is no name.
     let depth = dir

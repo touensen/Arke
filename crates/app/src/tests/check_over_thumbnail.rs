@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Item check boxes in the Icons view (#746): the box sits in the tile's top-left corner, drawn
 //! over a thumbnail that reaches it like File Explorer's, and a click on it toggles the item at
 //! every icon size.

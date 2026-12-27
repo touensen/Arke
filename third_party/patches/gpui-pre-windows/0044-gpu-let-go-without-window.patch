@@ -1,0 +1,850 @@
+Arke: with no window open and the app saying it needs no GPU until it asks for a window, the Direct3D devices and the vsync thread are let go when the last window and its renderer are gone, on that event rather than after a timer, and made again ahead of the next window. Otherwise only the idle memory is given back, once per time no window is open (#658, #966).
+
+diff --git a/src/directx_renderer.rs b/src/directx_renderer.rs
+index 59b038517004d9e1a22fdfc72ee49cd933b9502f..f9a3107c95ad17577e5128936918c488251cd310 100644
+--- a/src/directx_renderer.rs
++++ b/src/directx_renderer.rs
+@@ -1,7 +1,11 @@
+ use std::{
+     ops::Range,
+     slice,
+-    sync::{Arc, OnceLock},
++    // Arke: `AtomicUsize` and `Ordering` for `LIVE_RENDERERS`.
++    sync::{
++        Arc, OnceLock,
++        atomic::{AtomicUsize, Ordering},
++    },
+ };
+ 
+ use anyhow::{Context, Result};
+@@ -263,6 +267,8 @@ impl DirectXRenderer {
+             "window renderer made in {:.2} ms",
+             started.elapsed().as_secs_f64() * 1000.0
+         );
++        // Arke: counted until it is dropped (see `live_renderers`).
++        LIVE_RENDERERS.fetch_add(1, Ordering::AcqRel);
+ 
+         Ok(DirectXRenderer {
+             hwnd,
+@@ -353,7 +359,10 @@ impl DirectXRenderer {
+                 .swap_chain
+                 .Present(0, DXGI_PRESENT(0))
+         };
+-        result.ok().context("Presenting swap chain failed")
++        result.ok().context("Presenting swap chain failed")?;
++        // Arke: timing the first frame after the devices were let go and made again.
++        crate::frame_presented();
++        Ok(())
+     }
+ 
+     pub(crate) fn handle_device_lost(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
+@@ -1889,9 +1898,25 @@ impl Drop for DirectXRenderer {
+         if let Some(devices) = &self.devices {
+             report_live_objects(&devices.device).ok();
+         }
++        // Arke: with the last one gone, nothing but the platform holds the devices, which may then
++        // go (`release_gpu_if_idle`). The renderer's own objects are released as this returns,
++        // before the posted check runs.
++        if LIVE_RENDERERS.fetch_sub(1, Ordering::AcqRel) == 1 {
++            crate::last_renderer_gone();
++        }
+     }
+ }
+ 
++/// Arke: window renderers made and not yet dropped. A closed window's renderer can outlive the
++/// window's close message (it goes with the last reference to the window, held by a task that
++/// runs after), so this, not the list of windows, says when the devices are no longer in use.
++static LIVE_RENDERERS: AtomicUsize = AtomicUsize::new(0);
++
++/// Arke: see [`LIVE_RENDERERS`].
++pub(crate) fn live_renderers() -> usize {
++    LIVE_RENDERERS.load(Ordering::Acquire)
++}
++
+ #[inline]
+ fn get_comp_device(dxgi_device: &IDXGIDevice) -> Result<IDCompositionDevice> {
+     Ok(unsafe { DCompositionCreateDevice(dxgi_device)? })
+diff --git a/src/events.rs b/src/events.rs
+index 4276eab62e47db16a6b6ffcd56a068eb38128ebd..c0a48ccb54003b9f20ca8f6be7ca7a5020ad532a 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -34,6 +34,8 @@ pub(crate) const WM_GPUI_FORCE_UPDATE_WINDOW: u32 = WM_USER + 5;
+ pub(crate) const WM_GPUI_KEYBOARD_LAYOUT_CHANGED: u32 = WM_USER + 6;
+ pub(crate) const WM_GPUI_GPU_DEVICE_LOST: u32 = WM_USER + 7;
+ pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_USER + 10;
++/// Arke: to the platform window: the GPU devices may go now (see `release_gpu_when_idle`).
++pub(crate) const WM_GPUI_RELEASE_GPU: u32 = WM_USER + 11;
+ 
+ const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
+ 
+diff --git a/src/gpui_windows.rs b/src/gpui_windows.rs
+index b0ae72eb0390f4ff0c2359d76a77107ebe0d0973..567b2239338e252a0b770204c393bcf0860ee6db 100644
+--- a/src/gpui_windows.rs
++++ b/src/gpui_windows.rs
+@@ -50,6 +50,9 @@ pub use platform::WindowsPlatform;
+ // Arke: the adapter windows render with, for textures other processes share (`gpui::SharedTexture`),
+ // and a way to wait for the devices made ahead, no longer than the first window does.
+ pub use directx_devices::{adapter_luid, when_devices_ready};
++// Arke: letting the GPU devices go while no window is needed, and making them again ahead of one
++// (see `platform.rs`).
++pub use platform::{prepare_gpu, release_gpu_when_idle};
+ // Arke: the keys and the effect of drags from other programs (see `drop_effect.rs`).
+ pub use drop_effect::{DropEffect, drop_allows, dragged_with_right_button, set_drop_effect};
+ // Arke: drops of virtual files (see `virtual_drop.rs`).
+diff --git a/src/platform.rs b/src/platform.rs
+index 6bacf2f786e05308b8d12c48b4d422ab49fc21fd..242c83443038aa3a560cecae20a7e45313b3bec8 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -6,8 +6,10 @@ use std::{
+     rc::{Rc, Weak},
+     sync::{
+         Arc,
+-        atomic::{AtomicBool, Ordering},
++        atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering},
+     },
++    // Arke: for letting the GPU devices go with no window (`GpuWanted`).
++    time::Instant,
+ };
+ 
+ use anyhow::{Context as _, Result, anyhow};
+@@ -57,17 +59,9 @@ pub struct WindowsPlatform {
+     raw_window_handles: Arc<RwLock<SmallVec<[TrackedWindow; 4]>>>,
+     /// The windowing mode to start in, applied when `run` starts. Windowed when unset.
+     initial_windowing: RefCell<Option<WindowingRequest>>,
+-    /// Arke: the DirectX devices, made on another thread from `new` on when the platform will
+-    /// likely be windowed (see `PendingDevices`). Taken by `attach_gpu`, or dropped by
+-    /// `connect_initially` if the platform starts headless after all.
+-    pending_devices: RefCell<Option<PendingDevices>>,
+-    /// Arke: `run` connected windowed but left the devices to `finish_attach`, which the first
+-    /// window, or the end of `on_finish_launching`, calls.
+-    attach_pending: Cell<bool>,
+-    /// Set to stop the current `VSyncProvider` thread, which runs while windowed.
+-    vsync_stop: RefCell<Option<Arc<AtomicBool>>>,
+-    /// Arke: wakes the `VSyncProvider` thread when it sleeps because no window needs frames.
+-    vsync_wake: Arc<VSyncWake>,
++    /// Arke: wakes the `VSyncProvider` thread when it sleeps because no window needs frames. Each
++    /// thread gets one of its own (`begin_vsync_thread`).
++    vsync_wake: RefCell<Arc<VSyncWake>>,
+     // The below members will never change throughout the entire lifecycle of the app.
+     /// Created with `headless()`: never windowed, and without a real text system.
+     headless: bool,
+@@ -109,9 +103,19 @@ pub(crate) struct WindowsPlatformState {
+     /// thread; see [`DrawCoordinator`].
+     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
+     directx_devices: RefCell<Option<DirectXDevices>>,
+-    /// Arke: the last window closed and `IDLE_GPU_TIMER_ID` will give back the GPU memory it left
+-    /// (see `release_idle_gpu`); cleared when a window opens first.
+-    idle_gpu_release: Cell<bool>,
++    /// Arke: the DirectX devices, made on another thread from `new` on when the platform will
++    /// likely be windowed (see `PendingDevices`). Taken by `attach_gpu`, or dropped by
++    /// `connect_initially` if the platform starts headless after all.
++    pending_devices: RefCell<Option<PendingDevices>>,
++    /// Arke: windowed, but the devices are left to `finish_attach`, which the next window calls:
++    /// `run` connected while they were still being made, or they were let go while no window was
++    /// open (`release_gpu_if_idle`).
++    attach_pending: Cell<bool>,
++    /// Stops the current `VSyncProvider` thread, which runs while the devices are attached.
++    vsync_stop: RefCell<Option<VSyncStop>>,
++    /// Arke: what the closed windows left on the GPU was given back since the last window opened
++    /// (see `release_gpu_if_idle`).
++    gpu_memory_released: Cell<bool>,
+     low_power_mode_enabled: Cell<bool>,
+ }
+ 
+@@ -143,11 +147,48 @@ impl WindowsPlatformState {
+             cursor_visible: Arc::new(AtomicBool::new(true)),
+             draw_coordinator: Rc::new(DrawCoordinator::new()),
+             directx_devices: RefCell::new(directx_devices),
+-            idle_gpu_release: Cell::new(false),
++            pending_devices: RefCell::new(None),
++            attach_pending: Cell::new(false),
++            vsync_stop: RefCell::new(None),
++            gpu_memory_released: Cell::new(false),
+             low_power_mode_enabled: Cell::new(false),
+             menus: RefCell::new(Vec::new()),
+         }
+     }
++
++    /// Whether windows can be opened: the devices are there, still being made, or let go until
++    /// the next window makes them again.
++    fn is_windowed(&self) -> bool {
++        // Arke: also while the devices are still being made (see `finish_attach`).
++        self.attach_pending.get() || self.directx_devices.borrow().is_some()
++    }
++
++    /// Stops vsync and releases the DirectX devices. No window may be open.
++    fn detach_gpu(&self) {
++        // Arke: devices still being made are dropped when they arrive.
++        self.attach_pending.set(false);
++        self.pending_devices.borrow_mut().take();
++        if let Some(stop) = self.vsync_stop.borrow_mut().take() {
++            stop.signal();
++        }
++        self.directx_devices.borrow_mut().take();
++    }
++}
++
++/// Arke: stops a `VSyncProvider` thread.
++struct VSyncStop {
++    stop: Arc<AtomicBool>,
++    wake: Arc<VSyncWake>,
++}
++
++impl VSyncStop {
++    fn signal(self) {
++        // Not joined: the thread can be sending this thread a message. It exits after its next
++        // vsync, and drops its reference to the devices then.
++        self.stop.store(true, Ordering::Release);
++        // Arke: with no window left it is asleep; wake it so it can exit.
++        self.wake.notify();
++    }
+ }
+ 
+ struct PowerRequest {
+@@ -255,6 +296,7 @@ impl WindowsPlatform {
+             .inner
+             .take()
+             .context("CreateWindowExW did not run correctly")??;
++        *inner.state.pending_devices.borrow_mut() = pending_devices;
+         let mut power_status = SYSTEM_POWER_STATUS::default();
+         match unsafe { GetSystemPowerStatus(&mut power_status) } {
+             Ok(()) => inner
+@@ -268,6 +310,8 @@ impl WindowsPlatform {
+             .take()
+             .context("CreateWindowExW did not run correctly")?;
+         let handle = result?;
++        // Arke: where `release_gpu_when_idle` and the last renderer post to.
++        GpuWanted::platform_window_made(handle, validation_number);
+ 
+         let disable_direct_composition = std::env::var(DISABLE_DIRECT_COMPOSITION)
+             .is_ok_and(|value| value == "true" || value == "1");
+@@ -293,10 +337,7 @@ impl WindowsPlatform {
+             handle,
+             raw_window_handles,
+             initial_windowing: RefCell::new(None),
+-            pending_devices: RefCell::new(pending_devices),
+-            attach_pending: Cell::new(false),
+-            vsync_stop: RefCell::new(None),
+-            vsync_wake: VSyncWake::new()?,
++            vsync_wake: RefCell::new(VSyncWake::new()?),
+             headless,
+             icon,
+             background_executor,
+@@ -341,7 +382,7 @@ impl WindowsPlatform {
+             directx_devices: self.inner.state.directx_devices.borrow().clone().unwrap(),
+             invalidate_devices: self.invalidate_devices.clone(),
+             draw_coordinator: self.inner.state.draw_coordinator.clone(),
+-            vsync_wake: self.vsync_wake.clone(),
++            vsync_wake: self.vsync_wake.borrow().clone(),
+         }
+     }
+ 
+@@ -407,8 +448,7 @@ impl WindowsPlatform {
+     }
+ 
+     fn is_windowed(&self) -> bool {
+-        // Arke: also while the devices are still being made (see `finish_attach`).
+-        self.attach_pending.get() || self.inner.state.directx_devices.borrow().is_some()
++        self.inner.state.is_windowed()
+     }
+ 
+     /// Connects in the initial windowing mode, before the app finishes launching.
+@@ -418,6 +458,7 @@ impl WindowsPlatform {
+     /// Panics if DirectX can't be initialized, since the app can't start. Starts headless if this
+     /// process can't show windows, for example when started over SSH.
+     fn connect_initially(&self) {
++        let state = &self.inner.state;
+         let request = self
+             .initial_windowing
+             .borrow_mut()
+@@ -425,18 +466,18 @@ impl WindowsPlatform {
+             .unwrap_or_else(|| WindowingRequest::Windowed(GraphicalEnvironment::detect()));
+         let WindowingRequest::Windowed(environment) = request else {
+             // Arke: made ahead for nothing.
+-            self.pending_devices.borrow_mut().take();
++            state.pending_devices.borrow_mut().take();
+             return;
+         };
+         if let Err(error) = check_can_show_windows(&environment) {
+             log::info!("starting headless: {error:#}");
+-            self.pending_devices.borrow_mut().take();
++            state.pending_devices.borrow_mut().take();
+             return;
+         }
+         // Arke: devices still being made are waited for only once something needs them, so
+         // `on_finish_launching` runs meanwhile.
+-        if self.pending_devices.borrow().is_some() {
+-            self.attach_pending.set(true);
++        if state.pending_devices.borrow().is_some() {
++            state.attach_pending.set(true);
+             return;
+         }
+         self.attach_gpu()
+@@ -444,14 +485,16 @@ impl WindowsPlatform {
+     }
+ 
+     /// Arke: completes the windowed start `connect_initially` left to the devices being made on
+-    /// another thread. Called before the first window is made, and once `on_finish_launching`
+-    /// returns, so vsync and device-lost handling start as they did before even if no window opens.
++    /// another thread, or makes the devices again after they were let go with no window open
++    /// (`WindowsPlatformInner::release_gpu_if_idle`). Called before a window is made, and once
++    /// `on_finish_launching` returns, so vsync and device-lost handling start as they did before
++    /// even if no window opens.
+     ///
+     /// # Panics
+     ///
+     /// Panics if DirectX can't be initialized, as `connect_initially` did.
+     fn finish_attach(&self) {
+-        if self.attach_pending.replace(false) {
++        if self.inner.state.attach_pending.replace(false) {
+             self.attach_gpu()
+                 .unwrap_or_else(|error| panic!("failed to initialize DirectX: {error:#}"));
+         }
+@@ -459,13 +502,40 @@ impl WindowsPlatform {
+ 
+     /// Creates the DirectX devices that windows draw with, and starts vsync.
+     fn attach_gpu(&self) -> Result<()> {
+-        // Arke: the devices made ahead on another thread, when there are any.
+-        let pending = self.pending_devices.borrow_mut().take();
+-        let devices = match pending {
++        // Arke: the devices made ahead on another thread, when there are any: from `new` on at
++        // startup, or from `prepare_gpu` on when they were let go with no window open.
++        let pending = self.inner.state.pending_devices.borrow_mut().take();
++        let back = GpuWanted::window_opens();
++        let waiting = Instant::now();
++        let devices = match pending.or(back.ahead) {
+             Some(pending) => pending.wait(),
+             None => DirectXDevices::new(),
++        };
++        let devices = match devices {
++            // Arke: made the same way as they were before they were let go, so a failure now is
++            // most likely passing (a driver being updated, a GPU still waking from sleep): tried
++            // again as after a device lost, rather than ending the app at its next window.
++            Err(error) if back.released => {
++                log::warn!("making the GPU devices again failed, trying again: {error:#}");
++                try_to_recover_from_device_lost(DirectXDevices::new)
++            }
++            devices => devices,
+         }
+         .context("Creating DirectX devices")?;
++        if back.released {
++            log::info!(
++                "GPU devices back for a window: the UI thread waited {:.1} ms for them{}",
++                waiting.elapsed().as_secs_f64() * 1000.0,
++                back.asked_at.map_or_else(
++                    || ", made here: nothing asked for them ahead".to_owned(),
++                    |asked| format!(
++                        ", {:.1} ms after a window was asked for",
++                        asked.elapsed().as_secs_f64() * 1000.0
++                    )
++                )
++            );
++            FirstFrameAfterRelease::arm(back.asked_at.unwrap_or(waiting));
++        }
+         *self.inner.state.directx_devices.borrow_mut() = Some(devices);
+         self.begin_vsync_thread();
+         Ok(())
+@@ -473,31 +543,39 @@ impl WindowsPlatform {
+ 
+     /// Stops vsync and releases the DirectX devices. No window may be open.
+     fn detach_gpu(&self) {
+-        // Arke: devices still being made are dropped when they arrive.
+-        self.attach_pending.set(false);
+-        self.pending_devices.borrow_mut().take();
+-        if let Some(stop) = self.vsync_stop.borrow_mut().take() {
+-            // Not joined: the thread can be sending this thread a message. It exits after its
+-            // next vsync, and drops its reference to the devices then.
+-            stop.store(true, Ordering::Release);
+-            // Arke: with no window left it is asleep; wake it so it can exit.
+-            self.vsync_wake.notify();
+-        }
+-        self.inner.state.directx_devices.borrow_mut().take();
++        self.inner.state.detach_gpu();
++        // Arke: headless now, so nothing is to be made again for a window.
++        GpuWanted::forget();
+     }
+ 
+     fn begin_vsync_thread(&self) {
+         let Some(directx_devices) = self.inner.state.directx_devices.borrow().clone() else {
+             return;
+         };
++        // Arke: a wake of its own. A thread stopped by `detach_gpu` resets and waits on its wake
++        // until it sees the stop, and with the devices let go and made again for the next window
++        // the two can overlap: on a shared event the old thread could take the new one's wake-up,
++        // or clear it. Windows are made after this, so each gets the wake of the thread it has.
++        let vsync_wake = match VSyncWake::new() {
++            Ok(wake) => {
++                *self.vsync_wake.borrow_mut() = wake.clone();
++                wake
++            }
++            Err(error) => {
++                log::warn!("no wake of its own for the vsync thread: {error:#}");
++                self.vsync_wake.borrow().clone()
++            }
++        };
+         let stop = Arc::new(AtomicBool::new(false));
+-        *self.vsync_stop.borrow_mut() = Some(stop.clone());
++        *self.inner.state.vsync_stop.borrow_mut() = Some(VSyncStop {
++            stop: stop.clone(),
++            wake: vsync_wake.clone(),
++        });
+         let mut directx_device = directx_devices;
+         let platform_window: SafeHwnd = self.handle.into();
+         let validation_number = self.inner.validation_number;
+         let all_windows = Arc::downgrade(&self.raw_window_handles);
+         let invalidate_devices = self.invalidate_devices.clone();
+-        let vsync_wake = self.vsync_wake.clone();
+ 
+         std::thread::Builder::new()
+             .name("VSyncProvider".to_owned())
+@@ -667,8 +745,12 @@ impl Platform for WindowsPlatform {
+             self.connect_initially();
+         }
+         on_finish_launching();
+-        // Arke: if launching opened no window, the devices are taken now (see `finish_attach`).
+-        self.finish_attach();
++        // Arke: if launching opened no window, the devices are taken now (see `finish_attach`),
++        // unless the app said it needs none until it asks for a window (a start in the
++        // background): then they are let go unused, without waiting for them.
++        if !self.inner.release_gpu_if_idle() {
++            self.finish_attach();
++        }
+ 
+         let mut msg = MSG::default();
+         unsafe {
+@@ -839,14 +921,14 @@ impl Platform for WindowsPlatform {
+         if !self.is_windowed() {
+             return Err(anyhow!("cannot open windows while headless"));
+         }
+-        // Arke: the first window waits for the devices made on another thread.
++        // Arke: a window is coming, so the devices stay (see `release_gpu_if_idle`), also when no
++        // `prepare_gpu` said so. Before the window is made, so a release asked for earlier and
++        // handled meanwhile doesn't let go of what its renderer is made with.
++        GpuWanted::not_idle();
++        self.inner.state.gpu_memory_released.set(false);
++        // Arke: the first window, or the first after the devices were let go, waits for the
++        // devices made on another thread.
+         self.finish_attach();
+-        // Arke: a window is coming, so the GPU memory the last one left stays (see
+-        // `release_idle_gpu`). Before the window is made: a timer message pumped meanwhile must
+-        // not unbind what its renderer sets up.
+-        if self.inner.state.idle_gpu_release.replace(false) {
+-            unsafe { KillTimer(Some(self.handle), IDLE_GPU_TIMER_ID) }.log_err();
+-        }
+         // Arke: a popup is owned by the window it is anchored to.
+         let popup_owner = match &options.kind {
+             WindowKind::AnchoredPopup(popup) => self
+@@ -1353,9 +1435,8 @@ impl WindowsPlatformInner {
+             | WM_GPUI_DOCK_MENU_ACTION
+             | WM_GPUI_KEYBOARD_LAYOUT_CHANGED
+             | WM_GPUI_DISPLAYS_CHANGED
+-            | WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(handle, msg, wparam, lparam),
+-            // Arke: see `release_idle_gpu`.
+-            WM_TIMER if wparam.0 == IDLE_GPU_TIMER_ID => self.release_idle_gpu(handle),
++            | WM_GPUI_GPU_DEVICE_LOST
++            | WM_GPUI_RELEASE_GPU => self.handle_gpui_events(handle, msg, wparam, lparam),
+             WM_POWERBROADCAST => self.handle_power_broadcast(wparam, lparam),
+             WM_DISPLAYCHANGE => self.handle_display_change(handle),
+             WM_QUERYENDSESSION => Some(1),
+@@ -1371,7 +1452,7 @@ impl WindowsPlatformInner {
+ 
+     fn handle_gpui_events(
+         &self,
+-        handle: HWND,
++        _handle: HWND,
+         message: u32,
+         wparam: WPARAM,
+         lparam: LPARAM,
+@@ -1382,12 +1463,18 @@ impl WindowsPlatformInner {
+         }
+         match message {
+             WM_GPUI_CLOSE_ONE_WINDOW => {
+-                // Arke: with no window left, the GPU memory they used is given back shortly.
++                // Arke: with no window left, the GPU memory they used is given back (see
++                // `release_gpu_if_idle`).
+                 if self.close_one_window(HWND(lparam.0 as _)) {
+-                    self.schedule_idle_gpu_release(handle);
++                    self.release_gpu_if_idle();
+                 }
+                 Some(0)
+             }
++            // Arke: the app needs no GPU until it asks for a window, or the last renderer is gone.
++            WM_GPUI_RELEASE_GPU => {
++                self.release_gpu_if_idle();
++                Some(0)
++            }
+             WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD => self.run_foreground_task(),
+             WM_GPUI_DOCK_MENU_ACTION => self.handle_dock_action_event(lparam.0 as _),
+             WM_GPUI_KEYBOARD_LAYOUT_CHANGED => self.handle_keyboard_layout_change(),
+@@ -1438,52 +1525,62 @@ impl WindowsPlatformInner {
+         Some(0)
+     }
+ 
+-    /// Arke: starts (or starts over) the wait before [`Self::release_idle_gpu`], counted from the
+-    /// last window closing. Not at once: the closed window's renderer can still be on its way out
+-    /// (its `HWND` is destroyed by a task that runs after this message), and a window opened
+-    /// again right away (a folder opened from the desktop just after closing Arke) reuses what is
+-    /// still there.
+-    fn schedule_idle_gpu_release(&self, handle: HWND) {
+-        if self.state.directx_devices.borrow().is_none() {
+-            return;
+-        }
+-        self.state.idle_gpu_release.set(true);
+-        if unsafe { SetTimer(Some(handle), IDLE_GPU_TIMER_ID, IDLE_GPU_DELAY_MS, None) } == 0 {
+-            self.state.idle_gpu_release.set(false);
+-            log::debug!(
+-                "no timer to release GPU memory: {}",
+-                std::io::Error::last_os_error()
+-            );
+-        }
+-    }
+-
+-    /// Arke: no window has been open for [`IDLE_GPU_DELAY_MS`]: frees what the driver still holds
+-    /// for the closed ones (their swap chains, atlas textures and buffers, and the driver's own
+-    /// buffers), keeping the device, which takes 0.2–0.6 s to make again
+-    /// ([`DirectXDevices::release_idle_memory`]). Upstream keeps it all until the next window
+-    /// draws: with nothing drawing, Direct3D never flushes the objects released meanwhile.
+-    fn release_idle_gpu(&self, handle: HWND) -> Option<isize> {
+-        unsafe { KillTimer(Some(handle), IDLE_GPU_TIMER_ID) }.log_err();
+-        // A window opened meanwhile, or this message was already queued when it did.
+-        if !self.state.idle_gpu_release.replace(false) {
+-            return Some(0);
+-        }
++    /// Arke: once no window is left, its renderer included, gives back what the GPU still holds
++    /// for the closed windows. Upstream kept it all until the next window drew: with nothing
++    /// drawing, Direct3D never flushes the objects released meanwhile.
++    ///
++    /// If the app said it needs no GPU until it asks for a window (`release_gpu_when_idle`: the
++    /// last window closed and its background work is done), the devices go too, and with them
++    /// the driver's threads, timers and memory pools: vsync stops and the platform stays windowed,
++    /// so the next window makes them again (`finish_attach`), from devices `prepare_gpu` started
++    /// ahead when it was asked for. Otherwise the devices stay and only the memory goes
++    /// ([`DirectXDevices::release_idle_memory`]).
++    ///
++    /// Called on each event that can complete "no window and nothing needs one": the last
++    /// window's close message, the last renderer dropped (whichever comes last; the renderer can
++    /// outlive the message), the app's request, and the end of launching. Returns whether the
++    /// devices are let go.
++    fn release_gpu_if_idle(&self) -> bool {
+         let no_window = self
+             .raw_window_handles
+             .upgrade()
+             .is_some_and(|windows| windows.read().is_empty());
+-        if !no_window {
+-            return Some(0);
++        if !no_window || live_renderers() != 0 || !self.state.is_windowed() {
++            return false;
+         }
+-        if let Some(devices) = self.state.directx_devices.borrow().as_ref() {
+-            let started = std::time::Instant::now();
+-            devices.release_idle_memory();
+-            log::info!(
+-                "no window open: GPU memory released in {:.1} ms",
+-                started.elapsed().as_secs_f64() * 1000.0
+-            );
++        match GpuWanted::let_go() {
++            LetGo::Already => true,
++            LetGo::Now => {
++                let started = Instant::now();
++                // What the last frames left bound goes with the devices.
++                if let Some(devices) = self.state.directx_devices.borrow().as_ref() {
++                    devices.release_idle_memory();
++                }
++                self.state.detach_gpu();
++                // Still windowed: the next window makes them again.
++                self.state.attach_pending.set(true);
++                self.state.gpu_memory_released.set(false);
++                log::info!(
++                    "no window open and none needed: GPU devices let go in {:.1} ms",
++                    started.elapsed().as_secs_f64() * 1000.0
++                );
++                true
++            }
++            LetGo::Keep => {
++                // Once per time no window is open: both events above can find it so.
++                if let Some(devices) = self.state.directx_devices.borrow().as_ref()
++                    && !self.state.gpu_memory_released.replace(true)
++                {
++                    let started = Instant::now();
++                    devices.release_idle_memory();
++                    log::info!(
++                        "no window open: GPU memory released in {:.1} ms",
++                        started.elapsed().as_secs_f64() * 1000.0
++                    );
++                }
++                false
++            }
+         }
+-        Some(0)
+     }
+ 
+     fn close_one_window(&self, target_window: HWND) -> bool {
+@@ -1650,10 +1747,11 @@ unsafe fn power_saving_status(lparam: LPARAM) -> Option<bool> {
+ 
+ impl Drop for WindowsPlatform {
+     fn drop(&mut self) {
+-        if let Some(stop) = self.vsync_stop.borrow_mut().take() {
+-            stop.store(true, Ordering::Release);
+-            self.vsync_wake.notify();
++        if let Some(stop) = self.inner.state.vsync_stop.borrow_mut().take() {
++            stop.signal();
+         }
++        // Arke: nothing posts to this platform's window any longer.
++        GpuWanted::platform_window_gone(self.handle);
+         unsafe {
+             if let Some(notification) = self.suspend_resume_notification.borrow_mut().take() {
+                 // SAFETY: notification was returned by RegisterSuspendResumeNotification.
+@@ -2015,10 +2113,198 @@ fn handle_gpu_device_lost(
+     Ok(())
+ }
+ 
+-/// Arke: the platform window's timer for `WindowsPlatformInner::release_idle_gpu` (its only one).
+-const IDLE_GPU_TIMER_ID: usize = 1;
+-/// Arke: how long after the last window closes its GPU memory is given back.
+-const IDLE_GPU_DELAY_MS: u32 = 2000;
++/// Arke: what the app wants of the GPU devices while no window is open, shared between the UI
++/// thread (the platform) and any thread a window is asked for on (`prepare_gpu`).
++struct GpuWanted {
++    /// The app said it needs no GPU until it asks for a window ([`release_gpu_when_idle`]), and
++    /// no window was asked for since.
++    idle: bool,
++    /// The platform let the devices go (`release_gpu_if_idle`); the next window makes them again.
++    released: bool,
++    /// Started by [`prepare_gpu`] while they were let go; taken by the next `attach_gpu`.
++    ahead: Option<PendingDevices>,
++    /// When [`prepare_gpu`] started them, for the log of the first frame after.
++    asked_at: Option<Instant>,
++}
++
++static GPU_WANTED: parking_lot::Mutex<GpuWanted> = parking_lot::Mutex::new(GpuWanted {
++    idle: false,
++    released: false,
++    ahead: None,
++    asked_at: None,
++});
++/// The platform window (an `HWND`) and its validation number, for messages from outside the
++/// platform: [`release_gpu_when_idle`] and the last renderer dropped. 0 while there is none.
++static PLATFORM_WINDOW: AtomicIsize = AtomicIsize::new(0);
++static PLATFORM_VALIDATION: AtomicUsize = AtomicUsize::new(0);
++
++/// What `release_gpu_if_idle` is to do with the devices.
++enum LetGo {
++    /// Let them go now.
++    Now,
++    /// They are gone already.
++    Already,
++    /// The app needs them (it didn't say otherwise, or asked for a window since).
++    Keep,
++}
++
++/// What `attach_gpu` found of devices let go.
++#[derive(Default)]
++struct Returning {
++    /// They had been let go: these are made again.
++    released: bool,
++    ahead: Option<PendingDevices>,
++    asked_at: Option<Instant>,
++}
++
++impl GpuWanted {
++    fn platform_window_made(handle: HWND, validation_number: usize) {
++        PLATFORM_VALIDATION.store(validation_number, Ordering::Relaxed);
++        PLATFORM_WINDOW.store(handle.0 as isize, Ordering::Release);
++    }
++
++    fn platform_window_gone(handle: HWND) {
++        let _ = PLATFORM_WINDOW.compare_exchange(
++            handle.0 as isize,
++            0,
++            Ordering::AcqRel,
++            Ordering::Relaxed,
++        );
++        Self::forget();
++    }
++
++    /// Asks the platform window to look whether the devices can go (`release_gpu_if_idle`).
++    /// Posted, so it runs from the message loop, after what the UI thread is doing now. Any
++    /// thread.
++    fn post_release_check() {
++        let window = PLATFORM_WINDOW.load(Ordering::Acquire);
++        if window == 0 {
++            return;
++        }
++        unsafe {
++            PostMessageW(
++                Some(HWND(window as *mut _)),
++                WM_GPUI_RELEASE_GPU,
++                WPARAM(PLATFORM_VALIDATION.load(Ordering::Relaxed)),
++                LPARAM(0),
++            )
++        }
++        .log_err();
++    }
++
++    /// A window opens: the devices stay.
++    fn not_idle() {
++        GPU_WANTED.lock().idle = false;
++    }
++
++    /// Whether `release_gpu_if_idle` lets the devices go, marking them gone if so.
++    fn let_go() -> LetGo {
++        let mut wanted = GPU_WANTED.lock();
++        if wanted.released {
++            LetGo::Already
++        } else if wanted.idle {
++            wanted.released = true;
++            LetGo::Now
++        } else {
++            LetGo::Keep
++        }
++    }
++
++    /// `attach_gpu` makes the devices for a window: what was started ahead, if they were let go.
++    fn window_opens() -> Returning {
++        let mut wanted = GPU_WANTED.lock();
++        wanted.idle = false;
++        if !std::mem::take(&mut wanted.released) {
++            return Returning::default();
++        }
++        Returning {
++            released: true,
++            ahead: wanted.ahead.take(),
++            asked_at: wanted.asked_at.take(),
++        }
++    }
++
++    /// Headless, or the platform is gone: nothing is to be made again, and devices made ahead
++    /// for nothing are dropped as they arrive.
++    fn forget() {
++        let mut wanted = GPU_WANTED.lock();
++        wanted.idle = false;
++        wanted.released = false;
++        wanted.ahead = None;
++        wanted.asked_at = None;
++    }
++}
++
++/// Arke: the app needs no GPU until it asks for a window again (the last window closed and
++/// its background work is done). Once no window is left, the last one's renderer included, the
++/// platform lets the DirectX devices go, and with them everything made on them and what the
++/// graphics driver keeps for them (its threads, timers and memory pools). Windows can still be
++/// opened: the next one makes the devices again, from [`prepare_gpu`] on if that was called.
++/// Undone by [`prepare_gpu`] and by any window opening. Any thread; does nothing without a
++/// windowed platform.
++pub fn release_gpu_when_idle() {
++    {
++        let mut wanted = GPU_WANTED.lock();
++        wanted.idle = true;
++        // Asked back for a window that never came (the request opened none): dropped as they
++        // arrive.
++        wanted.ahead = None;
++        wanted.asked_at = None;
++    }
++    GpuWanted::post_release_check();
++}
++
++/// Arke: a window is about to be asked for. If the DirectX devices were let go
++/// ([`release_gpu_when_idle`]), they start being made again now, on a thread of their own, so the
++/// window waits only for what isn't ready by the time it is made; otherwise this only keeps them.
++/// Any thread, as early as the request is known.
++pub fn prepare_gpu() {
++    let mut wanted = GPU_WANTED.lock();
++    wanted.idle = false;
++    if wanted.released && wanted.ahead.is_none() {
++        log::info!("a window is asked for: making the GPU devices again");
++        wanted.ahead = Some(PendingDevices::start());
++        wanted.asked_at = Some(Instant::now());
++    }
++}
++
++/// Arke: the last window renderer was dropped (see `DirectXRenderer`'s `Drop`): the devices may
++/// go now if the app needs none (`release_gpu_if_idle`). UI thread.
++pub(crate) fn last_renderer_gone() {
++    GpuWanted::post_release_check();
++}
++
++/// Arke: the first frame presented after the devices came back, logged with how long after a
++/// window was asked for it came: what letting them go costs the first window.
++struct FirstFrameAfterRelease;
++
++/// When the devices were asked back, until the first frame after them is presented.
++static FIRST_FRAME_SINCE: parking_lot::Mutex<Option<Instant>> = parking_lot::Mutex::new(None);
++/// Whether [`FIRST_FRAME_SINCE`] waits for a frame: read on every present, so a load is all a
++/// frame pays.
++static FIRST_FRAME_ARMED: AtomicBool = AtomicBool::new(false);
++
++impl FirstFrameAfterRelease {
++    fn arm(since: Instant) {
++        *FIRST_FRAME_SINCE.lock() = Some(since);
++        FIRST_FRAME_ARMED.store(true, Ordering::Release);
++    }
++}
++
++/// Arke: a frame was presented (`DirectXRenderer::present`). UI thread.
++#[inline]
++pub(crate) fn frame_presented() {
++    if !FIRST_FRAME_ARMED.load(Ordering::Relaxed) {
++        return;
++    }
++    FIRST_FRAME_ARMED.store(false, Ordering::Relaxed);
++    if let Some(since) = FIRST_FRAME_SINCE.lock().take() {
++        log::info!(
++            "first frame after the GPU devices came back: {:.1} ms after a window was asked for",
++            since.elapsed().as_secs_f64() * 1000.0
++        );
++    }
++}
+ 
+ const PLATFORM_WINDOW_CLASS_NAME: PCWSTR = w!("Zed::PlatformWindow");
+ 
+@@ -2154,6 +2440,29 @@ mod tests {
+ 
+     use super::{encode_restart_arguments, username_and_password};
+ 
++    /// Arke: whether the devices go with no window follows what the app last said
++    /// (`release_gpu_when_idle`, a window opening), and the next window finds them let go once.
++    #[test]
++    fn letting_the_gpu_go_follows_the_app() {
++        use super::{GpuWanted, LetGo, release_gpu_when_idle};
++
++        GpuWanted::forget();
++        assert!(matches!(GpuWanted::let_go(), LetGo::Keep), "never asked");
++        // No platform window in a test: nothing is posted.
++        release_gpu_when_idle();
++        GpuWanted::not_idle();
++        assert!(matches!(GpuWanted::let_go(), LetGo::Keep), "a window opened");
++
++        release_gpu_when_idle();
++        assert!(matches!(GpuWanted::let_go(), LetGo::Now));
++        assert!(matches!(GpuWanted::let_go(), LetGo::Already));
++        let back = GpuWanted::window_opens();
++        assert!(back.released && back.ahead.is_none() && back.asked_at.is_none());
++        assert!(!GpuWanted::window_opens().released, "only the first window makes them");
++        assert!(matches!(GpuWanted::let_go(), LetGo::Keep), "a window opened");
++        GpuWanted::forget();
++    }
++
+     #[test]
+     fn test_read_credential_with_username() {
+         assert_eq!(
+diff --git a/src/ui_activity.rs b/src/ui_activity.rs
+index 07f13dcf1fcf7cb7e0a394d48ec24627932f69ce..8b5a5b0339a48215d0956d790e8ea8a1f3d8a508 100644
+--- a/src/ui_activity.rs
++++ b/src/ui_activity.rs
+@@ -34,7 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
+ use crate::{
+     WM_GPUI_CLOSE_ONE_WINDOW, WM_GPUI_CURSOR_STYLE_CHANGED, WM_GPUI_DISPLAYS_CHANGED,
+     WM_GPUI_DOCK_MENU_ACTION, WM_GPUI_FORCE_UPDATE_WINDOW, WM_GPUI_GPU_DEVICE_LOST,
+-    WM_GPUI_KEYBOARD_LAYOUT_CHANGED, WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
++    WM_GPUI_KEYBOARD_LAYOUT_CHANGED, WM_GPUI_RELEASE_GPU, WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
+ };
+ 
+ /// `STATE` while the UI thread is changing the mark; never a real state.
+@@ -236,6 +236,7 @@ pub fn message_name(message: u32) -> Option<&'static str> {
+         WM_GPUI_KEYBOARD_LAYOUT_CHANGED => "GPUI keyboard layout change",
+         WM_GPUI_GPU_DEVICE_LOST => "GPUI GPU device lost",
+         WM_GPUI_DISPLAYS_CHANGED => "GPUI displays change",
++        WM_GPUI_RELEASE_GPU => "GPUI GPU release check",
+         _ => return None,
+     })
+ }

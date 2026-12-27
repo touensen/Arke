@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "Verify after copy": reads every copied file back and compares it with its source.
 //!
 //! Compares the bytes directly rather than hashing both sides: each file is read once either way,

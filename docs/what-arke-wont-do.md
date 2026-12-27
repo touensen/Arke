@@ -68,7 +68,7 @@ issue that names the item and where it should go helps most.
 
 ## Network access you didn't ask for
 
-Arke connects only to the places you add (network shares, SFTP, WebDAV) and to GitHub to check for
+Arke connects only to the places you add (network shares, SFTP, WebDAV, FTP) and to GitHub to check for
 updates, which you can turn off (see [network access](system-changes.md#network-access)). Downloads
 are checked against their signature. There's no telemetry, and anything that would send data to a
 third-party service is off until you turn it on.

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Naming a pinned tab in place, on the strip or in the vertical list. The name is Arke's own: it
 //! is shown instead of the folder's name, saved with the pin (`SessionTab::name`) and gone when the
 //! tab is unpinned. Typing nothing, or the folder's own name, brings the folder's name back.
@@ -5,7 +9,6 @@
 use gpui::{AppContext as _, Context, Entity, Focusable as _, Subscription, Window};
 
 use super::Workspace;
-use crate::settings::SettingsStore;
 use crate::text_input::{InputEvent, TextInput};
 
 /// The pinned tab being renamed and the box it is typed in.
@@ -34,12 +37,7 @@ impl Workspace {
             return;
         }
         // The box is drawn on the strip or in the full sidebar, so one of them has to show.
-        if !Self::horizontal_tabs(cx)
-            && SettingsStore::global(cx)
-                .read(cx)
-                .settings
-                .sidebar_collapsed
-        {
+        if !Self::horizontal_tabs(cx) && self.sidebar_is_rail() {
             return;
         }
         let id = tab.id;

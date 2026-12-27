@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Reads the USN journal on NTFS and ReFS (Dev Drive). Read-only: never creates or deletes a
 //! journal or changes anything on disk.
 //!
@@ -378,7 +382,7 @@ pub(crate) enum Wait {
     /// Records past the start position exist (or the journal changed state); read them.
     Ready,
     TimedOut,
-    /// The stop event was set.
+    /// One of the stop events was set.
     Stopped,
 }
 
@@ -463,14 +467,15 @@ impl Waiter {
         })
     }
 
-    /// Waits up to `timeout` for a record past `start` in journal `journal`, or until `stop` is
-    /// signaled. Errors (no journal, unsupported) mean waiting doesn't work here; poll instead.
+    /// Waits up to `timeout` for a record past `start` in journal `journal`, or until one of the
+    /// events in `stop` is set. Errors (no journal, unsupported) mean waiting doesn't work here;
+    /// poll instead.
     pub(crate) fn wait(
         &self,
         journal: u64,
         start: i64,
         timeout: std::time::Duration,
-        stop: HANDLE,
+        stop: &[HANDLE],
     ) -> windows::core::Result<Wait> {
         if self.abandoned.get() {
             return Err(windows::core::Error::from_hresult(ERROR_BUSY.to_hresult()));
@@ -517,8 +522,11 @@ impl Waiter {
             Err(err) => return Err(err),
         }
         let ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
-        // SAFETY: both handles are valid events.
-        let woke = unsafe { WaitForMultipleObjects(&[*self.event, stop], false, ms) };
+        let events: Vec<HANDLE> = std::iter::once(*self.event)
+            .chain(stop.iter().copied())
+            .collect();
+        // SAFETY: all are valid events.
+        let woke = unsafe { WaitForMultipleObjects(&events, false, ms) };
         let mut moved = 0u32;
         if woke == WAIT_OBJECT_0 {
             // SAFETY: the read on this handle and overlapped has completed (its event is set).
@@ -870,7 +878,7 @@ pub(crate) mod tests {
             std::fs::write(&file, b"x").unwrap();
         });
         let started = Instant::now();
-        let woke = waiter.wait(journal, next, Duration::from_secs(10), stop.0);
+        let woke = waiter.wait(journal, next, Duration::from_secs(10), &[stop.0]);
         writer.join().unwrap();
         assert_eq!(woke.unwrap(), Wait::Ready);
         assert!(started.elapsed() < SOON, "{:?}", started.elapsed());
@@ -878,7 +886,7 @@ pub(crate) mod tests {
         // Nothing past a far position: the timeout cancels the read.
         let far = next + (1 << 40);
         let started = Instant::now();
-        let woke = waiter.wait(journal, far, Duration::from_millis(200), stop.0);
+        let woke = waiter.wait(journal, far, Duration::from_millis(200), &[stop.0]);
         assert_eq!(woke.unwrap(), Wait::TimedOut);
         let took = started.elapsed();
         assert!(
@@ -894,14 +902,14 @@ pub(crate) mod tests {
             unsafe { windows::Win32::System::Threading::SetEvent(HANDLE(raw as *mut _)) }.unwrap();
         });
         let started = Instant::now();
-        let woke = waiter.wait(journal, far, Duration::from_secs(10), stop.0);
+        let woke = waiter.wait(journal, far, Duration::from_secs(10), &[stop.0]);
         stopper.join().unwrap();
         assert_eq!(woke.unwrap(), Wait::Stopped);
         assert!(started.elapsed() < SOON, "{:?}", started.elapsed());
         // The waiter is reusable after a cancel: a set stop event returns right away.
         assert_eq!(
             waiter
-                .wait(journal, far, Duration::from_secs(10), stop.0)
+                .wait(journal, far, Duration::from_secs(10), &[stop.0])
                 .unwrap(),
             Wait::Stopped
         );

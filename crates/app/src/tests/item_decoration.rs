@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests: an item looks the same whatever view draws it. One table of items (hidden,
 //! protected, dot name, cut, shortcut, link, folder with an icon of its own, known folder, each
 //! cloud state, long name, program) goes through every view, and each draws the same marks of
@@ -28,8 +32,6 @@ struct Room {
     app: bool,
     /// The folder's cloud states.
     cloud: bool,
-    /// Names are cut off at the view's own width, so a long one has a tooltip.
-    tooltip: bool,
 }
 
 /// Every item of the table: its entry, its name as shown while extensions are hidden, and its
@@ -47,9 +49,10 @@ fn table() -> Vec<(Entry, String, &'static [&'static str])> {
             "covers zq",
             &["icon: own", "cloud: Local"],
         ),
+        // Downloads, moved here: shown by its own name wherever it is (#1820).
         row(
             folder("downloads zq", REPARSE),
-            "downloads zq",
+            "Downloads",
             &["icon: Downloads", "cloud: Local"],
         ),
         row(
@@ -116,7 +119,7 @@ fn table() -> Vec<(Entry, String, &'static [&'static str])> {
         row(
             file(&format!("{long}.txt"), REPARSE),
             &long,
-            &["icon: type", "cloud: Local", "app badge", "tooltip"],
+            &["icon: type", "cloud: Local", "app badge"],
         ),
     ]
 }
@@ -130,7 +133,7 @@ fn expected(room: Room) -> drawn::Drawn {
                 .iter()
                 .filter(|mark| match **mark {
                     "app badge" => room.app,
-                    "tooltip" => room.tooltip,
+
                     mark => room.cloud || !mark.starts_with("cloud: "),
                 })
                 .map(|mark| (*mark).to_owned())
@@ -153,7 +156,9 @@ fn open(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestContext) {
     fs.insert_dir(DIR, table().into_iter().map(|(entry, ..)| entry).collect());
     for (entry, ..) in table() {
         if entry.is_dir_like() {
-            fs.insert_dir(Path::new(DIR).join(&*entry.name), vec![file("in.txt", 1)]);
+            // Only a folder inside: with a file, the folder's icon would show that.
+            let inside = Entry::new("in", EntryKind::Dir, 0, None, 0);
+            fs.insert_dir(Path::new(DIR).join(&*entry.name), vec![inside]);
         }
     }
     fs.set_content(
@@ -213,6 +218,10 @@ fn draws_the_table(cx: &mut VisualTestContext, room: Room) {
         cx.run_until_parked();
         let mut got = drawn::take();
         got.retain(|name, _| want.contains_key(name));
+        // The search's own mark, on the word that found them.
+        for marks in got.values_mut() {
+            marks.retain(|mark| !mark.starts_with("found: "));
+        }
         if got == want {
             return;
         }
@@ -239,12 +248,6 @@ fn show(view: &Entity<Explorer>, cx: &mut VisualTestContext, mode: ViewMode) {
 const ROW: Room = Room {
     app: false,
     cloud: true,
-    tooltip: false,
-};
-/// A row in a column of a fixed width.
-const COLUMN: Room = Room {
-    tooltip: true,
-    ..ROW
 };
 /// A tile.
 const TILE: Room = Room { app: true, ..ROW };
@@ -261,7 +264,7 @@ fn details_draws_every_mark(cx: &mut TestAppContext) {
 fn the_list_view_draws_every_mark(cx: &mut TestAppContext) {
     let (view, cx) = open(cx);
     show(&view, cx, ViewMode::List);
-    draws_the_table(cx, COLUMN);
+    draws_the_table(cx, ROW);
 }
 
 #[gpui::test]
@@ -413,7 +416,7 @@ fn search_results_have_check_boxes(cx: &mut TestAppContext) {
 fn both_columns_draw_every_mark(cx: &mut TestAppContext) {
     let (view, cx) = open(cx);
     show(&view, cx, ViewMode::Columns);
-    draws_the_table(cx, COLUMN);
+    draws_the_table(cx, ROW);
     let inside = r"C:\deco\covers zq";
     view.update(cx, |v, cx| {
         v.navigate(PathBuf::from(inside), NavKind::New, cx);
@@ -425,7 +428,7 @@ fn both_columns_draw_every_mark(cx: &mut TestAppContext) {
     });
     let room = Room {
         cloud: false,
-        ..COLUMN
+        ..ROW
     };
     draws_the_table(cx, room);
 }
@@ -530,4 +533,105 @@ fn a_dot_name_is_dimmed_while_it_counts_as_hidden(cx: &mut TestAppContext) {
     change_settings(cx, |s| s.hide_dotfiles = false);
     wait_until(cx, &view, "listed again", loaded(r"C:\dots"));
     assert!(with_mark(frame(cx), "dimmed").is_empty());
+}
+
+/// What a fresh frame marks of each name as what the search looked for.
+fn found(cx: &mut VisualTestContext) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (name, marks) in frame(cx) {
+        for mark in marks {
+            if let Some(found) = mark.strip_prefix("found: ") {
+                out.push((name.clone(), found.to_owned()));
+            }
+        }
+    }
+    out
+}
+
+fn pairs(want: &[(&str, &str)]) -> Vec<(String, String)> {
+    want.iter()
+        .map(|(name, mark)| ((*name).to_owned(), (*mark).to_owned()))
+        .collect()
+}
+
+/// #1133, #1331: every view marks the words searched for in the names that have them, in this
+/// folder and in search results. A similar name has none of them as typed, and nothing marked.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_words_searched_for_are_marked_in_every_view(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\words",
+        vec![
+            dir("reports"),
+            file("Quarterly Report.txt", 1),
+            file("r_e_p_o_r_t.txt", 1),
+            file("reporting.docx", 1),
+        ],
+    );
+    fs.insert_dir(r"C:\words\reports", Vec::new());
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\words");
+    wait_until(cx, &view, "load", loaded(r"C:\words"));
+    assert!(found(cx).is_empty(), "nothing is searched for");
+    let want = pairs(&[
+        ("Quarterly Report.txt", "Report"),
+        ("reporting.docx", "report"),
+        ("reports", "report"),
+    ]);
+    cx.dispatch_action(FocusFilter);
+    cx.simulate_input("report");
+    for mode in [
+        ViewMode::Details,
+        ViewMode::Columns,
+        ViewMode::Icons,
+        ViewMode::List,
+        ViewMode::Photos,
+    ] {
+        show(&view, cx, mode);
+        // The first frames lay the view out for its size.
+        frame(cx);
+        assert_eq!(found(cx), want, "{mode:?}");
+    }
+    show(&view, cx, ViewMode::Details);
+    view.update(cx, Explorer::toggle_similar);
+    assert_eq!(with_mark(frame(cx), "name: r_e_p_o_r_t.txt").len(), 1);
+    assert_eq!(found(cx), want, "with the similar one listed");
+
+    cx.dispatch_action(FocusSearch);
+    wait_until(cx, &view, "the hits", |v| final_hits(v).len() == 3);
+    assert_eq!(found(cx), want, "search results");
+}
+
+/// Marked is what the name shows of the words: nothing of a hidden extension, the characters a
+/// word spells in pinyin, each of several words; a word left out (`!`) or a condition marks
+/// nothing.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn only_what_is_shown_of_the_words_is_marked(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\shown",
+        vec![
+            file("annual report.txt", 1),
+            file("résumé résumé.txt", 1),
+            file("报告 2026.docx", 1),
+        ],
+    );
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\shown");
+    wait_until(cx, &view, "load", loaded(r"C:\shown"));
+    change_settings(cx, |s| s.show_extensions = false);
+    for (query, want) in [
+        ("report.txt", pairs(&[("annual report.txt", "report")])),
+        ("docx", Vec::new()),
+        ("bg 26", pairs(&[("报告 2026.docx", "报告|26")])),
+        ("resume", pairs(&[("résumé résumé.txt", "résumé|résumé")])),
+        ("^annual !docx", pairs(&[("annual report.txt", "annual")])),
+        ("ext:txt rep", pairs(&[("annual report.txt", "rep")])),
+    ] {
+        cx.dispatch_action(FocusFilter);
+        cx.simulate_input(query);
+        assert_eq!(view.update(cx, |v, _| view_names(v).len()), 1, "{query}");
+        assert_eq!(found(cx), want, "{query}");
+        cx.simulate_keystrokes("escape");
+    }
 }

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! One table over every place that opens the menu of a folder, a drive or a file: the file list
 //! and its empty space, the sidebar's rows and tiles, and Home's cards and recent files. What
 //! Settings › Context menu, Shift and the pins do is the same in all of them.
@@ -116,9 +120,9 @@ fn window(
     wait_until(cx, &view, "load", |v| {
         loaded(r"C:\work")(v) && v.places.len() > 2
     });
+    change_shares(cx, |shares| *shares = vec![PathBuf::from(r"\\nas\docs")]);
     change(cx, |st| {
         st.favorites = Some(vec![PathBuf::from(r"C:\work")]);
-        st.net_places = vec![PathBuf::from(r"\\nas\docs")];
         st.pin_hint_seen = true;
     });
     cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
@@ -216,14 +220,14 @@ const OFF: [&str; 6] = [
     "properties",
 ];
 
-/// Their rows, as one menu or another words them.
-fn turned_off() -> [String; 8] {
+/// Their rows, as one menu or another words them. Not "Remove from favorites", which a favorite
+/// keeps (#2785).
+fn turned_off() -> [String; 7] {
     [
         "sidebar.open_in_new_tab",
         "menu.open_in_new_tab",
         "menu.open_new_window",
         "sidebar.add_favorite",
-        "sidebar.remove_favorite",
         "menu.open_terminal",
         "menu.copy_path",
         "menu.properties",
@@ -246,6 +250,53 @@ fn rows_turned_off_stay_off_everywhere(cx: &mut TestAppContext) {
         let shown: Vec<&String> = rows.iter().filter(|r| off.contains(r)).collect();
         assert!(shown.is_empty(), "{what} still has {shown:?}");
     });
+}
+
+/// The menu of `spot` as it is drawn, lines too, with `layout` stored.
+fn drawn_with(
+    view: &Entity<Explorer>,
+    cx: &mut VisualTestContext,
+    (what, spot): (&str, Spot),
+    layout: Vec<String>,
+) -> Vec<String> {
+    change(cx, move |st| st.menu_layout = layout);
+    open(view, cx, spot, false);
+    let drawn = side_menus::drawn(cx).unwrap_or_else(|| panic!("{what}: no menu opened"));
+    close(cx, what);
+    drawn
+}
+
+/// The layout a first change to a kind of menu starts from draws the menus of that kind just as
+/// they are built, whichever of its rows they have: no line more and none less (#1431). A recent
+/// file's menu is of no kind Settings shows.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_layout_of_a_menu_as_built_changes_nothing(cx: &mut TestAppContext) {
+    use crate::explorer::{MenuKind, menu_built_layout};
+    let (view, cx) = window(cx, Arc::new(FakeShell::default()));
+    let same = |cx: &mut VisualTestContext, kind: MenuKind, place: (&str, Spot)| {
+        let built = drawn_with(&view, cx, place, Vec::new());
+        let layout = menu_built_layout(kind, &[], &[]);
+        let layout = layout.iter().map(crate::menu_layout::Token::text).collect();
+        assert_eq!(drawn_with(&view, cx, place, layout), built, "{}", place.0);
+    };
+    for place in BESIDE {
+        let kind = match place.1 {
+            Spot::List(Some(0)) => MenuKind::Folder,
+            Spot::List(Some(_)) => MenuKind::File,
+            Spot::List(None) => MenuKind::Background,
+            Spot::Drawn(_) => MenuKind::Side,
+        };
+        same(cx, kind, place);
+    }
+    same(cx, MenuKind::Side, SHARE);
+    open_home(cx, false);
+    settle(cx, "Home is drawn", |cx| {
+        cx.debug_bounds("home-favorite work").is_some()
+    });
+    for place in &ON_HOME[..2] {
+        same(cx, MenuKind::Side, *place);
+    }
 }
 
 /// A row has the same icon in every menu that has it, the list's too, and every row has one but
@@ -367,8 +418,8 @@ const OTHER: Spot = Spot::Drawn("sidebar other");
 
 /// Paste is in the menu of every place of the sidebar and Home that files can go into, a folder or
 /// not: drives, the user's own folders, favorites, shares and saved servers' folders. It isn't in
-/// that of a server, which only lists its shares, a disc, a phone, which Arke only reads, a file,
-/// or a folder of the path bar. With nothing to paste no menu has it, as in the list.
+/// that of a server, which only lists its shares, a disc, a phone's top, which holds only its
+/// storages, a file, or a folder of the path bar. With nothing to paste no menu has it, as in the list.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn paste_is_offered_wherever_files_can_go(cx: &mut TestAppContext) {
@@ -390,8 +441,8 @@ fn paste_is_offered_wherever_files_can_go(cx: &mut TestAppContext) {
     ]);
     shell.blank_discs.lock().push(PathBuf::from(r"E:\"));
     let (view, cx) = window(cx, Arc::clone(&shell));
+    change_shares(cx, |shares| shares.push(r"\\box".into()));
     change(cx, |st| {
-        st.net_places.push(r"\\box".into());
         st.remote_places.push(crate::settings::RemotePlace {
             url: "sftp://me@files/srv".into(),
             key_file: None,

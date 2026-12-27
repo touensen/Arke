@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The layout editor and the reset within reach of places that can't be hidden: Settings ›
 //! Appearance › Layout (Edit layout, Reset layout with Undo, and the hidden items each with a Show
 //! button), and "Edit layout…" on the right click of the sidebar's empty space, the tab strip's

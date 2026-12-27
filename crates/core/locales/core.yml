@@ -12,6 +12,12 @@ type.folder:
   fr: "Dossier de fichiers"
   ko: "파일 폴더"
   th: "โฟลเดอร์"
+  vi: Thư mục
+  it: Cartella
+  pl: Folder
+  uk: Папка
+  sk: Priečinok
+  cs: Složka
 type.folder_link:
   en: Folder shortcut
   zh-TW: 資料夾捷徑
@@ -24,6 +30,12 @@ type.folder_link:
   fr: "Raccourci de dossier"
   ko: "폴더 바로 가기"
   th: "ทางลัดโฟลเดอร์"
+  vi: Lối tắt thư mục
+  it: Collegamento a cartella
+  pl: Skrót do folderu
+  uk: Ярлик папки
+  sk: Odkaz na priečinok
+  cs: Zástupce složky
 type.file:
   en: File
   zh-TW: 檔案
@@ -36,6 +48,12 @@ type.file:
   fr: "Fichier"
   ko: "파일"
   th: "ไฟล์"
+  vi: Tệp
+  it: File
+  pl: Plik
+  uk: Файл
+  sk: Súbor
+  cs: Soubor
 type.ext_file:
   en: "%{ext} File"
   zh-TW: "%{ext} 檔案"
@@ -48,6 +66,12 @@ type.ext_file:
   fr: "Fichier %{ext}"
   ko: "%{ext} 파일"
   th: "ไฟล์ %{ext}"
+  vi: Tệp %{ext}
+  it: File %{ext}
+  pl: Plik %{ext}
+  uk: Файл %{ext}
+  sk: Súbor %{ext}
+  cs: Soubor %{ext}
 type.text:
   en: Text Document
   zh-TW: 文字文件
@@ -60,6 +84,12 @@ type.text:
   fr: "Document texte"
   ko: "텍스트 문서"
   th: "เอกสารข้อความ"
+  vi: Tài liệu văn bản
+  it: Documento di testo
+  pl: Dokument tekstowy
+  uk: Текстовий документ
+  sk: Textový dokument
+  cs: Textový dokument
 type.markdown:
   en: Markdown Document
   zh-TW: Markdown 文件
@@ -72,6 +102,12 @@ type.markdown:
   fr: "Document Markdown"
   ko: "Markdown 문서"
   th: "เอกสาร Markdown"
+  vi: Tài liệu Markdown
+  it: Documento Markdown
+  pl: Dokument Markdown
+  uk: Документ Markdown
+  sk: Dokument Markdown
+  cs: Dokument Markdown
 type.exe:
   en: Application
   zh-TW: 應用程式
@@ -84,6 +120,12 @@ type.exe:
   fr: "Application"
   ko: "응용 프로그램"
   th: "แอปพลิเคชัน"
+  vi: Ứng dụng
+  it: Applicazione
+  pl: Aplikacja
+  uk: За замовчуванням
+  sk: Aplikácia
+  cs: Aplikace
 type.msi:
   en: Windows Installer
   zh-TW: Windows 安裝程式
@@ -96,6 +138,12 @@ type.msi:
   fr: "Windows Installer"
   ko: "Windows Installer"
   th: "Windows Installer"
+  vi: Windows Installer
+  it: Windows Installer
+  pl: Instalator Windows
+  uk: Інсталятор Windows
+  sk: Inštalátor Windows
+  cs: Instalační program Windows
 type.dll:
   en: Application Extension
   zh-TW: 應用程式擴充
@@ -108,6 +156,12 @@ type.dll:
   fr: "Extension de l'application"
   ko: "응용 프로그램 확장"
   th: "ส่วนขยายแอปพลิเคชัน"
+  vi: Phần mở rộng ứng dụng
+  it: Estensione dell’applicazione
+  pl: Rozszerzenie aplikacji
+  uk: Розширення програми
+  sk: Rozšírenie aplikácie
+  cs: Rozšíření aplikace
 type.lnk:
   en: Shortcut
   zh-TW: 捷徑
@@ -120,6 +174,12 @@ type.lnk:
   fr: "Raccourci"
   ko: "바로 가기"
   th: "ทางลัด"
+  vi: Lối tắt
+  it: Collegamento
+  pl: Skrót
+  uk: Ярлик
+  sk: Odkaz
+  cs: Zástupce
 type.url:
   en: Internet Shortcut
   zh-TW: 網際網路捷徑
@@ -132,6 +192,12 @@ type.url:
   fr: "Raccourci Internet"
   ko: "인터넷 바로 가기"
   th: "ทางลัดอินเทอร์เน็ต"
+  vi: Lối tắt Internet
+  it: Collegamento a Internet
+  pl: Skrót internetowy
+  uk: Ярлик інтернету
+  sk: Internetový odkaz
+  cs: Internetový zástupce
 type.batch:
   en: Batch File
   zh-TW: 批次檔
@@ -144,6 +210,12 @@ type.batch:
   fr: "Fichier de commandes"
   ko: "배치 파일"
   th: "ไฟล์แบตช์"
+  vi: Tệp batch
+  it: File batch
+  pl: Plik wsadowy
+  uk: Пакетний файл
+  sk: Dávkový súbor
+  cs: Dávkový soubor
 type.ps1:
   en: PowerShell Script
   zh-TW: PowerShell 指令碼
@@ -156,6 +228,12 @@ type.ps1:
   fr: "Script PowerShell"
   ko: "PowerShell 스크립트"
   th: "สคริปต์ PowerShell"
+  vi: Tập lệnh PowerShell
+  it: Script PowerShell
+  pl: Skrypt PowerShell
+  uk: Скрипт PowerShell
+  sk: Skript PowerShell
+  cs: Skript PowerShellu
 type.zip:
   en: ZIP Archive
   zh-TW: ZIP 壓縮檔
@@ -168,6 +246,12 @@ type.zip:
   fr: "Archive ZIP"
   ko: "ZIP 압축 파일"
   th: "ไฟล์บีบอัด ZIP"
+  vi: Tệp nén ZIP
+  it: Archivio ZIP
+  pl: Archiwum ZIP
+  uk: Архів ZIP
+  sk: Archív ZIP
+  cs: Archiv ZIP
 type.7z:
   en: 7-Zip Archive
   zh-TW: 7-Zip 壓縮檔
@@ -180,6 +264,12 @@ type.7z:
   fr: "Archive 7-Zip"
   ko: "7-Zip 압축 파일"
   th: "ไฟล์บีบอัด 7-Zip"
+  vi: Tệp nén 7-Zip
+  it: Archivio 7-Zip
+  pl: Archiwum 7-Zip
+  uk: Архів 7-Zip
+  sk: Archív 7-Zip
+  cs: Archiv 7-Zip
 type.rar:
   en: RAR Archive
   zh-TW: RAR 壓縮檔
@@ -192,6 +282,12 @@ type.rar:
   fr: "Archive RAR"
   ko: "RAR 압축 파일"
   th: "ไฟล์บีบอัด RAR"
+  vi: Tệp nén RAR
+  it: Archivio RAR
+  pl: Archiwum RAR
+  uk: Архів RAR
+  sk: Archív RAR
+  cs: Archiv RAR
 type.jpeg:
   en: JPEG Image
   zh-TW: JPEG 影像
@@ -204,6 +300,12 @@ type.jpeg:
   fr: "Image JPEG"
   ko: "JPEG 이미지"
   th: "รูปภาพ JPEG"
+  vi: Hình ảnh JPEG
+  it: Immagine JPEG
+  pl: Obraz JPEG
+  uk: Зображення JPEG
+  sk: Obrázok JPEG
+  cs: Obrázek JPEG
 type.png:
   en: PNG Image
   zh-TW: PNG 影像
@@ -216,6 +318,12 @@ type.png:
   fr: "Image PNG"
   ko: "PNG 이미지"
   th: "รูปภาพ PNG"
+  vi: Hình ảnh PNG
+  it: Immagine PNG
+  pl: Obraz PNG
+  uk: Зображення PNG
+  sk: Obrázok PNG
+  cs: Obrázek PNG
 type.gif:
   en: GIF Image
   zh-TW: GIF 影像
@@ -228,6 +336,12 @@ type.gif:
   fr: "Image GIF"
   ko: "GIF 이미지"
   th: "รูปภาพ GIF"
+  vi: Hình ảnh GIF
+  it: Immagine GIF
+  pl: Obraz GIF
+  uk: Зображення GIF
+  sk: Obrázok GIF
+  cs: Obrázek GIF
 type.webp:
   en: WebP Image
   zh-TW: WebP 影像
@@ -240,6 +354,12 @@ type.webp:
   fr: "Image WebP"
   ko: "WebP 이미지"
   th: "รูปภาพ WebP"
+  vi: Hình ảnh WebP
+  it: Immagine WebP
+  pl: Obraz WebP
+  uk: Зображення WebP
+  sk: Obrázok WebP
+  cs: Obrázek WebP
 type.svg:
   en: SVG Image
   zh-TW: SVG 影像
@@ -252,6 +372,12 @@ type.svg:
   fr: "Image SVG"
   ko: "SVG 이미지"
   th: "รูปภาพ SVG"
+  vi: Hình ảnh SVG
+  it: Immagine SVG
+  pl: Obraz SVG
+  uk: Зображення SVG
+  sk: Obrázok SVG
+  cs: Obrázek SVG
 type.ico:
   en: Icon
   zh-TW: 圖示
@@ -264,6 +390,12 @@ type.ico:
   fr: "Icône"
   ko: "아이콘"
   th: "ไอคอน"
+  vi: Biểu tượng
+  it: Icona
+  pl: Ikona
+  uk: Значок
+  sk: Ikona
+  cs: Ikona
 type.mp3:
   en: MP3 Audio
   zh-TW: MP3 音訊
@@ -276,6 +408,12 @@ type.mp3:
   fr: "Audio MP3"
   ko: "MP3 오디오"
   th: "เสียง MP3"
+  vi: Âm thanh MP3
+  it: File audio MP3
+  pl: Dźwięk MP3
+  uk: Аудіо MP3
+  sk: Zvuk MP3
+  cs: Zvuk MP3
 type.wav:
   en: WAV Audio
   zh-TW: WAV 音訊
@@ -288,6 +426,12 @@ type.wav:
   fr: "Audio WAV"
   ko: "WAV 오디오"
   th: "เสียง WAV"
+  vi: Âm thanh WAV
+  it: File audio WAV
+  pl: Dźwięk WAV
+  uk: Аудіо WAV
+  sk: Zvuk WAV
+  cs: Zvuk WAV
 type.flac:
   en: FLAC Audio
   zh-TW: FLAC 音訊
@@ -300,6 +444,12 @@ type.flac:
   fr: "Audio FLAC"
   ko: "FLAC 오디오"
   th: "เสียง FLAC"
+  vi: Âm thanh FLAC
+  it: File audio FLAC
+  pl: Dźwięk FLAC
+  uk: Аудіо FLAC
+  sk: Zvuk FLAC
+  cs: Zvuk FLAC
 type.mp4:
   en: MP4 Video
   zh-TW: MP4 影片
@@ -312,6 +462,12 @@ type.mp4:
   fr: "Vidéo MP4"
   ko: "MP4 비디오"
   th: "วิดีโอ MP4"
+  vi: Video MP4
+  it: File video MP4
+  pl: Wideo MP4
+  uk: Відео MP4
+  sk: Video MP4
+  cs: Video MP4
 type.mkv:
   en: MKV Video
   zh-TW: MKV 影片
@@ -324,6 +480,12 @@ type.mkv:
   fr: "Vidéo MKV"
   ko: "MKV 비디오"
   th: "วิดีโอ MKV"
+  vi: Video MKV
+  it: File video MKV
+  pl: Wideo MKV
+  uk: Відео MKV
+  sk: Video MKV
+  cs: Video MKV
 type.mov:
   en: QuickTime Video
   zh-TW: QuickTime 影片
@@ -336,6 +498,12 @@ type.mov:
   fr: "Vidéo QuickTime"
   ko: "QuickTime 비디오"
   th: "วิดีโอ QuickTime"
+  vi: Video QuickTime
+  it: File video QuickTime
+  pl: Wideo QuickTime
+  uk: Відео QuickTime
+  sk: Video QuickTime
+  cs: Video QuickTime
 type.pdf:
   en: PDF Document
   zh-TW: PDF 文件
@@ -348,6 +516,12 @@ type.pdf:
   fr: "Document PDF"
   ko: "PDF 문서"
   th: "เอกสาร PDF"
+  vi: Tài liệu PDF
+  it: Documento PDF
+  pl: Dokument PDF
+  uk: Документ PDF
+  sk: Dokument PDF
+  cs: Dokument PDF
 type.word:
   en: Word Document
   zh-TW: Word 文件
@@ -360,6 +534,12 @@ type.word:
   fr: "Document Word"
   ko: "Word 문서"
   th: "เอกสาร Word"
+  vi: Tài liệu Word
+  it: Documento Word
+  pl: Dokument programu Word
+  uk: Документ Word
+  sk: Dokument programu Word
+  cs: Dokument aplikace Word
 type.excel:
   en: Excel Spreadsheet
   zh-TW: Excel 試算表
@@ -372,6 +552,12 @@ type.excel:
   fr: "Feuille de calcul Excel"
   ko: "Excel 워크시트"
   th: "สเปรดชีต Excel"
+  vi: Bảng tính Excel
+  it: Foglio di calcolo Excel
+  pl: Arkusz programu Excel
+  uk: Таблиця Excel
+  sk: Zošit programu Excel
+  cs: List aplikace Excel
 type.powerpoint:
   en: PowerPoint Presentation
   zh-TW: PowerPoint 簡報
@@ -384,6 +570,12 @@ type.powerpoint:
   fr: "Présentation PowerPoint"
   ko: "PowerPoint 프레젠테이션"
   th: "งานนำเสนอ PowerPoint"
+  vi: Bản trình bày PowerPoint
+  it: Presentazione PowerPoint
+  pl: Prezentacja programu PowerPoint
+  uk: Презентація PowerPoint
+  sk: Prezentácia programu PowerPoint
+  cs: Prezentace aplikace PowerPoint
 type.csv:
   en: CSV File
   zh-TW: CSV 檔案
@@ -396,6 +588,12 @@ type.csv:
   fr: "Fichier CSV"
   ko: "CSV 파일"
   th: "ไฟล์ CSV"
+  vi: Tệp CSV
+  it: File CSV
+  pl: Plik CSV
+  uk: Файл CSV
+  sk: Súbor CSV
+  cs: Soubor CSV
 type.json:
   en: JSON File
   zh-TW: JSON 檔案
@@ -408,6 +606,12 @@ type.json:
   fr: "Fichier JSON"
   ko: "JSON 파일"
   th: "ไฟล์ JSON"
+  vi: Tệp JSON
+  it: File JSON
+  pl: Plik JSON
+  uk: Файл JSON
+  sk: Súbor JSON
+  cs: Soubor JSON
 type.xml:
   en: XML File
   zh-TW: XML 檔案
@@ -420,6 +624,12 @@ type.xml:
   fr: "Fichier XML"
   ko: "XML 파일"
   th: "ไฟล์ XML"
+  vi: Tệp XML
+  it: File XML
+  pl: Plik XML
+  uk: Файл XML
+  sk: Súbor XML
+  cs: Soubor XML
 type.html:
   en: HTML Document
   zh-TW: HTML 文件
@@ -432,6 +642,12 @@ type.html:
   fr: "Document HTML"
   ko: "HTML 문서"
   th: "เอกสาร HTML"
+  vi: Tài liệu HTML
+  it: Documento HTML
+  pl: Dokument HTML
+  uk: Документ HTML
+  sk: Dokument HTML
+  cs: Dokument HTML
 type.rust:
   en: Rust Source
   zh-TW: Rust 原始碼
@@ -444,6 +660,12 @@ type.rust:
   fr: "Source Rust"
   ko: "Rust 소스"
   th: "ซอร์สโค้ด Rust"
+  vi: Mã nguồn Rust
+  it: Codice sorgente Rust
+  pl: Kod źródłowy Rust
+  uk: Вихідний код Rust
+  sk: Zdrojový kód Rust
+  cs: Zdrojový kód Rust
 type.python:
   en: Python Source
   zh-TW: Python 原始碼
@@ -456,6 +678,12 @@ type.python:
   fr: "Source Python"
   ko: "Python 소스"
   th: "ซอร์สโค้ด Python"
+  vi: Mã nguồn Python
+  it: Codice sorgente Python
+  pl: Kod źródłowy Python
+  uk: Вихідний код Python
+  sk: Zdrojový kód Python
+  cs: Zdrojový kód Python
 type.javascript:
   en: JavaScript File
   zh-TW: JavaScript 檔案
@@ -468,6 +696,12 @@ type.javascript:
   fr: "Fichier JavaScript"
   ko: "JavaScript 파일"
   th: "ไฟล์ JavaScript"
+  vi: Tệp JavaScript
+  it: File JavaScript
+  pl: Plik JavaScript
+  uk: Файл JavaScript
+  sk: Súbor JavaScript
+  cs: Soubor JavaScript
 type.typescript:
   en: TypeScript File
   zh-TW: TypeScript 檔案
@@ -480,6 +714,12 @@ type.typescript:
   fr: "Fichier TypeScript"
   ko: "TypeScript 파일"
   th: "ไฟล์ TypeScript"
+  vi: Tệp TypeScript
+  it: File TypeScript
+  pl: Plik TypeScript
+  uk: Файл TypeScript
+  sk: Súbor TypeScript
+  cs: Soubor TypeScript
 type.toml:
   en: TOML File
   zh-TW: TOML 檔案
@@ -492,6 +732,12 @@ type.toml:
   fr: "Fichier TOML"
   ko: "TOML 파일"
   th: "ไฟล์ TOML"
+  vi: Tệp TOML
+  it: File TOML
+  pl: Plik TOML
+  uk: Файл TOML
+  sk: Súbor TOML
+  cs: Soubor TOML
 type.yaml:
   en: YAML File
   zh-TW: YAML 檔案
@@ -504,6 +750,12 @@ type.yaml:
   fr: "Fichier YAML"
   ko: "YAML 파일"
   th: "ไฟล์ YAML"
+  vi: Tệp YAML
+  it: File YAML
+  pl: Plik YAML
+  uk: Файл YAML
+  sk: Súbor YAML
+  cs: Soubor YAML
 type.iso:
   en: Disc Image
   zh-TW: 光碟映像檔
@@ -516,6 +768,12 @@ type.iso:
   fr: "Image disque"
   ko: "디스크 이미지"
   th: "อิมเมจดิสก์"
+  vi: Tệp ảnh đĩa
+  it: Immagine disco
+  pl: Obraz dysku
+  uk: Образ диска
+  sk: Obraz disku
+  cs: Obraz disku
 # ─── File name validation (path::validate_file_name)
 name.empty:
   en: The name can't be empty
@@ -529,6 +787,12 @@ name.empty:
   fr: "Le nom ne peut pas être vide"
   ko: "이름을 비워 둘 수 없습니다"
   th: "ชื่อต้องไม่ว่างเปล่า"
+  vi: Tên không được để trống
+  it: Il nome non può essere vuoto
+  pl: Nazwa nie może być pusta
+  uk: Ім’я не може бути порожнім
+  sk: Názov nemôže byť prázdny
+  cs: Název nesmí být prázdný
 name.bad_chars:
   en: 'A name can''t contain any of these characters: \ / : * ? " < > |'
   zh-TW: '名稱不能包含下列字元：\ / : * ? " < > |'
@@ -541,6 +805,12 @@ name.bad_chars:
   fr: "Un nom ne peut contenir aucun des caractères suivants : \\ / : * ? \" < > |"
   ko: "이름에 다음 문자를 사용할 수 없습니다: \\ / : * ? \" < > |"
   th: 'ชื่อต้องไม่มีอักขระเหล่านี้: \ / : * ? " < > |'
+  vi: "Tên không được chứa bất kỳ ký tự nào sau đây: \\ / : * ? \" < > |"
+  it: "Un nome non può contenere nessuno di questi caratteri: \\ / : * ? \" < > |"
+  pl: "Nazwa nie może zawierać żadnego z tych znaków: \\ / : * ? \" < > |"
+  uk: "Ім’я не може містити жодного з таких символів: \\ / : * ? \" < > |"
+  sk: "Názov nemôže obsahovať žiadny z týchto znakov: \\ / : * ? \" < > |"
+  cs: "Název nesmí obsahovat žádný z těchto znaků: \\ / : * ? \" < > |"
 name.trailing:
   en: A name can't end with a period or a space
   zh-TW: 名稱結尾不能是句點或空白
@@ -553,6 +823,12 @@ name.trailing:
   fr: "Un nom ne peut pas se terminer par un point ou un espace"
   ko: "이름은 마침표나 공백으로 끝날 수 없습니다"
   th: "ชื่อต้องไม่ลงท้ายด้วยจุดหรือช่องว่าง"
+  vi: Tên không được kết thúc bằng dấu chấm hoặc dấu cách
+  it: Un nome non può terminare con un punto o uno spazio
+  pl: Nazwa nie może kończyć się kropką ani spacją
+  uk: Ім’я не може закінчуватися крапкою чи пробілом
+  sk: Názov nemôže končiť bodkou ani medzerou
+  cs: Název nesmí končit tečkou ani mezerou
 name.too_long:
   en: The name is too long
   zh-TW: 名稱太長
@@ -565,6 +841,12 @@ name.too_long:
   fr: "Le nom est trop long"
   ko: "이름이 너무 깁니다"
   th: "ชื่อยาวเกินไป"
+  vi: Tên quá dài
+  it: Il nome è troppo lungo
+  pl: Nazwa jest za długa
+  uk: Ім’я задовге
+  sk: Názov je príliš dlhý
+  cs: Název je příliš dlouhý
 name.reserved:
   en: This name is reserved by Windows
   zh-TW: 這是 Windows 保留的名稱
@@ -577,6 +859,12 @@ name.reserved:
   fr: "Ce nom est réservé par Windows"
   ko: "이 이름은 Windows에서 예약되어 있습니다"
   th: "ชื่อนี้ถูกสงวนไว้โดย Windows"
+  vi: Tên này được Windows dành riêng
+  it: Questo nome è riservato da Windows
+  pl: Ta nazwa jest zarezerwowana przez system Windows
+  uk: Це ім’я зарезервовано Windows
+  sk: Tento názov je vyhradený systémom Windows
+  cs: Tento název je ve Windows vyhrazen
 # ─── Listing errors (service)
 io.internal:
   en: "Internal error (logged); please report it"
@@ -590,6 +878,12 @@ io.internal:
   fr: "Erreur interne (journalisée) ; merci de la signaler"
   ko: "내부 오류가 발생했습니다(로그에 기록됨). 보고해 주세요"
   th: "เกิดข้อผิดพลาดภายใน (บันทึกไว้แล้ว) โปรดรายงาน"
+  vi: Lỗi nội bộ (đã được ghi lại); vui lòng báo cáo
+  it: "Errore interno (registrato): segnalalo"
+  pl: Błąd wewnętrzny (zapisany w dzienniku); zgłoś go
+  uk: Внутрішня помилка (записано в журнал); повідомте про неї
+  sk: Vnútorná chyba (zapísaná do záznamu); nahláste ju
+  cs: Vnitřní chyba (zaznamenána do protokolu); nahlaste ji prosím
 io.not_found:
   en: This location can't be found
   zh-TW: 找不到這個位置
@@ -602,6 +896,12 @@ io.not_found:
   fr: "Cet emplacement est introuvable"
   ko: "이 위치를 찾을 수 없습니다"
   th: "ไม่พบตำแหน่งนี้"
+  vi: Không tìm thấy vị trí này
+  it: Impossibile trovare questa posizione
+  pl: Nie można znaleźć tej lokalizacji
+  uk: Не вдалося знайти це розташування
+  sk: Toto umiestnenie sa nenašlo
+  cs: Toto umístění nelze najít
 io.denied:
   en: Access denied
   zh-TW: 沒有存取權限
@@ -614,6 +914,12 @@ io.denied:
   fr: "Accès refusé"
   ko: "액세스가 거부되었습니다"
   th: "การเข้าถึงถูกปฏิเสธ"
+  vi: Truy cập bị từ chối
+  it: Accesso negato
+  pl: Odmowa dostępu
+  uk: Доступ заборонено
+  sk: Prístup bol odmietnutý
+  cs: Přístup byl odepřen
 io.not_dir:
   en: "This isn't a folder"
   zh-TW: 這不是資料夾
@@ -626,6 +932,12 @@ io.not_dir:
   fr: "Ce n'est pas un dossier"
   ko: "폴더가 아닙니다"
   th: "นี่ไม่ใช่โฟลเดอร์"
+  vi: Đây không phải là thư mục
+  it: Questa non è una cartella
+  pl: To nie jest folder
+  uk: Це не папка
+  sk: Toto nie je priečinok
+  cs: Toto není složka
 io.too_large:
   en: The file is too large
   zh-TW: 檔案太大
@@ -638,6 +950,30 @@ io.too_large:
   fr: "Le fichier est trop volumineux"
   ko: "파일이 너무 큽니다"
   th: "ไฟล์ใหญ่เกินไป"
+  vi: Tệp quá lớn
+  it: Il file è troppo grande
+  pl: Plik jest za duży
+  uk: Файл завеликий
+  sk: Súbor je príliš veľký
+  cs: Soubor je příliš velký
+io.not_in_archive:
+  en: Not available inside an archive
+  zh-TW: 壓縮檔裡無法使用這項功能
+  zh-CN: 压缩文件中无法使用此功能
+  de: In einem Archiv nicht verfügbar
+  es: No disponible dentro de un archivo comprimido
+  pt-BR: Indisponível dentro de um arquivo compactado
+  ja: アーカイブの中では使えません
+  ru: "Недоступно внутри архива"
+  fr: "Indisponible à l'intérieur d'une archive"
+  ko: "압축 파일 안에서는 사용할 수 없습니다"
+  th: "ใช้ไม่ได้ภายในไฟล์บีบอัด"
+  vi: Không khả dụng bên trong tệp nén
+  it: Non disponibile all’interno di un archivio
+  pl: Niedostępne wewnątrz archiwum
+  uk: Недоступно всередині архіву
+  sk: Vnútri archívu nie je dostupné
+  cs: Uvnitř archivu není k dispozici
 # ─── Extraction (archive)
 archive.folder_fallback:
   en: Extracted
@@ -651,6 +987,12 @@ archive.folder_fallback:
   fr: "Extrait"
   ko: "압축 해제됨"
   th: "แตกไฟล์แล้ว"
+  vi: Đã giải nén
+  it: Estratto
+  pl: Wypakowano
+  uk: Видобуто
+  sk: Extrahované
+  cs: Extrahováno
 archive.exists:
   en: "%{path} already exists"
   zh-TW: "%{path} 已經存在"
@@ -663,6 +1005,12 @@ archive.exists:
   fr: "%{path} existe déjà"
   ko: "%{path}이(가) 이미 있습니다"
   th: "มี %{path} อยู่แล้ว"
+  vi: "%{path} đã tồn tại"
+  it: "%{path} esiste già"
+  pl: "%{path} już istnieje"
+  uk: "%{path} уже існує"
+  sk: "%{path} už existuje"
+  cs: "%{path} již existuje"
 archive.zip_failed:
   en: "Couldn't create the zip file: %{error}"
   zh-TW: "無法建立 zip 檔：%{error}"
@@ -675,6 +1023,12 @@ archive.zip_failed:
   fr: "Impossible de créer le fichier zip : %{error}"
   ko: "zip 파일을 만들 수 없습니다: %{error}"
   th: "สร้างไฟล์ zip ไม่ได้: %{error}"
+  vi: "Không thể tạo tệp zip: %{error}"
+  it: "Impossibile creare il file zip: %{error}"
+  pl: "Nie można utworzyć pliku zip: %{error}"
+  uk: "Не вдалося створити файл zip: %{error}"
+  sk: "Súbor zip sa nepodarilo vytvoriť: %{error}"
+  cs: "Soubor zip se nepodařilo vytvořit: %{error}"
 archive.create_failed:
   en: "Couldn't create %{path}: %{error}"
   zh-TW: "無法建立 %{path}：%{error}"
@@ -687,6 +1041,12 @@ archive.create_failed:
   fr: "Impossible de créer %{path} : %{error}"
   ko: "%{path}을(를) 만들 수 없습니다: %{error}"
   th: "สร้าง %{path} ไม่ได้: %{error}"
+  vi: "Không thể tạo %{path}: %{error}"
+  it: "Impossibile creare %{path}: %{error}"
+  pl: "Nie można utworzyć: %{path}: %{error}"
+  uk: "Не вдалося створити %{path}: %{error}"
+  sk: "Nepodarilo sa vytvoriť %{path}: %{error}"
+  cs: "Nelze vytvořit: %{path}: %{error}"
 archive.open_failed:
   en: "Couldn't open the archive: %{error}"
   zh-TW: "無法開啟壓縮檔：%{error}"
@@ -699,6 +1059,12 @@ archive.open_failed:
   fr: "Impossible d'ouvrir l'archive : %{error}"
   ko: "압축 파일을 열 수 없습니다: %{error}"
   th: "เปิดไฟล์บีบอัดไม่ได้: %{error}"
+  vi: "Không thể mở tệp nén: %{error}"
+  it: "Impossibile aprire l’archivio: %{error}"
+  pl: "Nie można otworzyć archiwum: %{error}"
+  uk: "Не вдалося відкрити архів: %{error}"
+  sk: "Archív sa nepodarilo otvoriť: %{error}"
+  cs: "Archiv se nepodařilo otevřít: %{error}"
 archive.write_failed:
   en: "Couldn't write %{path}: %{error}"
   zh-TW: "無法寫入 %{path}：%{error}"
@@ -711,6 +1077,12 @@ archive.write_failed:
   fr: "Impossible d'écrire %{path} : %{error}"
   ko: "%{path}에 쓸 수 없습니다: %{error}"
   th: "เขียน %{path} ไม่ได้: %{error}"
+  vi: "Không thể ghi %{path}: %{error}"
+  it: "Impossibile scrivere %{path}: %{error}"
+  pl: "Nie można zapisać: %{path}: %{error}"
+  uk: "Не вдалося записати %{path}: %{error}"
+  sk: "Nepodarilo sa zapísať %{path}: %{error}"
+  cs: "Nelze zapsat: %{path}: %{error}"
 archive.read_failed:
   en: "Couldn't read the archive (%{name}): %{error}"
   zh-TW: "壓縮檔讀取失敗（%{name}）：%{error}"
@@ -723,6 +1095,12 @@ archive.read_failed:
   fr: "Impossible de lire l'archive (%{name}) : %{error}"
   ko: "압축 파일(%{name})을 읽을 수 없습니다: %{error}"
   th: "อ่านไฟล์บีบอัด (%{name}) ไม่ได้: %{error}"
+  vi: "Không thể đọc tệp nén (%{name}): %{error}"
+  it: "Impossibile leggere l’archivio (%{name}): %{error}"
+  pl: "Nie można odczytać archiwum (%{name}): %{error}"
+  uk: "Не вдалося прочитати архів (%{name}): %{error}"
+  sk: "Archív sa nepodarilo prečítať (%{name}): %{error}"
+  cs: "Archiv se nepodařilo přečíst (%{name}): %{error}"
 archive.not_zip:
   en: "Not a valid zip file: %{error}"
   zh-TW: "不是有效的 zip 檔：%{error}"
@@ -735,6 +1113,12 @@ archive.not_zip:
   fr: "Fichier zip non valide : %{error}"
   ko: "올바른 zip 파일이 아닙니다: %{error}"
   th: "ไม่ใช่ไฟล์ zip ที่ถูกต้อง: %{error}"
+  vi: "Không phải tệp zip hợp lệ: %{error}"
+  it: "Non è un file zip valido: %{error}"
+  pl: "To nie jest prawidłowy plik zip: %{error}"
+  uk: "Недійсний файл zip: %{error}"
+  sk: "Nie je platný súbor zip: %{error}"
+  cs: "Neplatný soubor zip: %{error}"
 archive.not_tar:
   en: "Not a valid tar file: %{error}"
   zh-TW: "不是有效的 tar 檔：%{error}"
@@ -747,6 +1131,12 @@ archive.not_tar:
   fr: "Fichier tar non valide : %{error}"
   ko: "올바른 tar 파일이 아닙니다: %{error}"
   th: "ไม่ใช่ไฟล์ tar ที่ถูกต้อง: %{error}"
+  vi: "Không phải tệp tar hợp lệ: %{error}"
+  it: "Non è un file tar valido: %{error}"
+  pl: "To nie jest prawidłowy plik tar: %{error}"
+  uk: "Недійсний файл tar: %{error}"
+  sk: "Nie je platný súbor tar: %{error}"
+  cs: "Neplatný soubor tar: %{error}"
 archive.corrupt:
   en: "The archive is damaged: %{error}"
   zh-TW: "壓縮檔損毀：%{error}"
@@ -759,6 +1149,12 @@ archive.corrupt:
   fr: "L'archive est endommagée : %{error}"
   ko: "압축 파일이 손상되었습니다: %{error}"
   th: "ไฟล์บีบอัดเสียหาย: %{error}"
+  vi: "Tệp nén bị hỏng: %{error}"
+  it: "L’archivio è danneggiato: %{error}"
+  pl: "Archiwum jest uszkodzone: %{error}"
+  uk: "Архів пошкоджено: %{error}"
+  sk: "Archív je poškodený: %{error}"
+  cs: "Archiv je poškozený: %{error}"
 archive.not_format:
   en: "Not a valid %{format} file: %{error}"
   zh-TW: "不是有效的 %{format} 檔：%{error}"
@@ -771,6 +1167,12 @@ archive.not_format:
   fr: "Fichier %{format} non valide : %{error}"
   ko: "올바른 %{format} 파일이 아닙니다: %{error}"
   th: "ไม่ใช่ไฟล์ %{format} ที่ถูกต้อง: %{error}"
+  vi: "Không phải tệp %{format} hợp lệ: %{error}"
+  it: "Non è un file %{format} valido: %{error}"
+  pl: "To nie jest prawidłowy plik %{format}: %{error}"
+  uk: "Недійсний файл %{format}: %{error}"
+  sk: "Nie je platný súbor %{format}: %{error}"
+  cs: "Neplatný soubor %{format}: %{error}"
 archive.encrypted:
   en: This archive is password-protected
   zh-TW: 這個壓縮檔有密碼保護
@@ -783,6 +1185,12 @@ archive.encrypted:
   fr: "Cette archive est protégée par mot de passe"
   ko: "이 압축 파일은 암호로 보호되어 있습니다"
   th: "ไฟล์บีบอัดนี้ป้องกันด้วยรหัสผ่าน"
+  vi: Tệp nén này được bảo vệ bằng mật khẩu
+  it: Questo archivio è protetto da password
+  pl: To archiwum jest chronione hasłem
+  uk: Цей архів захищено паролем
+  sk: Tento archív je chránený heslom
+  cs: Tento archiv je chráněn heslem
 archive.wrong_password:
   en: The password is incorrect
   zh-TW: 密碼不正確
@@ -795,6 +1203,48 @@ archive.wrong_password:
   fr: "Le mot de passe est incorrect"
   ko: "암호가 올바르지 않습니다"
   th: "รหัสผ่านไม่ถูกต้อง"
+  vi: Mật khẩu không đúng
+  it: La password non è corretta
+  pl: Hasło jest nieprawidłowe
+  uk: Неправильний пароль
+  sk: Heslo je nesprávne
+  cs: Heslo není správné
+archive.locked:
+  en: "Arke can't unlock %{format} files that have a password"
+  zh-TW: "Arke 無法解開有密碼的 %{format} 檔"
+  zh-CN: "Arke 无法解开有密码的 %{format} 文件"
+  de: "Arke kann kennwortgeschützte %{format}-Dateien nicht entsperren"
+  es: "Arke no puede desbloquear archivos %{format} con contraseña"
+  pt-BR: "O Arke não consegue desbloquear arquivos %{format} com senha"
+  ja: "Arke ではパスワード付きの %{format} ファイルを解除できません"
+  ru: "Arke не может открыть файлы %{format}, защищенные паролем"
+  fr: "Arke ne peut pas déverrouiller les fichiers %{format} protégés par mot de passe"
+  ko: "Arke에서는 암호가 걸린 %{format} 파일을 풀 수 없습니다"
+  th: "Arke ปลดล็อกไฟล์ %{format} ที่มีรหัสผ่านไม่ได้"
+  vi: "Arke không thể mở khóa tệp %{format} có mật khẩu"
+  it: "Arke non può sbloccare i file %{format} protetti da password"
+  pl: "Arke nie może odblokować plików %{format} chronionych hasłem"
+  uk: "Arke не може відкрити файли %{format}, захищені паролем"
+  sk: "Arke nevie odomknúť súbory %{format} chránené heslom"
+  cs: "Arke neumí odemknout soubory %{format} chráněné heslem"
+archive.unreadable:
+  en: "Arke can't read this %{format} file"
+  zh-TW: "Arke 無法讀取這個 %{format} 檔"
+  zh-CN: "Arke 无法读取这个 %{format} 文件"
+  de: "Arke kann diese %{format}-Datei nicht lesen"
+  es: "Arke no puede leer este archivo %{format}"
+  pt-BR: "O Arke não consegue ler este arquivo %{format}"
+  ja: "Arke ではこの %{format} ファイルを読み取れません"
+  ru: "Arke не может прочитать этот файл %{format}"
+  fr: "Arke ne peut pas lire ce fichier %{format}"
+  ko: "Arke에서는 이 %{format} 파일을 읽을 수 없습니다"
+  th: "Arke อ่านไฟล์ %{format} นี้ไม่ได้"
+  vi: "Arke không thể đọc tệp %{format} này"
+  it: "Arke non può leggere questo file %{format}"
+  pl: "Arke nie może odczytać tego pliku %{format}"
+  uk: "Arke не може прочитати цей файл %{format}"
+  sk: "Arke nevie prečítať tento súbor %{format}"
+  cs: "Arke neumí přečíst tento soubor %{format}"
 archive.unsupported_method:
   en: "Compressed with %{method}, which Arke can't read"
   zh-TW: "以 %{method} 壓縮，Arke 無法讀取"
@@ -807,6 +1257,12 @@ archive.unsupported_method:
   fr: "Compressé avec %{method}, qu'Arke ne peut pas lire"
   ko: "%{method}(으)로 압축되어 있어 Arke에서 읽을 수 없습니다"
   th: "บีบอัดด้วย %{method} ซึ่ง Arke อ่านไม่ได้"
+  vi: Được nén bằng %{method}, mà Arke không thể đọc
+  it: Compresso con %{method}, che Arke non può leggere
+  pl: Skompresowano metodą %{method}, której Arke nie może odczytać
+  uk: Стиснуто методом %{method}, який Arke не може прочитати
+  sk: Skomprimované metódou %{method}, ktorú Arke nevie prečítať
+  cs: Zkomprimováno metodou %{method}, kterou Arke neumí přečíst
 archive.system_missing:
   en: "Opening %{format} files needs Windows 11 version 23H2 or later"
   zh-TW: "開啟 %{format} 檔需要 Windows 11 23H2 以上版本"
@@ -819,6 +1275,12 @@ archive.system_missing:
   fr: "L'ouverture des fichiers %{format} nécessite Windows 11 version 23H2 ou ultérieure"
   ko: "%{format} 파일을 열려면 Windows 11 버전 23H2 이상이 필요합니다"
   th: "การเปิดไฟล์ %{format} ต้องใช้ Windows 11 เวอร์ชัน 23H2 ขึ้นไป"
+  vi: Mở tệp %{format} cần Windows 11 phiên bản 23H2 trở lên
+  it: Per aprire i file %{format} serve Windows 11 versione 23H2 o successiva
+  pl: Otwieranie plików %{format} wymaga systemu Windows 11 w wersji 23H2 lub nowszej
+  uk: Для відкриття файлів %{format} потрібна Windows 11 версії 23H2 або новішої
+  sk: Otváranie súborov %{format} vyžaduje Windows 11 verzie 23H2 alebo novší
+  cs: Otevírání souborů %{format} vyžaduje Windows 11 verze 23H2 nebo novější
 archive.system_unsupported:
   en: "This version of Windows can't read this %{format} file (%{error}). The file may be damaged, or it may need Windows 11 version 23H2 or later."
   zh-TW: "這個 Windows 版本無法讀取這個 %{format} 檔（%{error}）。檔案可能已損毀，或需要 Windows 11 23H2 以上版本。"
@@ -831,6 +1293,12 @@ archive.system_unsupported:
   fr: "Cette version de Windows ne peut pas lire ce fichier %{format} (%{error}). Le fichier est peut-être endommagé, ou il nécessite Windows 11 version 23H2 ou ultérieure."
   ko: "이 버전의 Windows에서는 이 %{format} 파일을 읽을 수 없습니다(%{error}). 파일이 손상되었거나 Windows 11 버전 23H2 이상이 필요할 수 있습니다."
   th: "Windows เวอร์ชันนี้อ่านไฟล์ %{format} นี้ไม่ได้ (%{error}) ไฟล์อาจเสียหาย หรืออาจต้องใช้ Windows 11 เวอร์ชัน 23H2 ขึ้นไป"
+  vi: Phiên bản Windows này không thể đọc tệp %{format} này (%{error}). Tệp có thể bị hỏng, hoặc cần Windows 11 phiên bản 23H2 trở lên.
+  it: Questa versione di Windows non può leggere questo file %{format} (%{error}). Il file potrebbe essere danneggiato oppure richiedere Windows 11 versione 23H2 o successiva.
+  pl: Ta wersja systemu Windows nie może odczytać tego pliku %{format} (%{error}). Plik może być uszkodzony lub wymagać systemu Windows 11 w wersji 23H2 lub nowszej.
+  uk: Ця версія Windows не може прочитати цей файл %{format} (%{error}). Файл може бути пошкоджений або потребувати Windows 11 версії 23H2 чи новішої.
+  sk: Táto verzia systému Windows nevie prečítať tento súbor %{format} (%{error}). Súbor môže byť poškodený alebo vyžaduje Windows 11 verzie 23H2 alebo novší.
+  cs: Tato verze Windows nemůže přečíst tento soubor %{format} (%{error}). Soubor může být poškozený nebo může vyžadovat Windows 11 verze 23H2 nebo novější.
 archive.system_names:
   en: "This version of Windows can't handle some file names in this archive (characters outside the system language). Files before them were kept; Windows 11 version 23H2 or later can extract it all."
   zh-TW: "這個 Windows 版本無法處理壓縮檔裡的部分檔名（含系統語言以外的字元）。之前的檔案已保留；Windows 11 23H2 以上版本可以完整解壓縮。"
@@ -843,6 +1311,12 @@ archive.system_names:
   fr: "Cette version de Windows ne peut pas gérer certains noms de fichiers de cette archive (caractères hors de la langue du système). Les fichiers qui les précèdent ont été conservés ; Windows 11 version 23H2 ou ultérieure peut tout extraire."
   ko: "이 버전의 Windows에서는 이 압축 파일의 일부 파일 이름(시스템 언어 외의 문자)을 처리할 수 없습니다. 그 앞의 파일은 유지되었으며, Windows 11 버전 23H2 이상에서는 모두 압축을 풀 수 있습니다."
   th: "Windows เวอร์ชันนี้จัดการชื่อไฟล์บางชื่อในไฟล์บีบอัดนี้ไม่ได้ (อักขระนอกภาษาของระบบ) ไฟล์ก่อนหน้านั้นยังคงอยู่ Windows 11 เวอร์ชัน 23H2 ขึ้นไปสามารถแตกไฟล์ได้ทั้งหมด"
+  vi: Phiên bản Windows này không thể xử lý một số tên tệp trong tệp nén này (các ký tự ngoài ngôn ngữ hệ thống). Các tệp trước đó đã được giữ lại; Windows 11 phiên bản 23H2 trở lên có thể giải nén tất cả.
+  it: Questa versione di Windows non può gestire alcuni nomi di file di questo archivio (caratteri al di fuori della lingua di sistema). I file precedenti sono stati mantenuti; Windows 11 versione 23H2 o successiva può estrarre tutto.
+  pl: Ta wersja systemu Windows nie może obsłużyć niektórych nazw plików w tym archiwum (znaków spoza języka systemu). Pliki przed nimi zostały zachowane; system Windows 11 w wersji 23H2 lub nowszej może wypakować wszystko.
+  uk: Ця версія Windows не може обробити деякі імена файлів в архіві (символи поза системною мовою). Файли до них збережено; Windows 11 версії 23H2 або новішої може видобути все.
+  sk: Táto verzia systému Windows nevie spracovať niektoré názvy súborov v tomto archíve (znaky mimo jazyka systému). Súbory pred nimi sa zachovali; Windows 11 verzie 23H2 alebo novší dokáže extrahovať všetko.
+  cs: Tato verze Windows neumí zpracovat některé názvy souborů v tomto archivu (znaky mimo jazyk systému). Soubory před nimi byly zachovány; Windows 11 verze 23H2 nebo novější umí extrahovat vše.
 archive.tar_failed:
   en: "Windows' tar.exe failed: %{error}"
   zh-TW: "Windows 的 tar.exe 執行失敗：%{error}"
@@ -855,6 +1329,12 @@ archive.tar_failed:
   fr: "Échec de tar.exe de Windows : %{error}"
   ko: "Windows의 tar.exe가 실패했습니다: %{error}"
   th: "tar.exe ของ Windows ล้มเหลว: %{error}"
+  vi: "tar.exe của Windows không thành công: %{error}"
+  it: "tar.exe di Windows non è riuscito: %{error}"
+  pl: "Polecenie tar.exe systemu Windows nie powiodło się: %{error}"
+  uk: "Не вдалося запустити tar.exe з Windows: %{error}"
+  sk: "Príkaz tar.exe systému Windows zlyhal: %{error}"
+  cs: "Příkaz tar.exe systému Windows selhal: %{error}"
 archive.run_failed:
   en: "Couldn't run %{path}: %{error}"
   zh-TW: "無法執行 %{path}：%{error}"
@@ -867,6 +1347,12 @@ archive.run_failed:
   fr: "Impossible d'exécuter %{path} : %{error}"
   ko: "%{path}을(를) 실행할 수 없습니다: %{error}"
   th: "เรียกใช้ %{path} ไม่ได้: %{error}"
+  vi: "Không thể chạy %{path}: %{error}"
+  it: "Impossibile eseguire %{path}: %{error}"
+  pl: "Nie można uruchomić: %{path}: %{error}"
+  uk: "Не вдалося запустити %{path}: %{error}"
+  sk: "Nepodarilo sa spustiť %{path}: %{error}"
+  cs: "Nelze spustit: %{path}: %{error}"
 archive.needs_file:
   en: "%{format} archives can only be read from a file on disk"
   zh-TW: "%{format} 壓縮檔只能從磁碟上的檔案讀取"
@@ -879,6 +1365,12 @@ archive.needs_file:
   fr: "Les archives %{format} ne peuvent être lues qu'à partir d'un fichier sur le disque"
   ko: "%{format} 압축 파일은 디스크에 있는 파일에서만 읽을 수 있습니다"
   th: "ไฟล์บีบอัด %{format} อ่านได้จากไฟล์บนดิสก์เท่านั้น"
+  vi: Tệp nén %{format} chỉ có thể đọc từ một tệp trên ổ đĩa
+  it: Gli archivi %{format} possono essere letti solo da un file su disco
+  pl: Archiwa %{format} można odczytywać tylko z pliku na dysku
+  uk: Архіви %{format} можна читати лише з файлу на диску
+  sk: Archívy %{format} je možné čítať iba zo súboru na disku
+  cs: Archivy %{format} lze číst pouze ze souboru na disku
 archive.missing_part:
   en: "A part of this split archive is missing: %{name}"
   zh-TW: "這個分卷壓縮檔缺少一個部分：%{name}"
@@ -891,6 +1383,246 @@ archive.missing_part:
   fr: "Une partie de cette archive fractionnée est introuvable : %{name}"
   ko: "이 분할 압축 파일의 일부가 없습니다: %{name}"
   th: "ไฟล์บีบอัดแบบแบ่งส่วนนี้ขาดบางส่วน: %{name}"
+  vi: "Thiếu một phần của tệp nén chia nhỏ này: %{name}"
+  it: "Manca una parte di questo archivio diviso: %{name}"
+  pl: "Brakuje części tego archiwum wielowoluminowego: %{name}"
+  uk: "У цьому багатотомному архіві бракує частини: %{name}"
+  sk: "Chýba časť tohto rozdeleného archívu: %{name}"
+  cs: "Chybí část tohoto vícedílného archivu: %{name}"
+archive.changed:
+  en: "%{name} was changed after it was opened. Refresh and try again."
+  zh-TW: "%{name} 在開啟之後被更動過。請重新整理後再試一次。"
+  zh-CN: "%{name} 在打开之后被更改过。请刷新后重试。"
+  de: "%{name} wurde nach dem Öffnen geändert. Aktualisieren Sie und versuchen Sie es erneut."
+  es: "%{name} ha cambiado después de abrirse. Actualiza e inténtalo de nuevo."
+  pt-BR: "%{name} foi alterado depois de ser aberto. Atualize e tente novamente."
+  ja: "%{name} は開いた後に変更されました。最新の情報に更新してから、もう一度お試しください。"
+  ru: "%{name} был изменен после открытия. Обновите и повторите попытку."
+  fr: "%{name} a été modifié après son ouverture. Actualisez, puis réessayez."
+  ko: "%{name}이(가) 연 후에 변경되었습니다. 새로 고친 다음 다시 시도하세요."
+  th: "%{name} ถูกเปลี่ยนแปลงหลังจากเปิด โปรดรีเฟรชแล้วลองอีกครั้ง"
+  vi: "%{name} đã thay đổi sau khi được mở. Hãy làm mới rồi thử lại."
+  it: "%{name} è stato modificato dopo l’apertura. Aggiorna e riprova."
+  pl: Element %{name} został zmieniony po otwarciu. Odśwież i spróbuj ponownie.
+  uk: "%{name} змінено після відкриття. Оновіть і повторіть спробу."
+  sk: "%{name} sa po otvorení zmenil. Obnovte a skúste to znova."
+  cs: Položka %{name} byla po otevření změněna. Aktualizujte a zkuste to znovu.
+archive.not_there:
+  en: "%{name} isn't in the archive"
+  zh-TW: "壓縮檔裡沒有 %{name}"
+  zh-CN: "压缩文件里没有 %{name}"
+  de: "%{name} ist nicht im Archiv"
+  es: "%{name} no está en el archivo comprimido"
+  pt-BR: "%{name} não está no arquivo compactado"
+  ja: "%{name} はアーカイブ内にありません"
+  ru: "%{name} нет в архиве"
+  fr: "%{name} n'est pas dans l'archive"
+  ko: "%{name}이(가) 압축 파일에 없습니다"
+  th: "ไม่มี %{name} ในไฟล์บีบอัด"
+  vi: "%{name} không có trong tệp nén"
+  it: "%{name} non è nell’archivio"
+  pl: W archiwum nie ma elementu %{name}
+  uk: "%{name} немає в архіві"
+  sk: "%{name} nie je v archíve"
+  cs: Položka %{name} v archivu není
+archive.declined:
+  en: The archive's password is needed
+  zh-TW: 需要這個壓縮檔的密碼
+  zh-CN: 需要此压缩文件的密码
+  de: Das Passwort des Archivs wird benötigt
+  es: Se necesita la contraseña del archivo comprimido
+  pt-BR: A senha do arquivo compactado é necessária
+  ja: アーカイブのパスワードが必要です
+  ru: Требуется пароль архива
+  fr: "Le mot de passe de l'archive est nécessaire"
+  ko: 압축 파일의 암호가 필요합니다
+  th: ต้องใช้รหัสผ่านของไฟล์บีบอัด
+  vi: Cần mật khẩu của tệp nén
+  it: Serve la password dell’archivio
+  pl: Wymagane jest hasło archiwum
+  uk: Потрібен пароль до архіву
+  sk: Je potrebné heslo archívu
+  cs: Je vyžadováno heslo archivu
+archive.into_itself:
+  en: "%{name} can't be moved into itself"
+  zh-TW: "無法把 %{name} 移到它自己裡面"
+  zh-CN: "无法把 %{name} 移到它自己里面"
+  de: "%{name} kann nicht in sich selbst verschoben werden"
+  es: "%{name} no se puede mover dentro de sí mismo"
+  pt-BR: "%{name} não pode ser movido para dentro de si mesmo"
+  ja: "%{name} をそれ自身の中に移動することはできません"
+  ru: "%{name} нельзя переместить в саму себя"
+  fr: "%{name} ne peut pas être déplacé dans lui-même"
+  ko: "%{name}을(를) 자기 자신 안으로 이동할 수 없습니다"
+  th: "ย้าย %{name} เข้าไปในตัวเองไม่ได้"
+  vi: Không thể di chuyển %{name} vào chính nó
+  it: Impossibile spostare %{name} al suo interno
+  pl: Nie można przenieść elementu %{name} do niego samego
+  uk: "%{name} не можна перемістити в самого себе"
+  sk: "%{name} sa nedá presunúť sám do seba"
+  cs: Položku %{name} nelze přesunout do ní samé
+archive.replace_failed:
+  en: "The zip file couldn't be replaced and is unchanged: %{error}"
+  zh-TW: "無法取代 zip 檔，原本的檔案沒有更動：%{error}"
+  zh-CN: "无法替换 zip 文件，原来的文件没有更改：%{error}"
+  de: "Die ZIP-Datei konnte nicht ersetzt werden und ist unverändert: %{error}"
+  es: "No se pudo reemplazar el archivo zip, que sigue sin cambios: %{error}"
+  pt-BR: "Não foi possível substituir o arquivo zip, que continua inalterado: %{error}"
+  ja: "zip ファイルを置き換えられませんでした。元のファイルは変更されていません: %{error}"
+  ru: "Не удалось заменить ZIP-файл, он остался без изменений: %{error}"
+  fr: "Impossible de remplacer le fichier zip, qui reste inchangé : %{error}"
+  ko: "zip 파일을 바꿀 수 없습니다. 원래 파일은 그대로입니다: %{error}"
+  th: "แทนที่ไฟล์ zip ไม่ได้ ไฟล์เดิมยังไม่เปลี่ยนแปลง: %{error}"
+  vi: "Không thể thay thế tệp zip và nó được giữ nguyên: %{error}"
+  it: "Impossibile sostituire il file zip, che è rimasto invariato: %{error}"
+  pl: "Nie można zastąpić pliku zip i pozostał bez zmian: %{error}"
+  uk: "Не вдалося замінити файл zip, його не змінено: %{error}"
+  sk: "Súbor zip sa nepodarilo nahradiť a zostal nezmenený: %{error}"
+  cs: "Soubor zip se nepodařilo nahradit a zůstal beze změny: %{error}"
+archive.check_failed:
+  en: The changed zip file didn't read back correctly, so the original was kept unchanged
+  zh-TW: 更動後的 zip 檔讀回來不正確，所以保留原本的檔案，沒有更動
+  zh-CN: 更改后的 zip 文件读回来不正确，所以保留原来的文件，没有更改
+  de: Die geänderte ZIP-Datei ließ sich nicht korrekt lesen, daher blieb das Original unverändert
+  es: El archivo zip modificado no se pudo leer correctamente, así que el original se dejó sin cambios
+  pt-BR: O arquivo zip alterado não pôde ser lido corretamente, então o original foi mantido sem alterações
+  ja: 変更後の zip ファイルを正しく読み取れなかったため、元のファイルは変更していません
+  ru: "Измененный ZIP-файл не удалось правильно прочитать, поэтому исходный оставлен без изменений"
+  fr: "Le fichier zip modifié n'a pas pu être relu correctement, l'original a donc été conservé tel quel"
+  ko: "변경된 zip 파일을 올바르게 다시 읽을 수 없어 원래 파일을 그대로 두었습니다"
+  th: "อ่านไฟล์ zip ที่เปลี่ยนแล้วกลับมาไม่ถูกต้อง จึงเก็บไฟล์เดิมไว้โดยไม่เปลี่ยนแปลง"
+  vi: Tệp zip đã thay đổi không đọc lại đúng, nên bản gốc được giữ nguyên
+  it: Il file zip modificato non è stato riletto correttamente, quindi l’originale è stato mantenuto invariato
+  pl: Zmieniony plik zip nie został poprawnie odczytany, więc oryginał pozostawiono bez zmian
+  uk: Змінений файл zip неправильно прочитався назад, тому оригінал залишено без змін
+  sk: Zmenený súbor zip sa nepodarilo správne prečítať späť, preto zostal originál nezmenený
+  cs: Změněný soubor zip se nepodařilo správně přečíst zpět, proto byl originál ponechán beze změny
+archive.fixed_format:
+  en: Only zip files can be changed. Items can still be copied out of this one.
+  zh-TW: 只有 zip 檔可以更動。這個壓縮檔裡的項目仍然可以複製出來。
+  zh-CN: 只有 zip 文件可以更改。此压缩文件里的项目仍然可以复制出来。
+  de: Nur ZIP-Dateien können geändert werden. Elemente lassen sich weiterhin aus diesem Archiv kopieren.
+  es: Solo se pueden modificar los archivos zip. Aun así, puedes copiar elementos desde este.
+  pt-BR: Somente arquivos zip podem ser alterados. Ainda é possível copiar itens deste arquivo.
+  ja: 変更できるのは zip ファイルだけです。このアーカイブから項目をコピーすることはできます。
+  ru: "Изменять можно только ZIP-файлы. Из этого архива элементы можно копировать."
+  fr: "Seuls les fichiers zip peuvent être modifiés. Vous pouvez toujours copier des éléments depuis cette archive."
+  ko: "zip 파일만 변경할 수 있습니다. 이 압축 파일에서 항목을 복사할 수는 있습니다."
+  th: "เปลี่ยนได้เฉพาะไฟล์ zip แต่ยังคัดลอกรายการออกจากไฟล์นี้ได้"
+  vi: Chỉ có thể thay đổi tệp zip. Vẫn có thể sao chép các mục ra khỏi tệp nén này.
+  it: Solo i file zip possono essere modificati. Da questo si possono comunque copiare gli elementi.
+  pl: Zmieniać można tylko pliki zip. Elementy nadal można z niego kopiować.
+  uk: Змінювати можна лише файли zip. Елементи з цього архіву все одно можна скопіювати.
+  sk: Zmeniť sa dajú iba súbory zip. Položky z tohto archívu je stále možné kopírovať.
+  cs: Měnit lze pouze soubory zip. Položky z tohoto archivu lze stále kopírovat.
+archive.fixed_split:
+  en: This zip file is split into several files, so it can't be changed
+  zh-TW: 這個 zip 檔分成好幾個檔案，所以無法更動
+  zh-CN: 此 zip 文件分成了多个文件，所以无法更改
+  de: Diese ZIP-Datei ist auf mehrere Dateien aufgeteilt und kann daher nicht geändert werden
+  es: Este archivo zip está dividido en varios archivos, por lo que no se puede modificar
+  pt-BR: Este arquivo zip está dividido em vários arquivos, por isso não pode ser alterado
+  ja: この zip ファイルは複数のファイルに分割されているため、変更できません
+  ru: "Этот ZIP-файл разбит на несколько файлов, поэтому его нельзя изменить"
+  fr: "Ce fichier zip est réparti sur plusieurs fichiers, il ne peut donc pas être modifié"
+  ko: "이 zip 파일은 여러 파일로 나뉘어 있어 변경할 수 없습니다"
+  th: "ไฟล์ zip นี้แบ่งเป็นหลายไฟล์ จึงเปลี่ยนไม่ได้"
+  vi: Tệp zip này được chia thành nhiều tệp, nên không thể thay đổi
+  it: Questo file zip è diviso in più file, quindi non può essere modificato
+  pl: Ten plik zip jest podzielony na kilka plików, więc nie można go zmienić
+  uk: Цей файл zip розбито на кілька файлів, тому його не можна змінити
+  sk: Tento súbor zip je rozdelený na viac súborov, preto sa nedá zmeniť
+  cs: Tento soubor zip je rozdělen na několik souborů, proto jej nelze změnit
+archive.fixed_program:
+  en: This zip file has something else in front of it, such as a program that unpacks it, so it can't be changed
+  zh-TW: 這個 zip 檔前面還有別的內容（例如自動解壓縮的程式），所以無法更動
+  zh-CN: 此 zip 文件前面还有其他内容（例如自动解压的程序），所以无法更改
+  de: Vor dieser ZIP-Datei steht noch etwas anderes, etwa ein Programm zum Entpacken, daher kann sie nicht geändert werden
+  es: Este archivo zip tiene algo delante, como un programa que lo extrae, por lo que no se puede modificar
+  pt-BR: Este arquivo zip tem algo antes dele, como um programa que o extrai, por isso não pode ser alterado
+  ja: この zip ファイルの前には別の内容（自己展開プログラムなど）があるため、変更できません
+  ru: "Перед этим ZIP-файлом есть другие данные, например программа для его распаковки, поэтому его нельзя изменить"
+  fr: "Ce fichier zip est précédé d'autre chose, par exemple un programme qui l'extrait, il ne peut donc pas être modifié"
+  ko: "이 zip 파일 앞에 압축을 푸는 프로그램 같은 다른 내용이 있어 변경할 수 없습니다"
+  th: "ไฟล์ zip นี้มีอย่างอื่นอยู่ข้างหน้า เช่น โปรแกรมที่ใช้แตกไฟล์ จึงเปลี่ยนไม่ได้"
+  vi: Tệp zip này có thứ khác ở phía trước, chẳng hạn một chương trình giải nén nó, nên không thể thay đổi
+  it: Questo file zip ha qualcos’altro davanti, ad esempio un programma che lo estrae, quindi non può essere modificato
+  pl: Przed tym plikiem zip znajduje się coś jeszcze, na przykład program go rozpakowujący, więc nie można go zmienić
+  uk: Перед цим файлом zip є щось інше, як-от програма для розпакування, тому його не можна змінити
+  sk: Tento súbor zip má pred sebou niečo iné, napríklad program, ktorý ho rozbaľuje, preto sa nedá zmeniť
+  cs: Tento soubor zip má před sebou něco dalšího, například program, který jej rozbaluje, proto jej nelze změnit
+archive.fixed_signed:
+  en: This zip file is signed, and changing it would break the signature
+  zh-TW: 這個 zip 檔有簽章，更動它會讓簽章失效
+  zh-CN: 此 zip 文件有签名，更改它会使签名失效
+  de: Diese ZIP-Datei ist signiert, und eine Änderung würde die Signatur ungültig machen
+  es: Este archivo zip está firmado y modificarlo invalidaría la firma
+  pt-BR: Este arquivo zip está assinado, e alterá-lo invalidaria a assinatura
+  ja: この zip ファイルは署名されており、変更すると署名が無効になります
+  ru: "Этот ZIP-файл подписан, и его изменение сделает подпись недействительной"
+  fr: "Ce fichier zip est signé, et le modifier invaliderait la signature"
+  ko: "이 zip 파일은 서명되어 있으며 변경하면 서명이 무효가 됩니다"
+  th: "ไฟล์ zip นี้มีลายเซ็น การเปลี่ยนแปลงจะทำให้ลายเซ็นใช้ไม่ได้"
+  vi: Tệp zip này đã được ký, và thay đổi nó sẽ làm hỏng chữ ký
+  it: Questo file zip è firmato e modificarlo invaliderebbe la firma
+  pl: Ten plik zip jest podpisany, a jego zmiana unieważniłaby podpis
+  uk: Цей файл zip підписано, і зміна порушить підпис
+  sk: Tento súbor zip je podpísaný a jeho zmena by podpis porušila
+  cs: Tento soubor zip je podepsán a jeho změna by podpis zneplatnila
+archive.fixed_unknown:
+  en: This zip file has something in it that Arke doesn't know and could lose, so it can't be changed
+  zh-TW: 這個 zip 檔裡有 Arke 不認得、可能會遺失的內容，所以無法更動
+  zh-CN: 此 zip 文件里有 Arke 不认识、可能会丢失的内容，所以无法更改
+  de: Diese ZIP-Datei enthält etwas, das Arke nicht kennt und verlieren könnte, daher kann sie nicht geändert werden
+  es: Este archivo zip contiene algo que Arke no reconoce y que podría perderse, por lo que no se puede modificar
+  pt-BR: Este arquivo zip contém algo que o Arke não reconhece e que poderia se perder, por isso não pode ser alterado
+  ja: この zip ファイルには Arke が認識できず、失われるおそれのある内容が含まれているため、変更できません
+  ru: "В этом ZIP-файле есть данные, которые Arke не распознает и может потерять, поэтому его нельзя изменить"
+  fr: "Ce fichier zip contient quelque chose qu'Arke ne reconnaît pas et pourrait perdre, il ne peut donc pas être modifié"
+  ko: "이 zip 파일에는 Arke가 인식하지 못해 잃을 수 있는 내용이 있어 변경할 수 없습니다"
+  th: "ไฟล์ zip นี้มีบางอย่างที่ Arke ไม่รู้จักและอาจสูญหาย จึงเปลี่ยนไม่ได้"
+  vi: Tệp zip này có thứ mà Arke không nhận ra và có thể làm mất, nên không thể thay đổi
+  it: Questo file zip contiene qualcosa che Arke non conosce e potrebbe perdere, quindi non può essere modificato
+  pl: Ten plik zip zawiera coś, czego Arke nie zna i co mógłby utracić, więc nie można go zmienić
+  uk: У цьому файлі zip є щось невідоме Arke, що може втратитися, тому його не можна змінити
+  sk: Tento súbor zip obsahuje niečo, čo Arke nepozná a mohol by to stratiť, preto sa nedá zmeniť
+  cs: Tento soubor zip obsahuje něco, co Arke nezná a mohl by to ztratit, proto jej nelze změnit
+archive.fixed_nested:
+  en: This archive is inside another one, so it can't be changed. Items can still be copied out of it.
+  zh-TW: 這個壓縮檔在另一個壓縮檔裡，所以無法更動。裡面的項目仍然可以複製出來。
+  zh-CN: 此压缩文件在另一个压缩文件里，所以无法更改。里面的项目仍然可以复制出来。
+  de: Dieses Archiv befindet sich in einem anderen und kann daher nicht geändert werden. Elemente lassen sich weiterhin daraus kopieren.
+  es: Este archivo está dentro de otro, por lo que no se puede modificar. Aun así, puedes copiar elementos desde él.
+  pt-BR: Este arquivo está dentro de outro, por isso não pode ser alterado. Ainda é possível copiar itens dele.
+  ja: このアーカイブは別のアーカイブの中にあるため、変更できません。項目をコピーすることはできます。
+  ru: "Этот архив находится внутри другого, поэтому его нельзя изменить. Элементы из него можно копировать."
+  fr: "Cette archive se trouve dans une autre, elle ne peut donc pas être modifiée. Vous pouvez toujours en copier des éléments."
+  ko: "이 압축 파일은 다른 압축 파일 안에 있어 변경할 수 없습니다. 항목을 복사할 수는 있습니다."
+  th: "ไฟล์บีบอัดนี้อยู่ในไฟล์บีบอัดอื่น จึงเปลี่ยนไม่ได้ แต่ยังคัดลอกรายการออกมาได้"
+  vi: Tệp nén này nằm trong một tệp nén khác, nên không thể thay đổi. Vẫn có thể sao chép các mục ra khỏi nó.
+  it: Questo archivio si trova dentro un altro, quindi non può essere modificato. Gli elementi si possono comunque copiare.
+  pl: To archiwum znajduje się w innym archiwum, więc nie można go zmienić. Elementy nadal można z niego kopiować.
+  uk: Цей архів розташований усередині іншого, тому його не можна змінити. Елементи з нього все одно можна скопіювати.
+  sk: Tento archív je vo vnútri iného, preto sa nedá zmeniť. Položky z neho je stále možné kopírovať.
+  cs: Tento archiv je uvnitř jiného, proto jej nelze změnit. Položky z něj lze stále kopírovat.
+archive.fixed_passwords:
+  en: The files in this zip file are protected in different ways, so nothing can be added to it
+  zh-TW: 這個 zip 檔裡的檔案用了不同的保護方式，所以無法加入檔案
+  zh-CN: 此 zip 文件里的文件使用了不同的保护方式，所以无法添加文件
+  de: Die Dateien in dieser ZIP-Datei sind unterschiedlich geschützt, daher kann nichts hinzugefügt werden
+  es: Los archivos de este zip están protegidos de distintas formas, por lo que no se puede añadir nada
+  pt-BR: Os arquivos deste zip estão protegidos de formas diferentes, por isso nada pode ser adicionado
+  ja: この zip ファイル内のファイルは異なる方法で保護されているため、何も追加できません
+  ru: "Файлы в этом ZIP-файле защищены разными способами, поэтому в него ничего нельзя добавить"
+  fr: "Les fichiers de ce zip sont protégés de différentes façons, rien ne peut donc y être ajouté"
+  ko: "이 zip 파일의 파일들이 서로 다른 방식으로 보호되어 있어 아무것도 추가할 수 없습니다"
+  th: "ไฟล์ใน zip นี้ป้องกันด้วยวิธีต่างกัน จึงเพิ่มอะไรไม่ได้"
+  vi: Các tệp trong tệp zip này được bảo vệ theo các cách khác nhau, nên không thể thêm gì vào nó
+  it: I file di questo file zip sono protetti in modi diversi, quindi non è possibile aggiungerne altri
+  pl: Pliki w tym pliku zip są chronione na różne sposoby, więc nie można do niego niczego dodać
+  uk: Файли в цьому архіві zip захищено по-різному, тому нічого додати не можна
+  sk: Súbory v tomto súbore zip sú chránené rôznymi spôsobmi, preto sa do neho nedá nič pridať
+  cs: Soubory v tomto souboru zip jsou chráněny různými způsoby, proto do něj nelze nic přidat
 # ─── Date keywords for dm:… (English always works; these are the localized forms, comma-separated)
 query.dm.today:
   en: today
@@ -904,6 +1636,12 @@ query.dm.today:
   fr: "aujourdhui"
   ko: "오늘"
   th: "วันนี้"
+  vi: hôm nay
+  it: oggi
+  pl: dzisiaj
+  uk: сьогодні
+  sk: dnes
+  cs: dnes
 query.dm.yesterday:
   en: yesterday
   zh-TW: 昨天
@@ -916,6 +1654,12 @@ query.dm.yesterday:
   fr: "hier"
   ko: "어제"
   th: "เมื่อวาน"
+  vi: hôm qua
+  it: ieri
+  pl: wczoraj
+  uk: учора
+  sk: vcera,včera
+  cs: vcera,včera
 query.dm.thisweek:
   en: thisweek
   zh-TW: 本週,這週
@@ -928,6 +1672,12 @@ query.dm.thisweek:
   fr: "cettesemaine"
   ko: "이번주,이번 주"
   th: "สัปดาห์นี้,อาทิตย์นี้"
+  vi: tuần này
+  it: questasettimana,settimana
+  pl: tentydzien,tydzien
+  uk: цьоготижня,цейтиждень
+  sk: tentotyzden,tyzden,týždeň
+  cs: tentotyden,tentotýden,tyden,týden
 query.dm.thismonth:
   en: thismonth
   zh-TW: 本月,這個月
@@ -940,6 +1690,12 @@ query.dm.thismonth:
   fr: "cemois"
   ko: "이번달,이번 달"
   th: "เดือนนี้"
+  vi: tháng này
+  it: questomese,mese
+  pl: tenmiesiac,miesiac
+  uk: цьогомісяця,цеймісяць
+  sk: tentomesiac,mesiac
+  cs: tentomesic,tentoměsíc,mesic,měsíc
 query.dm.thisyear:
   en: thisyear
   zh-TW: 今年
@@ -952,6 +1708,31 @@ query.dm.thisyear:
   fr: "cetteannée,cetteannee"
   ko: "올해"
   th: "ปีนี้"
+  vi: năm nay
+  it: questanno,anno
+  pl: tenrok,rok
+  uk: цьогороку,цейрік
+  sk: tentorok,rok
+  cs: tentorok,rok
+# The word before the colon in `tag:work`. Commas separate several that are understood.
+query.tag:
+  en: tag,tags
+  zh-TW: 標籤
+  zh-CN: 标签
+  de: tag,tags
+  es: etiqueta,etiquetas
+  pt-BR: etiqueta,etiquetas
+  ja: タグ
+  ru: тег,теги
+  fr: étiquette,etiquette,étiquettes,etiquettes
+  ko: 태그
+  th: แท็ก
+  vi: thẻ
+  it: etichetta,etichette
+  pl: etykieta,etykiety
+  uk: тег,теги
+  sk: štítok,štítky,stitok,stitky
+  cs: stitek,štítek,stitky,štítky
 # ─── Network locations (SMB)
 io.net_not_found:
   en: "Can't find the network path; check the server name and that the server is on"
@@ -965,6 +1746,12 @@ io.net_not_found:
   fr: "Chemin réseau introuvable ; vérifiez le nom du serveur et que le serveur est allumé"
   ko: "네트워크 경로를 찾을 수 없습니다. 서버 이름과 서버 전원을 확인하세요"
   th: "ไม่พบเส้นทางเครือข่าย ตรวจสอบชื่อเซิร์ฟเวอร์และว่าเซิร์ฟเวอร์เปิดอยู่"
+  vi: Không tìm thấy đường dẫn mạng; hãy kiểm tra tên máy chủ và đảm bảo máy chủ đang bật
+  it: "Impossibile trovare il percorso di rete: controlla il nome del server e che sia acceso"
+  pl: Nie można znaleźć ścieżki sieciowej; sprawdź nazwę serwera i czy serwer jest włączony
+  uk: Не вдалося знайти мережевий шлях; перевірте ім’я сервера й чи сервер увімкнено
+  sk: Sieťová cesta sa nenašla; skontrolujte názov servera a či je server zapnutý
+  cs: Síťovou cestu nelze najít; zkontrolujte název serveru a zda je server zapnutý
 io.net_offline:
   en: "The server isn't responding; check your network or VPN connection"
   zh-TW: "伺服器沒有回應，請檢查網路或 VPN 連線"
@@ -977,6 +1764,12 @@ io.net_offline:
   fr: "Le serveur ne répond pas ; vérifiez votre connexion réseau ou VPN"
   ko: "서버가 응답하지 않습니다. 네트워크 또는 VPN 연결을 확인하세요"
   th: "เซิร์ฟเวอร์ไม่ตอบสนอง ตรวจสอบการเชื่อมต่อเครือข่ายหรือ VPN"
+  vi: Máy chủ không phản hồi; hãy kiểm tra kết nối mạng hoặc VPN của bạn
+  it: "Il server non risponde: controlla la connessione di rete o VPN"
+  pl: Serwer nie odpowiada; sprawdź połączenie sieciowe lub VPN
+  uk: Сервер не відповідає; перевірте мережу чи VPN
+  sk: Server neodpovedá; skontrolujte sieťové pripojenie alebo VPN
+  cs: Server neodpovídá; zkontrolujte síťové připojení nebo VPN
 io.net_no_share:
   en: The server has no shared folder with this name
   zh-TW: 伺服器上沒有這個共用資料夾
@@ -989,6 +1782,12 @@ io.net_no_share:
   fr: "Le serveur n'a aucun dossier partagé portant ce nom"
   ko: "서버에 이 이름의 공유 폴더가 없습니다"
   th: "เซิร์ฟเวอร์ไม่มีโฟลเดอร์ที่แชร์ชื่อนี้"
+  vi: Máy chủ không có thư mục chia sẻ nào với tên này
+  it: Il server non ha una cartella condivisa con questo nome
+  pl: Serwer nie ma folderu udostępnionego o tej nazwie
+  uk: На сервері немає спільної папки з таким іменем
+  sk: Server nemá zdieľaný priečinok s týmto názvom
+  cs: Server nemá sdílenou složku s tímto názvem
 io.net_other_account:
   en: You're already connected to this server with a different account; disconnect it first
   zh-TW: "已經用其他帳戶連到這台伺服器，請先中斷該連線"
@@ -1001,6 +1800,12 @@ io.net_other_account:
   fr: "Vous êtes déjà connecté à ce serveur avec un autre compte ; déconnectez-le d'abord"
   ko: "이미 다른 계정으로 이 서버에 연결되어 있습니다. 먼저 연결을 끊으세요"
   th: "คุณเชื่อมต่อกับเซิร์ฟเวอร์นี้ด้วยบัญชีอื่นอยู่แล้ว ตัดการเชื่อมต่อก่อน"
+  vi: Bạn đã kết nối với máy chủ này bằng một tài khoản khác; hãy ngắt kết nối đó trước
+  it: "Sei già connesso a questo server con un altro account: disconnettilo prima"
+  pl: Jesteś już połączony z tym serwerem za pomocą innego konta; najpierw się rozłącz
+  uk: Ви вже підключені до цього сервера з іншим обліковим записом; спершу відключіть його
+  sk: K tomuto serveru ste už pripojení pod iným účtom; najprv ho odpojte
+  cs: K tomuto serveru jste již připojeni pomocí jiného účtu; nejprve se odpojte
 io.net_login:
   en: You need to sign in to this server
   zh-TW: 需要登入這台伺服器
@@ -1013,6 +1818,12 @@ io.net_login:
   fr: "Vous devez vous connecter à ce serveur"
   ko: "이 서버에 로그인해야 합니다"
   th: "คุณต้องลงชื่อเข้าใช้เซิร์ฟเวอร์นี้"
+  vi: Bạn cần đăng nhập vào máy chủ này
+  it: Devi accedere a questo server
+  pl: Musisz zalogować się do tego serwera
+  uk: Потрібно увійти на цей сервер
+  sk: K tomuto serveru sa musíte prihlásiť
+  cs: K tomuto serveru se musíte přihlásit
 io.net_account:
   en: The server didn't accept your account (password expired, account locked, or restricted)
   zh-TW: "伺服器不接受這個帳戶（密碼過期、帳戶遭鎖定或受限制）"
@@ -1025,6 +1836,12 @@ io.net_account:
   fr: "Le serveur n'a pas accepté votre compte (mot de passe expiré, compte verrouillé ou restreint)"
   ko: "서버가 계정을 허용하지 않았습니다(암호 만료, 계정 잠김 또는 제한)"
   th: "เซิร์ฟเวอร์ไม่ยอมรับบัญชีของคุณ (รหัสผ่านหมดอายุ บัญชีถูกล็อก หรือถูกจำกัด)"
+  vi: Máy chủ không chấp nhận tài khoản của bạn (mật khẩu hết hạn, tài khoản bị khóa hoặc bị hạn chế)
+  it: Il server non ha accettato il tuo account (password scaduta, account bloccato o con restrizioni)
+  pl: Serwer nie zaakceptował Twojego konta (hasło wygasło, konto zablokowane lub ograniczone)
+  uk: Сервер не прийняв ваш обліковий запис (термін дії пароля сплив, обліковий запис заблоковано або обмежено)
+  sk: Server neprijal váš účet (heslo vypršalo, účet je zamknutý alebo obmedzený)
+  cs: Server váš účet nepřijal (vypršelo heslo, účet je uzamčen nebo omezen)
 io.net_denied:
   en: Access denied; you may need to sign in with another account
   zh-TW: "沒有存取權限，可能要用其他帳戶登入"
@@ -1037,6 +1854,12 @@ io.net_denied:
   fr: "Accès refusé ; vous devez peut-être vous connecter avec un autre compte"
   ko: "액세스가 거부되었습니다. 다른 계정으로 로그인해야 할 수 있습니다"
   th: "การเข้าถึงถูกปฏิเสธ คุณอาจต้องลงชื่อเข้าใช้ด้วยบัญชีอื่น"
+  vi: Truy cập bị từ chối; có thể bạn cần đăng nhập bằng tài khoản khác
+  it: "Accesso negato: potrebbe essere necessario accedere con un altro account"
+  pl: Odmowa dostępu; może być konieczne zalogowanie się na inne konto
+  uk: Доступ заборонено; можливо, потрібно ввійти з іншим обліковим записом
+  sk: Prístup bol odmietnutý; možno sa budete musieť prihlásiť iným účtom
+  cs: Přístup byl odepřen; možná se budete muset přihlásit jiným účtem
 io.net_no_host:
   en: Can't find a server named %{server}
   zh-TW: 找不到名為 %{server} 的伺服器
@@ -1049,6 +1872,12 @@ io.net_no_host:
   fr: "Serveur nommé %{server} introuvable"
   ko: "%{server}(이)라는 서버를 찾을 수 없습니다"
   th: "ไม่พบเซิร์ฟเวอร์ชื่อ %{server}"
+  vi: Không tìm thấy máy chủ nào tên %{server}
+  it: Impossibile trovare un server chiamato %{server}
+  pl: Nie można znaleźć serwera o nazwie %{server}
+  uk: Не вдалося знайти сервер %{server}
+  sk: Server s názvom %{server} sa nenašiel
+  cs: Server s názvem %{server} nelze najít
 io.net_down:
   en: Can't reach %{server} (it may be off, or the network or VPN is down)
   zh-TW: 連不到 %{server}（可能沒開機，或網路、VPN 斷了）
@@ -1061,3 +1890,9 @@ io.net_down:
   fr: "Impossible d'atteindre %{server} (il est peut-être éteint, ou le réseau ou le VPN est coupé)"
   ko: "%{server}에 연결할 수 없습니다(전원이 꺼져 있거나 네트워크 또는 VPN이 중단되었을 수 있습니다)"
   th: "เข้าถึง %{server} ไม่ได้ (อาจปิดอยู่ หรือเครือข่ายหรือ VPN ใช้งานไม่ได้)"
+  vi: Không thể truy cập %{server} (có thể nó đang tắt, hoặc mạng hay VPN bị ngắt)
+  it: Impossibile raggiungere %{server} (potrebbe essere spento, oppure la rete o la VPN non funziona)
+  pl: "Nie można połączyć się z: %{server} (może być wyłączony albo sieć lub VPN nie działa)"
+  uk: Не вдалося зв’язатися з %{server} (можливо, його вимкнено, або немає мережі чи VPN)
+  sk: Server %{server} je nedostupný (môže byť vypnutý alebo nefunguje sieť či VPN)
+  cs: Server %{server} není dostupný (může být vypnutý nebo nefunguje síť či VPN)

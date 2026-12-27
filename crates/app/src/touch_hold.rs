@@ -1,4 +1,9 @@
-//! Touch screens: press and hold, then the finger works like the mouse (#378).
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
+//! Touch screens: press and hold, then the finger works like the mouse (#378). In a file list a
+//! swipe the way the list doesn't scroll does at once (#2409).
 //!
 //! The Windows platform reports a finger as touch, not as a mouse (see `third_party/README.md`),
 //! and GPUI turns touches into gestures: a tap is a click, and a drag scrolls whatever is under
@@ -10,15 +15,20 @@
 //! drag works unchanged. Lifting the finger without having moved is a right click instead, the
 //! context menu, as Windows' own press and hold.
 //!
-//! While a hold drives the press, a drag isn't handed to Windows drag and drop when it leaves the
-//! window ([`TouchPress`]): Windows' drag loop reads the mouse button, which a finger doesn't hold.
+//! A file list claims a swipe across the way it scrolls ([`start_swipe`]): it is replayed the same
+//! way from its start, with no hold, and drags the selected files or draws a marquee.
+//!
+//! While a hold drives the press ([`TouchPress`]), a drag leaving the window is handed to Windows
+//! drag and drop as with the mouse. Its drag loop reads the mouse button, which a finger doesn't
+//! hold, so the platform tells it where the finger is instead (#1621).
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, DispatchPhase, IntoElement, LongPressEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Styled, TouchPhase, Window, canvas,
+    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Styled, TouchDragEvent, TouchPhase,
+    Window, canvas,
 };
 
 /// A press and hold the window turned into a left press.
@@ -33,10 +43,51 @@ struct Hold {
     moved: bool,
 }
 
-/// The current left press comes from a held finger, not the mouse.
-pub(crate) struct TouchPress;
+/// The current left press comes from a finger, not the mouse.
+pub(crate) struct TouchPress {
+    /// The finger was moving already ([`start_swipe`]), not held in place first.
+    swiped: bool,
+}
 
 impl gpui::Global for TouchPress {}
+
+/// Whether the current left press is a finger's that swiped, without holding first.
+pub(crate) fn swiped(cx: &App) -> bool {
+    cx.try_global::<TouchPress>().is_some_and(|p| p.swiped)
+}
+
+/// Claims the swipe `e` that begins, instead of having it scroll: a left press where the finger
+/// went down, which the finger's moves then move ([`on_swipe`]).
+pub(crate) fn start_swipe(e: &TouchDragEvent, window: &mut Window, cx: &mut App) {
+    window.prevent_default();
+    cx.set_global(TouchPress { swiped: true });
+    let at = e.start_position;
+    window.defer(cx, move |window, cx| {
+        press(MouseButton::Left, at, window, cx);
+        // The first move comes right after, and what it does (a drag or a marquee) hangs on
+        // what the press set up, which is there once drawn.
+        window.draw(cx).clear(cx);
+        window.refresh();
+    });
+}
+
+/// The rest of a swipe [`start_swipe`] claimed.
+fn on_swipe(e: &TouchDragEvent, window: &mut Window, cx: &mut App) {
+    if !swiped(cx) {
+        return;
+    }
+    let at = e.position;
+    match e.phase {
+        TouchPhase::Started => {}
+        TouchPhase::Moved => window.defer(cx, move |window, cx| move_press(at, window, cx)),
+        TouchPhase::Ended => window.defer(cx, move |window, cx| {
+            release(MouseButton::Left, at, window, cx);
+            end_touch_press(cx);
+            window.refresh();
+        }),
+        TouchPhase::Cancelled => window.defer(cx, cancel_press),
+    }
+}
 
 impl TouchHold {
     /// The window-wide listener that claims presses and holds. It listens in the capture phase,
@@ -50,6 +101,11 @@ impl TouchHold {
                 window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture {
                         on_long_press(&hold, e, window, cx);
+                    }
+                });
+                window.on_mouse_event(|e: &TouchDragEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        on_swipe(e, window, cx);
                     }
                 });
             },
@@ -71,7 +127,7 @@ fn on_long_press(hold: &Cell<Option<Hold>>, e: &LongPressEvent, window: &mut Win
                 start: e.start_position,
                 moved: false,
             }));
-            cx.set_global(TouchPress);
+            cx.set_global(TouchPress { swiped: false });
             let at = e.start_position;
             window.defer(cx, move |window, cx| {
                 press(MouseButton::Left, at, window, cx);
@@ -87,17 +143,7 @@ fn on_long_press(hold: &Cell<Option<Hold>>, e: &LongPressEvent, window: &mut Win
                 hold.set(Some(current));
             }
             let to = e.position;
-            window.defer(cx, move |window, cx| {
-                let modifiers = window.modifiers();
-                let _ = window.dispatch_event(
-                    PlatformInput::MouseMove(MouseMoveEvent {
-                        position: to,
-                        pressed_button: Some(MouseButton::Left),
-                        modifiers,
-                    }),
-                    cx,
-                );
-            });
+            window.defer(cx, move |window, cx| move_press(to, window, cx));
         }
         TouchPhase::Ended => {
             let Some(current) = hold.take() else {
@@ -125,13 +171,29 @@ fn on_long_press(hold: &Cell<Option<Hold>>, e: &LongPressEvent, window: &mut Win
             if hold.take().is_none() {
                 return;
             }
-            window.defer(cx, |window, cx| {
-                crate::press_guard::cancel_press(MouseButton::Left, window, cx);
-                end_touch_press(cx);
-                window.refresh();
-            });
+            window.defer(cx, cancel_press);
         }
     }
+}
+
+/// The finger's press moved to `at`.
+fn move_press(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let modifiers = window.modifiers();
+    let _ = window.dispatch_event(
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: at,
+            pressed_button: Some(MouseButton::Left),
+            modifiers,
+        }),
+        cx,
+    );
+}
+
+/// Windows took the touch back: its press does nothing more.
+fn cancel_press(window: &mut Window, cx: &mut App) {
+    crate::press_guard::cancel_press(MouseButton::Left, window, cx);
+    end_touch_press(cx);
+    window.refresh();
 }
 
 /// Whether a finger `moved` this far from where it was held counts as a drag: the system's drag
@@ -168,7 +230,7 @@ fn release(button: MouseButton, at: Point<Pixels>, window: &mut Window, cx: &mut
     );
 }
 
-fn end_touch_press(cx: &mut App) {
+pub(crate) fn end_touch_press(cx: &mut App) {
     if cx.has_global::<TouchPress>() {
         cx.remove_global::<TouchPress>();
     }

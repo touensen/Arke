@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Settings page (Ctrl+,, the sidebar Settings entry, or the title bar context menu).
 //!
 //! Like Files and Windows 11 Settings it lives in the content area with the sidebar still visible.
@@ -24,9 +28,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle,
-    Focusable as _, KeyBinding, Pixels, ScrollHandle, SharedString, Subscription,
-    UniformListScrollHandle, WeakEntity, Window, actions, div, point, prelude::*, px, svg,
+    AnimationExt as _, AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable as _,
+    KeyBinding, Pixels, ScrollHandle, SharedString, Subscription, UniformListScrollHandle,
+    WeakEntity, Window, actions, div, point, prelude::*, px, svg,
 };
 use rust_i18n::t;
 
@@ -36,7 +40,7 @@ use crate::assets::Icon;
 use crate::keynav::KeyStop as _;
 use crate::redraw::Stores;
 use crate::scrollbar::ScrollbarDrag;
-use crate::settings::{Accent, Settings, SettingsStore};
+use crate::settings::{Accent, NewTabAction, Settings, SettingsStore, StartLocation};
 use crate::text_input::TextInput;
 use crate::theme;
 
@@ -48,6 +52,7 @@ mod context_menu;
 mod exclude_box;
 mod files;
 mod general;
+mod own_commands;
 mod registry;
 mod reset;
 mod rows;
@@ -66,13 +71,11 @@ pub(crate) use rows::flyout_switch;
 #[cfg(windows)]
 pub(in crate::workspace) use rows::card;
 pub(in crate::workspace) use rows::{
-    Ui, card_min_h, choice_with, expander, expander_spoken, group, group_with, row, row_icon,
-    row_text, set, switch, text_button,
+    Ui, card_min_h, choice_with, expander, expander_spoken, group, read_row, readable, row_control,
+    row_icon, row_text, set, text_button, text_column,
 };
 pub(in crate::workspace) use startup::{AUTOSTART_TITLE, START_MENU_TITLE};
-pub(in crate::workspace) use tiles::{
-    Held, OnPick, TileLook, radio_group_with, theme_tiles, tile_with,
-};
+pub(in crate::workspace) use tiles::{Held, OnPick, TileLook, radio_group_with};
 
 actions!(
     workspace,
@@ -107,6 +110,7 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-f6", OtherArea, Some("SettingsPage")),
     ]);
     reset::bind_keys(cx);
+    sorting::bind_keys(cx);
 }
 
 /// The Settings page open in a tab: which tab owns it (it closes if that tab's folder changes)
@@ -173,22 +177,34 @@ pub(crate) struct SettingsPanel {
     image_input: Entity<TextInput>,
     /// Installed fonts, listed in the background when the page opens.
     fonts: Rc<Vec<SharedString>>,
+    /// The chosen font and the weights it comes in, read in the background.
+    font_weights: (SharedString, Rc<Vec<(u16, String)>>),
     /// Selected category index.
     category: usize,
     /// Redraws the Search page now and then while it is open, so the index status follows the
     /// index (`search_page::index_status`). Dropped when another category is shown.
     index_watch: Option<gpui::Task<()>>,
-    /// The busiest folders as the Search page lists them, until another category is shown
-    /// (`search_page::keep_in_place`).
+    /// The busiest folders as the Search page lists them: what was there when the page was
+    /// shown, until "Show the latest" or another category (the list doesn't move while it is
+    /// looked at).
     hot_shown: RefCell<Vec<(std::path::PathBuf, u32)>>,
+    /// The busiest folders ticked to be excluded together.
+    hot_checked: RefCell<Vec<std::path::PathBuf>>,
+    /// The Search page lists the default exclusions (they are folded away otherwise).
+    defaults_open: std::cell::Cell<bool>,
     /// The Search page's box that finds a folder to leave out.
     exclude_box: exclude_box::ExcludeBox,
     /// Settings import path input; the last export/import result is in `backup`.
     import_input: Entity<TextInput>,
     /// Path input for adding an "Open with" app.
     app_input: Entity<TextInput>,
-    /// The keyboard on the rows of the pinned commands and the "Open with" programs (#836).
+    /// The keyboard on the rows of the "Open with" programs (#836).
     menu_rows: super::menuprefs::RowKeys,
+    /// Context menu › Custom commands: the form, and the keyboard on the rows.
+    own_commands: own_commands::OwnCommands,
+    /// Context menu › Customize menu order, while it is open: a page of its own over the Context
+    /// menu page (#1431).
+    pub(super) menu_editor: Option<super::menu_editor::Editor>,
     /// About › Updates: the download route (`update_route.rs`).
     route_input: Entity<TextInput>,
     /// The external copy and preview programs' command lines (`external.rs`).
@@ -196,6 +212,8 @@ pub(crate) struct SettingsPanel {
     preview_input: Entity<TextInput>,
     /// The message the external preview program is sent when the selection changes.
     switch_input: Entity<TextInput>,
+    /// The language the boxes' placeholders are in ([`Self::translate_boxes`]).
+    boxes_language: crate::settings::Language,
     /// Keyboard shortcuts: search and the key being recorded.
     shortcuts: shortcuts::Page,
     backup: Option<backup::BackupNote>,
@@ -216,8 +234,10 @@ pub(crate) struct SettingsPanel {
     dropdown_window: Rc<Cell<Option<gpui::AnyWindowHandle>>>,
     /// Thumbnail of the background image, decoded in the background when it changes.
     backdrop: Option<appearance::BackdropThumb>,
-    /// Whether the opacity slider is being dragged.
+    /// Whether a slider (the background's opacity, the default icon size) is being dragged.
     slider_drag: Rc<Cell<bool>>,
+    /// The details columns' labels while one is dragged or moved by key (#2229).
+    column_moves: sorting::ColumnMoves,
     /// "Remove Arke from this PC" confirmation, when open.
     #[cfg(windows)]
     pub(super) uninstall: Option<super::uninstall_page::UninstallAsk>,
@@ -262,12 +282,26 @@ pub(crate) struct SettingsPanel {
 pub(super) enum Browse {
     BackgroundImage,
     OpenWithProgram,
+    /// The program of the custom command being written.
+    CommandProgram,
     ImportSettings,
+    /// The folder new windows open on (#1841).
+    StartFolder,
+    /// The folder new tabs open on (#781).
+    NewTabFolder,
 }
 
 impl Browse {
     fn request(self, s: &Settings, downloads: Option<PathBuf>) -> crate::shell::PickRequest {
+        let folder_request = |folder: &Option<PathBuf>| crate::shell::PickRequest {
+            folders: true,
+            title: t!("settings.folder_to_open").into_owned(),
+            folder: folder.clone(),
+            ..Default::default()
+        };
         let (title, filter_name, patterns, folder) = match self {
+            Self::StartFolder => return folder_request(&s.start_folder),
+            Self::NewTabFolder => return folder_request(&s.new_tab_folder),
             Self::BackgroundImage => (
                 t!("settings.background_pick_title"),
                 t!("settings.filter_images"),
@@ -283,6 +317,12 @@ impl Browse {
                 "*.exe",
                 None,
             ),
+            Self::CommandProgram => (
+                t!("openwith.pick_title"),
+                t!("owncmd.filter"),
+                "*.exe;*.bat;*.cmd;*.ps1",
+                None,
+            ),
             // Exports land in Downloads, so start there.
             Self::ImportSettings => (
                 t!("backup.pick_title"),
@@ -292,6 +332,7 @@ impl Browse {
             ),
         };
         crate::shell::PickRequest {
+            folders: false,
             title: title.into_owned(),
             filter_name: filter_name.into_owned(),
             patterns: patterns.to_owned(),
@@ -302,10 +343,10 @@ impl Browse {
 
 /// Below this window width the category list shows icons only.
 fn nav_compact_below() -> gpui::Pixels {
-    crate::theme::scaled_px(1040.)
+    crate::theme::width_for_text(1040.)
 }
 fn nav_w() -> gpui::Pixels {
-    crate::theme::scaled_px(208.)
+    crate::theme::width_for_text(208.)
 }
 fn nav_w_compact() -> gpui::Pixels {
     crate::theme::scaled_px(56.)
@@ -468,73 +509,6 @@ fn page_title(def: &PageDef) -> SharedString {
     SharedString::from(t!(def.title).into_owned())
 }
 
-/// The Settings row at the bottom of the sidebar.
-impl super::sidebar::Sidebar {
-    /// Sidebar Settings button at the bottom; clicking it again closes Settings. While open its
-    /// text darkens but it gets no accent bar: the category list on the page is the one place
-    /// that shows where you are, and the tab already says Settings.
-    pub(super) fn render_settings_button(&self, cx: &App) -> gpui::Stateful<gpui::Div> {
-        let open = self.props.settings_open;
-        div()
-            .id("open-settings")
-            .debug_selector(|| "open-settings".to_owned())
-            .a11y(gpui::Role::Link, t!("settings.title"))
-            .relative()
-            .flex_none()
-            .h(theme::h_row_side())
-            // The places and tabs' left edge, so its icon and text line up with theirs (#686).
-            .ml(theme::s_12())
-            .mr(theme::s_8())
-            // Its bottom lines up with the paper's.
-            .mb(theme::paper_gap())
-            .pl(theme::s_8())
-            .flex()
-            .items_center()
-            .gap(theme::s_8())
-            .rounded(theme::r_8())
-            .cursor_pointer()
-            .when(open, |d| {
-                d.text_color(theme::text())
-                    .hover(|s| s.bg(theme::wash()))
-            })
-            .when(!open, |d| {
-                d.text_color(theme::text_muted())
-                    .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
-            })
-            .child(
-                svg()
-                    .path(Icon::Settings.path())
-                    .size(theme::icon())
-                    .text_color(if open {
-                        theme::text()
-                    } else {
-                        theme::text_subtle()
-                    }),
-            )
-            .child(t!("settings.title").into_owned())
-            // Update badge when a new version is available.
-            .children(super::update_page::sidebar_badge(cx))
-            .on_click(self.on_window(move |this, e: &ClickEvent, window, cx| {
-                // Ctrl: a new tab behind, as for a folder (#591), and never closes it.
-                if this.ctrl_clicked_page(super::pages::PageKind::Settings, e.modifiers(), window, cx) {
-                    return;
-                }
-                if open {
-                    this.close_settings(&CloseSettings, window, cx);
-                } else {
-                    this.open_settings(&OpenSettings, window, cx);
-                }
-            }))
-            // Middle click opens it in a new tab behind (#599).
-            .on_mouse_down(
-                gpui::MouseButton::Middle,
-                self.on_window(|this, e: &gpui::MouseDownEvent, window, cx| {
-                    this.open_page_in_background(super::pages::PageKind::Settings, e.modifiers.control, window, cx);
-                }),
-            )
-    }
-}
-
 impl Workspace {
     pub(super) fn open_settings(
         &mut self,
@@ -550,6 +524,40 @@ impl Workspace {
         // Open in a new tab as Files does, keeping the folder tab.
         self.open_page_tab(window, cx);
         self.show_settings(window, cx);
+    }
+
+    /// Whether the active tab shows Settings' page with the update card.
+    pub(super) fn update_card_shown(&self, cx: &App) -> bool {
+        self.settings_open()
+            && self
+                .pages
+                .settings
+                .as_ref()
+                .is_some_and(|page| page.panel.read(cx).category == registry::PageId::About.ix())
+    }
+
+    /// Opens Settings on the page that says what Home shows (the button of a Home with every part
+    /// hidden, #1551).
+    pub(super) fn open_settings_for_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_on(registry::PageId::SidebarHome, window, cx);
+    }
+
+    /// Opens Settings on the context menu's page, where one's own commands are.
+    pub(super) fn open_settings_for_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_on(registry::PageId::ContextMenu, window, cx);
+    }
+
+    fn open_settings_on(
+        &mut self,
+        category: registry::PageId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(&OpenSettings, window, cx);
+        if let Some(page) = &self.pages.settings {
+            page.panel
+                .update(cx, |panel, cx| panel.show_category(category.ix(), cx));
+        }
     }
 
     /// Draws the Settings page over the active tab, which was opened for it (a new tab, or one the
@@ -615,20 +623,10 @@ impl Workspace {
             })
             .map(|p| p.path.clone());
         let request = what.request(&settings, downloads);
-        let shell = Arc::clone(&self.services.shell);
-        let owner = crate::explorer::Explorer::owner_from(window);
-        let (tx, rx) = flume::bounded(1);
-        crate::explorer::spawn_thread("pick-file", move || {
-            let _ = tx.send(shell.pick_file(&request, owner));
+        let shell = &self.services.shell;
+        crate::pick_file::pick_file(shell, request, window, cx, move |this, path, cx| {
+            this.picked(what, path, cx);
         });
-        cx.spawn(async move |this, cx| match rx.recv_async().await {
-            Ok(Ok(Some(path))) => {
-                let _ = this.update(cx, |this, cx| this.picked(what, path, cx));
-            }
-            Ok(Err(err)) => log::warn!("file dialog failed: {err}"),
-            _ => {}
-        })
-        .detach();
     }
 
     fn picked(&self, what: Browse, path: PathBuf, cx: &mut Context<Self>) {
@@ -638,6 +636,19 @@ impl Workspace {
                 if !s.open_with_extra.contains(&path) {
                     s.open_with_extra.push(path);
                 }
+            }),
+            Browse::CommandProgram => {
+                if let Some(panel) = self.settings_view() {
+                    let _ = panel.update(cx, |panel, cx| panel.command_program(&path, cx));
+                }
+            }
+            Browse::StartFolder => set(cx, |s| {
+                s.start_folder = Some(path);
+                s.start_location = StartLocation::Folder;
+            }),
+            Browse::NewTabFolder => set(cx, |s| {
+                s.new_tab_folder = Some(path);
+                s.new_tab = NewTabAction::Folder;
             }),
             // Imported even if the page closed meanwhile; only its note then goes nowhere.
             Browse::ImportSettings => backup::import_settings(path, self.settings_view(), cx),
@@ -667,18 +678,20 @@ impl Workspace {
         }
     }
 
-    /// Closes Settings and shows `path`, selected, in the active tab (not in File Explorer:
-    /// someone who opens folders in Arke expects Arke here too).
+    /// Shows `path`, selected, in Arke (not in File Explorer: someone who opens folders in Arke
+    /// expects Arke here too). It goes through the same call as every other "show in Arke": a tab
+    /// already showing the folder comes forward, else a new tab opens, and Settings stays where it
+    /// is (#2045).
     fn reveal_in_tab(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        let Some((folder, name)) = arke_core::path::folder_and_name(path) else {
             return;
         };
-        self.close_settings(&CloseSettings, window, cx);
-        let name = Arc::from(name.to_string_lossy().as_ref());
-        let dir = dir.to_path_buf();
-        self.active_view().clone().update(cx, |v, cx| {
-            v.navigate_selecting(dir, arke_core::NavKind::New, Some(name), cx);
-        });
+        self.open_external(
+            arke_core::takeover::Target::Folder(folder),
+            vec![Arc::from(name)],
+            window,
+            cx,
+        );
     }
 
     /// Whether the active tab is showing Settings.
@@ -834,6 +847,8 @@ impl SettingsPanel {
         let store = SettingsStore::global(cx);
         subscriptions.push(cx.observe_in(&store, window, |this, _, window, cx| {
             this.sync_accent_input(window, cx);
+            this.read_font_weights(cx);
+            this.translate_boxes(cx);
             this.sync_text_boxes(window, cx);
             this.sync_exclude_box(window, cx);
             cx.notify();
@@ -893,17 +908,23 @@ impl SettingsPanel {
             },
             image_input,
             fonts: Rc::default(),
+            font_weights: Default::default(),
             category: 0,
             index_watch: None,
             hot_shown: RefCell::default(),
+            hot_checked: RefCell::default(),
+            defaults_open: std::cell::Cell::new(false),
             exclude_box: exclude_box::ExcludeBox::new(window, cx),
             import_input,
             app_input,
             menu_rows: super::menuprefs::RowKeys::default(),
+            own_commands: own_commands::OwnCommands::new(cx),
+            menu_editor: None,
             route_input,
             copy_input,
             preview_input,
             switch_input,
+            boxes_language: settings.language,
             shortcuts,
             backup: None,
             dropdown: None,
@@ -915,6 +936,7 @@ impl SettingsPanel {
             dropdown_window,
             backdrop: None,
             slider_drag: Rc::default(),
+            column_moves: sorting::ColumnMoves::default(),
             #[cfg(windows)]
             uninstall: None,
             #[cfg(windows)]
@@ -937,7 +959,42 @@ impl SettingsPanel {
             _subscriptions: subscriptions,
         };
         this.sync_backdrop_thumb(cx);
+        this.read_font_weights(cx);
         this
+    }
+
+    /// Reads which weights the chosen font comes in, when it is another than the one read last.
+    fn read_font_weights(&mut self, cx: &mut Context<Self>) {
+        let chosen = &SettingsStore::global(cx).read(cx).settings.font;
+        let family = if chosen.is_empty() {
+            theme::default_ui_font()
+        } else {
+            SharedString::from(chosen.clone())
+        };
+        if self.font_weights.0 == family {
+            return;
+        }
+        self.font_weights = (family.clone(), Rc::default());
+        let shell = Arc::clone(&self.shell);
+        let locale = rust_i18n::locale().to_string();
+        let (tx, rx) = flume::bounded(1);
+        let asked = family.clone();
+        crate::explorer::spawn_thread("font-weights", move || {
+            let _ = tx.send(shell.font_weights(&asked, &locale));
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(weights) = rx.recv_async().await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                // Unless another font was chosen meanwhile.
+                if this.font_weights.0 == family {
+                    this.font_weights.1 = Rc::new(weights);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Opens or closes the expanding card `id`.
@@ -948,11 +1005,46 @@ impl SettingsPanel {
         cx.notify();
     }
 
-    /// Esc: an open dropdown closes first, then the page is left.
-    fn close(&mut self, _: &CloseSettings, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.close_dropdown(cx) {
-            cx.emit(SettingsEvent::Close);
+    /// Esc: an open dropdown closes first, then a command's form, then the menu order's page goes
+    /// back to Context menu, then the page is left.
+    fn close(&mut self, _: &CloseSettings, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_dropdown(cx) {
+            return;
         }
+        if self.own_commands.editing() {
+            self.close_command_form(window, cx);
+            return;
+        }
+        if self.menu_editor.is_some() {
+            self.close_menu_editor(window, cx);
+            return;
+        }
+        cx.emit(SettingsEvent::Close);
+    }
+
+    /// Context menu › "Customize menu order": its page, from the top, the keyboard on it (#1431).
+    pub(super) fn open_menu_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // From the search's results too: the page is Context menu's.
+        if let Some(ix) = PAGES
+            .iter()
+            .position(|p| p.id == registry::PageId::ContextMenu)
+        {
+            self.show_category(ix, cx);
+        }
+        let editor = super::menu_editor::Editor::new(cx);
+        window.focus(&editor.page, cx);
+        self.menu_editor = Some(editor);
+        self.dropdown = None;
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    }
+
+    /// Back from the menu order's page to the Context menu page, the keyboard on the page.
+    pub(super) fn close_menu_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu_editor = None;
+        self.dropdown = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
     }
 
     /// Closes the open dropdown; `false` when none was open.
@@ -1052,7 +1144,9 @@ impl SettingsPanel {
             return;
         };
         if let Some(apply) = dropdown.options.get(dropdown.cursor).cloned() {
-            apply(cx);
+            // Once this panel isn't being updated any more: an option may update it itself (which
+            // menu the order page shows), as it can when it is clicked.
+            cx.defer(move |cx| apply(cx));
         }
         cx.notify();
     }
@@ -1086,6 +1180,8 @@ impl SettingsPanel {
         if self.category != ix {
             self.category = ix;
             self.dropdown = None;
+            self.menu_editor = None;
+            self.own_commands.leave();
             // "Undo" belongs to the page the reset was done on.
             self.reset_note = None;
             self.layout_undo = None;
@@ -1108,6 +1204,7 @@ impl SettingsPanel {
         if !on_search {
             self.index_watch = None;
             self.hot_shown.borrow_mut().clear();
+            self.hot_checked.borrow_mut().clear();
             return;
         }
         if self.index_watch.is_some() {
@@ -1161,8 +1258,11 @@ impl SettingsPanel {
         &self,
         search_box: AnyElement,
         window: &Window,
-        cx: &App,
+        cx: &mut App,
     ) -> impl IntoElement + use<> {
+        let workspace = self.workspace.upgrade();
+        let caption =
+            workspace.map_or_default(|ws| ws.update(cx, |ws, cx| ws.page_caption(window, cx)));
         let middle = Workspace::page_title_middle(
             t!("settings.title").into_owned(),
             Icon::Settings,
@@ -1181,10 +1281,10 @@ impl SettingsPanel {
             .pr(theme::s_8())
             // Without the sidebar's column, what its top row had, as on the other pages.
             .when(theme::sidebar_gone(), |d| {
-                d.child(Workspace::window_lead_of(self.workspace.clone()))
+                d.child(Workspace::window_lead_of(self.workspace.clone(), cx))
             })
             .children(middle)
-            .child(crate::explorer::caption_buttons(window))
+            .children(caption)
     }
 
     /// The category list on the left of the paper. As icons (`compact`), resting the pointer on
@@ -1387,6 +1487,11 @@ impl SettingsPanel {
         let row_menu = self.row_menu_list(&ui);
         if query.is_empty() {
             let def = &PAGES[selected];
+            if let Some(editor) = &self.menu_editor
+                && def.id == registry::PageId::ContextMenu
+            {
+                return super::menu_editor::draw(editor, s, &ui, window, cx);
+            }
             search::page(selected);
             let cards = registry::draw_page(def.id, &page, cx);
             search::finish();
@@ -1569,7 +1674,14 @@ impl Render for SettingsPanel {
                                 .flex()
                                 .flex_col()
                                 .children(search_row)
-                                .child(div().flex_1().min_h_0().child(body)),
+                                .child(div().flex_1().min_h_0().child(body).children(
+                                    // A row dragged to a place out of view gets there.
+                                    crate::explorer::edge_scroller(
+                                        self.scroll.clone(),
+                                        crate::explorer::ScrollAxis::Vertical,
+                                        cx,
+                                    ),
+                                )),
                         ),
                     )
                     .child(crate::scrollbar::scrollbar(

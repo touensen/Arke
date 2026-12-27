@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The sidebar's dividers: its right edge, dragged to resize it, to collapse it to its column of
 //! icons and open it again (#772), or double-clicked back to the default width, and the places'
 //! height the line above the tabs was dragged to.
@@ -33,7 +37,7 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let drawn = f32::from(self.sidebar.read(cx).places_scroll.bounds().size.height);
+        let drawn = f32::from(self.sidebar.read(cx).split_area_height(cx));
         let base = drawn * 100. / theme::scale_pct() as f32;
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.sidebar_split = base, cx));
         cx.notify();
@@ -50,6 +54,10 @@ impl Workspace {
     /// collapses to (#772), which is dragged open; not while the full sidebar is open over the
     /// column.
     pub(super) fn render_sidebar_edge(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        // No room for the full one: nothing to drag open.
+        if theme::sidebar_squeezed() {
+            return None;
+        }
         let collapsed = theme::sidebar_collapsed();
         if collapsed && !self.dividers.sidebar && self.sidebar.read(cx).peek.covers() {
             return None;
@@ -93,6 +101,7 @@ impl Workspace {
     /// wide as the pointer is (#772). The settings page's categories turn to icons the same way,
     /// with the window's width.
     fn drag_sidebar_edge(&mut self, x: Pixels, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_is_rail();
         let base = f32::from(x) * 100. / theme::scale_pct() as f32;
         let collapse = base < theme::SIDEBAR_COLLAPSE_BELOW;
         if collapse != theme::sidebar_collapsed() {

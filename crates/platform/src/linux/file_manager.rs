@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The desktop's file manager, asked over the session bus to show folders and items: the
 //! `org.freedesktop.FileManager1` interface, which GNOME Files, Dolphin, Nemo, Caja and Thunar
 //! answer (the bus starts the one that is installed when none runs).

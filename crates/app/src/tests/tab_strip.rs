@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Tabs on top when there are many (#533, #541): titles stay readable, the strip scrolls with
 //! buttons at its ends, and an inactive tab's hidden close button takes no room from its title
 //! (`workspace/tabstrip.rs`).
@@ -321,6 +325,37 @@ fn scroll_buttons_show_when_the_tabs_overflow(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("all-tabs").is_none(), "nor the list");
 }
 
+/// #2376: once enough tabs are closed, the scroll buttons and "All tabs" go by themselves, with
+/// nothing else to draw the window again, and then the window comes to rest.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_buttons_go_by_themselves_once_the_tabs_fit(cx: &mut TestAppContext) {
+    let (ws, cx) = strip_with_tabs(cx, 14, 14, 1100.);
+    settle(cx);
+    assert!(cx.debug_bounds("all-tabs").is_some(), "too many to fit");
+
+    ws.update_in(cx, |ws, window, cx| {
+        while ws.tab_views().count() > 3 {
+            let last = ws.tab_views().count() - 1;
+            ws.close_tab(last, window, cx);
+        }
+    });
+    cx.run_until_parked();
+    // Only the frames Arke asks for itself.
+    let mut frames = 0;
+    while cx.update(gpui::Window::simulate_next_frame) > 0 {
+        cx.run_until_parked();
+        frames += 1;
+        assert!(frames < 30, "the window comes to rest");
+    }
+    assert!(cx.debug_bounds("all-tabs").is_none(), "the list goes");
+    assert!(
+        cx.debug_bounds("strip-scroll-left").is_none()
+            && cx.debug_bounds("strip-scroll-right").is_none(),
+        "and the scroll buttons"
+    );
+}
+
 /// A tab on the strip shows its folder's full path on hover, as a tab in the sidebar does; the
 /// tabs keep their width and the strip its scroll buttons.
 #[gpui::test]
@@ -383,4 +418,34 @@ fn a_pinned_tab_on_top_shows_its_whole_title_while_there_is_room(cx: &mut TestAp
         title <= wanted + px(4.),
         "and no more than it needs: {title:?} for {wanted:?}"
     );
+}
+
+/// Splitting and unsplitting a tab, at any window width, never moves the tabs off the top: only
+/// a click on a tab layout control writes the layout (#2105).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn splitting_a_tab_never_moves_the_tabs_to_the_sidebar(cx: &mut TestAppContext) {
+    let (ws, cx) = strip_with_tabs(cx, 2, 2, 1400.);
+    let layout = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let s = &crate::settings::SettingsStore::global(cx).read(cx).settings;
+            (s.tab_layout, s.tab_strip_place)
+        })
+    };
+    let before = layout(cx);
+    assert_eq!(before.0, crate::settings::TabLayout::Horizontal);
+    for width in [1400., 700., 420.] {
+        cx.simulate_resize(size(px(width), px(700.)));
+        settle(cx);
+        for _ in 0..3 {
+            let view = ws.update(cx, |ws, _| ws.active_view().clone());
+            view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+            settle(cx);
+            assert_eq!(layout(cx), before, "split at {width} px wide");
+            let view = ws.update(cx, |ws, _| ws.active_view().clone());
+            view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+            settle(cx);
+            assert_eq!(layout(cx), before, "unsplit at {width} px wide");
+        }
+    }
 }

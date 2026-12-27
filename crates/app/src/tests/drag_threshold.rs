@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for the drag threshold: a press becomes a drag only after the pointer leaves the
 //! platform's drag rectangle (`SM_CXDRAG` and `SM_CYDRAG` on Windows), per axis.
 

@@ -1,10 +1,16 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Mounted file systems, from `/proc/self/mountinfo`: which of them the user browses (the root,
 //! disks under `/media`, `/run/media` and `/mnt`, mounts in the home folder), which are on the
 //! network, and their space (`statvfs`).
 
-use std::ffi::{CString, OsStr, OsString};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::ffi::{CString, OsStr};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+
+use arke_core::mounts::{Mount as CoreMount, Mounts};
 
 /// One mounted file system.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,55 +100,21 @@ pub fn device_label(source: &str) -> Option<String> {
         .map(|link| udev_unescape(&link.file_name()))
 }
 
+/// The mounts in `text`, a mountinfo table: `arke_core::mounts` reads it, the one parser for the
+/// index, the change service and this layer.
 pub(super) fn parse(text: &[u8]) -> Vec<Mount> {
-    text.split(|&b| b == b'\n').filter_map(parse_line).collect()
+    Mounts::parse(text).0.into_iter().map(Mount::from).collect()
 }
 
-/// One line: `36 35 98:0 /mnt1 /mnt2 rw,noatime master:1 - ext3 /dev/root rw,errors=continue`;
-/// the optional fields before `-` vary in number.
-fn parse_line(line: &[u8]) -> Option<Mount> {
-    let fields: Vec<&[u8]> = line.split(|&b| b == b' ').collect();
-    let dash = fields.iter().position(|f| *f == b"-")?;
-    let point = fields.get(4)?;
-    let mount_options = fields.get(5)?;
-    let (fs_type, source, super_options) = (
-        fields.get(dash + 1)?,
-        fields.get(dash + 2)?,
-        fields.get(dash + 3)?,
-    );
-    let text = |bytes: &[u8]| String::from_utf8_lossy(&octal_unescape(bytes)).into_owned();
-    let options = [mount_options, super_options]
-        .iter()
-        .flat_map(|o| o.split(|&b| b == b','))
-        .map(text)
-        .collect();
-    Some(Mount {
-        point: PathBuf::from(OsString::from_vec(octal_unescape(point))),
-        fs_type: text(fs_type),
-        source: text(source),
-        options,
-    })
-}
-
-/// Undoes the kernel's escapes in mountinfo: a space, tab, newline or backslash is `\ooo`.
-fn octal_unescape(field: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(field.len());
-    let mut i = 0;
-    while i < field.len() {
-        let code = field
-            .get(i + 1..i + 4)
-            .filter(|d| field[i] == b'\\' && d.iter().all(|c| (b'0'..=b'7').contains(c)))
-            .map(|d| d.iter().fold(0u32, |n, c| n * 8 + u32::from(c - b'0')))
-            .and_then(|n| u8::try_from(n).ok());
-        if let Some(byte) = code {
-            out.push(byte);
-            i += 4;
-        } else {
-            out.push(field[i]);
-            i += 1;
+impl From<CoreMount> for Mount {
+    fn from(mount: CoreMount) -> Self {
+        Self {
+            point: mount.point,
+            fs_type: mount.fs_type,
+            source: mount.source,
+            options: mount.options,
         }
     }
-    out
 }
 
 /// Undoes udev's escapes in a link name: a character it can't use is `\xNN` (`My\x20Disk`).
@@ -226,7 +198,7 @@ fn is_system_type(fs_type: &str) -> bool {
 mod tests {
     use std::path::Path;
 
-    use super::{mount_of, octal_unescape, parse, udev_unescape};
+    use super::{mount_of, parse, udev_unescape};
 
     const MOUNTINFO: &str = "\
 22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw,errors=remount-ro
@@ -286,7 +258,6 @@ mod tests {
 
     #[test]
     fn escapes_are_undone() {
-        assert_eq!(octal_unescape(br"a\040b\134c\0"), b"a b\\c\\0");
         assert_eq!(udev_unescape("My\\x20Disk".as_ref()), "My Disk");
         assert_eq!(udev_unescape("a\\xZZ".as_ref()), "a\\xZZ");
     }

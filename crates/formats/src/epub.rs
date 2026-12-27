@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The cover picture an EPUB book carries, for thumbnails (#748). An EPUB is a zip: its
 //! `META-INF/container.xml` names the package (OPF) file, and the package names the cover image,
 //! either by a manifest item with `properties="cover-image"` (EPUB 3) or by

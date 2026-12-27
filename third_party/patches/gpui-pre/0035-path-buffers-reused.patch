@@ -1,0 +1,87 @@
+perf(gpui): reuse path upload buffers between frames
+
+Both renderers made three new vectors for every frame with a path. gpui-pre's PathBuffers keeps them in the renderer and refills them in place.
+
+
+diff --git a/src/path_winding.rs b/src/path_winding.rs
+index 5fe10dc197a24e57956ee0907115227922c11543..f3510f68f46d7881a1ececba022360b47448e85c 100644
+--- a/src/path_winding.rs
++++ b/src/path_winding.rs
+@@ -706,7 +706,8 @@ fn monotone_quadratic_root(a: f32, b: f32, c: f32, direction: f32) -> f32 {
+ mod tests {
+     use super::*;
+     use crate::{
+-        ContentMask, Outline, PaintedPath, Path, PathBuilder, Pixels, Scene, black, px, size,
++        ContentMask, Outline, PaintedPath, Path, PathBuffers, PathBuilder, Pixels, Scene, black,
++        px, size,
+     };
+ 
+     /// A rectangle spanning many cells is four edge strips, four corners and
+@@ -741,6 +742,31 @@ mod tests {
+         assert!(painted > 0 && painted < 20, "{painted} tiles");
+     }
+ 
++    /// Arke: the renderers' reused path buffers hold, after each fill, what appending the
++    /// frame's paths to new vectors gives.
++    #[test]
++    fn path_buffers_refill_like_new_vectors() {
++        let mask = ContentMask {
++            bounds: Bounds {
++                origin: point(px(0.), px(0.)),
++                size: size(px(1000.), px(1000.)),
++            },
++        };
++        let paths = [square(10., 10., 200., 100.), square(300., 50., 500., 400.)]
++            .map(|path| PaintedPath::new(path, 1.25, mask, black().into()));
++        let (mut paints, mut curves, mut tiles) = (Vec::new(), Vec::new(), Vec::new());
++        for path in &paths {
++            path.append_to(&mut paints, &mut curves, &mut tiles);
++        }
++
++        let mut buffers = PathBuffers::default();
++        buffers.fill(&paths[1..]);
++        buffers.fill(&paths);
++        assert_eq!(buffers.paints.len(), paints.len());
++        assert_eq!(buffers.curves, curves);
++        assert_eq!(buffers.tiles, tiles);
++    }
++
+     /// A path whose size overflows, at some scale or at any, is skipped.
+     #[test]
+     fn overflowing_paths_are_skipped() {
+diff --git a/src/scene.rs b/src/scene.rs
+index ee8b9c8f985f1a297c4280da742533252d4564c9..b62dac315bb6d8499336d5c6c5a4dd75b20e42bd 100644
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -1317,6 +1317,31 @@ impl From<PaintedPath> for Primitive {
+     }
+ }
+ 
++/// Arke: a frame's paths as the renderers upload them ([`PaintedPath::append_to`]), kept by the
++/// renderer between frames so a frame with paths reuses the last one's allocations instead of
++/// making three new vectors.
++#[derive(Default)]
++pub struct PathBuffers {
++    /// One per path.
++    pub paints: Vec<PathPaint>,
++    /// Every path's curves, one run per path.
++    pub curves: Vec<PathCurve>,
++    /// Every path's tiles, pointing into `paints` and `curves`.
++    pub tiles: Vec<PathTile>,
++}
++
++impl PathBuffers {
++    /// Replaces the contents with `paths`, in order.
++    pub fn fill(&mut self, paths: &[PaintedPath]) {
++        self.paints.clear();
++        self.curves.clear();
++        self.tiles.clear();
++        for path in paths {
++            path.append_to(&mut self.paints, &mut self.curves, &mut self.tiles);
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "New" from the registry (#735): [`crate::shell_new::scan`] over `HKEY_CLASSES_ROOT`, and what
 //! a new file of a type is given once Arke has made it. The registry is only read. Background
 //! thread.

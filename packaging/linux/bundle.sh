@@ -72,7 +72,7 @@ for size in 48 128 256; do
 done
 install -Dm644 "$root/crates/app/assets/brand/arke.svg" \
     "$app/share/icons/hicolor/scalable/apps/$app_id.svg"
-for doc in LICENSE THIRD_PARTY_LICENSES.md THIRD_PARTY_NOTICES.md; do
+for doc in LICENSE NOTICE THIRD_PARTY_LICENSES.md THIRD_PARTY_NOTICES.md; do
     install -Dm644 "$root/$doc" "$app/share/doc/arke/$doc"
 done
 

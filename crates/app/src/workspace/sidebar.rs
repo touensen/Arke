@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Sidebar: favorite tiles, pins, This PC (an expandable folder tree), and tabs.
 //!
 //! Tree children are listed on a background thread (`Fs::read_dir`); the UI thread only renders results.
@@ -15,23 +19,23 @@
 //! Undo on a toast.
 //! The context menu is the sidebar's own small menu (open in new tab, pin, favorites, ...).
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use arke_core::filetype::FileKind;
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, Pixels, Point, ScrollHandle, SharedString,
     Subscription, Window, div, prelude::*,
 };
 
 use super::pindrop;
-use super::sidebar_keys::NavRow;
+use super::sidebar_keys::{NavRow, Part};
 use super::{Tab, Workspace};
-use crate::assets::Icon;
+use crate::assets::{Icon, archive_type};
 use crate::explorer::drop_policy::Target as DropTarget;
-use crate::explorer::{Added, DropPlace, Explorer, TakesDrops as _};
+use crate::explorer::{Added, DropPlace, Explorer, TakesDrops as _, kind_icon};
 use crate::redraw::Stores;
-use crate::shell::{KnownFolder, PlaceKind};
+use crate::shell::{KnownFolder, Place, PlaceKind};
 use crate::text_input::TextInput;
 use crate::theme;
 
@@ -45,6 +49,8 @@ use gpui::px;
 
 mod actions;
 mod favorites;
+mod foot;
+mod groups;
 mod layout;
 mod menu;
 mod pin_drag;
@@ -54,13 +60,15 @@ mod tabs;
 mod tiles;
 mod tree;
 
-pub(super) use favorites::home_favorites;
+pub(super) use favorites::{favorite_label, home_favorites, recycle_menu};
+pub(super) use foot::{Place as DrawnAt, Shape, noting};
 pub(super) use layout::{SectionRuns, TABS_GIVE_WAY, scrolling};
 pub(super) use menu::{MenuFor, SidebarMenu, file_menu};
-pub(super) use sections::{section_hidden, section_menu};
+pub(super) use sections::{section_hidden, section_label, section_menu};
 pub(super) use submenu::{OpenPlaceMenu, SubMenu};
 pub(super) use tabs::tab_layout_button;
 pub(super) use tiles::TILE_LIFT;
+pub(super) use tree::in_this_pc;
 pub(super) use tree::place_default_name;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +88,22 @@ pub(super) enum SidebarAction {
     MoveToList(PathBuf),
     /// Move a pinned list entry up to the tiles.
     MoveToTiles(PathBuf),
+    /// "Move to group ›" of a favorite (#1272): its submenu has the groups, "No group" and
+    /// "New group…".
+    GroupsFor(PathBuf),
+    /// Moves a favorite into the group of this name, or out of the one it is in (`None`); `now`:
+    /// it is in that one, so the row is checked and does nothing.
+    MoveToGroup {
+        path: PathBuf,
+        group: Option<String>,
+        now: bool,
+    },
+    /// Makes a group with the favorite in it, its title at once a box to name it in.
+    NewGroup(PathBuf),
+    /// Names a group in place.
+    RenameGroup(String),
+    /// Takes a group apart: its favorites stay, in none.
+    DeleteGroup(String),
     /// "Show all as list" in the Favorites heading's menu, checked while every favorite is a row
     /// of the list (`true`): picked, they all go to the list, or back to the tiles (#924).
     FavoritesAsList(bool),
@@ -110,6 +134,12 @@ pub(super) enum SidebarAction {
     RenameTab(usize),
     TogglePinTab(usize),
     ReopenClosedTab,
+    /// The tab goes to the window's other side, or with one folder shown beside it (#2089).
+    TabToOtherSide(usize),
+    /// The tab is shown beside the active one (#2278).
+    TabBesideCurrent(usize),
+    /// The tab's folder opens on the other side too (#2089).
+    CopyTabToOtherSide(usize),
     Unsplit(usize),
     /// Close a split tab's active side (Ctrl+W).
     CloseSide(usize),
@@ -117,20 +147,43 @@ pub(super) enum SidebarAction {
     SwitchToTab(usize),
     /// A new tab, from the "All tabs" list when the title row had no room for "+".
     NewTab,
-    /// The Workspaces panel, from the "All tabs" list when the title row had no room for its
-    /// button.
-    OpenWorkspaces,
-    /// "Save tabs as workspace…" in a tab's menu and the Tabs heading's: the Workspaces panel,
-    /// its name box offering a name made from the tabs.
+
+    /// "Save tabs as workspace…" in a tab's menu and the Tabs heading's: the card for a new
+    /// workspace, which offers a name made from the tabs.
     SaveWorkspace,
     /// A saved workspace listed in a tab's menu, opened in one step; `tabs`: how many it has,
     /// shown beside its name.
     OpenWorkspace {
         name: String,
         tabs: usize,
+        /// The window shows it now.
+        now: bool,
     },
+    /// The kept tabs that are in no workspace, among the saved ones; `now`: the window's own tabs
+    /// are in none, and this is them.
+    OpenUnsavedTabs {
+        tabs: usize,
+        now: bool,
+    },
+    /// The rows of a workspace's own menu, by its name.
+    WorkspaceWindow(String),
+    /// "Remember tabs automatically", checked while it does (`on`): picked, the other way.
+    WorkspaceAuto {
+        name: String,
+        on: bool,
+    },
+    UpdateWorkspace(String),
+    /// "Open first when Arke starts", checked the same way.
+    WorkspaceFirst {
+        name: String,
+        on: bool,
+    },
+    RenameWorkspace(String),
+    WorkspaceIcon(String),
+    DeleteWorkspace(String),
+    DeleteUnsavedTabs,
     /// "More workspaces…" after the saved workspaces a tab's menu lists, when there are more:
-    /// the Workspaces panel.
+    /// the list of them all.
     MoreWorkspaces,
     /// The command palette (Ctrl+Shift+P), from a tab's menu with the tabs in the title bar.
     OpenCommandPalette,
@@ -147,6 +200,10 @@ pub(super) enum SidebarAction {
     RenamePlace(PathBuf),
     /// Give a favorite a name of its own, shown on its tile or row (#259).
     RenameFavorite(PathBuf),
+    /// Choose a picture as a favorite's icon, shown only where the favorite is (#1205).
+    ChooseIcon(PathBuf),
+    /// Back to the icon the favorite has without one chosen.
+    ResetIcon(PathBuf),
     /// Take a place (a drive, the user folder, a cloud folder, a WSL distribution, a Windows
     /// folder) off the sidebar on its own (#670, #688, #855, #947, #376); "Show hidden items" in
     /// the sidebar's menus puts it back.
@@ -176,17 +233,24 @@ pub(super) enum SidebarAction {
     /// "Expand to open folder" in the menu of the sidebar's empty space, checked while the tree
     /// follows the current folder (`true`): picked, it is turned off or on (#416).
     ToggleFollow(bool),
-    /// Copy or move the shelf's items into the active tab's folder.
+    /// Copy or move the shelf's items, or the selected ones, into the active tab's folder.
     ShelfToHere {
         is_move: bool,
     },
     ShelfClear,
+    /// Takes an item off the shelf, with the others selected with it.
     ShelfRemove(PathBuf),
+    /// Open a shelf item: a folder in the active tab, a file with its program.
+    ShelfOpen(PathBuf),
+    /// The shelf's items in a tab of their own.
+    ShelfOpenTab,
     /// Go to a shelf item's folder and select it.
     ShelfReveal(PathBuf),
     /// A file (a recent file on Home): open it, go to it in its folder, copy its path, show its
     /// properties.
     OpenFile(PathBuf),
+    /// A file that is an archive: goes to this place, the top of it.
+    OpenAsFolder(PathBuf),
     RevealFile(PathBuf),
     /// Takes a recent file off Windows' recent list and off Home at once (#696).
     RemoveRecent(PathBuf),
@@ -215,6 +279,29 @@ pub(super) enum SidebarAction {
     DiskCleanup(PathBuf),
     /// Arranging a region: a row of its menu (`workspace/arrange.rs`).
     Layout(super::arrange::LayoutAction),
+    /// Takes a part off Home, as its switch in Settings does.
+    HideHomePart(crate::settings::HomePart),
+    /// Settings, at what Home shows: where a hidden part comes back.
+    HomeSettings,
+}
+
+/// The menu of a part's heading on Home, in the words the sidebar's headings use.
+pub(super) fn home_part_menu(part: crate::settings::HomePart) -> Vec<SidebarRow> {
+    use crate::settings::HomePart;
+    use rust_i18n::t;
+    let name = match part {
+        HomePart::Favorites => t!("sidebar.favorites"),
+        HomePart::Drives => t!("home.drives"),
+        HomePart::Network => t!("home.network"),
+        HomePart::Recent => t!("home.recent"),
+    };
+    vec![
+        row(
+            t!("layout.hide_item", name = name),
+            SidebarAction::HideHomePart(part),
+        ),
+        row(t!("cmd.open_settings"), SidebarAction::HomeSettings),
+    ]
 }
 
 /// One row of a sidebar or Home menu.
@@ -269,6 +356,8 @@ pub(super) struct SidebarProps {
     pub(super) nav_tips: (String, String),
     /// The saved workspace this window shows, named after the Tabs heading (#269).
     pub(super) workspace_name: Option<String>,
+    /// The card for a new workspace is open: "+" stays marked, and closes it.
+    pub(super) making_workspace: bool,
     /// The window's tabs.
     pub(super) tabs: TabsSnapshot,
 }
@@ -292,6 +381,13 @@ pub(super) struct TabRow {
     pub(super) id: u64,
     /// Each pane's title: the page's name over it (Home, Settings...) or its folder's.
     pub(super) titles: Vec<SharedString>,
+    /// The icon of each pane that is on an archive opened as a folder, by the order of `titles`.
+    pub(super) archives: Vec<Option<String>>,
+    /// The drive, server or known folder (Downloads...) each pane is on; `None` in any other
+    /// folder and under a page.
+    pub(super) roots: Vec<Option<Root>>,
+    /// Each pane's folder, whose own icon the tab shows (#1176); `None` under a page.
+    pub(super) folders: Vec<Option<PathBuf>>,
     /// The page over the active pane, whose icon the tab shows instead of a folder's.
     pub(super) page: Option<Icon>,
     pub(super) pinned: bool,
@@ -311,6 +407,20 @@ impl TabRow {
     /// Two panes side by side.
     pub(super) const fn is_split(&self) -> bool {
         self.titles.len() > 1
+    }
+
+    /// What the folder of pane `pane` is drawn as: a folder, an archive opened as one, with the
+    /// icon its file has in the list, or a drive, a server or a known folder, with the sidebar's.
+    pub(super) fn folder_icon(&self, pane: usize) -> AnyElement {
+        match self.archives.get(pane) {
+            Some(Some(ext)) => crate::assets::archive_visual(ext, theme::icon()),
+            _ => folder_or_root(self.root(pane)),
+        }
+    }
+
+    /// The drive, server or known folder pane `pane` is on.
+    pub(super) fn root(&self, pane: usize) -> Option<&Root> {
+        self.roots.get(pane)?.as_ref()
     }
 
     /// The tab's whole name, as the drag card and the "All tabs" list give it: each side of a
@@ -359,6 +469,8 @@ pub(super) struct TabsSnapshot {
     pub(super) rows: Vec<TabRow>,
     /// The active tab.
     pub(super) active: usize,
+    /// The tab the other side shows, with a strip over each side.
+    pub(super) beside: Option<usize>,
     /// The tab being dragged (`TabDrag::tab`).
     pub(super) dragged: Option<usize>,
     /// The tabs' slides (`TabDrag::tabs`).
@@ -371,11 +483,17 @@ impl PartialEq for TabsSnapshot {
     fn eq(&self, other: &Self) -> bool {
         self.rows == other.rows
             && self.active == other.active
+            && self.beside == other.beside
             && self.dragged == other.dragged
             && Rc::ptr_eq(&self.reorder, &other.reorder)
             && Rc::ptr_eq(&self.layout, &other.layout)
     }
 }
+
+/// A row of the places' lists, as it is known while the layout editor moves them: its section, the
+/// `layout::marks::place_key` of the drive or folder it belongs to (0: none), and its place from
+/// there.
+pub(super) type SectionRow = (crate::layout::Item, u64, usize);
 
 /// The sidebar's own state: its folder trees, scroll positions, keyboard, renames, highlights,
 /// the favorites' drag and the collapsed sidebar's peek, apart from the window's tabs and panes.
@@ -410,6 +528,8 @@ pub(crate) struct Sidebar {
     pub(super) favorite_drag: super::tabdrag::FavoriteDrag,
     /// The shelf's items are shown in the sidebar.
     pub(super) shelf_open: bool,
+    /// The card that shows them: which are selected, and how far it is scrolled.
+    pub(super) shelf: super::shelf_view::ShelfPanel,
     /// Ctrl+B or the button just expanded the sidebar: it slides out from the column of icons
     /// (see `Sidebar::render_full_sidebar`).
     pub(super) expand_cue: crate::motion::Cue,
@@ -422,9 +542,8 @@ pub(crate) struct Sidebar {
     /// The sections arranged below the tabs (`layout.rs`): their list and its scrollbar.
     pub(super) places_below_scroll: gpui::ScrollHandle,
     pub(super) places_below_bar: crate::scrollbar::ScrollbarDrag,
-    /// Whether the favorites and This PC were drawn below the tabs last frame: the lists their
-    /// tiles and rows scroll in.
-    pub(super) placed_below: std::cell::Cell<(bool, bool)>,
+    /// Whether the favorites were drawn below the tabs last frame: the list their tiles scroll in.
+    pub(super) tiles_below: std::cell::Cell<bool>,
     /// The vertical tab list's scrollbar (#323), and the tab last scrolled into view there (the
     /// active one, once each time it changes or the list changes height).
     pub(super) tabs_bar: crate::scrollbar::ScrollbarDrag,
@@ -438,19 +557,18 @@ pub(crate) struct Sidebar {
     pub(super) tab_turn: std::cell::Cell<(u64, bool)>,
     /// What the wheel has moved over the stack short of a whole card (smooth scrolling).
     pub(super) tab_wheel: std::cell::Cell<gpui::Pixels>,
+    /// The column of icons' workspaces.
+    pub(super) rail_foot_scroll: gpui::ScrollHandle,
     pub(super) rail_places_scroll: gpui::ScrollHandle,
     pub(super) rail_tabs_scroll: gpui::ScrollHandle,
     /// The column of icons' buttons for the sections arranged below the tabs.
     pub(super) rail_below_scroll: gpui::ScrollHandle,
     /// The mapped drive or network place being renamed in place.
     pub(super) place_rename: Option<super::place_rename::PlaceRename>,
-    /// The favorite being renamed in place (#259).
+    /// The favorite, or the group of them, being renamed in place (#259, #1272).
     pub(super) favorite_rename: Option<FavoriteRename>,
     /// The pinned tab being renamed in place.
     pub(super) tab_rename: Option<super::tab_rename::TabRename>,
-    /// Folders the tree expanded by itself to show the current folder (#241). They collapse again
-    /// once the current folder moves elsewhere; folders the user expands are never in here.
-    pub(super) tree_auto: std::collections::HashSet<PathBuf>,
     /// The folder the tree last followed, and how many places This PC had then.
     pub(super) followed: Option<(PathBuf, usize)>,
     /// A follow is already scheduled for after this frame (the sidebar draws from `&self`).
@@ -460,17 +578,15 @@ pub(crate) struct Sidebar {
     /// The current folder's row is to be scrolled into view the next time it is drawn.
     pub(super) reveal: std::cell::Cell<bool>,
     /// The current folder is a favorite shown in the sidebar (a tile or a row of the list), drawn
-    /// last frame: that favorite is the selected one, not the folder's row under This PC, and
-    /// following has nothing to open for it (#424).
+    /// last frame: that favorite is the selected one, not the folder's row under This PC, which
+    /// the tree still opens to (#424, #1486).
     pub(super) fav_here: std::cell::Cell<bool>,
     /// The window's scale factor as of the last frame: what a favorite's icon is asked for at
     /// (#761). The active view's own is only set while it draws a list, which a page hides.
     pub(super) window_scale: std::cell::Cell<f32>,
-    /// Tests: how many follows were scheduled after a frame.
-    #[cfg(test)]
-    pub(super) follows_scheduled: std::cell::Cell<usize>,
-    /// Index among the places of the current folder's row under This PC, while drawing it.
-    pub(super) here_row: std::cell::Cell<Option<usize>>,
+    /// The current folder's row in the tree (under This PC or Network) as drawn last: the list it
+    /// is in and its index there. A favorite's own row isn't one.
+    pub(super) here_row: std::cell::Cell<Option<(Part, usize)>>,
     /// The places were just scrolled to the current folder's row: next frame, a row of tiles cut
     /// in half at the top is scrolled on to a whole one (`Workspace::snap_tile_rows`).
     pub(super) snap_tiles: std::cell::Cell<bool>,
@@ -484,8 +600,24 @@ pub(crate) struct Sidebar {
     pub(super) grid_height: std::cell::Cell<Option<f32>>,
     /// A section heading was just clicked: its chevron turns and, expanding, its rows drop in.
     pub(super) section_cue: (Option<crate::settings::SidebarSection>, crate::motion::Cue),
+    /// A group's title was just clicked (its name): the same for its favorites.
+    pub(super) group_cue: (Option<String>, crate::motion::Cue),
     /// The Shelf row was just clicked: the same for its items.
     pub(super) shelf_cue: crate::motion::Cue,
+    /// The icons a drag is over, which grow while it would be let go on them.
+    pub(super) swell: crate::motion::Swell,
+    /// The workspace just made, whose icon springs in.
+    arrived: (Option<String>, crate::motion::Cue),
+    /// The workspaces' icons in the bottom row, and the one it last scrolled to: the current one,
+    /// once each time it changes.
+    pub(super) foot_scroll: gpui::ScrollHandle,
+    foot_revealed: std::cell::RefCell<Option<(Option<String>, usize)>>,
+    /// Where the current workspace's icon and the tabs' heading are: their list opens there. The
+    /// bottom row (the full sidebar's only) and its "+": a workspace's card does.
+    foot_here: foot::Place,
+    heading_at: foot::Place,
+    pub(super) foot_row: foot::Place,
+    pub(super) foot_plus: foot::Place,
     /// A cue drawn in the sidebar is still playing: the sidebar's `render` asks for the next
     /// frame once it is drawn (the functions that draw its rows have no `Window`; see
     /// `Sidebar::cue_progress`).
@@ -495,12 +627,15 @@ pub(crate) struct Sidebar {
     /// The highlight of the current folder among the places (a tile or a row) travels to the
     /// new one when it changes (#605).
     pub(super) places_glide: crate::motion::Glide<PathBuf>,
-    /// The highlight of the active tab, in the sidebar's list or on the strip, the same way.
-    pub(super) tabs_glide: crate::motion::Glide<u64>,
+    /// The highlight of the active tab, in the sidebar's list or on the strip, the same way; the
+    /// second one for the right side's strip.
+    pub(super) tabs_glide: [crate::motion::Glide<u64>; 2],
     /// While the layout editor is open, the rows of the places' lists slide to their new places
-    /// as its sections change order (`edit_layout.rs`), each known by its section and its place
-    /// in it.
-    pub(super) sections_flip: std::rc::Rc<crate::motion::Flip<(crate::layout::Item, usize)>>,
+    /// as its sections, or the drives and folders in them, change order (`edit_layout.rs`).
+    pub(super) sections_flip: std::rc::Rc<crate::motion::Flip<SectionRow>>,
+    /// Where each drive's or folder's rows start among the rows being drawn, with its
+    /// `layout::marks::place_key`; only while the layout editor is open.
+    pub(super) place_starts: std::cell::RefCell<Vec<(usize, u64)>>,
     /// Whether [`Self::sections_flip`] notes where the rows are (the editor is open).
     pub(super) sections_flip_on: std::cell::Cell<bool>,
 }
@@ -513,7 +648,12 @@ impl Sidebar {
             props: SidebarProps::default(),
             view_watch: None,
             _stores_watch: crate::redraw::follow(
-                Stores::SETTINGS | Stores::SHELF | Stores::WORKSPACES | Stores::UPDATE,
+                Stores::SETTINGS
+                    | Stores::SHELF
+                    | Stores::WORKSPACES
+                    | Stores::UPDATE
+                    | Stores::BIN
+                    | Stores::DRIVES,
                 cx,
             ),
             tree: Tree::default(),
@@ -523,46 +663,55 @@ impl Sidebar {
             places_divider: None,
             favorite_drag: super::tabdrag::FavoriteDrag::default(),
             shelf_open: false,
+            shelf: super::shelf_view::ShelfPanel::new(cx),
             expand_cue: crate::motion::Cue::default(),
             places_scroll: ScrollHandle::new(),
             tabs_scroll: ScrollHandle::new(),
             places_bar: crate::scrollbar::ScrollbarDrag::default(),
             places_below_scroll: ScrollHandle::new(),
             places_below_bar: crate::scrollbar::ScrollbarDrag::default(),
-            placed_below: std::cell::Cell::new((false, false)),
+            tiles_below: std::cell::Cell::new(false),
             tabs_bar: crate::scrollbar::ScrollbarDrag::default(),
             tabs_revealed: std::cell::Cell::new(None),
             tabs_stacked: std::cell::Cell::new(false),
             tab_peek: std::cell::Cell::new(None),
             tab_turn: std::cell::Cell::new((0, true)),
             tab_wheel: std::cell::Cell::new(gpui::px(0.)),
+            rail_foot_scroll: ScrollHandle::new(),
             rail_places_scroll: ScrollHandle::new(),
             rail_tabs_scroll: ScrollHandle::new(),
             rail_below_scroll: ScrollHandle::new(),
             place_rename: None,
             favorite_rename: None,
             tab_rename: None,
-            tree_auto: HashSet::new(),
             followed: None,
             follow_pending: std::cell::Cell::new(false),
             follow_cancel: None,
             reveal: std::cell::Cell::new(false),
             fav_here: std::cell::Cell::new(false),
             window_scale: std::cell::Cell::new(1.),
-            #[cfg(test)]
-            follows_scheduled: std::cell::Cell::new(0),
             here_row: std::cell::Cell::new(None),
             snap_tiles: std::cell::Cell::new(false),
             tile_rows: std::cell::Cell::new(0),
             tiles_item: std::cell::Cell::new(0),
             grid_height: std::cell::Cell::new(None),
             section_cue: (None, crate::motion::Cue::default()),
+            group_cue: (None, crate::motion::Cue::default()),
             shelf_cue: crate::motion::Cue::default(),
+            swell: crate::motion::Swell::default(),
+            arrived: (None, crate::motion::Cue::default()),
+            foot_scroll: ScrollHandle::new(),
+            foot_revealed: std::cell::RefCell::default(),
+            foot_here: foot::Place::default(),
+            heading_at: foot::Place::default(),
+            foot_row: foot::Place::default(),
+            foot_plus: foot::Place::default(),
             frame_wanted: std::cell::Cell::new(false),
             keys: super::sidebar_keys::SidebarKeys::default(),
             places_glide: crate::motion::Glide::default(),
-            tabs_glide: crate::motion::Glide::default(),
+            tabs_glide: Default::default(),
             sections_flip: std::rc::Rc::default(),
+            place_starts: std::cell::RefCell::default(),
             sections_flip_on: std::cell::Cell::new(false),
         }
     }
@@ -585,29 +734,45 @@ impl Sidebar {
 
     /// The list the favorites' tiles scroll in: the places above the tabs, or the ones below.
     pub(super) fn tiles_scroll(&self) -> &ScrollHandle {
-        if self.placed_below.get().0 {
+        self.list_scroll(if self.tiles_below.get() {
+            Part::Below
+        } else {
+            Part::Above
+        })
+    }
+
+    /// The list the places arranged in `part` scroll in: above the tabs, or below.
+    pub(super) fn list_scroll(&self, part: Part) -> &ScrollHandle {
+        if part == Part::Below {
             &self.places_below_scroll
         } else {
             &self.places_scroll
         }
     }
 
-    /// The list This PC's rows scroll in.
-    pub(super) fn this_pc_scroll(&self) -> &ScrollHandle {
-        if self.placed_below.get().1 {
-            &self.places_below_scroll
-        } else {
-            &self.places_scroll
+    /// The tree just opened to the current folder: scrolls its row into view if needed, once every
+    /// section is drawn. It may be under Network, which is drawn on its own (#2477).
+    pub(super) fn reveal_here(&self) {
+        if self.reveal.replace(false)
+            && let Some((part, ix)) = self.here_row.get()
+        {
+            self.list_scroll(part).scroll_to_item(ix);
+            // Once it has scrolled: not leaving the tiles cut in half at the top.
+            self.snap_tiles.set(true);
+            self.frame_wanted.set(true);
         }
     }
 
-    /// Scrolls the places so the cursor's row (drawn at `row` last frame, in the places below the
-    /// tabs when `below`) is in view.
-    pub(super) fn reveal_row(&self, row: Bounds<Pixels>, below: bool) {
-        let scroll = if below {
-            &self.places_below_scroll
-        } else {
-            &self.places_scroll
+    /// Scrolls the `part` of the sidebar the cursor's row is in, so the row (drawn at `row` last
+    /// frame) is in view.
+    pub(super) fn reveal_row(&self, row: Bounds<Pixels>, part: Part) {
+        let scroll = match part {
+            Part::Above => &self.places_scroll,
+            Part::Below => &self.places_below_scroll,
+            Part::Foot => {
+                self.reveal_in_foot(row);
+                return;
+            }
         };
         let view = scroll.bounds();
         let offset = scroll.offset();
@@ -693,11 +858,6 @@ impl Sidebar {
         self.fav_here.get()
     }
 
-    /// How many times following the folder was scheduled after a frame.
-    pub(crate) fn follows_scheduled(&self) -> usize {
-        self.follows_scheduled.get()
-    }
-
     /// How far the places scroll past what is shown.
     pub(crate) fn places_overflow(&self) -> Pixels {
         self.places_scroll.max_offset().y
@@ -755,7 +915,7 @@ impl Sidebar {
 
     /// Where the active tab's highlight is travelling from, while it travels (#605).
     pub(crate) fn tab_glide(&self) -> Option<Bounds<Pixels>> {
-        self.tabs_glide.moving_from()
+        self.tabs_glide[0].moving_from()
     }
 
     /// Scrolls the places `y` down from the top.
@@ -801,12 +961,10 @@ pub(super) enum SidebarEvent {
 
 impl gpui::EventEmitter<SidebarEvent> for Sidebar {}
 
-/// Display name: the folder name, or the full path for a drive root (C:\).
+/// Display name: the folder name (an archive's is its file's), or the full path for a drive root
+/// (C:\).
 pub(super) fn display_name(path: &Path) -> String {
-    path.file_name().map_or_else(
-        || path.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    )
+    crate::place_names::folder_name(path)
 }
 
 /// Name of a history entry: its folder's name, or the page's title.
@@ -832,6 +990,101 @@ pub(crate) const fn place_icon(kind: PlaceKind) -> Icon {
         PlaceKind::Phone => Icon::Phone,
         PlaceKind::Cloud => Icon::Cloud,
     }
+}
+
+/// The icon of `path` where it is a root, which is in no other folder: a drive, a phone or a Linux
+/// distribution as its place in the sidebar has it (`places`), and a server or one of its shares.
+/// `None` for any other folder. From the places known and the path's text alone: it is asked while
+/// drawing, and touches neither the disk nor the network.
+pub(crate) fn root_icon(path: &Path, places: &[Place]) -> Option<Icon> {
+    // Only roots are compared, so this stays a look at a few bytes for each place.
+    let listed = places.iter().find(|place| {
+        matches!(
+            place.kind,
+            PlaceKind::Drive { .. } | PlaceKind::Wsl | PlaceKind::Phone
+        ) && bare_text(&place.path).eq_ignore_ascii_case(bare_text(path))
+    });
+    if let Some(place) = listed {
+        return Some(place_icon(place.kind));
+    }
+    if let Some(url) = arke_core::remote::RemoteUrl::from_path(path) {
+        // A phone that was just unplugged is still one.
+        let icon = if url.scheme.is_mtp() {
+            Icon::Phone
+        } else {
+            Icon::NetDrive
+        };
+        return url.is_root().then_some(icon);
+    }
+    let share = arke_core::net::is_share_root(path);
+    if arke_core::net::is_wsl(path) {
+        return share.then_some(Icon::Terminal);
+    }
+    if share || arke_core::net::bare_server(path).is_some() {
+        return Some(Icon::NetDrive);
+    }
+    // A drive that isn't listed, such as a stick that was just taken out.
+    (path.has_root() && path.parent().is_none()).then_some(Icon::Drive)
+}
+
+/// A drive, a phone, a distribution or a server, or one of the user's own folders (Downloads...),
+/// for showing where something is: its icon and what tells it apart from the others
+/// ([`crate::assets::place_visual`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Root {
+    icon: Icon,
+    path: PathBuf,
+}
+
+impl Root {
+    /// `path` if it is one: a root ([`root_icon`]), or a folder `known` has, wherever it was moved
+    /// to, with the icon it has in the sidebar (#2622).
+    pub(super) fn of(
+        path: &Path,
+        places: &[Place],
+        known: &crate::known_places::KnownMap,
+    ) -> Option<Self> {
+        let icon = root_icon(path, places).or_else(|| known.kind_of(path).map(known_icon))?;
+        Some(Self {
+            icon,
+            path: path.to_path_buf(),
+        })
+    }
+}
+
+/// What a dragged tab is drawn with: the icon of the page it shows (Home, Settings), else what
+/// [`folder_or_root`] draws.
+pub(super) fn page_or_root(page: Option<Icon>, root: Option<&Root>) -> AnyElement {
+    page.map_or_else(|| folder_or_root(root), page_visual)
+}
+
+/// A page's icon as its tab has it.
+pub(super) fn page_visual(icon: Icon) -> AnyElement {
+    gpui::svg()
+        .path(icon.path())
+        .size(theme::icon())
+        .flex_none()
+        .text_color(theme::text_muted())
+        .into_any_element()
+}
+
+/// The icon of the root or the known folder a folder is, or of an ordinary folder.
+pub(super) fn folder_or_root(root: Option<&Root>) -> AnyElement {
+    match root {
+        Some(Root { icon, path }) => {
+            crate::assets::place_visual(path, *icon, theme::icon(), theme::text_muted())
+        }
+        None => kind_icon(FileKind::Folder, theme::icon()),
+    }
+}
+
+/// `path`'s text without separators at its end (`C:\` and `C:` are one drive).
+fn bare_text(path: &Path) -> &[u8] {
+    let mut text = path.as_os_str().as_encoded_bytes();
+    while let [rest @ .., b'\\' | b'/'] = text {
+        text = rest;
+    }
+    text
 }
 
 pub(super) const fn known_icon(kf: KnownFolder) -> Icon {
@@ -918,7 +1171,7 @@ impl Workspace {
                     .view
                     .read(cx)
                     .display_path()
-                    .map(|path| path.display().to_string()),
+                    .map(arke_core::path::shown_text),
             })
             .collect();
         (!lines.is_empty()).then(|| {
@@ -940,6 +1193,9 @@ impl Workspace {
     /// the active pane, the tabs. The sidebar redraws only when it changed.
     pub(super) fn sidebar_props(&self, cx: &mut App) -> SidebarProps {
         let mut rows = Vec::with_capacity(self.tabs.len());
+        let active = self.active_view().read(cx);
+        let places = std::sync::Arc::clone(&active.places);
+        let known = std::sync::Arc::clone(&active.known);
         for (ix, tab) in self.tabs.iter().enumerate() {
             // Tabs showing Home, Settings or the Recycle Bin use that page's name and icon.
             let pages = self.pane_pages(tab);
@@ -966,8 +1222,33 @@ impl Workspace {
                 page: pages
                     .get(tab.active_pane)
                     .and_then(Option::as_ref)
-                    .map(|&(_, icon)| icon),
+                    .map(|&(_, icon)| icon)
+                    .or_else(|| (tab.view().read(cx).shows_shelf()).then_some(Icon::Shelf)),
                 tip: Self::tip_of(tab, &pages, cx),
+                archives: tab
+                    .panes
+                    .iter()
+                    .map(|p| p.view.read(cx).display_path().and_then(archive_type))
+                    .collect(),
+                roots: tab
+                    .panes
+                    .iter()
+                    .zip(&pages)
+                    .map(|(p, page)| {
+                        let folder = p.view.read(cx).display_path();
+                        let folder = folder.filter(|_| page.is_none());
+                        folder.and_then(|path| Root::of(path, &places, &known))
+                    })
+                    .collect(),
+                folders: tab
+                    .panes
+                    .iter()
+                    .zip(&pages)
+                    .map(|(p, page)| {
+                        let folder = p.view.read(cx).display_path();
+                        folder.filter(|_| page.is_none()).map(Path::to_path_buf)
+                    })
+                    .collect(),
                 titles,
                 pinned: tab.pinned,
                 active_pane: tab.active_pane,
@@ -979,6 +1260,7 @@ impl Workspace {
         let tabs = TabsSnapshot {
             rows,
             active: self.active,
+            beside: self.beside_tab().filter(|_| self.two_strips()),
             dragged: self.tab_drag.tab,
             reorder: Rc::clone(&self.tab_drag.tabs),
             layout: Rc::clone(&self.tab_layout),
@@ -992,6 +1274,7 @@ impl Workspace {
             view: Some(self.active_view().clone()),
             nav_tips: (self.nav_tip(true, cx), self.nav_tip(false, cx)),
             workspace_name: self.shown_workspace_name(cx),
+            making_workspace: self.making_workspace(cx),
             tabs,
         }
     }
@@ -1014,17 +1297,6 @@ impl Sidebar {
             .map(Path::to_path_buf)
     }
 
-    /// The sidebar's bottom row, Settings.
-    pub(super) fn render_sidebar_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .relative()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .child(self.render_settings_button(cx))
-            .into_any_element()
-    }
-
     /// The full sidebar in its column. Just expanded, it slides out from behind where the column of
     /// icons was (its right edge starting at the column's) while it fades in; it is in place and
     /// takes clicks from the first frame.
@@ -1042,8 +1314,7 @@ impl Sidebar {
                     .then(|| self.render_home_button(false, cx))
                     .flatten(),
             )
-            .child(self.render_places_and_tabs(cx))
-            .child(self.render_sidebar_footer(cx));
+            .child(self.render_places_and_tabs(cx));
         self.expand_cue.slide(
             body,
             window,
@@ -1058,6 +1329,15 @@ impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::redraw::drawing(cx.entity_id());
         self.window_scale.set(window.scale_factor());
+        // Each is noted again where it is drawn, if it still is.
+        for place in [
+            &self.foot_here,
+            &self.heading_at,
+            &self.foot_row,
+            &self.foot_plus,
+        ] {
+            place.forget();
+        }
         // The layout editor open: the places' rows note where they are, to slide when the
         // sections change order.
         let editing = crate::layout::marks::on();
@@ -1078,7 +1358,7 @@ impl Render for Sidebar {
             .relative()
             .flex()
             .flex_col()
-            .when(collapsed, |d| d.child(self.render_rail(cx)))
+            .when(collapsed, |d| d.child(self.render_rail(window, cx)))
             .children(self.render_peek(cx))
             .when(!collapsed, |d| {
                 d.child(self.render_full_sidebar(window, cx))
@@ -1100,11 +1380,11 @@ impl Workspace {
     }
 }
 
-/// Highlight for the current location (favorite tile, tab): a paper surface, lifted a little in
-/// the dark theme so it stands out from the frame (#1150); the selection's wash when the frame
-/// is the paper already (#576). Background and border are drawn on this
-/// layer, text above it. The tab or folder changes at once; the highlight travels to it
-/// (`motion::Glide`, see [`here_look`]) and this layer is drawn once it is there.
+/// Highlight for the active tab: a paper surface, lifted a little in the dark theme so it stands
+/// out from the frame (#1150); the selection's wash when the frame is the paper already (#576).
+/// Background and border are drawn on this layer, text above it. The tab changes at once; the
+/// highlight travels to it (`motion::Glide`, see [`here_look`]) and this layer is drawn once it
+/// is there.
 fn here_layer() -> AnyElement {
     div()
         .absolute()
@@ -1120,6 +1400,15 @@ fn here_layer() -> AnyElement {
         .into_any_element()
 }
 
+/// How the tab the other side shows looks on its strip: there, but not in use.
+fn beside_look() -> crate::motion::Look {
+    crate::motion::Look {
+        fill: theme::wash_strong(),
+        line: None,
+        radius: theme::r_8(),
+    }
+}
+
 /// How [`here_layer`] looks, for its highlight travelling between tiles and tabs.
 fn here_look() -> crate::motion::Look {
     crate::motion::Look {
@@ -1129,15 +1418,16 @@ fn here_look() -> crate::motion::Look {
     }
 }
 
-/// Windows is removing or dismounting `drive` (from the taskbar or another app): every window moves
-/// its tabs off it.
-/// A drive came or went: every window's sidebar reads its drives again (#330).
+/// A drive came or went: every window's sidebar reads its drives again (#330), the drives read
+/// once and the list shared by all panes of all windows.
 pub(crate) fn reload_places_everywhere(cx: &mut App) {
+    let mut targets = Vec::new();
     for window in cx.windows() {
         if let Some(workspace) = window.downcast::<Workspace>() {
-            let _ = workspace.update(cx, |ws, _, cx| ws.reload_all_places(cx));
+            let _ = workspace.update(cx, |ws, _, cx| targets.extend(ws.places_targets(cx)));
         }
     }
+    crate::explorer::reload_places_of(targets);
 }
 
 /// A remote folder changed outside Arke's own operations (a program moved cut items out of it,
@@ -1150,6 +1440,8 @@ pub(crate) fn reload_remote_everywhere(folder: &Path, cx: &mut App) {
     }
 }
 
+/// Windows is removing or dismounting `drive` (from the taskbar or another app): every window moves
+/// its tabs off it.
 pub(crate) fn leave_drive_everywhere(drive: &Path, cx: &mut App) {
     for window in cx.windows() {
         if let Some(workspace) = window.downcast::<Workspace>() {
@@ -1169,6 +1461,9 @@ mod tab_row_tests {
                 .iter()
                 .map(|t| SharedString::from((*t).to_owned()))
                 .collect(),
+            archives: Vec::new(),
+            roots: Vec::new(),
+            folders: Vec::new(),
             page: None,
             pinned,
             active_pane: 0,
@@ -1176,6 +1471,88 @@ mod tab_row_tests {
             flash: None,
             drop_folder: None,
             view: gpui::WeakEntity::new_invalid(),
+        }
+    }
+
+    /// A drive, a share, a server, a phone and a Linux distribution have their place's icon
+    /// wherever a folder is shown by its path (a tab, a history menu), however the path is
+    /// written; a folder in them doesn't.
+    #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
+    fn a_root_has_the_icon_of_its_place() {
+        let drive = |remote| PlaceKind::Drive {
+            remote,
+            space: None,
+        };
+        let places: Vec<Place> = [
+            (r"C:\", drive(false)),
+            (r"R:\", drive(true)),
+            (r"C:\Users\me\Cloud", PlaceKind::Cloud),
+            (r"\\wsl.localhost\Ubuntu", PlaceKind::Wsl),
+            ("mtp://phone1", PlaceKind::Phone),
+        ]
+        .into_iter()
+        .map(|(path, kind)| Place {
+            label: String::new(),
+            path: path.into(),
+            kind,
+        })
+        .collect();
+        for (path, icon) in [
+            (r"C:\", Some(Icon::Drive)),
+            (r"c:\", Some(Icon::Drive)),
+            (r"R:\", Some(Icon::NetDrive)),
+            // Taken out since: it was a drive all the same.
+            (r"E:\", Some(Icon::Drive)),
+            (r"C:\Users", None),
+            (r"R:\media", None),
+            (r"C:\Users\me\Cloud", None),
+            (r"\\nas", Some(Icon::NetDrive)),
+            (r"\\nas\media", Some(Icon::NetDrive)),
+            (r"\\nas\media\", Some(Icon::NetDrive)),
+            (r"\\nas\media\films", None),
+            (r"\\wsl.localhost\Ubuntu\", Some(Icon::Terminal)),
+            (r"\\wsl.localhost\Ubuntu\home", None),
+            ("mtp://phone1", Some(Icon::Phone)),
+            ("mtp://phone1/Internal storage", None),
+            ("mtp://phone2/", Some(Icon::Phone)),
+            ("ftp://nas/", Some(Icon::NetDrive)),
+            ("sftp://me@nas/", Some(Icon::NetDrive)),
+            ("sftp://me@nas/srv", None),
+            ("https://nas/", Some(Icon::NetDrive)),
+        ] {
+            assert_eq!(root_icon(Path::new(path), &places), icon, "{path}");
+        }
+    }
+
+    /// A tab on Downloads has the sidebar's icon for it, where Windows made the folder and where
+    /// the user moved it (#2622); the folder left behind, and one in Downloads, are ordinary ones.
+    #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
+    fn a_known_folder_has_its_sidebar_icon_wherever_it_is() {
+        let places = |downloads: &str| -> Vec<Place> {
+            [
+                (r"C:\Users\me", KnownFolder::Profile),
+                (downloads, KnownFolder::Downloads),
+            ]
+            .into_iter()
+            .map(|(path, kind)| Place {
+                label: String::new(),
+                path: path.into(),
+                kind: PlaceKind::Folder(kind),
+            })
+            .collect()
+        };
+        let default = r"C:\Users\me\Downloads";
+        for at in [default, r"D:\Mine\Downloads"] {
+            let places = places(at);
+            let known = crate::known_places::KnownMap::of(&places);
+            let icon = |path: &str| Root::of(Path::new(path), &places, &known).map(|r| r.icon);
+            assert_eq!(icon(at), Some(Icon::KfDownload), "{at}");
+            assert_eq!(icon(&format!(r"{at}\new")), None, "{at}");
+            if at != default {
+                assert_eq!(icon(default), None);
+            }
         }
     }
 

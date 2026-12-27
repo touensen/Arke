@@ -3582,7 +3582,15 @@ impl Interactivity {
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
                     let mut scroll_offset = scroll_offset.borrow_mut();
                     let old_scroll_offset = *scroll_offset;
-                    let mut delta = event.delta.pixel_delta(line_height);
+                    // Arke: a wheel set to scroll one screen at a time keeps a line of the last one
+                    // in view. It goes along x where only that way scrolls (below).
+                    let shown = if overflow.y == Overflow::Scroll {
+                        hitbox.size.height
+                    } else {
+                        hitbox.size.width
+                    };
+                    let page = (shown - line_height).max(line_height);
+                    let mut delta = event.delta.pixel_delta_by_page(line_height, page);
 
                     if restrict_scroll_to_axis
                         && event.delta.precise()

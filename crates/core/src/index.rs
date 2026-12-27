@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Global search index ("This PC"): like Everything, but **without admin rights and without
 //! bundling third-party programs**.
 //!
@@ -21,10 +25,10 @@
 //!   only within the previous matches (narrowing while typing; item by item, no first pass). A
 //!   query of short terms that most names have (`a`) also goes item by item: its matching is too
 //!   cheap for the first pass to pay.
-//! - **Updates**: changes after the build go into an [`Overlay`] (added/removed paths) that
-//!   queries merge in; too many triggers a rebuild.
+//! - **Updates**: changes after the build go into a [`Delta`], an index of their own over this
+//!   one that the same scan searches; a merge folds it into a new index.
 //! - **Folder sizes** ([`Index::child_dir_sizes`]): one pass over the nodes sums every file under
-//!   each subfolder, with the overlay applied, instead of walking the disk. Same rules as
+//!   each subfolder, with the delta's changes, instead of walking the disk. Same rules as
 //!   [`crate::dirsize`]: links are not counted, every hard link name counts. Folders the rules
 //!   skip (build folders, exclusions) are counted while the index is built from a whole-volume
 //!   listing, which has their contents anyway ([`IndexedDirSize::skipped`]), so a whole drive
@@ -32,7 +36,6 @@
 //!
 //! Background threads only.
 
-use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -46,18 +49,25 @@ use crate::path::key as path_key;
 use storage::{Column, Names, name_entry, push_name};
 use tree::Children;
 
-pub use merge::Merged;
-pub use persist::{IndexHeader, Readahead};
+pub use defaults::{DefaultExclusions, DefaultRule, KnownFolders};
+pub use delta::{Delta, Look, Recorded, merge_hits};
+pub use gone::{Aligned, LateRules};
+pub use merge::{MergePlan, Merged};
+pub use persist::{IndexHeader, Readahead, tags as extension_tags};
 pub(crate) use persist::read_ahead;
 pub(crate) use search::{PathMatcher, split_query};
 pub use search::{Search, SearchResult};
 pub use sizes::IndexedDirSize;
+pub use tree::PrunedFolders;
 
 mod build;
+mod defaults;
+mod delta;
+mod gone;
 #[cfg(target_os = "linux")]
 pub(crate) use build::Boundary;
 mod merge;
-mod overlay;
+mod pace;
 mod persist;
 mod search;
 mod sizes;
@@ -66,6 +76,10 @@ mod tree;
 
 /// No parent (root).
 const NO_PARENT: u32 = u32::MAX;
+/// The part of the saved index that changes since it was built may come to before it is saved
+/// again (a merge, see `index_service::merge_policy`), and that a merge lets the name pool carry
+/// of names no item uses any more before making it anew: one rule for both.
+pub(crate) const CHANGE_PART: usize = 16;
 const FLAG_DIR: u8 = 1;
 const FLAG_HIDDEN: u8 = 2;
 /// Symlink, junction or mount point (to a file or a folder).
@@ -235,15 +249,44 @@ const BUILD_DIRS: [&str; 12] = [
 /// same folder (lowercase), used to recognize projects: `target` next to `Cargo.toml`,
 /// `bin`/`obj` next to a `.csproj` and the like.
 pub fn is_build_dir<'a>(name_lower: &str, siblings: &mut impl Iterator<Item = &'a str>) -> bool {
+    match build_dir_rule(name_lower) {
+        Some(BuildDir::Named) => true,
+        Some(BuildDir::Beside(marks)) => siblings.any(marks),
+        None => false,
+    }
+}
+
+/// How a folder name can be build output ([`build_dir_rule`]).
+#[derive(Clone, Copy, Debug)]
+pub enum BuildDir {
+    /// By its name alone (`node_modules`, `.git`...).
+    Named,
+    /// Only beside a project file: one of the other names in its folder (lowercase) that this
+    /// accepts (`target` beside `Cargo.toml`, `bin`/`obj` beside a `.csproj`...).
+    Beside(fn(&str) -> bool),
+}
+
+/// Which kind of build folder a folder named `name_lower` can be; `None` for none. The one rule
+/// both the build ([`is_build_dir`]) and changes recorded after it go by (#2007).
+pub fn build_dir_rule(name_lower: &str) -> Option<BuildDir> {
     if is_named_build_dir(name_lower) {
-        return true;
+        return Some(BuildDir::Named);
     }
     match name_lower {
-        "target" => siblings.any(|s| s == "cargo.toml"),
-        "bin" | "obj" => siblings
-            .any(|s| s.ends_with(".csproj") || s.ends_with(".fsproj") || s.ends_with(".vbproj")),
-        _ => false,
+        "target" => Some(BuildDir::Beside(is_cargo_manifest)),
+        "bin" | "obj" => Some(BuildDir::Beside(is_dotnet_project)),
+        _ => None,
     }
+}
+
+fn is_cargo_manifest(name_lower: &str) -> bool {
+    name_lower == "cargo.toml"
+}
+
+fn is_dotnet_project(name_lower: &str) -> bool {
+    name_lower.ends_with(".csproj")
+        || name_lower.ends_with(".fsproj")
+        || name_lower.ends_with(".vbproj")
 }
 
 /// Build or package cache folder by name alone (`node_modules`, `.git`...; not ones like
@@ -413,9 +456,54 @@ pub struct BuildRules {
     /// Stop entering folders once the index holds this many items (network shares, which can be
     /// far larger than anyone searches); `None` for no limit.
     pub max_items: Option<usize>,
+    /// The folders left out by default (temporary files, caches, Windows' own stores), less the
+    /// ones the user added back. Not in the [`Self::fingerprint`]: a saved index built with other
+    /// defaults is brought in line without a rebuild.
+    pub defaults: DefaultExclusions,
 }
 
 impl BuildRules {
+    /// Whether the rules leave out what is inside the folder named `name_lower`: a build folder
+    /// (with [`Self::skip_build_dirs`]; `beside` tells whether its folder holds a name the
+    /// project rule accepts, see [`build_dir_rule`]), one the user excluded, or one a default
+    /// rule leaves out. `path` makes the folder's path, asked only when a rule needs it.
+    ///
+    /// The one rule a build, a merge and the changes recorded after a build all go by, so what
+    /// one leaves out the others do too (#2007, #2009). What a folder is (hidden system folders,
+    /// links, cloud placeholders) is [`lists_into`]'s and [`descends_into`]'s to say.
+    pub fn skips_folder(
+        &self,
+        name_lower: &str,
+        path: impl FnOnce() -> PathBuf,
+        beside: impl FnOnce(fn(&str) -> bool) -> bool,
+    ) -> bool {
+        if self.skip_build_dirs {
+            match build_dir_rule(name_lower) {
+                Some(BuildDir::Named) => return true,
+                Some(BuildDir::Beside(marks)) if beside(marks) => return true,
+                _ => {}
+            }
+        }
+        if !self.may_exclude(name_lower) && !self.defaults.may_take(name_lower) {
+            return false;
+        }
+        self.excludes_folder(&path())
+    }
+
+    /// Whether one of the user's exclusions can be a folder of this name (a cheap first check,
+    /// without the folder's path): one by that name, or a whole drive.
+    fn may_exclude(&self, name_lower: &str) -> bool {
+        self.excluded.iter().any(|e| {
+            e.file_name()
+                .is_none_or(|n| eq_ignore_case(&n.to_string_lossy(), name_lower))
+        })
+    }
+
+    /// The part of [`Self::skips_folder`] that goes by the folder's path alone: the user's
+    /// exclusions and the default ones.
+    pub fn excludes_folder(&self, dir: &Path) -> bool {
+        self.excludes(dir) || self.defaults.excludes(dir)
+    }
     /// Fingerprint of the exclusion list, stored in the saved index so changing the list
     /// invalidates it. 0 when nothing is excluded (also what older saves have).
     ///
@@ -447,10 +535,15 @@ impl BuildRules {
         }
     }
 
-    /// Whether the path is inside an excluded folder (the folder itself doesn't count); decides
-    /// whether watch or journal changes are recorded.
+    /// Whether the path is inside a folder the user excluded or a default rule leaves out (the
+    /// folder itself doesn't count).
     pub fn is_inside_excluded(&self, path: &Path) -> bool {
         self.excluded_folder_of(path).is_some()
+            || (!self.defaults.is_empty()
+                && path
+                    .ancestors()
+                    .skip(1)
+                    .any(|dir| self.defaults.excludes(dir)))
     }
 
     /// The excluded folder the path is inside ([`Self::is_inside_excluded`]).
@@ -513,7 +606,8 @@ impl RootFailure {
     }
 }
 
-/// A built index. Immutable once built; changes go into the [`Overlay`].
+/// A built index. Immutable once built but for the bits of what was taken out since; changes go
+/// into a [`Delta`].
 #[derive(Default, Debug)]
 pub struct Index {
     roots: Vec<PathBuf>,
@@ -559,6 +653,16 @@ pub struct Index {
     dedup: Option<hashbrown::HashTable<u32>>,
     /// Each folder's children, once the index is installed ([`Index::index_children`]).
     children: Option<Children>,
+    /// What changed in the installed index since it was built, without a new one: items taken
+    /// out (a bit per item) and folders left out or gone into again as the rules changed
+    /// ([`gone`]).
+    since: gone::Since,
+    /// What a saved file of format 9 carries besides the columns, by tag ([`persist`]); what
+    /// this version doesn't know is kept as read and written back.
+    extensions: Vec<(u32, Vec<u8>)>,
+    /// Only in a delta ([`Delta`]): the main index and its length. A node's parent below that
+    /// length is the main index's item; from it on, the delta's own (less the length).
+    base: Option<(Arc<Self>, u32)>,
 }
 
 /// Build progress: items listed so far.
@@ -585,15 +689,27 @@ pub struct BuildProgress {
     /// The build stopped at [`Self::memory_budget`]: what it made is incomplete, and the index it
     /// was to replace stays.
     pub over_budget: AtomicBool,
+    /// Builds running now that share the memory there is with this one (the drives of one
+    /// index set, each built by a service of its own): each may hold its part of
+    /// [`Self::memory_budget`], as one build of all of them held the whole. Unset: alone.
+    pub builds_now: std::sync::OnceLock<Arc<AtomicUsize>>,
 }
 
 impl BuildProgress {
-    /// Whether a build holding `bytes` is past its [`Self::memory_budget`]; the first time, marks
-    /// it [`Self::over_budget`]. Asked as the build goes (each listed batch or folder), so it costs
-    /// a comparison, no timer.
+    /// Whether a build holding `bytes` is past its [`Self::memory_budget`] (its part of it while
+    /// other builds run, [`Self::builds_now`]); the first time, marks it [`Self::over_budget`].
+    /// Asked as the build goes (each listed batch or folder), so it costs a comparison, no timer.
     pub(crate) fn past_budget(&self, bytes: usize) -> bool {
         let budget = self.memory_budget.load(Ordering::Relaxed);
-        if budget == 0 || bytes <= budget {
+        if budget == 0 {
+            return false;
+        }
+        let builds = self
+            .builds_now
+            .get()
+            .map_or(1, |n| n.load(Ordering::Relaxed).max(1));
+        let budget = (budget / builds).max(1);
+        if bytes <= budget {
             return false;
         }
         if !self.over_budget.swap(true, Ordering::Relaxed) {
@@ -657,10 +773,52 @@ fn free_memory() -> usize {
     0
 }
 
-/// Receives the items of [`Index::items_under`] one at a time: the path relative to the folder
-/// asked about (`sub\file.txt`) and the item as a listing gives it (of the attributes only Hidden
-/// is known). [`ControlFlow::Break`] stops the pass.
-pub type ItemSink<'a> = dyn FnMut(&str, Entry) -> std::ops::ControlFlow<()> + 'a;
+/// Receives the items of [`Index::items_under`] one at a time. [`ControlFlow::Break`] stops the
+/// pass.
+pub type ItemSink<'a> = dyn FnMut(&TreeItem<'_>) -> std::ops::ControlFlow<()> + 'a;
+
+/// An item of [`Index::items_under`] as the pass meets it. Borrowed, so handing one over costs no
+/// allocation; [`Self::entry`] makes the entry a listing gives when that is wanted.
+#[derive(Clone, Copy, Debug)]
+pub struct TreeItem<'a> {
+    /// Its path relative to the folder asked about (`sub\file.txt`).
+    pub rel: &'a str,
+    /// Its name: the end of `rel`.
+    pub name: &'a str,
+    /// File, folder or link.
+    pub kind: EntryKind,
+    /// Size in bytes (0 for a folder).
+    pub size: u64,
+    /// Last write time, if known.
+    pub modified: Option<SystemTime>,
+    /// The attributes a listing gives: the ones the Attributes column shows, Hidden as the index
+    /// knows it, and for a cloud placeholder file the bit that says its contents aren't here.
+    pub attributes: u32,
+    /// The installed index that holds the item as it is now, and its id there: as long as that
+    /// index is kept, [`Index::entry_of`] gives the same entry back, so what takes the items may
+    /// keep 4 bytes of each instead of the item. `None` for an item changed or made since the
+    /// build, and from a pass not asked through [`Index::items_under_kept`].
+    pub kept: Option<(&'a Arc<Index>, u32)>,
+}
+
+impl TreeItem<'_> {
+    /// The path of the folder it is in, relative like [`Self::rel`], with the separator after it
+    /// (empty for an item of the folder asked about): `rel` is this followed by the name.
+    pub fn folder_prefix(&self) -> &str {
+        &self.rel[..self.rel.len() - self.name.len()]
+    }
+
+    /// The entry a listing gives for it.
+    pub fn entry(&self) -> Entry {
+        Entry::new(
+            self.name,
+            self.kind,
+            self.size,
+            self.modified,
+            self.attributes,
+        )
+    }
+}
 
 /// What [`Index::items_under`] has below a folder besides the items it handed over.
 #[derive(Clone, Debug, Default)]
@@ -715,7 +873,9 @@ impl Index {
                 top.get(parent as usize).copied().unwrap_or(id)
             };
             top.push(root);
-            *tops.entry(root).or_default() += 1;
+            if !self.is_gone(id) {
+                *tops.entry(root).or_default() += 1;
+            }
         }
         let mut counts = vec![0; self.roots.len()];
         for (id, count) in tops {
@@ -730,6 +890,18 @@ impl Index {
     /// When building this index started.
     pub fn built_at(&self) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(self.built_at)
+    }
+
+    /// This index, stamped as built a second after `before` at least (the one it replaces, when
+    /// both were built within one second or the clock went back): the newer of two saved files
+    /// is always the one loaded at the next start.
+    #[must_use]
+    pub fn built_after(mut self, before: SystemTime) -> Self {
+        let before = unix_secs(before);
+        if self.built_at <= before {
+            self.built_at = before + 1;
+        }
+        self
     }
 
     /// Whether build folders were skipped.
@@ -846,9 +1018,20 @@ impl Index {
             return None;
         }
         let id = u32::try_from(self.nodes.len()).ok()?;
+        let name_start = self.name_start(id, name)?;
+        self.nodes.push(Node::new(parent, name_start, flags));
+        self.push_size(id, size);
+        self.mtimes.push(mtime);
+        self.attrs.push(attrs);
+        Some(id)
+    }
+
+    /// Where `name`'s pool entry starts for item `id`: the one the pool has (found through the
+    /// dedup table, while there is one) or a new one.
+    fn name_start(&mut self, id: u32, name: &str) -> Option<u32> {
         // Repeated names (`index.js`, `package.json`, `mod.rs`...) are stored once in the pool,
         // which saves more than half on a developer's disk.
-        let name_start = if let Some(dedup) = self.dedup.as_mut() {
+        let start = if let Some(dedup) = self.dedup.as_mut() {
             let (nodes, names) = (&*self.nodes, &*self.names);
             let name_of = |id: u32| name_entry(names, nodes[id as usize].name).unwrap_or("");
             match dedup.entry(
@@ -879,25 +1062,97 @@ impl Index {
             );
             start
         };
-        self.nodes.push(Node::new(parent, name_start, flags));
-        self.push_size(id, size);
-        self.mtimes.push(mtime);
-        self.attrs.push(attrs);
-        Some(id)
+        Some(start)
     }
 
-    /// Full path of item `id`.
+    /// Changes item `id` in place (a delta's: its columns are its own): its name when spelled
+    /// otherwise, flags, size, time and attribute byte. `None` when the name is too long.
+    fn set_item(
+        &mut self,
+        id: u32,
+        name: &str,
+        flags: u8,
+        size: u64,
+        mtime: u32,
+        attrs: u8,
+    ) -> Option<()> {
+        let i = id as usize;
+        let node = *self.nodes.get(i)?;
+        let name_start = if self.name(&node) == name {
+            node.name
+        } else {
+            if name.len() > NAME_MAX {
+                return None;
+            }
+            self.name_start(id, name)?
+        };
+        self.nodes.owned()[i] = Node::new(node.parent(), name_start, flags);
+        self.set_size(id, size);
+        self.mtimes.owned()[i] = mtime;
+        self.attrs.owned()[i] = attrs;
+        Some(())
+    }
+
+    /// Puts item `id` (a delta's) in folder `parent`, a global id (a folder moved).
+    fn set_parent(&mut self, id: u32, parent: u32) {
+        let i = id as usize;
+        if let Some(&node) = self.nodes.get(i) {
+            self.nodes.owned()[i] = Node::new(parent, node.name, node.flags());
+        }
+    }
+
+    /// Sets item `id`'s size in place, moving it in or out of the big sizes as it needs.
+    fn set_size(&mut self, id: u32, size: u64) {
+        let i = id as usize;
+        let small = u32::try_from(size).ok().filter(|&s| s != SIZE_BIG);
+        let at = self.big_ids.binary_search(&id);
+        match (small, at) {
+            (Some(small), Err(_)) => self.sizes.owned()[i] = small,
+            (Some(small), Ok(k)) => {
+                self.sizes.owned()[i] = small;
+                self.big_ids.owned().remove(k);
+                self.big_sizes.owned().remove(k);
+            }
+            (None, Ok(k)) => self.big_sizes.owned()[k] = size,
+            (None, Err(k)) => {
+                self.sizes.owned()[i] = SIZE_BIG;
+                self.big_ids.owned().insert(k, id);
+                self.big_sizes.owned().insert(k, size);
+            }
+        }
+    }
+
+    /// Full path of item `id`. In a delta ([`Delta`]) `id` is its own; its items' parents below
+    /// the main index's length are the main index's, and the path goes on there.
     pub fn path_of(&self, id: u32) -> PathBuf {
         let mut parts = Vec::new();
         let mut cur = id;
         while let Some(node) = self.nodes.get(cur as usize) {
             parts.push(self.name(node));
-            if node.parent() == NO_PARENT {
+            let parent = node.parent();
+            if parent == NO_PARENT {
                 break;
             }
-            cur = node.parent();
+            match &self.base {
+                Some((main, len)) if parent < *len => {
+                    let mut path = main.path_of(parent);
+                    path.extend(parts.iter().rev());
+                    return path;
+                }
+                Some((_, len)) => cur = parent - len,
+                None => cur = parent,
+            }
         }
         parts.iter().rev().collect()
+    }
+
+    /// Path of folder `parent`, a node's parent: in a delta, one of the main index's or its own.
+    fn parent_path(&self, parent: u32) -> PathBuf {
+        match &self.base {
+            Some((main, len)) if parent < *len => main.path_of(parent),
+            Some((_, len)) => self.path_of(parent - len),
+            None => self.path_of(parent),
+        }
     }
 }
 
@@ -931,20 +1186,6 @@ impl Seen {
             modified: entry.modified.map_or(0, unix_secs),
         }
     }
-}
-
-/// Changes since the index was built: added and removed paths. Merged into queries; a rebuild
-/// happens when it grows too large.
-///
-/// Records carry a sequence number; once a rebuild finishes, records older than its start are
-/// already in the new index and can be dropped.
-#[derive(Clone, Default, Debug)]
-pub struct Overlay {
-    /// Paths that exist (added or modified).
-    added: HashMap<PathBuf, (Seen, u64)>,
-    /// Paths that are gone (a removed folder removes everything under it).
-    removed: HashMap<PathBuf, u64>,
-    seq: u64,
 }
 
 /// Letter-case-insensitive name comparison (NTFS names are case-insensitive).

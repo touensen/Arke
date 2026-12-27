@@ -1,0 +1,23 @@
+Arke: decode_image, for a platform crate to decode a picture with GPUI's copy of the decoders. The image crate's own functions are inlined into the caller, so each crate that calls them holds every decoder again.
+
+diff --git a/src/platform.rs b/src/platform.rs
+index a3cdff0f16fd24f8d55ad136a2f92478b57d94e8..d454fcecd6799135f485cb5ff863250e368dee3e 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -3594,6 +3594,16 @@ pub struct Image {
+     pub id: u64,
+ }
+ 
++/// Decodes a picture for a platform crate, so that it uses GPUI's copy of the decoders: called
++/// from there, the `image` crate's own functions build every decoder once more in that crate.
++#[inline(never)]
++pub fn decode_image(
++    bytes: &[u8],
++    format: image::ImageFormat,
++) -> image::ImageResult<DynamicImage> {
++    image::ImageReader::with_format(Cursor::new(bytes), format).decode()
++}
++
+ pub(crate) fn decode_static_image(
+     bytes: &[u8],
+     format: image::ImageFormat,

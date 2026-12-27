@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for transitions (`motion.rs`): dismissed surfaces fade out as inert ghosts for
 //! `motion::EXIT` and then go away, choices close at once, and cues play only right after the user
 //! started them. Animations are off in tests, so each test turns them on for itself.

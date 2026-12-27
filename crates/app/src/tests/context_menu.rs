@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests: the context menu: its items, Open with and shell commands.
 
 use super::*;
@@ -168,6 +172,71 @@ fn open_with_opens_choose_another_app_for_one_file(cx: &mut TestAppContext) {
     let labels = menu_labels(&view, cx).expect("menu should be open");
     assert!(!labels.contains(&choose), "several files: {labels:?}");
     assert_eq!(shell.chose_app.lock().len(), 1);
+}
+
+/// The layout the first change to a kind of menu starts from draws its menus as they are built: a
+/// plain file's, an archive's, a picture's, a settings backup's, several files', and one in a
+/// cloud folder, whose own two rows have a line below them that the others haven't (#1431).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn each_files_menu_is_as_built_with_the_layout_stored(cx: &mut TestAppContext) {
+    use crate::explorer::{MenuKind, menu_built_layout};
+    use crate::settings::SettingsStore;
+    let files = || ["a.txt", "b.zip", "c.png", "d.json"].map(|name| file(name, 1));
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\od", files().to_vec());
+    fs.insert_dir(r"C:\plain", files().to_vec());
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().push(Place {
+        label: "OneDrive".into(),
+        path: PathBuf::from(r"C:\od"),
+        kind: PlaceKind::Cloud,
+    });
+    let (view, cx) = setup(cx, fs, shell, r"C:\od");
+    wait_until(cx, &view, "load", |v| {
+        loaded(r"C:\od")(v) && v.places.len() > 1
+    });
+    let menu = |cx: &mut VisualTestContext, row: usize, layout: Vec<String>| {
+        cx.update(|_, cx| {
+            SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(|st| st.menu_layout = layout, cx);
+            });
+        });
+        right_click(&view, cx, Some(row));
+        let labels = menu_labels(&view, cx).expect("the menu is open");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        labels
+    };
+    let same = |cx: &mut VisualTestContext, kind: MenuKind, row: usize| {
+        let built = menu(cx, row, Vec::new());
+        let layout = menu_built_layout(kind, &[], &[]);
+        let layout = layout.iter().map(crate::menu_layout::Token::text).collect();
+        assert_eq!(menu(cx, row, layout), built, "{kind:?}, row {row}");
+        built
+    };
+    let after = |labels: &[String], key: &str| {
+        let label = t!(key).into_owned();
+        let at = labels.iter().position(|l| *l == label).expect("the row");
+        labels[at + 1].clone()
+    };
+
+    let cloud = same(cx, MenuKind::File, 0);
+    assert_eq!(after(&cloud, "menu.free_up_space"), "—", "{cloud:?}");
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(r"C:\plain"), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "plain folder", loaded(r"C:\plain"));
+    let plain = same(cx, MenuKind::File, 0);
+    let below_shelf = after(&plain, "menu.add_to_shelf");
+    assert_eq!(below_shelf, t!("menu.copy_path"), "{plain:?}");
+    for row in 1..4 {
+        same(cx, MenuKind::File, row);
+    }
+    cx.simulate_keystrokes("ctrl-a");
+    cx.run_until_parked();
+    assert_eq!(view.update(cx, |v, _| selected_names(v)).len(), 4);
+    same(cx, MenuKind::Several, 0);
 }
 
 /// In cloud folders like OneDrive the menu offers "Always keep on this device" (checked when all
@@ -478,13 +547,13 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
     assert_eq!(labels.first(), Some(&format!("{} ›", t!("menu.new"))));
     cx.simulate_keystrokes("escape");
 
-    // Keyboard: Shift+F10 opens the menu; Down x7 then Enter runs the seventh enabled item (after
-    // "Add to favorites" and "Add to shelf"). Cut, copy, rename and delete are in the icon row,
-    // and the keyboard uses their shortcuts.
+    // Keyboard: Shift+F10 opens the menu; Down x8 then Enter runs the eighth enabled item (after
+    // "Tags", "Add to favorites" and "Add to shelf"). Cut, copy, rename and delete are in the icon
+    // row, and the keyboard uses their shortcuts.
     *shell.clipboard_text.lock() = None;
     cx.simulate_keystrokes("home down shift-f10");
     assert!(menu_labels(&view, cx).is_some());
-    cx.simulate_keystrokes("down down down down down down down enter");
+    cx.simulate_keystrokes("down down down down down down down down enter");
     wait_shell("copy path", || shell.clipboard_text.lock().is_some());
     assert_eq!(
         shell.clipboard_text.lock().as_deref(),
@@ -522,8 +591,9 @@ fn hidden_menu_items_leave_the_context_menu(cx: &mut TestAppContext) {
         SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(
                 |st| {
-                    st.menu_hidden =
-                        vec!["new_tab".into(), "archive".into(), "more_options".into()];
+                    st.menu_hidden = ["new_tab", "extract", "archive", "more_options"]
+                        .map(str::to_owned)
+                        .to_vec();
                 },
                 cx,
             );
@@ -541,7 +611,7 @@ fn hidden_menu_items_leave_the_context_menu(cx: &mut TestAppContext) {
         "{after:?}"
     );
     assert!(after.iter().any(|l| *l == t!("menu.open")), "{after:?}");
-    // Extract also falls under "compress and extract".
+    // An archive's "Extract to" and "Extract here", one entry.
     cx.simulate_keystrokes("escape");
     right_click(&view, cx, Some(1));
     let zip = menu_labels(&view, cx).unwrap();
@@ -666,6 +736,10 @@ fn open_with_lists_the_types_apps_when_it_opens(cx: &mut TestAppContext) {
             r"C:\Windows\notepad.exe".to_owned()
         )]
     );
+    // From the view, in its order, as a double-click opens it: Photos opened this way steps
+    // through the folder as the list shows it (#2172).
+    let sort = view.update(cx, |v, _| v.sort);
+    assert_eq!(*shell.opened_with_sorts.lock(), [Some(sort)]);
     assert!(shell.chose_app.lock().is_empty());
     assert!(view.update(cx, |v, _| v.context_menu.open.is_none()));
 }
@@ -714,4 +788,85 @@ fn a_menu_taller_than_the_screen_scrolls(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let (_, offset) = panel(cx);
     assert!(offset < px(0.), "scrolled down to the last row: {offset:?}");
+}
+
+/// A row of the list's menus shows its command's key on the right if and only if it has always
+/// had one: Paste into a folder and Copy path have none (Ctrl+V and Ctrl+Shift+C are not about
+/// that row), Open in new tab, Add to shelf, and on the blank space Paste, Undo and Refresh do.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_lists_menus_show_a_key_only_on_the_rows_that_always_had_one(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\k",
+        vec![dir("sub"), file("a.txt", 1), file("b.txt", 1)],
+    );
+    fs.insert_dir(r"C:\k\sub", vec![file("in.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    *shell.clipboard.lock() = Some((
+        ClipboardFiles {
+            paths: vec![PathBuf::from(r"C:\other\x.txt")],
+            cut: false,
+        },
+        1,
+    ));
+    let (view, cx) = setup(cx, fs, shell, r"C:\k");
+    wait_until(cx, &view, "load", loaded(r"C:\k"));
+    let paste = t!("menu.paste").into_owned();
+    let copy_path = t!("menu.copy_path").into_owned();
+    let new_tab = t!("menu.open_in_new_tab").into_owned();
+    let to_shelf = t!("menu.add_to_shelf").into_owned();
+    let refresh = t!("menu.refresh").into_owned();
+    // Each menu: the rows it has among these, with the key they show (`None`: a row with none).
+    let probes = [&paste, &copy_path, &new_tab, &to_shelf, &refresh];
+    let keys = |cx: &mut VisualTestContext| -> Vec<(String, Option<&'static str>)> {
+        view.update(cx, |v, _| {
+            let menu = v.context_menu.open.as_ref().expect("a menu opens");
+            let shown = menu.labels();
+            probes
+                .iter()
+                .filter(|label| shown.contains(label))
+                .map(|label| ((*label).clone(), menu.shortcut_of(label)))
+                .collect()
+        })
+    };
+    let row = |label: &String, key| (label.clone(), key);
+
+    // A folder, with something to paste: into it, with no key.
+    right_click(&view, cx, Some(0));
+    assert_eq!(
+        keys(cx),
+        [
+            row(&paste, None),
+            row(&copy_path, None),
+            row(&new_tab, Some("Ctrl+Enter")),
+            row(&to_shelf, Some("Ctrl+Shift+A")),
+        ]
+    );
+    // A file.
+    right_click(&view, cx, Some(1));
+    assert_eq!(
+        keys(cx),
+        [row(&copy_path, None), row(&to_shelf, Some("Ctrl+Shift+A"))]
+    );
+    // Several items.
+    cx.simulate_keystrokes("ctrl-a");
+    right_click(&view, cx, Some(1));
+    let several = keys(cx);
+    assert!(
+        several.contains(&row(&to_shelf, Some("Ctrl+Shift+A"))),
+        "{several:?}"
+    );
+    assert!(several.contains(&row(&copy_path, None)), "{several:?}");
+    // The blank space.
+    cx.simulate_keystrokes("escape");
+    right_click(&view, cx, None);
+    assert_eq!(
+        keys(cx),
+        [
+            row(&paste, Some("Ctrl+V")),
+            row(&copy_path, None),
+            row(&refresh, Some("F5")),
+        ]
+    );
 }

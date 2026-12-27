@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Popups on systems Arke isn't ported to yet, so the UI crate builds there. A popup's window is
 //! never found (`popup::hwnd_of` answers for Windows and X11 only), so nothing here is reached
 //! but the monitors, which are unknown: popups stay inside the window that opened them.

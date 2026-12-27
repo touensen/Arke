@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Journal records to paths. A record only carries the parent folder's FRN and a name, so the
 //! parent's current path has to be looked up.
 //!
@@ -127,14 +131,35 @@ impl Privacy {
     }
 }
 
-/// A batch of records to deduplicated changed paths.
+/// A batch of records to deduplicated changed paths. With `renames` (the client takes them,
+/// [`crate::proto::Agreed::renames`]) a folder's rename, the record of its old name and the one
+/// of its new name (the same FRN, written one after the other), goes as one change with both
+/// paths ([`Change::renamed`]), so Arke moves what it has instead of listing the folder again.
+/// When only one side is one the client may see (moved out of or into another user's profile,
+/// into the recycle bin), or the batch ends between the two, the two paths go as plain changes,
+/// as without `renames`.
 pub(crate) fn to_changes(
     records: &[Record],
     resolve: &mut impl Resolve,
     privacy: &Privacy,
+    renames: bool,
 ) -> Vec<Change> {
     let mut out: Vec<Change> = Vec::new();
     let mut index: HashMap<PathBuf, usize> = HashMap::new();
+    // Folders whose old name came and whose new one hasn't yet, by FRN: their old path.
+    let mut pending: HashMap<u128, PathBuf> = HashMap::new();
+    let mut push = |out: &mut Vec<Change>, change: Change| {
+        if change.renamed_from.is_none()
+            && let Some(&i) = index.get(&change.path)
+        {
+            out[i].moved_in |= change.moved_in;
+            return;
+        }
+        // A rename always goes as it is: merged into an earlier change of its new path, its old
+        // path would be lost. Later changes of that path merge into it.
+        index.insert(change.path.clone(), out.len());
+        out.push(change);
+    };
     for rec in records {
         if rec.reason & INTERESTING == 0 {
             continue;
@@ -152,15 +177,32 @@ pub(crate) fn to_changes(
             continue;
         };
         let moved_in = rec.is_dir() && rec.reason & REASON_RENAME_NEW_NAME != 0;
-        if !privacy.allows(&path) || inside_skipped(&path) {
+        let visible = privacy.allows(&path) && !inside_skipped(&path);
+        if renames && rec.is_dir() {
+            if rec.reason & REASON_RENAME_OLD_NAME != 0 && visible {
+                // Held for the record of the new name.
+                pending.insert(rec.frn, path);
+                continue;
+            }
+            if moved_in && let Some(from) = pending.remove(&rec.frn) {
+                if visible {
+                    push(&mut out, Change::renamed(from, path));
+                } else {
+                    // Gone where the client can't follow: only the old place goes.
+                    push(&mut out, Change::at(from, false));
+                }
+                continue;
+            }
+        }
+        if !visible {
             continue;
         }
-        if let Some(&i) = index.get(&path) {
-            out[i].moved_in |= moved_in;
-        } else {
-            index.insert(path.clone(), out.len());
-            out.push(Change { path, moved_in });
-        }
+        push(&mut out, Change::at(path, moved_in));
+    }
+    // A rename whose new name is in the next batch: its old place goes now, and the new one is
+    // listed when it comes, as without pairing.
+    for (_, from) in pending {
+        push(&mut out, Change::at(from, false));
     }
     out
 }
@@ -224,26 +266,69 @@ mod tests {
             rec(13, 6, REASON_RENAME_NEW_NAME, true, "Moved"),
             rec(14, 6, REASON_RENAME_NEW_NAME, false, "file-rename.txt"),
         ];
-        let changes = to_changes(&records, &mut resolve, &privacy());
+        let changes = to_changes(&records, &mut resolve, &privacy(), false);
         assert_eq!(
             changes,
             [
-                Change {
-                    path: PathBuf::from(r"C:\Users\Me\Docs\a.txt"),
-                    moved_in: false
-                },
-                Change {
-                    path: PathBuf::from(r"C:\Moved"),
-                    moved_in: true
-                },
-                Change {
-                    path: PathBuf::from(r"C:\file-rename.txt"),
-                    moved_in: false
-                },
+                Change::at(r"C:\Users\Me\Docs\a.txt", false),
+                Change::at(r"C:\Moved", true),
+                Change::at(r"C:\file-rename.txt", false),
             ]
         );
         drop(resolve);
         assert_eq!(lookups, 3, "each folder is looked up once");
+    }
+
+    /// For a client that takes them, a folder's rename goes as one change with both paths; a
+    /// file's, one whose other side the client can't see, and one cut by the end of the batch go
+    /// as plain changes, and a client that doesn't take them gets those for all.
+    #[test]
+    fn a_folder_rename_goes_as_one_change_with_both_paths() {
+        let dirs: HashMap<u128, PathBuf> = [
+            (5, PathBuf::from(r"C:\Users\Me\Docs")),
+            (6, PathBuf::from(r"C:\Users\Me")),
+            (7, PathBuf::from(r"C:\Users\Bob")),
+            (8, PathBuf::from(r"C:\$Recycle.Bin")),
+        ]
+        .into();
+        let records = [
+            // Docs\Old -> Me\New.
+            rec(20, 5, REASON_RENAME_OLD_NAME, true, "Old"),
+            rec(20, 6, REASON_RENAME_NEW_NAME, true, "New"),
+            // A file: two plain changes.
+            rec(21, 5, REASON_RENAME_OLD_NAME, false, "a.txt"),
+            rec(21, 5, REASON_RENAME_NEW_NAME, false, "b.txt"),
+            // Into the recycle bin: only the old place goes.
+            rec(22, 6, REASON_RENAME_OLD_NAME, true, "Trash me"),
+            rec(22, 8, REASON_RENAME_NEW_NAME, true, "$R123"),
+            // Out of another user's profile: listed where it is now.
+            rec(23, 7, REASON_RENAME_OLD_NAME, true, "Shared"),
+            rec(23, 6, REASON_RENAME_NEW_NAME, true, "Shared"),
+            // Its new name comes in the next batch.
+            rec(24, 6, REASON_RENAME_OLD_NAME, true, "Half"),
+        ];
+        let mut resolve = Cached::new(|frn| dirs.get(&frn).cloned());
+        let changes = to_changes(&records, &mut resolve, &privacy(), true);
+        assert_eq!(
+            changes,
+            [
+                Change::renamed(r"C:\Users\Me\Docs\Old", r"C:\Users\Me\New"),
+                Change::at(r"C:\Users\Me\Docs\a.txt", false),
+                Change::at(r"C:\Users\Me\Docs\b.txt", false),
+                Change::at(r"C:\Users\Me\Trash me", false),
+                Change::at(r"C:\Users\Me\Shared", true),
+                Change::at(r"C:\Users\Me\Half", false),
+            ]
+        );
+        let mut resolve = Cached::new(|frn| dirs.get(&frn).cloned());
+        let plain = to_changes(&records[..2], &mut resolve, &privacy(), false);
+        assert_eq!(
+            plain,
+            [
+                Change::at(r"C:\Users\Me\Docs\Old", false),
+                Change::at(r"C:\Users\Me\New", true),
+            ]
+        );
     }
 
     #[test]
@@ -273,7 +358,7 @@ mod tests {
             // Parent not found: the old path is unknown.
             rec(6, 99, REASON_RENAME_OLD_NAME, true, "lost"),
         ];
-        to_changes(&records, &mut resolve, &privacy());
+        to_changes(&records, &mut resolve, &privacy(), false);
         assert_eq!(
             resolve.deleted,
             [4],
@@ -386,7 +471,7 @@ mod tests {
             rec(13, 7, REASON_FILE_CREATE, true, "$Recycle.Bin"),
             rec(14, 7, REASON_FILE_CREATE, false, "kept.txt"),
         ];
-        let changes = to_changes(&records, &mut resolve, &privacy());
+        let changes = to_changes(&records, &mut resolve, &privacy(), true);
         let paths: Vec<&Path> = changes.iter().map(|c| c.path.as_path()).collect();
         assert_eq!(
             paths,

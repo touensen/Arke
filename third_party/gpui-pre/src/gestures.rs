@@ -1034,6 +1034,36 @@ impl TouchGestureRecognizer {
         }))
     }
 
+    /// Arke: offers the touch as a drag once more when `event` takes it past the slop, just before
+    /// it becomes a pan: only now is it known which way it goes. `position` is where the touch is,
+    /// apart from `start_position`, which tells this offer from the one at the start.
+    pub(crate) fn offer_moving_touch(
+        &mut self,
+        event: &TouchEvent,
+    ) -> Option<RecognizedTouchGesture> {
+        let TouchGestureState::Pending {
+            touch,
+            touch_drag_offered,
+            ..
+        } = &mut self.state
+        else {
+            return None;
+        };
+        let moved = event.position - touch.start_position;
+        if event.phase != TouchPhase::Moved
+            || touch.id != event.id
+            || moved.magnitude() <= f64::from(self.tuning.touch_slop)
+        {
+            return None;
+        }
+        *touch_drag_offered = true;
+        Some(RecognizedTouchGesture::TouchDrag(TouchDragEvent {
+            phase: TouchPhase::Started,
+            start_position: touch.start_position,
+            position: event.position,
+        }))
+    }
+
     pub(crate) fn resolve_touch_drag(&mut self, claimed: bool) {
         if !claimed {
             return;

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Roots the last build couldn't list (#1499): which and why, when to look at them again, and how
 //! long rebuilds wait after one that saved nothing, so that no root can keep the whole index from
 //! being built, or have it built over and over.
@@ -307,6 +311,6 @@ impl IndexService {
 
 /// The roots the saved index was built without, a path per line (`index.bin` -> `index.left`); no
 /// file when it has them all.
-fn left_out_path(cache: &Path) -> PathBuf {
+pub(super) fn left_out_path(cache: &Path) -> PathBuf {
     cache.with_extension("left")
 }

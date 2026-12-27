@@ -34,7 +34,7 @@ GPU 渲染，用 Rust 写成，只有一个小小的 exe。</p>
 | **安装版** | [arke-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe) | [arke-arm64-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64-setup.exe) |
 | **便携版** | [arke.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke.exe) | [arke-arm64.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64.exe) |
 
-不确定选哪个？大多数电脑是 x64。
+不确定选哪个？大多数电脑是 x64。需要 Windows 10 1809、Windows Server 2019 或更新的版本。
 
 [所有版本](https://github.com/Koimsurai/Arke/releases) · [Scoop](#安装) · [Linux 预览版](#linux-预览版)
 
@@ -45,9 +45,9 @@ GPU 渲染，用 Rust 写成，只有一个小小的 exe。</p>
 
 <table align="center">
   <tr>
-    <td align="center" width="25%"><h3>0.2 秒</h3>两万个文件进回收站<br><sub>文件资源管理器：47 秒</sub></td>
-    <td align="center" width="25%"><h3>0.7 秒</h3>打开十万个文件的文件夹<br><sub>文件资源管理器：2–3 秒</sub></td>
-    <td align="center" width="25%"><h3>10 秒</h3>建好 400 万个文件的索引<br><sub>Everything：21 秒</sub></td>
+    <td align="center" width="25%"><h3>22 秒</h3>复制 2 万个小文件<br><sub>文件资源管理器：3 分半</sub></td>
+    <td align="center" width="25%"><h3>0.2 秒</h3>2 万个文件的文件夹进回收站<br><sub>文件资源管理器：22 秒</sub></td>
+    <td align="center" width="25%"><h3>3 秒</h3>在整个 C 盘找到一个文件<br><sub>文件资源管理器：90 秒后仍没有结果</sub></td>
     <td align="center" width="25%"><h3>0</h3>没有遥测、账号<br>和广告<br><sub>免费、开源</sub></td>
   </tr>
 </table>
@@ -55,6 +55,7 @@ GPU 渲染，用 Rust 写成，只有一个小小的 exe。</p>
 ## 为什么用 Arke
 
 - **不会卡住。** 列目录、排序、缩略图、搜索和文件操作全都不在界面线程上运行。离线的网络共享、十万个文件的文件夹，都不会让你滚动、打字或切换标签页时停住。
+- **处理文件也很快。** 复制时会同时处理好几个文件，整个文件夹不管有多少文件，都一次放进回收站。
 - **什么都找得到，而且马上。** Arke 为本地磁盘维护一份文件名索引，打开时就是最新的。
 - **同时开很多文件夹也顺手。** 标签页放在竖排侧边栏里，可以存成工作区；两个窗格能同步浏览，或比较两边的内容。
 - **不乱动你的系统。** 你没要求就不会更改 Windows（[会改动什么、怎么还原](docs/system-changes.md)，英文）。其他程序的 Shell 扩展在独立进程里运行，出问题的扩展不会让 Arke 崩溃。
@@ -89,23 +90,33 @@ GPU 渲染，用 Rust 写成，只有一个小小的 exe。</p>
 
 ## 性能
 
-<p align="center"><img src=".github/assets/responsive.gif" alt="Arke 打开十万个文件的文件夹，同时滚动、重新排序、筛选；接着连接离线的服务器，一秒内就给出提示，浏览则照常进行（真实速度）"></p>
+<p align="center"><img src=".github/assets/responsive.gif" alt="Arke 面对十万个文件的文件夹：列出文件的同时滚动、反向排序、打开搜索；接着报告离线的服务器，浏览则照常进行（真实速度）"></p>
 
-<table>
-  <tr>
-    <td width="50%" valign="top"><img src=".github/assets/search-compare.gif" alt="在文件资源管理器、Files、Arke 中搜索整个 C 盘里的一个文件（3 倍速，计时器是真实秒数）"><br>在文件资源管理器、Files 和 Arke 中查找 C 盘里的一个文件</td>
-    <td width="50%" valign="top"><img src=".github/assets/delete-compare.gif" alt="把同一个 2 万个文件（2.48 GB）的文件夹删除到回收站：Arke 0.2 秒，文件资源管理器 47.3 秒，最后再从回收站还原（5 倍速，计时器是真实秒数）"><br>用 Arke 和文件资源管理器把两万个文件删除到回收站</td>
-  </tr>
-</table>
+在同一台电脑、同样的文件上并排比较，从按下按键开始计时（计时器是真实秒数）：
 
-| | Arke | 对照 |
+<p align="center"><img src=".github/assets/copy-compare.gif" alt="把一个有 20,011 个文件（154 MB）的文件夹复制到另一个文件夹：Arke 22.2 秒，文件资源管理器 208.1 秒（8 倍速，计时器是真实秒数）"><br><sub>复制 20,011 个文件（154 MB）到另一个文件夹 · 8 倍速</sub></p>
+
+<p align="center"><img src=".github/assets/delete-compare.gif" alt="把一个有 20,011 个文件的文件夹删除到回收站：Arke 0.2 秒，文件资源管理器 22.0 秒（2 倍速，计时器是真实秒数）"><br><sub>把那个文件夹删除到回收站 · 2 倍速</sub></p>
+
+<p align="center"><img src=".github/assets/search-compare.gif" alt="在 Windows Search 没有建立索引的位置，搜索整个 C 盘里的 mintty.exe：Arke 3.4 秒找到，文件资源管理器 90 秒后仍没有结果（6 倍速，计时器是真实秒数）"><br><sub>在整个 C 盘找一个文件 · 6 倍速</sub></p>
+
+| | Arke 0.14 | 对照 |
 | --- | --- | --- |
-| 从零建好全盘索引（约 400 万个文件） | 约 10 秒，建完后约占 130 MB 内存 | Everything 1.4.1：21 秒，约 400 MB |
-| 在整个 C 盘找一个文件 | 边打字边出结果 | Files 4.3：约 26 秒 · 文件资源管理器：30 秒后仍没有结果* |
-| 打开一个有 10 万个文件的文件夹 | 约 0.7 秒，128 MB | File Pilot 0.8.5：1.0–1.4 秒，563 MB · 文件资源管理器：2–3 秒 |
-| 把 2 万个文件（2.48 GB）删除到回收站 | 0.2 秒 | 文件资源管理器：47.3 秒 |
+| 复制 20,011 个文件（154 MB）到另一个文件夹 | 22.2 秒 | 文件资源管理器：208.1 秒 |
+| 把有 20,011 个文件的文件夹删除到回收站 | 0.2 秒 | 文件资源管理器：22.0 秒 |
+| 永久删除有 20,011 个文件的文件夹（Shift+Delete） | 9.1 秒 | 文件资源管理器：35.3 秒 |
+| 把 20,000 个文件移到同一个磁盘的另一个文件夹 | 33.6 秒 | 文件资源管理器：82.1 秒 |
+| 从 ZIP 解压 10,019 个文件 | 7.7 秒 | 文件资源管理器：120.2 秒 |
+| 复制 2,050 个小文件到网络共享文件夹‡ | 21.8 秒 | 文件资源管理器：85.5 秒 |
+| 复制 1 GB 的文本日志文件到网络共享文件夹‡ | 15.8 秒 | 文件资源管理器：46.0 秒 |
+| 在整个 C 盘找一个文件\* | 3.4 秒 | 文件资源管理器：90 秒后仍没有结果 |
+| 打开一个有 100 万个文件的文件夹† | 2.5 秒，319 MB | File Pilot 0.8.5：3.1 秒，667 MB · 文件资源管理器：5.7 秒 |
+| 从零建好 ReFS 磁盘的索引（130 万个项目） | 10.2 秒 | Everything 1.4.1：118 秒 |
 
-\* 文件放在 Windows Search 没有建立索引的位置；在有索引的文件夹里，文件资源管理器会快很多。
+以上都在同一台装有公司统一管理的杀毒软件的电脑上测得，杀毒软件会拖慢每个程序。只有 Microsoft Defender 时差距较小：[另一台电脑的数据](docs/benchmarks.md#with-microsoft-defender-alone)（英文）。<br>
+\* 文件放在 Windows Search 没有建立索引的位置；在有索引的文件夹里，文件资源管理器会快很多。<br>
+† 每次启动时，杀毒软件检查期间 Arke 的窗口要 2 到 4 秒才会出现。从窗口出现到完整列出：Arke 0.3 秒，File Pilot 2.7 秒，文件资源管理器 5.3 秒。<br>
+‡ 笔记本电脑通过 Wi-Fi（约 20 MB/s）连到 Windows 共享文件夹。Arke 会同时复制好几个文件，并请求 SMB 压缩，对文本文件帮助最大；已经压缩过的文件提升较小。<br>
 [测量方式](docs/benchmarks.md)（英文）
 
 ## 安装
@@ -182,7 +193,7 @@ Linux 已经有[预览版](#linux-预览版)。macOS 版会晚一些：第一轮
 
 ## 反馈
 
-**设置 › 关于与更新 › 反馈问题** 会填好版本信息、主要设置和最近的日志，账户、计算机、服务器和文件名都会先去掉。另外也会附上 Arke 的安装方式（文件夹名称去掉）和内存用量、Windows 安全中心列出的杀毒软件及是否开启、杀毒的文件系统筛选器，以及每个磁盘的类型、文件系统、是否为 Dev Drive、BitLocker 是否锁定和剩余空间（卷标去掉）。发送前会先看到完整内容。如果 Arke 打不开，日志文件在 `%LOCALAPPDATA%\Arke\arke.log`。想法和翻译用词的指正也欢迎提交 [issue](https://github.com/Koimsurai/Arke/issues)。
+**设置 › 关于与更新 › 反馈问题** 会填好版本信息、主要设置和最近的日志，账户、计算机、服务器和文件名都会先去掉。另外也会附上 Arke 的安装方式（文件夹名称去掉）和内存用量、Windows 安全中心列出的杀毒软件及是否开启、杀毒的文件系统筛选器，以及每个磁盘的类型、文件系统、是否为 Dev Drive、BitLocker 是否锁定和剩余空间（卷标去掉）。发送前会先看到完整内容。如果 Arke 打不开，日志文件在 `%LOCALAPPDATA%\Arke\arke.log`（Linux 上是 `~/.local/state/arke/arke.log`）。想法和翻译用词的指正也欢迎提交 [issue](https://github.com/Koimsurai/Arke/issues)。
 
 ## 支持 Arke
 
@@ -230,5 +241,7 @@ Arke 是播客 [Windows Weekly 第 1013 期](https://twit.tv/shows/windows-weekl
 ## 许可证
 
 [AGPL-3.0](LICENSE)。第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，依赖项的许可证文本见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
+
+你可以 fork 并修改 Arke。公开发布修改版时，请保留版权声明、注明是修改版，并换上自己的名称和标志：见 [NOTICE](NOTICE) 和 [TRADEMARK.md](TRADEMARK.md)。
 
 Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

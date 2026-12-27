@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests: the user's special folders (Desktop, Downloads, Documents, Pictures, Music,
 //! Videos) are drawn with Arke's own icon for them, wherever they are, in every view (#915).
 

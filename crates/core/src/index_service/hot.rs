@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What the index status shows (#884): which folders changed the most in the last hour, and what
 //! each root holds and when it last changed. Counted as changes are recorded, read without
 //! touching the disk.
@@ -185,6 +189,28 @@ impl IndexService {
         self.hot_folders_at(threshold, max, Instant::now())
     }
 
+    /// [`Self::hot_folders`] with at most `per_root` folders of each root, so a busy system drive
+    /// doesn't hide the others, and none a default exclusion covers (those changes aren't
+    /// recorded any more; some may still be counted from before).
+    pub fn hot_folders_per_root(&self, threshold: u32, per_root: usize) -> Vec<(PathBuf, u32)> {
+        let all = self.hot_folders_at(threshold, usize::MAX, Instant::now());
+        let roots = &self.shared.opts.roots;
+        let defaults = self.shared.rules().defaults.clone();
+        let mut taken = vec![0usize; roots.len()];
+        all.into_iter()
+            .filter(|(dir, _)| {
+                if !defaults.is_empty() && dir.ancestors().any(|a| defaults.excludes(a)) {
+                    return false;
+                }
+                let Some(i) = roots.iter().position(|r| crate::path::is_within(dir, r)) else {
+                    return false;
+                };
+                taken[i] += 1;
+                taken[i] <= per_root
+            })
+            .collect()
+    }
+
     pub(super) fn hot_folders_at(
         &self,
         threshold: u32,
@@ -201,7 +227,8 @@ impl IndexService {
         let shared = &self.shared;
         let index = shared.index.read().clone();
         let counts = index.as_ref().and_then(|index| {
-            let key = (Arc::as_ptr(index) as usize, index.len());
+            // Counted again once items are taken out (a folder left out since, say).
+            let key = (Arc::as_ptr(index) as usize, index.live_len());
             if let Some((known, counts)) = &*shared.root_counts.lock()
                 && *known == key
             {
@@ -213,7 +240,7 @@ impl IndexService {
                 super::spawn("index-root-count", &shared.opts.thread_init, move || {
                     let counts = index.count_per_root();
                     if let Some(shared) = weak.upgrade() {
-                        let key = (Arc::as_ptr(&index) as usize, index.len());
+                        let key = (Arc::as_ptr(&index) as usize, index.live_len());
                         *shared.root_counts.lock() = Some((key, counts));
                         shared.root_counting.store(false, Ordering::Release);
                         (shared.on_change)();

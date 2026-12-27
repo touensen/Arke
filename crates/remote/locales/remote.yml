@@ -11,6 +11,12 @@ remote.no_host:
   fr: "Serveur %{host} introuvable"
   ko: "서버 %{host}을(를) 찾을 수 없습니다"
   th: "ไม่พบเซิร์ฟเวอร์ %{host}"
+  vi: Không tìm thấy máy chủ %{host}
+  it: Impossibile trovare il server %{host}
+  pl: Nie można znaleźć serwera %{host}
+  uk: Не вдалося знайти сервер %{host}
+  sk: Server %{host} sa nenašiel
+  cs: Server %{host} nelze najít
 remote.unreachable:
   en: "Can't connect to %{host}; check the address and port"
   zh-TW: "無法連線到 %{host}，請檢查位址和連接埠"
@@ -23,6 +29,12 @@ remote.unreachable:
   fr: "Impossible de se connecter à %{host} ; vérifiez l'adresse et le port"
   ko: "%{host}에 연결할 수 없습니다. 주소와 포트를 확인하세요"
   th: "เชื่อมต่อ %{host} ไม่ได้ ตรวจสอบที่อยู่และพอร์ต"
+  vi: Không thể kết nối đến %{host}; hãy kiểm tra địa chỉ và cổng
+  it: "Impossibile connettersi a %{host}: controlla l’indirizzo e la porta"
+  pl: "Nie można połączyć się z: %{host}; sprawdź adres i port"
+  uk: Не вдалося підключитися до %{host}; перевірте адресу й порт
+  sk: K %{host} sa nepodarilo pripojiť; skontrolujte adresu a port
+  cs: K serveru %{host} se nelze připojit; zkontrolujte adresu a port
 remote.elsewhere:
   en: "The server sends this on to another server, %{host}"
   zh-TW: "伺服器把這個轉到另一台伺服器 %{host}"
@@ -35,6 +47,12 @@ remote.elsewhere:
   fr: "Le serveur renvoie ceci vers un autre serveur, %{host}"
   ko: "서버가 이것을 다른 서버 %{host}(으)로 보냅니다"
   th: "เซิร์ฟเวอร์ส่งต่อรายการนี้ไปยังเซิร์ฟเวอร์อื่น %{host}"
+  vi: Máy chủ chuyển mục này sang một máy chủ khác, %{host}
+  it: Il server inoltra questo a un altro server, %{host}
+  pl: "Serwer przekierowuje to na inny serwer: %{host}"
+  uk: Сервер перенаправляє це на інший сервер, %{host}
+  sk: Server to presmeruje na iný server, %{host}
+  cs: Server to přesměrovává na jiný server, %{host}
 remote.timeout:
   en: "The server isn't responding"
   zh-TW: "伺服器沒有回應"
@@ -47,6 +65,12 @@ remote.timeout:
   fr: "Le serveur ne répond pas"
   ko: "서버가 응답하지 않습니다"
   th: "เซิร์ฟเวอร์ไม่ตอบสนอง"
+  vi: Máy chủ không phản hồi
+  it: Il server non risponde
+  pl: Serwer nie odpowiada
+  uk: Сервер не відповідає
+  sk: Server neodpovedá
+  cs: Server neodpovídá
 remote.lost:
   en: The connection to the server was lost
   zh-TW: 與伺服器的連線中斷了
@@ -59,6 +83,12 @@ remote.lost:
   fr: "La connexion au serveur a été perdue"
   ko: "서버와의 연결이 끊어졌습니다"
   th: "การเชื่อมต่อกับเซิร์ฟเวอร์ขาดหาย"
+  vi: Kết nối đến máy chủ đã bị mất
+  it: La connessione al server è stata persa
+  pl: Utracono połączenie z serwerem
+  uk: Підключення до сервера втрачено
+  sk: Pripojenie k serveru sa stratilo
+  cs: Připojení k serveru bylo ztraceno
 remote.needs_login:
   en: You need to sign in to this server
   zh-TW: 需要登入這台伺服器
@@ -71,6 +101,12 @@ remote.needs_login:
   fr: "Vous devez vous connecter à ce serveur"
   ko: "이 서버에 로그인해야 합니다"
   th: "คุณต้องลงชื่อเข้าใช้เซิร์ฟเวอร์นี้"
+  vi: Bạn cần đăng nhập vào máy chủ này
+  it: Devi accedere a questo server
+  pl: Musisz zalogować się do tego serwera
+  uk: Потрібно увійти на цей сервер
+  sk: K tomuto serveru sa musíte prihlásiť
+  cs: K tomuto serveru se musíte přihlásit
 remote.no_agent_key:
   en: No SSH agent key is available. Start your SSH agent and add a key, enter a password, or choose a key file
   zh-TW: 沒有可用的 SSH 代理程式金鑰。請啟動 SSH 代理程式並加入金鑰、輸入密碼，或選擇金鑰檔
@@ -83,6 +119,12 @@ remote.no_agent_key:
   fr: "Aucune clé de l'agent SSH n'est disponible. Démarrez votre agent SSH et ajoutez une clé, saisissez un mot de passe ou choisissez un fichier de clé"
   ko: "사용할 수 있는 SSH 에이전트 키가 없습니다. SSH 에이전트를 시작해 키를 추가하거나, 암호를 입력하거나, 키 파일을 선택하세요"
   th: "ไม่มีคีย์ของ SSH agent ที่ใช้ได้ เริ่ม SSH agent แล้วเพิ่มคีย์ ป้อนรหัสผ่าน หรือเลือกไฟล์คีย์"
+  vi: Không có khóa SSH agent nào khả dụng. Hãy khởi động SSH agent của bạn và thêm một khóa, nhập mật khẩu, hoặc chọn một tệp khóa
+  it: Nessuna chiave dell’agente SSH disponibile. Avvia l’agente SSH e aggiungi una chiave, immetti una password o scegli un file di chiave
+  pl: Brak dostępnego klucza agenta SSH. Uruchom agenta SSH i dodaj klucz, wpisz hasło albo wybierz plik klucza
+  uk: Немає доступного ключа агента SSH. Запустіть агент SSH і додайте ключ, введіть пароль або виберіть файл ключа
+  sk: Nie je dostupný žiadny kľúč agenta SSH. Spustite agenta SSH a pridajte kľúč, zadajte heslo alebo vyberte súbor kľúča
+  cs: Není k dispozici žádný klíč agenta SSH. Spusťte agenta SSH a přidejte klíč, zadejte heslo nebo vyberte soubor klíče
 remote.agent_refused:
   en: The server accepted none of your SSH agent's keys. Enter a password or choose a key file
   zh-TW: 伺服器不接受 SSH 代理程式中的任何金鑰。請輸入密碼或選擇金鑰檔
@@ -95,6 +137,12 @@ remote.agent_refused:
   fr: "Le serveur n'a accepté aucune clé de votre agent SSH. Saisissez un mot de passe ou choisissez un fichier de clé"
   ko: "서버가 SSH 에이전트의 어떤 키도 받아들이지 않았습니다. 암호를 입력하거나 키 파일을 선택하세요"
   th: "เซิร์ฟเวอร์ไม่รับคีย์ใดของ SSH agent เลย ป้อนรหัสผ่านหรือเลือกไฟล์คีย์"
+  vi: Máy chủ không chấp nhận khóa nào của SSH agent. Hãy nhập mật khẩu hoặc chọn một tệp khóa
+  it: Il server non ha accettato nessuna chiave del tuo agente SSH. Immetti una password o scegli un file di chiave
+  pl: Serwer nie zaakceptował żadnego z kluczy agenta SSH. Wpisz hasło lub wybierz plik klucza
+  uk: Сервер не прийняв жодного з ключів вашого агента SSH. Введіть пароль або виберіть файл ключа
+  sk: Server neprijal žiadny z kľúčov vášho agenta SSH. Zadajte heslo alebo vyberte súbor kľúča
+  cs: Server nepřijal žádný z klíčů vašeho agenta SSH. Zadejte heslo nebo vyberte soubor klíče
 remote.login_failed:
   en: The user name or password is incorrect
   zh-TW: 使用者名稱或密碼不正確
@@ -107,6 +155,12 @@ remote.login_failed:
   fr: "Le nom d'utilisateur ou le mot de passe est incorrect"
   ko: "사용자 이름 또는 암호가 올바르지 않습니다"
   th: "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง"
+  vi: Tên người dùng hoặc mật khẩu không đúng
+  it: Il nome utente o la password non sono corretti
+  pl: Nazwa użytkownika lub hasło jest nieprawidłowe
+  uk: Неправильне ім’я користувача або пароль
+  sk: Používateľské meno alebo heslo je nesprávne
+  cs: Uživatelské jméno nebo heslo je nesprávné
 remote.host_unknown:
   en: "First connection to this server. Check that its key fingerprint is %{fingerprint}"
   zh-TW: "第一次連線到這台伺服器，請確認它的金鑰指紋是 %{fingerprint}"
@@ -119,6 +173,12 @@ remote.host_unknown:
   fr: "Première connexion à ce serveur. Vérifiez que l'empreinte de sa clé est %{fingerprint}"
   ko: "이 서버에 처음 연결합니다. 키 지문이 %{fingerprint}인지 확인하세요"
   th: "การเชื่อมต่อเซิร์ฟเวอร์นี้ครั้งแรก ตรวจสอบว่าลายนิ้วมือคีย์คือ %{fingerprint}"
+  vi: Lần kết nối đầu tiên đến máy chủ này. Hãy kiểm tra xem vân tay khóa của nó có phải là %{fingerprint}
+  it: Prima connessione a questo server. Verifica che l’impronta digitale della sua chiave sia %{fingerprint}
+  pl: Pierwsze połączenie z tym serwerem. Sprawdź, czy odcisk palca jego klucza to %{fingerprint}
+  uk: Перше підключення до цього сервера. Переконайтеся, що відбиток його ключа — %{fingerprint}
+  sk: Prvé pripojenie k tomuto serveru. Skontrolujte, či odtlačok jeho kľúča je %{fingerprint}
+  cs: První připojení k tomuto serveru. Ověřte, že otisk jeho klíče je %{fingerprint}
 remote.host_changed:
   en: "The key of %{host} has changed. Someone may be intercepting the connection; Arke did not connect"
   zh-TW: "%{host} 的金鑰變了，可能有人在攔截連線，Arke 沒有連線"
@@ -131,18 +191,48 @@ remote.host_changed:
   fr: "La clé de %{host} a changé. Quelqu'un intercepte peut-être la connexion ; Arke ne s'est pas connecté"
   ko: "%{host}의 키가 변경되었습니다. 누군가 연결을 가로채고 있을 수 있으므로 Arke는 연결하지 않았습니다"
   th: "คีย์ของ %{host} เปลี่ยนไป อาจมีผู้แอบดักการเชื่อมต่อ Arke จึงไม่ได้เชื่อมต่อ"
+  vi: Khóa của %{host} đã thay đổi. Có thể ai đó đang chặn kết nối; Arke đã không kết nối
+  it: "La chiave di %{host} è cambiata. Qualcuno potrebbe intercettare la connessione: Arke non si è connesso"
+  pl: Klucz serwera %{host} został zmieniony. Ktoś może przechwytywać połączenie; Arke nie połączył się
+  uk: Ключ %{host} змінився. Підключення могли перехопити; Arke не підключився
+  sk: Kľúč servera %{host} sa zmenil. Niekto môže zachytávať pripojenie; Arke sa nepripojil
+  cs: Klíč serveru %{host} se změnil. Připojení může někdo odposlouchávat; Arke se nepřipojil
+remote.old_host_key:
+  en: "This server only signs with SHA-1, which is outdated; sign in to allow it"
+  zh-TW: "這台伺服器只支援過時的 SHA-1 簽章，登入時可選擇允許"
+  zh-CN: "此服务器只支持过时的 SHA-1 签名，登录时可选择允许"
+  de: "Dieser Server signiert nur mit dem veralteten SHA-1; melden Sie sich an, um dies zu erlauben"
+  es: "Este servidor solo firma con SHA-1, que está obsoleto; inicie sesión para permitirlo"
+  pt-BR: "Este servidor só assina com SHA-1, que está desatualizado; entre para permitir"
+  ja: "このサーバーは古い SHA-1 の署名にしか対応していません。許可するにはサインインしてください"
+  ru: "Этот сервер подписывает только устаревшим SHA-1; войдите, чтобы разрешить это"
+  fr: "Ce serveur ne signe qu'avec SHA-1, qui est obsolète ; connectez-vous pour l'autoriser"
+  ko: "이 서버는 오래된 SHA-1 서명만 지원합니다. 허용하려면 로그인하세요"
+  th: "เซิร์ฟเวอร์นี้ลงลายเซ็นด้วย SHA-1 ที่ล้าสมัยเท่านั้น ลงชื่อเข้าใช้เพื่ออนุญาต"
+  vi: "Máy chủ này chỉ ký bằng SHA-1 đã lỗi thời; hãy đăng nhập để cho phép"
+  it: "Questo server firma solo con SHA-1, che è obsoleto: accedi per consentirlo"
+  pl: "Ten serwer podpisuje tylko przestarzałym SHA-1; zaloguj się, aby na to zezwolić"
+  uk: "Цей сервер підписує лише застарілим SHA-1; увійдіть, щоб дозволити це"
+  sk: "Tento server podpisuje len zastaraným SHA-1; prihláste sa, aby ste to povolili"
+  cs: "Tento server podepisuje jen zastaralým SHA-1; chcete-li to povolit, přihlaste se"
 remote.insecure:
-  en: "The password would go unencrypted over http; sign in to allow it"
-  zh-TW: "密碼會以 http 明文傳送，登入時可選擇允許"
-  zh-CN: "密码会以 http 明文发送，登录时可选择允许"
-  de: Das Kennwort würde unverschlüsselt über http gesendet; melden Sie sich an, um dies zu erlauben
-  es: La contraseña viajaría sin cifrar por http; inicie sesión para permitirlo
-  pt-BR: A senha iria sem criptografia por http; entre para permitir
-  ja: パスワードが http で暗号化されずに送信されます。許可するにはサインインしてください
-  ru: "Пароль будет передан в незашифрованном виде по http; войдите, чтобы разрешить это"
-  fr: "Le mot de passe passerait non chiffré via http ; connectez-vous pour l'autoriser"
-  ko: "암호가 http를 통해 암호화되지 않은 상태로 전송됩니다. 허용하려면 로그인하세요"
-  th: "รหัสผ่านจะถูกส่งผ่าน http โดยไม่เข้ารหัส ลงชื่อเข้าใช้เพื่ออนุญาต"
+  en: "This connection would not be encrypted; sign in to allow it"
+  zh-TW: "這個連線不會加密，登入時可選擇允許"
+  zh-CN: "此连接不会加密，登录时可选择允许"
+  de: Diese Verbindung wäre nicht verschlüsselt; melden Sie sich an, um dies zu erlauben
+  es: Esta conexión no estaría cifrada; inicie sesión para permitirlo
+  pt-BR: Esta conexão não seria criptografada; entre para permitir
+  ja: この接続は暗号化されません。許可するにはサインインしてください
+  ru: "Это подключение не будет зашифровано; войдите, чтобы разрешить это"
+  fr: "Cette connexion ne serait pas chiffrée ; connectez-vous pour l'autoriser"
+  ko: "이 연결은 암호화되지 않습니다. 허용하려면 로그인하세요"
+  th: "การเชื่อมต่อนี้จะไม่ถูกเข้ารหัส ลงชื่อเข้าใช้เพื่ออนุญาต"
+  vi: Kết nối này sẽ không được mã hóa; hãy đăng nhập để cho phép
+  it: "Questa connessione non sarebbe crittografata: accedi per consentirla"
+  pl: To połączenie nie byłoby szyfrowane; zaloguj się, aby na to zezwolić
+  uk: Це підключення не буде зашифроване; увійдіть, щоб дозволити його
+  sk: Toto pripojenie by nebolo šifrované; prihláste sa, aby ste ho povolili
+  cs: Toto připojení by nebylo šifrované; chcete-li to povolit, přihlaste se
 remote.bad_key:
   en: "Can't use the key file: %{reason}"
   zh-TW: "無法使用金鑰檔：%{reason}"
@@ -155,6 +245,12 @@ remote.bad_key:
   fr: "Impossible d'utiliser le fichier de clé : %{reason}"
   ko: "키 파일을 사용할 수 없습니다: %{reason}"
   th: "ใช้ไฟล์คีย์ไม่ได้: %{reason}"
+  vi: "Không thể dùng tệp khóa: %{reason}"
+  it: "Impossibile usare il file della chiave: %{reason}"
+  pl: "Nie można użyć pliku klucza: %{reason}"
+  uk: "Не вдалося використати файл ключа: %{reason}"
+  sk: "Súbor kľúča sa nedá použiť: %{reason}"
+  cs: "Soubor klíče nelze použít: %{reason}"
 remote.not_found:
   en: The item was not found on the server
   zh-TW: 伺服器上找不到這個項目
@@ -167,6 +263,12 @@ remote.not_found:
   fr: "Élément introuvable sur le serveur"
   ko: "서버에서 항목을 찾을 수 없습니다"
   th: "ไม่พบรายการบนเซิร์ฟเวอร์"
+  vi: Không tìm thấy mục trên máy chủ
+  it: Elemento non trovato sul server
+  pl: Nie znaleziono elementu na serwerze
+  uk: Елемент не знайдено на сервері
+  sk: Položka sa na serveri nenašla
+  cs: Položka nebyla na serveru nalezena
 remote.denied:
   en: The server denied access
   zh-TW: 伺服器拒絕存取
@@ -179,6 +281,12 @@ remote.denied:
   fr: "Le serveur a refusé l'accès"
   ko: "서버가 액세스를 거부했습니다"
   th: "เซิร์ฟเวอร์ปฏิเสธการเข้าถึง"
+  vi: Máy chủ đã từ chối truy cập
+  it: Il server ha negato l’accesso
+  pl: Serwer odmówił dostępu
+  uk: Сервер відмовив у доступі
+  sk: Server odmietol prístup
+  cs: Server odepřel přístup
 remote.exists:
   en: An item with that name already exists
   zh-TW: 已有同名的項目
@@ -191,6 +299,12 @@ remote.exists:
   fr: "Un élément portant ce nom existe déjà"
   ko: "이름이 같은 항목이 이미 있습니다"
   th: "มีรายการชื่อนี้อยู่แล้ว"
+  vi: Đã có một mục với tên đó
+  it: Esiste già un elemento con quel nome
+  pl: Element o tej nazwie już istnieje
+  uk: Елемент з таким іменем уже існує
+  sk: Položka s týmto názvom už existuje
+  cs: Položka s tímto názvem již existuje
 remote.too_large:
   en: Too large to preview from the server
   zh-TW: 檔案太大，無法從伺服器預覽
@@ -203,6 +317,12 @@ remote.too_large:
   fr: "Trop volumineux pour un aperçu depuis le serveur"
   ko: "너무 커서 서버에서 미리 볼 수 없습니다"
   th: "ใหญ่เกินกว่าจะแสดงตัวอย่างจากเซิร์ฟเวอร์"
+  vi: Quá lớn để xem trước từ máy chủ
+  it: Troppo grande per l’anteprima dal server
+  pl: Za duży, aby wyświetlić podgląd z serwera
+  uk: Завеликий для перегляду із сервера
+  sk: Príliš veľký na ukážku zo servera
+  cs: Příliš velké pro náhled ze serveru
 remote.cancelled:
   en: Cancelled
   zh-TW: 已取消
@@ -215,6 +335,12 @@ remote.cancelled:
   fr: "Annulé"
   ko: "취소됨"
   th: "ยกเลิกแล้ว"
+  vi: Đã hủy
+  it: Annullato
+  pl: Anulowano
+  uk: Скасовано
+  sk: Zrušené
+  cs: Zrušeno
 remote.server:
   en: "The server reported an error: %{reason}"
   zh-TW: "伺服器回報錯誤：%{reason}"
@@ -227,6 +353,12 @@ remote.server:
   fr: "Le serveur a signalé une erreur : %{reason}"
   ko: "서버에서 오류가 보고되었습니다: %{reason}"
   th: "เซิร์ฟเวอร์รายงานข้อผิดพลาด: %{reason}"
+  vi: "Máy chủ báo lỗi: %{reason}"
+  it: "Il server ha segnalato un errore: %{reason}"
+  pl: "Serwer zgłosił błąd: %{reason}"
+  uk: "Сервер повідомив про помилку: %{reason}"
+  sk: "Server ohlásil chybu: %{reason}"
+  cs: "Server ohlásil chybu: %{reason}"
 remote.cert:
   en: "The server's certificate isn't trusted"
   zh-TW: 伺服器的憑證不受信任
@@ -239,18 +371,102 @@ remote.cert:
   fr: "Le certificat du serveur n'est pas approuvé"
   ko: "서버의 인증서를 신뢰할 수 없습니다"
   th: "ใบรับรองของเซิร์ฟเวอร์ไม่น่าเชื่อถือ"
+  vi: Chứng chỉ của máy chủ không đáng tin cậy
+  it: Il certificato del server non è attendibile
+  pl: Certyfikat serwera nie jest zaufany
+  uk: Сертифікат сервера не є довіреним
+  sk: Certifikátu servera sa nedôveruje
+  cs: Certifikát serveru není důvěryhodný
 remote.read_only:
-  en: Arke can only read from phones for now
-  zh-TW: Arke 目前只能讀取手機上的檔案
-  zh-CN: Arke 目前只能读取手机上的文件
-  de: Arke kann von Telefonen vorerst nur lesen
-  es: Por ahora Arke solo puede leer de los teléfonos
-  pt-BR: Por enquanto o Arke só consegue ler de celulares
-  ja: 現在、Arke はスマートフォンからの読み取りにのみ対応しています
-  ru: "Пока Arke может только читать данные с телефонов"
-  fr: "Arke ne peut que lire depuis les téléphones pour l'instant"
-  ko: "현재 Arke는 휴대폰에서 읽기만 지원합니다"
-  th: "ตอนนี้ Arke อ่านจากโทรศัพท์ได้อย่างเดียว"
+  en: The device doesn't allow this change
+  zh-TW: 裝置不允許這項變更
+  zh-CN: 设备不允许这项更改
+  de: Das Gerät lässt diese Änderung nicht zu
+  es: El dispositivo no permite este cambio
+  pt-BR: O dispositivo não permite esta alteração
+  ja: デバイスがこの変更を許可していません
+  ru: "Устройство не разрешает это изменение"
+  fr: "L'appareil n'autorise pas cette modification"
+  ko: "장치에서 이 변경을 허용하지 않습니다"
+  th: "อุปกรณ์ไม่อนุญาตให้เปลี่ยนแปลงนี้"
+  vi: Thiết bị không cho phép thay đổi này
+  it: Il dispositivo non consente questa modifica
+  pl: Urządzenie nie zezwala na tę zmianę
+  uk: Пристрій не дозволяє цю зміну
+  sk: Zariadenie túto zmenu nepovoľuje
+  cs: Zařízení tuto změnu nepovoluje
+remote.unsupported:
+  en: The device can't do this itself
+  zh-TW: 裝置本身無法執行這項操作
+  zh-CN: 设备本身无法执行此操作
+  de: Das Gerät kann das nicht selbst
+  es: El dispositivo no puede hacer esto por sí mismo
+  pt-BR: O dispositivo não consegue fazer isso sozinho
+  ja: デバイス自体ではこの操作を実行できません
+  ru: "Устройство не может сделать это само"
+  fr: "L'appareil ne peut pas le faire lui-même"
+  ko: "장치에서 직접 이 작업을 할 수 없습니다"
+  th: "อุปกรณ์ทำสิ่งนี้เองไม่ได้"
+  vi: Bản thân thiết bị không thể thực hiện thao tác này
+  it: Il dispositivo non può eseguire questa operazione da solo
+  pl: Urządzenie nie może tego zrobić samo
+  uk: Пристрій не може виконати це самостійно
+  sk: Zariadenie to samo nedokáže
+  cs: Zařízení to samo nedokáže
+remote.no_space:
+  en: There isn't enough free space on the device
+  zh-TW: 裝置上的可用空間不足
+  zh-CN: 设备上的可用空间不足
+  de: Auf dem Gerät ist nicht genug Speicherplatz frei
+  es: No hay suficiente espacio libre en el dispositivo
+  pt-BR: Não há espaço livre suficiente no dispositivo
+  ja: デバイスの空き領域が不足しています
+  ru: "На устройстве недостаточно свободного места"
+  fr: "Il n'y a pas assez d'espace libre sur l'appareil"
+  ko: "장치에 사용 가능한 공간이 부족합니다"
+  th: "พื้นที่ว่างในอุปกรณ์ไม่เพียงพอ"
+  vi: Thiết bị không còn đủ dung lượng trống
+  it: Spazio libero insufficiente sul dispositivo
+  pl: Na urządzeniu nie ma wystarczająco dużo wolnego miejsca
+  uk: На пристрої недостатньо вільного місця
+  sk: V zariadení nie je dostatok voľného miesta
+  cs: Na zařízení není dostatek volného místa
+remote.incomplete:
+  en: The copy came out incomplete and was removed. The original is unchanged
+  zh-TW: 複本不完整，已刪除。原始檔案沒有變動
+  zh-CN: 副本不完整，已删除。原始文件没有改动
+  de: Die Kopie war unvollständig und wurde entfernt. Das Original ist unverändert
+  es: La copia quedó incompleta y se eliminó. El original no ha cambiado
+  pt-BR: A cópia ficou incompleta e foi removida. O original não foi alterado
+  ja: コピーが不完全だったため削除しました。元のファイルは変更されていません
+  ru: "Копия получилась неполной и была удалена. Оригинал не изменен"
+  fr: "La copie était incomplète et a été supprimée. L'original n'a pas changé"
+  ko: "복사본이 불완전하여 제거했습니다. 원본은 그대로입니다"
+  th: "สำเนาไม่สมบูรณ์จึงถูกลบแล้ว ต้นฉบับไม่มีการเปลี่ยนแปลง"
+  vi: Bản sao không hoàn chỉnh và đã được xóa. Bản gốc không thay đổi
+  it: La copia è risultata incompleta ed è stata rimossa. L’originale è invariato
+  pl: Kopia okazała się niekompletna i została usunięta. Oryginał pozostał bez zmian
+  uk: Копія вийшла неповною й була видалена. Оригінал не змінено
+  sk: Kópia vyšla neúplná a bola odstránená. Originál zostal nezmenený
+  cs: Kopie byla neúplná a byla odstraněna. Originál zůstal beze změny
+remote.left_behind:
+  en: "“%{name}” may be incomplete on the device and couldn't be removed. Delete it there"
+  zh-TW: "裝置上的「%{name}」可能不完整，且無法刪除。請在裝置上刪除它"
+  zh-CN: "设备上的“%{name}”可能不完整，且无法删除。请在设备上删除它"
+  de: "„%{name}“ ist auf dem Gerät womöglich unvollständig und konnte nicht entfernt werden. Löschen Sie es dort"
+  es: "«%{name}» puede estar incompleto en el dispositivo y no se pudo eliminar. Elimínalo allí"
+  pt-BR: "“%{name}” pode estar incompleto no dispositivo e não pôde ser removido. Exclua-o lá"
+  ja: "デバイス上の「%{name}」は不完全な可能性があり、削除できませんでした。デバイス上で削除してください"
+  ru: "«%{name}» на устройстве может быть неполным, и его не удалось удалить. Удалите его там"
+  fr: "« %{name} » est peut-être incomplet sur l'appareil et n'a pas pu être supprimé. Supprimez-le sur l'appareil"
+  ko: "장치의 '%{name}'이(가) 불완전할 수 있으며 제거하지 못했습니다. 장치에서 삭제하세요"
+  th: "\"%{name}\" ในอุปกรณ์อาจไม่สมบูรณ์และลบไม่ได้ โปรดลบที่อุปกรณ์"
+  vi: "“%{name}” có thể không hoàn chỉnh trên thiết bị và không thể xóa. Hãy xóa nó ở đó"
+  it: "“%{name}” potrebbe essere incompleto sul dispositivo e non è stato possibile rimuoverlo. Eliminalo da lì"
+  pl: Element „%{name}” może być niekompletny na urządzeniu i nie można go usunąć. Usuń go tam
+  uk: "«%{name}» на пристрої може бути неповним, і його не вдалося видалити. Видаліть його там"
+  sk: "„%{name}“ môže byť v zariadení neúplný a nepodarilo sa ho odstrániť. Odstráňte ho tam"
+  cs: Položka „%{name}“ může být na zařízení neúplná a nepodařilo se ji odstranit. Odstraňte ji tam
 remote.locked:
   en: The phone denied access. Unlock it and choose File transfer on it
   zh-TW: 手機拒絕存取。請解鎖手機，並在手機上選擇「檔案傳輸」
@@ -263,6 +479,12 @@ remote.locked:
   fr: "Le téléphone a refusé l'accès. Déverrouillez-le et choisissez Transfert de fichiers dessus"
   ko: "휴대폰이 액세스를 거부했습니다. 잠금을 해제하고 휴대폰에서 '파일 전송'을 선택하세요"
   th: "โทรศัพท์ปฏิเสธการเข้าถึง ปลดล็อกแล้วเลือก \"การถ่ายโอนไฟล์\" บนโทรศัพท์"
+  vi: Điện thoại đã từ chối truy cập. Hãy mở khóa nó và chọn Truyền tệp trên đó
+  it: Il telefono ha negato l’accesso. Sbloccalo e scegli Trasferimento file sul telefono
+  pl: Telefon odmówił dostępu. Odblokuj go i wybierz na nim opcję Transfer plików
+  uk: Телефон відмовив у доступі. Розблокуйте його й виберіть на ньому «Передавання файлів»
+  sk: Telefón odmietol prístup. Odomknite ho a vyberte na ňom Prenos súborov
+  cs: Telefon odepřel přístup. Odemkněte jej a vyberte na něm Přenos souborů
 remote.device_gone:
   en: The device was disconnected
   zh-TW: 裝置已中斷連線
@@ -275,3 +497,27 @@ remote.device_gone:
   fr: "L'appareil a été déconnecté"
   ko: "장치 연결이 끊어졌습니다"
   th: "อุปกรณ์ถูกตัดการเชื่อมต่อ"
+  vi: Thiết bị đã bị ngắt kết nối
+  it: Il dispositivo è stato disconnesso
+  pl: Urządzenie zostało odłączone
+  uk: Пристрій відключено
+  sk: Zariadenie bolo odpojené
+  cs: Zařízení bylo odpojeno
+remote.device_silent:
+  en: The device isn't answering. Unlock it, then unplug it and plug it in again
+  zh-TW: 裝置沒有回應。請解鎖裝置，拔掉傳輸線後再重新插上
+  zh-CN: 设备没有响应。请解锁设备，拔掉数据线后再重新插上
+  de: Das Gerät antwortet nicht. Entsperren Sie es, ziehen Sie das Kabel ab und stecken Sie es wieder ein
+  es: El dispositivo no responde. Desbloquéalo, desconéctalo y vuelve a conectarlo
+  pt-BR: O dispositivo não está respondendo. Desbloqueie-o, desconecte-o e conecte-o novamente
+  ja: デバイスが応答していません。ロックを解除し、ケーブルを抜いてから差し直してください
+  ru: "Устройство не отвечает. Разблокируйте его, затем отключите и подключите снова"
+  fr: "L'appareil ne répond pas. Déverrouillez-le, puis débranchez-le et rebranchez-le"
+  ko: "장치가 응답하지 않습니다. 잠금을 해제한 다음 케이블을 뽑았다가 다시 연결하세요"
+  th: "อุปกรณ์ไม่ตอบสนอง ปลดล็อกอุปกรณ์ แล้วถอดสายและเสียบใหม่"
+  vi: Thiết bị không phản hồi. Hãy mở khóa thiết bị, rồi rút cáp và cắm lại
+  it: Il dispositivo non risponde. Sbloccalo, poi scollegalo e ricollegalo
+  pl: Urządzenie nie odpowiada. Odblokuj je, a następnie odłącz i podłącz ponownie
+  uk: Пристрій не відповідає. Розблокуйте його, потім від’єднайте й під’єднайте знову
+  sk: Zariadenie neodpovedá. Odomknite ho, potom ho odpojte a znova pripojte
+  cs: Zařízení neodpovídá. Odemkněte je, poté odpojte a znovu připojte

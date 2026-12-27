@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Benchmarks, run by hand (`--ignored`).
 
 use std::collections::HashSet;
@@ -51,9 +55,7 @@ fn folder_size_speed() {
     );
     let build_time = t.elapsed();
     let t = std::time::Instant::now();
-    let sizes = index
-        .child_dir_sizes(&root, &Overlay::default(), &cancel)
-        .unwrap();
+    let sizes = index.child_dir_sizes(&root, None, &cancel).unwrap();
     let index_time = t.elapsed();
     let from_index: u64 = sizes.iter().map(|c| c.size.bytes).sum();
     assert_eq!(from_index, walked);
@@ -78,7 +80,7 @@ fn folder_size_speed() {
     }
     let t = std::time::Instant::now();
     let sizes = big
-        .child_dir_sizes(Path::new(r"C:\"), &Overlay::default(), &cancel)
+        .child_dir_sizes(Path::new(r"C:\"), None, &cancel)
         .unwrap();
     println!(
         "{} items: {} subfolders of C:\\ in {:?}",
@@ -89,7 +91,7 @@ fn folder_size_speed() {
     // What the Properties window asks for a whole drive: categories and space on disk too.
     let t = std::time::Instant::now();
     let (_, usage) = big
-        .usage_below(Path::new(r"C:\"), &Overlay::default(), 4096, &cancel)
+        .usage_below(Path::new(r"C:\"), None, 4096, &cancel)
         .unwrap();
     println!(
         "{} items: Properties usage of C:\\ ({} folders inside) in {:?}",
@@ -457,7 +459,7 @@ fn children_of_speed() {
     }
 }
 
-/// Folding 100k changes into a 4M-item index, what replaces a full rebuild when the overlay
+/// Folding 100k changes into a 4M-item index, what replaces a full rebuild when the delta
 /// fills up (`cargo test --release -p arke-core -- --ignored --nocapture merge_speed`).
 #[test]
 #[ignore = "benchmark; run manually"]
@@ -488,7 +490,6 @@ fn merge_speed() {
             0,
         );
     }
-    let mut overlay = Overlay::default();
     let seen = Seen {
         is_dir: false,
         hidden: false,
@@ -497,6 +498,7 @@ fn merge_speed() {
         size: 7,
         modified: 0,
     };
+    let mut changes: Changes = Vec::with_capacity(100_000);
     for i in 0..100_000u32 {
         let path = PathBuf::from(format!(r"C:\dir{:04}\file_{i:07}.txt", i % 4000));
         // Half changed in place, a quarter deleted, a quarter new.
@@ -504,22 +506,30 @@ fn merge_speed() {
             0 | 1 => Some(seen),
             2 => None,
             _ => {
-                overlay.record(
+                changes.push((
                     PathBuf::from(format!(r"C:\dir{:04}\new_{i:07}.txt", i % 4000)),
                     Some(seen),
-                );
+                ));
                 continue;
             }
         };
-        overlay.record(path, seen);
+        changes.push((path, seen));
     }
     let t = std::time::Instant::now();
+    let (index, delta) = with_changes(index, &changes);
+    println!("recorded {} changes: {:?}", changes.len(), t.elapsed());
+    let t = std::time::Instant::now();
     let merged = index
-        .merged(&overlay, &BuildRules::default(), &AtomicBool::new(false))
+        .merged(
+            Some(&delta),
+            None,
+            &BuildRules::default(),
+            &AtomicBool::new(false),
+        )
         .unwrap();
     println!(
         "merged {} changes into {} items: {:?} ({} items after, {} unplaced)",
-        overlay.len(),
+        changes.len(),
         index.len(),
         t.elapsed(),
         merged.index.len(),

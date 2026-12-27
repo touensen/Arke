@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Multi-selection. Tracks selected names, so re-sorting, watcher deltas and filtering
 //! never shift the selection onto other items.
 //!
@@ -154,6 +158,14 @@ impl Selection {
         self.anchor.clone_from(&name);
         self.cursor = name;
         self.bump_revision();
+    }
+
+    /// Takes the cursor off the items (it went to a row that isn't one). The selection and the
+    /// anchor stay, so a range can go on past that row.
+    pub fn leave_cursor(&mut self) {
+        if self.cursor.take().is_some() {
+            self.bump_revision();
+        }
     }
 
     /// Name of the item the cursor is on.

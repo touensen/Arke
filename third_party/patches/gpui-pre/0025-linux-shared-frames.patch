@@ -205,10 +205,10 @@ index 2e74977d1032caec543695b8b8d0d8d5572bb2c1..ee8b9c8f985f1a297c4280da74253325
  
  impl From<PaintSurface> for Primitive {
 diff --git a/src/window.rs b/src/window.rs
-index 204a28f0db1c90339281133bc7cbb33cbcb6c261..6663ddcbe947f8abc287cd46bfb10ee2e1798b1a 100644
+index 499f2518f8b6330c7dd1697029a5c7bae3a9e6b5..50e24c56764900d55c27df129648642c5b7f0b01 100644
 --- a/src/window.rs
 +++ b/src/window.rs
-@@ -5785,6 +5785,26 @@ impl Window {
+@@ -5797,6 +5797,26 @@ impl Window {
          });
      }
  

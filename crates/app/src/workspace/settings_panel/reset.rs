@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Settings back to their defaults: a row whose setting differs from its default has a thin
 //! accent bar at its left edge; on hover or with the keyboard on it a "↺" before its control puts
 //! it back, and its menu (right-click, Shift+F10) says what the default is. "Reset this page"

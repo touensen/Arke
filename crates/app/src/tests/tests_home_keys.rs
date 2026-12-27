@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for the keyboard on the Home page (#322): Tab brings it there with a ring on a
 //! card, the arrow keys move between the cards (and on into the next section at an edge), Enter
 //! opens the card and Shift+F10 opens its menu, while Tab keeps walking the window's stops.
@@ -245,6 +249,96 @@ fn arrows_move_between_the_home_cards(cx: &mut TestAppContext) {
     key(cx, "up");
     assert_eq!(cursor(&ws, cx).as_deref(), Some(DRIVE_D));
     assert!(ring_on(cx, "home-card Local Disk (D:)"));
+}
+
+/// #1251, #2088, #1766: a part folds to its heading, which stays with how many items it has and
+/// draws no cards. With the mouse a click on the heading does it; from the keyboard Left goes from
+/// a card to the heading, Left folds, Right and Enter open it. The choice is kept.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_part_of_home_folds_to_its_heading(cx: &mut TestAppContext) {
+    use crate::settings::HomePart;
+    let (ws, _shell, cx) = window(cx);
+    let folded = |cx: &mut VisualTestContext| settings(cx).home_folded;
+    let click = |cx: &mut VisualTestContext, heading: &str| {
+        let at = bounds(cx, heading).center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        refresh(cx);
+    };
+    let drives = t!("home.drives").into_owned();
+
+    let open = bounds(cx, "home-section-recent").top();
+    click(cx, "home-section-drives");
+    assert_eq!(folded(cx), ["drives"]);
+    assert!(cx.debug_bounds("home-card Local Disk (C:)").is_none());
+    assert!(
+        bounds(cx, "home-section-recent").top() < open,
+        "what follows comes up"
+    );
+    // Tab stops at the heading, which says how many it stands for (the bin is in the sidebar).
+    key(cx, "home");
+    key(cx, "tab");
+    let screen = screen::Screen::read(cx);
+    let label = screen.focused().expect("the heading").label().to_owned();
+    assert_eq!(label, format!("{drives}, {}", tn!("props.items", 2)));
+    // Up and Down meet it on their way, too.
+    key(cx, "up");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(MUSIC));
+    key(cx, "down");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(drives.as_str()));
+    key(cx, "down");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(RECENT_A));
+    key(cx, "up");
+
+    key(cx, "right");
+    assert!(folded(cx).is_empty(), "Right opens it");
+    assert_eq!(
+        cursor(&ws, cx).as_deref(),
+        Some(drives.as_str()),
+        "the keyboard stays on the heading"
+    );
+    key(cx, "right");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(DRIVE_C), "into its cards");
+    key(cx, "left");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(drives.as_str()));
+    key(cx, "enter");
+    assert_eq!(folded(cx), ["drives"]);
+    key(cx, "enter");
+    assert!(folded(cx).is_empty());
+    // Its menu, from the keyboard as from a right click.
+    key(cx, "shift-f10");
+    let hide = t!("layout.hide_item", name = drives.as_str()).into_owned();
+    assert!(side_menus::labels(cx).is_some_and(|rows| rows.contains(&hide)));
+    key(cx, "escape");
+
+    // Folded with the mouse while the keyboard is on a card in it: it goes to the heading.
+    key(cx, "home right");
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(WORK));
+    click(cx, "home-section-favorites");
+    key(cx, "right");
+    assert!(folded(cx).is_empty(), "the keyboard was on its heading");
+
+    // All of them: every heading is a stop.
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    for part in [HomePart::Favorites, HomePart::Drives, HomePart::Recent] {
+                        st.set_home_folded(part, true);
+                    }
+                },
+                cx,
+            );
+        });
+    });
+    refresh(cx);
+    assert!(recent_rows(cx).is_empty());
+    key(cx, "home");
+    let favorites = t!("sidebar.favorites").into_owned();
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(favorites.as_str()));
+    key(cx, "end");
+    let recent = t!("home.recent").into_owned();
+    assert_eq!(cursor(&ws, cx).as_deref(), Some(recent.as_str()));
 }
 
 /// Enter opens the card under the ring, in double-click mode too (the click setting is about

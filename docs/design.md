@@ -99,11 +99,14 @@ in the module that needs it.
 | `Link` | the text around it | `signal`, underlined under the pointer |
 | `Segmented` and `segment` | the caller's height | The chosen segment raised (`segment_thumb`, `elev_thumb`), in the regular weight |
 | `MenuRow` | 30 (`h_ctl_md`), inset `menu_inset`, `r_8` | Hover `wash`, the arrow keys' row and pressed `wash_strong`; a check in a command menu is muted |
-| `Dropdown` and `DropdownOption` | rows as `MenuRow` | The chosen option checked in the accent and bold |
+| `dropdown_button`, `Dropdown` and `DropdownOption` | button 32, at least 148 wide; rows as `MenuRow` | Button outlined in `line_strong`, `wash_strong` while its list is open; the chosen option checked in the accent and bold, one that changes nothing now `text_disabled` |
 | `Card` | rows `s_16` by `s_12` | A heading (card heading role) and description over a box on `card` with a hairline |
 | `Keycap` | 12 px text | `wash_strong` block, muted text |
 | `field_frame`, `search_frame` | 32 | Rest: `wash` and `line` (a search box hides its line until something is typed); focused: `surface` and `signal_line` |
 | `Dialog`, `DialogButtons` | 420 or 520 wide | See below |
+
+In a settings row the title keeps at least a third of the width. The control gives way past that: a
+dropdown's or a button's text ends in "…", chips and a second control go onto another line.
 
 Text controls with nothing beside them to say what they act on (a settings row's View) are read
 with the row's title (`Button::in_row`). Every icon-only button has a tooltip and a screen reader

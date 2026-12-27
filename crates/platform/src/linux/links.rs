@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Shortcuts as Linux has them: symbolic links, which file managers make as "Link to X", and
 //! `.desktop` files of `Type=Link` (a link to a place, which a desktop's launchers also hold).
 

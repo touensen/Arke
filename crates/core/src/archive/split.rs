@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Split archives, read as one file.
 //!
 //! Two kinds of set exist, and both end up as a single `Read + Seek` the zip and 7z readers
@@ -12,58 +16,30 @@
 //! An ordinary zip only costs a read of its end record here, to see that it spans one disk. The
 //! sibling files are looked for only when that record says otherwise.
 
+use super::records::{CDFH_LEN, CDFH_SIG, Central, corrupt, le16, le32, le64};
 use super::{ArchiveError, ArchiveKind, ByteSplit, MAX_VOLUMES};
-use std::borrow::Cow;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Start of a zip's end of central directory record.
-const EOCD_SIG: u32 = 0x0605_4b50;
-const EOCD_LEN: usize = 22;
+pub(super) const EOCD_SIG: u32 = 0x0605_4b50;
+pub(super) const EOCD_LEN: usize = 22;
 /// Start of the zip64 end record, and its fixed length.
-const EOCD64_SIG: u32 = 0x0606_4b50;
-const EOCD64_LEN: usize = 56;
+pub(super) const EOCD64_SIG: u32 = 0x0606_4b50;
+pub(super) const EOCD64_LEN: usize = 56;
 /// Start of the zip64 end record locator, which sits right before the end record.
-const LOCATOR_SIG: u32 = 0x0706_4b50;
-const LOCATOR_LEN: usize = 20;
-/// Start of a central directory entry, and its fixed length.
-const CDFH_SIG: u32 = 0x0201_4b50;
-const CDFH_LEN: usize = 46;
+pub(super) const LOCATOR_SIG: u32 = 0x0706_4b50;
+pub(super) const LOCATOR_LEN: usize = 20;
 /// The first 4 bytes of the first disk of a split zip.
 const SPANNING_SIG: u32 = 0x0807_4b50;
 /// Where the end record is looked for: it is followed by a comment of at most 64 KiB, and the
 /// locator comes before it.
 const TAIL_WINDOW: u64 = 22 + 65_535 + 20;
-/// The zip64 extra field's id.
-const ZIP64_EXTRA_ID: u16 = 1;
 /// Volumes past a missing one that are looked for, so a gap in the middle of a set is told from
 /// a set that simply ends.
 const LOOKAHEAD: u32 = 16;
-
-fn array_at<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
-    bytes.get(at..at.checked_add(N)?)?.try_into().ok()
-}
-
-/// Little-endian reads; 0 past the end, so callers check the length first.
-fn le16(bytes: &[u8], at: usize) -> u16 {
-    array_at(bytes, at).map_or(0, u16::from_le_bytes)
-}
-
-fn le32(bytes: &[u8], at: usize) -> u32 {
-    array_at(bytes, at).map_or(0, u32::from_le_bytes)
-}
-
-fn le64(bytes: &[u8], at: usize) -> u64 {
-    array_at(bytes, at).map_or(0, u64::from_le_bytes)
-}
-
-fn corrupt(why: &'static str) -> ArchiveError {
-    ArchiveError::CorruptZip {
-        source: zip::result::ZipError::InvalidArchive(Cow::Borrowed(why)),
-    }
-}
 
 /// The files of a set, with where each begins in the one file they make.
 pub(super) struct Parts {
@@ -132,6 +108,12 @@ impl SplitFile {
             pos: 0,
             open: None,
         }
+    }
+
+    /// The files `paths` read as one, in that order.
+    #[cfg(windows)]
+    pub(super) fn joined(paths: Vec<PathBuf>) -> Result<Self, ArchiveError> {
+        Ok(Self::new(Arc::new(Parts::measure(paths)?), Arc::default()))
     }
 
     /// The same file, read from the start with nothing open (for another thread).
@@ -439,6 +421,11 @@ fn read_end_record<R: Read + Seek>(reader: &mut R) -> io::Result<Option<EndRecor
     Ok(None)
 }
 
+/// Whether the zip is the last disk of a split one.
+pub(super) fn is_spanned(file: &mut File) -> bool {
+    read_end_record(file).is_ok_and(|end| end.is_some_and(|end| end.disks() > 1))
+}
+
 /// The files of a split zip: `x.z01`, `x.z02`... and `archive` itself as the last disk.
 fn disk_paths(archive: &Path, disks: u32) -> Vec<PathBuf> {
     let name = archive
@@ -544,41 +531,6 @@ fn lowest_offset_on_first_disk(cd: &[u8]) -> Option<u32> {
     lowest
 }
 
-/// Reads fields off the front of a zip64 extra field.
-struct Fields<'a>(&'a [u8]);
-
-impl<'a> Fields<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8], ArchiveError> {
-        let (head, rest) = self
-            .0
-            .split_at_checked(n)
-            .ok_or_else(|| corrupt("zip64 field cut short"))?;
-        self.0 = rest;
-        Ok(head)
-    }
-}
-
-/// Splits an extra field block into its zip64 field (the data, without the header) and every
-/// other field, as they were.
-fn split_extra(extra: &[u8]) -> Result<(Option<&[u8]>, Vec<u8>), ArchiveError> {
-    let mut zip64 = None;
-    let mut others = Vec::new();
-    let mut at = 0;
-    while at < extra.len() {
-        let size = usize::from(le16(extra, at + 2));
-        let field = extra
-            .get(at..at + 4 + size)
-            .ok_or_else(|| corrupt("extra field cut short"))?;
-        if le16(field, 0) == ZIP64_EXTRA_ID && zip64.is_none() {
-            zip64 = field.get(4..);
-        } else {
-            others.extend_from_slice(field);
-        }
-        at += 4 + size;
-    }
-    Ok((zip64, others))
-}
-
 /// Rewrites a split zip's central directory so every entry is on disk 0: the local header offset
 /// becomes absolute (`starts[disk]` plus the offset on that disk, plus `first_shift` on disk 0),
 /// in a zip64 field when it doesn't fit 32 bits. `starts` holds where each disk begins and, last,
@@ -588,93 +540,24 @@ pub(super) fn rewrite_central_directory(
     starts: &[u64],
     first_shift: u64,
 ) -> Result<(Vec<u8>, u64), ArchiveError> {
-    let bad = || corrupt("bad central directory entry");
     let mut out = Vec::with_capacity(cd.len());
     let mut count = 0u64;
     let mut at = 0;
     while at < cd.len() {
-        let head = cd
-            .get(at..at + CDFH_LEN)
-            .filter(|head| le32(head, 0) == CDFH_SIG)
-            .ok_or_else(bad)?;
-        let name_len = usize::from(le16(head, 28));
-        let extra_len = usize::from(le16(head, 30));
-        let comment_len = usize::from(le16(head, 32));
-        let record_len = CDFH_LEN + name_len + extra_len + comment_len;
-        let record = cd.get(at..at + record_len).ok_or_else(bad)?;
-        let name = &record[CDFH_LEN..CDFH_LEN + name_len];
-        let extra = &record[CDFH_LEN + name_len..CDFH_LEN + name_len + extra_len];
-        let comment = &record[CDFH_LEN + name_len + extra_len..];
-
-        let (compressed, size) = (le32(head, 20), le32(head, 24));
-        let (disk16, offset32) = (le16(head, 34), le32(head, 42));
-        let mut disk = u64::from(disk16);
-        let mut offset = u64::from(offset32);
-        // The sizes stay as they were (in the zip64 field when they are there now).
-        let mut zip64 = Vec::new();
-        let mut others = None;
-        if compressed == u32::MAX || size == u32::MAX || offset32 == u32::MAX || disk16 == u16::MAX
-        {
-            let (field, rest) = split_extra(extra)?;
-            let mut fields = Fields(field.ok_or_else(bad)?);
-            if size == u32::MAX {
-                zip64.extend_from_slice(fields.take(8)?);
-            }
-            if compressed == u32::MAX {
-                zip64.extend_from_slice(fields.take(8)?);
-            }
-            if offset32 == u32::MAX {
-                offset = le64(fields.take(8)?, 0);
-            }
-            if disk16 == u16::MAX {
-                disk = u64::from(le32(fields.take(4)?, 0));
-            }
-            others = Some(rest);
-        }
-        let base = usize::try_from(disk)
+        let (entry, next) = Central::at(cd, at)?;
+        let base = usize::try_from(entry.disk)
             .ok()
             .filter(|&d| d + 1 < starts.len())
             .and_then(|d| starts.get(d))
             .ok_or_else(|| corrupt("entry on a disk that isn't there"))?;
-        let shift = if disk == 0 { first_shift } else { 0 };
+        let shift = if entry.disk == 0 { first_shift } else { 0 };
         let absolute = base
-            .checked_add(offset)
+            .checked_add(entry.offset)
             .and_then(|sum| sum.checked_add(shift))
-            .ok_or_else(bad)?;
-        let wide = absolute >= u64::from(u32::MAX);
-        if wide && others.is_none() {
-            others = Some(split_extra(extra)?.1);
-        }
-
-        let extra: Cow<'_, [u8]> = match others {
-            None => Cow::Borrowed(extra),
-            Some(others) => {
-                if wide {
-                    zip64.extend_from_slice(&absolute.to_le_bytes());
-                }
-                let mut rebuilt = Vec::with_capacity(others.len() + 4 + zip64.len());
-                if !zip64.is_empty() {
-                    rebuilt.extend_from_slice(&ZIP64_EXTRA_ID.to_le_bytes());
-                    let len = u16::try_from(zip64.len()).ok().ok_or_else(bad)?;
-                    rebuilt.extend_from_slice(&len.to_le_bytes());
-                    rebuilt.extend_from_slice(&zip64);
-                }
-                rebuilt.extend_from_slice(&others);
-                Cow::Owned(rebuilt)
-            }
-        };
-        let new_extra_len = u16::try_from(extra.len()).ok().ok_or_else(bad)?;
-        let new_offset = u32::try_from(absolute).unwrap_or(u32::MAX);
-        let mut head = head.to_vec();
-        head[30..32].copy_from_slice(&new_extra_len.to_le_bytes());
-        head[34..36].copy_from_slice(&0u16.to_le_bytes());
-        head[42..46].copy_from_slice(&new_offset.to_le_bytes());
-        out.extend_from_slice(&head);
-        out.extend_from_slice(name);
-        out.extend_from_slice(&extra);
-        out.extend_from_slice(comment);
+            .ok_or_else(|| corrupt("bad central directory entry"))?;
+        entry.write(absolute, &mut out)?;
         count += 1;
-        at += record_len;
+        at = next;
     }
     Ok((out, count))
 }
@@ -718,6 +601,7 @@ pub(super) fn end_records(count: u64, cd_len: u64, cd_offset: u64) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::records::ZIP64_EXTRA_ID;
     use super::*;
 
     /// A central directory entry for `name` on `disk` at `offset`, with `extra`.

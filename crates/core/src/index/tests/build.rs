@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Tests of building an index: walks, listings, refreshes and what is skipped.
 
 use std::sync::atomic::Ordering;
@@ -53,7 +57,7 @@ fn builds_from_a_listing_with_the_same_rules_and_walks_the_rest() {
             &BuildRules {
                 skip_build_dirs: true,
                 excluded: vec![PathBuf::from(r"c:\users\me\proj\SRC")],
-                max_items: None,
+                ..BuildRules::default()
             },
             list,
         )
@@ -415,7 +419,7 @@ fn partial_copies_wait_for_the_walk_to_grow() {
 /// A cloud placeholder file is marked in the index (the pruned bit, which otherwise only
 /// folders carry) and stays marked through a save and load, a refresh (a folder taken over and
 /// one listed again) and a merge of changes; a change seen since says what it is now, also
-/// through a saved overlay.
+/// in the delta.
 #[test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn cloud_placeholders_survive_save_refresh_and_merge() {
@@ -449,9 +453,9 @@ fn cloud_placeholders_survive_save_refresh_and_merge() {
         false,
     );
     let cancel = AtomicBool::new(false);
-    let clouds = |index: &Index, overlay: &Overlay| -> Vec<String> {
+    let clouds = |index: &Index, delta: Option<&Delta>| -> Vec<String> {
         let (items, unindexed) =
-            collect_under(index, Path::new(r"C:\"), overlay, false, &cancel).unwrap();
+            collect_under(index, Path::new(r"C:\"), delta, false, &cancel).unwrap();
         assert!(unindexed.is_empty(), "a placeholder isn't a pruned folder");
         let mut out: Vec<String> = items
             .into_iter()
@@ -461,14 +465,14 @@ fn cloud_placeholders_survive_save_refresh_and_merge() {
         out.sort();
         out
     };
-    let none = Overlay::default();
+    let none = None;
     let before = [r"kept\a.txt", r"listed\c.txt"];
-    assert_eq!(clouds(&index, &none), before);
+    assert_eq!(clouds(&index, none), before);
 
     let mut bytes = Vec::new();
     index.write_to(&mut bytes).unwrap();
     let loaded = Index::read_from(&mut bytes.as_slice()).unwrap();
-    assert_eq!(clouds(&loaded, &none), before, "saved and loaded");
+    assert_eq!(clouds(&loaded, none), before, "saved and loaded");
 
     let progress = BuildProgress::default();
     let refreshed = Index::refresh(
@@ -486,28 +490,27 @@ fn cloud_placeholders_survive_save_refresh_and_merge() {
         1,
         "kept was taken over"
     );
-    assert_eq!(clouds(&refreshed, &none), before, "refreshed");
+    assert_eq!(clouds(&refreshed, none), before, "refreshed");
 
     // Downloaded since, and another one freed up.
-    let mut overlay = Overlay::default();
-    overlay.record(
-        PathBuf::from(r"C:\kept\a.txt"),
-        Some(Seen::of(&file("a.txt"))),
-    );
-    overlay.record(
-        PathBuf::from(r"C:\kept\b.txt"),
-        Some(Seen::of(&cloud("b.txt"))),
-    );
-    let mut saved = Vec::new();
-    overlay.write_to(&mut saved).unwrap();
-    let overlay = Overlay::read_from(&mut saved.as_slice()).unwrap();
+    let changes: Changes = vec![
+        (
+            PathBuf::from(r"C:\kept\a.txt"),
+            Some(Seen::of(&file("a.txt"))),
+        ),
+        (
+            PathBuf::from(r"C:\kept\b.txt"),
+            Some(Seen::of(&cloud("b.txt"))),
+        ),
+    ];
+    let (refreshed, delta) = with_changes(refreshed, &changes);
     let after = [r"kept\b.txt", r"listed\c.txt"];
-    assert_eq!(clouds(&refreshed, &overlay), after, "with the changes");
+    assert_eq!(clouds(&refreshed, Some(&delta)), after, "with the changes");
     let merged = refreshed
-        .merged(&overlay, &BuildRules::default(), &cancel)
+        .merged(Some(&delta), None, &BuildRules::default(), &cancel)
         .unwrap()
         .index;
-    assert_eq!(clouds(&merged, &none), after, "changes merged");
+    assert_eq!(clouds(&merged, none), after, "changes merged");
 }
 
 /// OneDrive and Dropbox folders are cloud placeholders. Built from the MFT listing, which
@@ -574,14 +577,8 @@ fn listing_goes_into_cloud_placeholder_folders() {
         paths(&find(&index, "budget", 5, false)),
         [r"C:\OneDrive\budget.xlsx"]
     );
-    let (items, unindexed) = collect_under(
-        &index,
-        Path::new(r"C:\"),
-        &Overlay::default(),
-        false,
-        &cancel,
-    )
-    .unwrap();
+    let (items, unindexed) =
+        collect_under(&index, Path::new(r"C:\"), None, false, &cancel).unwrap();
     assert_eq!(unindexed, ["Unfilled"]);
     let mut clouds: Vec<String> = items
         .into_iter()

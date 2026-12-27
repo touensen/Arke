@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The integration API: one JSON interface for launchers and scripts (ALTRun, Listary, AutoHotkey,
 //! PowerShell) to read what Arke shows and ask it to open a folder or run a command. The format is
 //! documented in `docs/integration.md`; Arke has no code for any single tool.
@@ -16,16 +20,21 @@
 //! and is answered with its hits when they arrive, or `unavailable` after [`SEARCH_TIMEOUT`].
 
 use std::collections::{BTreeMap, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use arke_core::archive_path::in_archive;
+use arke_core::index_query::{Clock, Kind, NameMatch, Query};
+use arke_core::site::{Site, off_disk, site_of};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 use crate::explorer::Explorer;
 use crate::explorer::scope::Scope;
+use crate::text_input::TextInput;
 
 /// `arke.exe --api <json>`.
 pub(crate) const ARG: &str = "--api";
@@ -112,13 +121,49 @@ pub(crate) enum Request {
     Run {
         id: String,
     },
-    /// A search of the whole computer's index, as the This PC search runs it
-    Search {
-        /// Arke's own search syntax (`report ext:pdf`)
-        query: String,
-        /// Most hits to return, 1 to [`MAX_SEARCH_LIMIT`]
-        limit: usize,
+    Search(Search),
+    /// New text for the rename box that is open, which the user still confirms (#1879)
+    RenameText {
+        text: String,
+        /// Where the caret goes, in UTF-16 units; `None` for the end
+        caret: Option<usize>,
     },
+    /// Tests only, and only with `ARKE_TEST_COMMANDS` set: every window draws again from nothing
+    /// (`fresh_redraw.rs`). Not in `docs/integration.md`.
+    FreshRedraw,
+}
+
+/// A search of the whole computer's index, as the This PC search runs it, or of one folder and what
+/// is below it, as its Subfolders search does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Search {
+    /// Arke's own search syntax (`report ext:pdf`)
+    pub(crate) query: String,
+    /// Most hits to return, 1 to [`MAX_SEARCH_LIMIT`]
+    pub(crate) limit: usize,
+    /// Only below this folder (#953)
+    pub(crate) folder: Option<PathBuf>,
+    /// Only files or only folders (#953)
+    pub(crate) kind: Option<Kind>,
+}
+
+impl Search {
+    /// The query with [`Self::kind`] as the filter it stands for. In front, where nothing the
+    /// query leaves open (a quote) can swallow it.
+    fn text(&self) -> String {
+        match self.kind {
+            Some(Kind::File) => format!("file: {}", self.query),
+            Some(Kind::Folder) => format!("folder: {}", self.query),
+            None => self.query.clone(),
+        }
+    }
+}
+
+const fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::File => "file",
+        Kind::Folder => "folder",
+    }
 }
 
 /// How many hits a `search` returns when it doesn't say.
@@ -139,8 +184,10 @@ pub(crate) enum ErrorCode {
     UnsupportedVersion,
     /// `run` of a command that changes files
     NotAllowed,
-    /// `open` of a path that doesn't exist
+    /// `open` or `search` of a path that doesn't exist
     NotFound,
+    /// `rename_text` with no rename box open
+    NotRenaming,
     /// `arke.exe --api`: Arke is running but didn't answer in time, or isn't running for a
     /// request that needs it (`search`); `search`: the computer index is off or not built yet
     Unavailable,
@@ -154,6 +201,7 @@ impl ErrorCode {
             Self::UnsupportedVersion => "unsupported_version",
             Self::NotAllowed => "not_allowed",
             Self::NotFound => "not_found",
+            Self::NotRenaming => "not_renaming",
             Self::Unavailable => "unavailable",
         }
     }
@@ -223,6 +271,8 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Request, ApiError> {
             Some(_) => Err(bad("\"id\" is not a string")),
         },
         "search" => parse_search(object),
+        "rename_text" => parse_rename_text(object),
+        "fresh_redraw" if crate::fresh_redraw::enabled() => Ok(Request::FreshRedraw),
         other => Err(ApiError::new(
             ErrorCode::UnknownCommand,
             format!("unknown cmd \"{other}\""),
@@ -237,6 +287,12 @@ fn parse_search(object: &Map<String, Value>) -> Result<Request, ApiError> {
         None => return Err(bad("\"query\" is missing")),
         Some(_) => return Err(bad("\"query\" is not a string")),
     };
+    // Which items have a tag is known to the windows only, and no hits would say none has.
+    if !Query::parse(&query, Clock::default()).tags.is_empty() {
+        return Err(bad(
+            "\"query\" has a tag: filter, which only the search box takes",
+        ));
+    }
     let limit = match object.get("limit") {
         None | Some(Value::Null) => DEFAULT_SEARCH_LIMIT,
         // A larger one is cut, not refused.
@@ -249,17 +305,62 @@ fn parse_search(object: &Map<String, Value>) -> Result<Request, ApiError> {
         },
         Some(_) => return Err(bad("\"limit\" is not a number")),
     };
+    let folder = match object.get("path") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(path)) if !path.trim().is_empty() => Some(PathBuf::from(path)),
+        Some(Value::String(_)) => return Err(bad("\"path\" is empty")),
+        Some(_) => return Err(bad("\"path\" is not a string")),
+    };
     match object.get("scope") {
         None | Some(Value::Null) => {}
-        Some(Value::String(scope)) if scope == "computer" => {}
-        Some(Value::String(scope)) => {
-            return Err(bad(format!(
-                "\"scope\" \"{scope}\" is not supported, only \"computer\""
-            )));
-        }
+        Some(Value::String(scope)) => match (scope.as_str(), &folder) {
+            ("computer", None) | ("folder", Some(_)) => {}
+            ("computer", Some(_)) => {
+                return Err(bad("\"scope\" \"computer\" doesn't go with a \"path\""));
+            }
+            ("folder", None) => return Err(bad("\"scope\" \"folder\" needs a \"path\"")),
+            (other, _) => {
+                return Err(bad(format!(
+                    "\"scope\" \"{other}\" is not supported, only \"computer\" and \"folder\""
+                )));
+            }
+        },
         Some(_) => return Err(bad("\"scope\" is not a string")),
     }
-    Ok(Request::Search { query, limit })
+    let kind = match object.get("kind") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(kind)) if kind == kind_name(Kind::File) => Some(Kind::File),
+        Some(Value::String(kind)) if kind == kind_name(Kind::Folder) => Some(Kind::Folder),
+        Some(_) => return Err(bad("\"kind\" is not \"file\" or \"folder\"")),
+    };
+    Ok(Request::Search(Search {
+        query,
+        limit,
+        folder,
+        kind,
+    }))
+}
+
+fn parse_rename_text(object: &Map<String, Value>) -> Result<Request, ApiError> {
+    let text = match object.get("text") {
+        // A box of one line: a line break or tab can't be typed there either.
+        Some(Value::String(text)) if text.contains(char::is_control) => {
+            return Err(bad("\"text\" holds a control character"));
+        }
+        Some(Value::String(text)) => text.clone(),
+        None => return Err(bad("\"text\" is missing")),
+        Some(_) => return Err(bad("\"text\" is not a string")),
+    };
+    let caret = match object.get("caret") {
+        None | Some(Value::Null) => None,
+        Some(caret) => Some(
+            caret
+                .as_u64()
+                .and_then(|caret| usize::try_from(caret).ok())
+                .ok_or_else(|| bad("\"caret\" is not a whole number"))?,
+        ),
+    };
+    Ok(Request::RenameText { text, caret })
 }
 
 fn parse_open(object: &Map<String, Value>) -> Result<Request, ApiError> {
@@ -318,32 +419,36 @@ pub(crate) fn encode_request(request: &Request) -> String {
             "select": select,
         }),
         Request::Run { id } => json!({ "v": VERSION, "cmd": "run", "id": id }),
-        Request::Search { query, limit } => json!({
+        Request::Search(search) => json!({
             "v": VERSION,
             "cmd": "search",
-            "query": query,
-            "limit": limit,
-            "scope": "computer",
+            "query": search.query,
+            "limit": search.limit,
+            "path": search.folder.as_deref().map(Path::to_string_lossy),
+            "kind": search.kind.map(kind_name),
         }),
+        Request::RenameText { text, caret } => {
+            json!({ "v": VERSION, "cmd": "rename_text", "text": text, "caret": caret })
+        }
+        Request::FreshRedraw => json!({ "v": VERSION, "cmd": "fresh_redraw" }),
     };
     value.to_string()
 }
 
 /// A request from the command line with its relative path made absolute: it means the folder the
 /// command runs in, not the resident Arke's.
-pub(crate) fn absolute(request: Request) -> Request {
-    match request {
-        Request::Open {
-            path,
-            new_tab,
-            select,
-        } if !path.is_absolute() && !arke_core::remote::is_remote(&path) => Request::Open {
-            path: std::path::absolute(&path).unwrap_or(path),
-            new_tab,
-            select,
-        },
-        request => request,
+pub(crate) fn absolute(mut request: Request) -> Request {
+    if let Request::Open { path, .. }
+    | Request::Search(Search {
+        folder: Some(path), ..
+    }) = &mut request
+        && !path.is_absolute()
+        && !off_disk(path)
+        && let Ok(full) = std::path::absolute(&*path)
+    {
+        *path = full;
     }
+    request
 }
 
 // ─── Replies
@@ -373,7 +478,7 @@ pub(crate) fn is_error(reply: &[u8]) -> bool {
 /// The commands `run` takes, with their names in the current language.
 fn commands_json() -> Value {
     let commands: Vec<Value> = crate::commands::runnable()
-        .map(|c| json!({ "id": c.id, "name": c.label() }))
+        .map(|c| json!({ "id": c.id, "name": c.plain_label() }))
         .collect();
     json!({ "v": VERSION, "commands": commands })
 }
@@ -393,10 +498,33 @@ fn location_json(location: &Location) -> Value {
             }
             search
         }
+        Location::Archive { file, inside } => json!({
+            "kind": "archive",
+            "path": file.to_string_lossy(),
+            "inside": inside,
+        }),
         Location::Home => json!({ "kind": "home" }),
         Location::RecycleBin => json!({ "kind": "recycle_bin" }),
         Location::Other => json!({ "kind": "other" }),
     }
+}
+
+/// An open rename box: `extension` only when the box leaves one out.
+fn rename_json(rename: &RenameState) -> Value {
+    let RenameState {
+        text,
+        selected,
+        extension,
+    } = rename;
+    let units = |at: usize| text[..at].encode_utf16().count();
+    let mut value = json!({
+        "text": text,
+        "selection": [units(selected.start), units(selected.end)],
+    });
+    if !extension.is_empty() {
+        value["extension"] = json!(extension);
+    }
+    value
 }
 
 /// The `state` reply: windows front to back, the first being the one used last. Without
@@ -424,10 +552,17 @@ pub(crate) fn state_json(snapshot: &Snapshot, selection: bool) -> Value {
                             if selection {
                                 value["selection"] = json!(pane.selection);
                             }
+                            if let Some(rename) = &pane.rename {
+                                value["rename"] = rename_json(rename);
+                            }
                             value
                         })
                         .collect();
-                    json!({ "active": t == window.active_tab, "panes": panes })
+                    let mut value = json!({ "active": t == window.active_tab, "panes": panes });
+                    if tab.beside {
+                        value["beside"] = json!(true);
+                    }
+                    value
                 })
                 .collect();
             json!({ "hwnd": hwnd_text(window.hwnd), "active": w == 0, "tabs": tabs })
@@ -462,13 +597,23 @@ pub(crate) enum Action {
         target: Target,
         id: &'static str,
     },
+    /// [`Request::RenameText`], the caret as a byte offset in `text`
+    RenameText {
+        target: Target,
+        text: String,
+        caret: usize,
+    },
+    /// [`Request::FreshRedraw`]
+    FreshRedraw,
 }
 
 /// What a path is, as far as could be told in time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Probe {
     Folder,
     File,
+    /// A path through an archive file, or one with a separator behind it: this place in it
+    Archive(PathBuf),
     Missing,
     /// Not told in time, not readable, or a remote location: opening it tells
     Unknown,
@@ -478,10 +623,19 @@ pub(crate) enum Probe {
 pub(crate) trait Env {
     fn snapshot(&self) -> Snapshot;
     fn probe(&self, path: &Path) -> Probe;
-    /// The best `limit` items of the whole computer's index that match `query`, in the order the
-    /// This PC search shows them. Runs on the thread that answers (never the UI thread's own
-    /// work), so it must not touch GPUI.
-    fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>, ApiError>;
+    /// The best items that match, in the order the This PC (or Subfolders) search shows them. Runs
+    /// on the thread that answers (never the UI thread's own work), so it must not touch GPUI.
+    fn search(&self, search: &Search) -> Result<Found, ApiError>;
+}
+
+/// What a `search` found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Found {
+    pub(crate) hits: Vec<Hit>,
+    /// More items match than `hits` has, or not everything was looked through in time
+    pub(crate) more: bool,
+    /// How many match in all; `None` when that isn't known
+    pub(crate) total: Option<usize>,
 }
 
 /// One item a `search` found.
@@ -494,8 +648,9 @@ pub(crate) struct Hit {
 }
 
 /// The `search` reply.
-fn search_json(hits: &[Hit]) -> Value {
-    let hits: Vec<Value> = hits
+fn search_json(found: &Found) -> Value {
+    let hits: Vec<Value> = found
+        .hits
         .iter()
         .map(|hit| {
             json!({
@@ -505,7 +660,7 @@ fn search_json(hits: &[Hit]) -> Value {
             })
         })
         .collect();
-    json!({ "v": VERSION, "hits": hits })
+    json!({ "v": VERSION, "hits": hits, "more": found.more, "total": found.total })
 }
 
 /// A reply and the work it promised.
@@ -537,7 +692,8 @@ fn respond(
     match request {
         Request::State { selection } => Ok((state_json(&env.snapshot(), selection), None)),
         Request::Commands => Ok((commands_json(), None)),
-        Request::Search { query, limit } => {
+        Request::FreshRedraw => Ok((ok_json(), Some(Action::FreshRedraw))),
+        Request::Search(search) => {
             // A `WM_COPYDATA` is answered in the window procedure, on the UI thread, which a
             // query must never hold: only the pipe (`arke.exe --api`) searches.
             if matches!(target, Target::Window(_)) {
@@ -546,23 +702,31 @@ fn respond(
                     "search is not answered over WM_COPYDATA, use arke.exe --api or its pipe",
                 ));
             }
-            Ok((search_json(&env.search(&query, limit)?), None))
+            if let Some(folder) = &search.folder {
+                if !folder.is_absolute() || off_disk(folder) {
+                    return Err(bad(
+                        "\"path\" is not the full path of a folder on this computer or a share",
+                    ));
+                }
+                match env.probe(folder) {
+                    Probe::Missing => return Err(missing(folder)),
+                    Probe::File | Probe::Archive(_) => return Err(bad("\"path\" is not a folder")),
+                    Probe::Folder | Probe::Unknown => {}
+                }
+            }
+            Ok((search_json(&env.search(&search)?), None))
         }
+        Request::RenameText { text, caret } => rename_text(&env.snapshot(), target, text, caret),
         Request::Open {
             path,
             new_tab,
             mut select,
         } => {
-            if !path.is_absolute() && !arke_core::remote::is_remote(&path) {
+            if !path.is_absolute() && !off_disk(&path) {
                 return Err(bad("\"path\" is not a full path"));
             }
             let path = match env.probe(&path) {
-                Probe::Missing => {
-                    return Err(ApiError::new(
-                        ErrorCode::NotFound,
-                        format!("{} does not exist", path.display()),
-                    ));
-                }
+                Probe::Missing => return Err(missing(&path)),
                 // A file: its folder, with it selected.
                 Probe::File => {
                     let parts = path.parent().map(Path::to_path_buf).zip(
@@ -577,6 +741,7 @@ fn respond(
                         None => path,
                     }
                 }
+                Probe::Archive(place) => place,
                 Probe::Folder | Probe::Unknown => path,
             };
             Ok((
@@ -613,6 +778,56 @@ fn respond(
     }
 }
 
+fn missing(path: &Path) -> ApiError {
+    ApiError::new(
+        ErrorCode::NotFound,
+        format!("{} does not exist", path.display()),
+    )
+}
+
+/// Checks a [`Request::RenameText`] against the pane it is for: the active one of the window.
+fn rename_text(
+    snapshot: &Snapshot,
+    target: Target,
+    text: String,
+    caret: Option<usize>,
+) -> Result<(Value, Option<Action>), ApiError> {
+    let rename = snapshot
+        .window(target)
+        .and_then(WindowState::active_pane)
+        .and_then(|pane| pane.rename.as_ref())
+        .ok_or_else(|| ApiError::new(ErrorCode::NotRenaming, "no item is being renamed"))?;
+    // What the box takes when typed into: a name with the extension it leaves out.
+    let room = arke_core::path::NAME_MAX.saturating_sub(rename.extension.len());
+    if text.encode_utf16().count() > room {
+        return Err(bad(format!("\"text\" is longer than {room} characters")));
+    }
+    let caret = byte_at(&text, caret);
+    Ok((
+        ok_json(),
+        Some(Action::RenameText {
+            target,
+            text,
+            caret,
+        }),
+    ))
+}
+
+/// The byte where the `units`th UTF-16 unit of `text` starts (the character's own start for one
+/// in the middle of a pair), its end past the last one or with none given.
+fn byte_at(text: &str, units: Option<usize>) -> usize {
+    let Some(units) = units else {
+        return text.len();
+    };
+    let mut before = 0;
+    text.char_indices()
+        .find(|(_, c)| {
+            before += c.len_utf16();
+            before > units
+        })
+        .map_or(text.len(), |(at, _)| at)
+}
+
 /// The live state: the windows this process published, in Z-order.
 struct Live;
 
@@ -629,32 +844,103 @@ impl Env for Live {
 
     /// Asks the index on a helper thread of its own, so a slow query can't hold the caller (a
     /// window procedure, a pipe thread) past [`SEARCH_TIMEOUT`]; the query is told to stop then.
-    fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>, ApiError> {
+    fn search(&self, search: &Search) -> Result<Found, ApiError> {
+        let (query, limit) = (search.text(), search.limit);
+        if let Some(folder) = &search.folder {
+            let index: arke_core::search::TreeSource = Arc::new(crate::global_search::indexed_tree);
+            return Ok(search_below(
+                Arc::new(arke_core::fs::RealFs),
+                Some(index),
+                folder,
+                &query,
+                limit,
+            ));
+        }
         let unavailable = |why: &str| ApiError::new(ErrorCode::Unavailable, why);
         let (tx, rx) = flume::bounded(1);
         let cancel = Arc::new(AtomicBool::new(false));
-        let (owned, flag) = (query.to_owned(), Arc::clone(&cancel));
+        let flag = Arc::clone(&cancel);
         std::thread::Builder::new()
             .name("api-search".into())
             .spawn(move || {
-                let _ = tx.send(crate::global_search::search_published(&owned, limit, &flag));
+                let _ = tx.send(crate::global_search::search_published(&query, limit, &flag));
             })
             .map_err(|e| unavailable(&format!("could not start the search: {e}")))?;
         let Ok(found) = rx.recv_timeout(SEARCH_TIMEOUT) else {
             cancel.store(true, Ordering::Relaxed);
             return Err(unavailable("the search did not finish in time"));
         };
-        match found {
-            Ok(hits) => Ok(hits
-                .into_iter()
-                .map(|hit| Hit {
-                    size: (!hit.is_dir).then_some(hit.size),
-                    path: hit.path,
-                    is_dir: hit.is_dir,
-                })
-                .collect()),
-            Err(why) => Err(unavailable(why.message())),
+        let (hits, total) = found.map_err(|why| unavailable(why.message()))?;
+        let hits: Vec<Hit> = hits
+            .into_iter()
+            .map(|hit| Hit {
+                size: (!hit.is_dir).then_some(hit.size),
+                path: hit.path,
+                is_dir: hit.is_dir,
+            })
+            .collect();
+        Ok(Found {
+            more: total != Some(hits.len()),
+            total,
+            hits,
+        })
+    }
+}
+
+/// The Subfolders search of `folder`: from the index where it covers the folder, from the disk
+/// where it doesn't. What was found when [`SEARCH_TIMEOUT`] is up is the answer, with more to come.
+fn search_below(
+    fs: Arc<dyn arke_core::fs::Fs>,
+    index: Option<arke_core::search::TreeSource>,
+    folder: &Path,
+    query: &str,
+    limit: usize,
+) -> Found {
+    let (tx, rx) = flume::unbounded();
+    let sink: arke_core::search::SearchSink = Arc::new(move |results| {
+        let _ = tx.send(results);
+    });
+    // Dropped at the end, which stops what still runs.
+    let service = arke_core::search::SearchService::with_index(fs, sink, index);
+    let query = Query {
+        names: NameMatch::Exact,
+        ..Query::parse(query, crate::platform::sys::clock())
+    };
+    service.start_parsed(folder.to_path_buf(), false, query);
+    let deadline = Instant::now() + SEARCH_TIMEOUT;
+    let mut last = None;
+    while let Ok(results) = rx.recv_deadline(deadline) {
+        let done = !results.searching;
+        last = Some(results);
+        if done {
+            break;
         }
+    }
+    let Some(results) = last else {
+        return Found {
+            more: true,
+            ..Found::default()
+        };
+    };
+    let hits: Vec<Hit> = results
+        .hits
+        .iter()
+        .take(limit)
+        .map(|hit| {
+            let is_dir = hit.entry.is_dir_like();
+            Hit {
+                path: folder.join(&*hit.rel),
+                is_dir,
+                size: (!is_dir).then_some(hit.entry.size),
+            }
+        })
+        .collect();
+    let all = !results.searching && !results.truncated;
+    let matched = results.matched as usize;
+    Found {
+        more: !all || matched > hits.len(),
+        total: all.then_some(matched),
+        hits,
     }
 }
 
@@ -670,7 +956,7 @@ impl Env for NotRunning {
         probe(path)
     }
 
-    fn search(&self, _: &str, _: usize) -> Result<Vec<Hit>, ApiError> {
+    fn search(&self, _: &Search) -> Result<Found, ApiError> {
         // The computer index lives in a running Arke (and `arke.exe --api` never reads it).
         Err(ApiError::new(ErrorCode::Unavailable, "Arke is not running"))
     }
@@ -690,7 +976,7 @@ pub(crate) fn serve(request: &[u8], target: Target, queue: &flume::Sender<Action
 /// What `path` is. Checked on a helper thread so a share that stopped answering can't hold the
 /// caller (the window procedure) longer than [`PROBE_TIMEOUT`].
 pub(crate) fn probe(path: &Path) -> Probe {
-    if arke_core::remote::is_remote(path) {
+    if off_disk(path) {
         return Probe::Unknown;
     }
     let (tx, rx) = flume::bounded(1);
@@ -698,11 +984,19 @@ pub(crate) fn probe(path: &Path) -> Probe {
     let spawned = std::thread::Builder::new()
         .name("api-probe".into())
         .spawn(move || {
+            // `C:\docs\pack.zip\`: the archive as a folder, where `C:\docs\pack.zip` is the file.
+            let as_folder = arke_core::path::ends_with_separator(&owned);
+            let place = || crate::explorer::enter::place_through(&owned).map(Probe::Archive);
             let found = match std::fs::metadata(&owned) {
                 Ok(meta) if meta.is_dir() => Probe::Folder,
-                Ok(_) => Probe::File,
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Probe::Missing,
-                Err(_) => Probe::Unknown,
+                Ok(_) => as_folder.then(place).flatten().unwrap_or(Probe::File),
+                Err(err) => place().unwrap_or_else(|| {
+                    if err.kind() == std::io::ErrorKind::NotFound {
+                        Probe::Missing
+                    } else {
+                        Probe::Unknown
+                    }
+                }),
             };
             let _ = tx.send(found);
         });
@@ -725,6 +1019,13 @@ pub(crate) enum Location {
         path: Option<PathBuf>,
         query: String,
     },
+    /// A folder in an archive: it has no path another program could open
+    Archive {
+        /// The archive file
+        file: PathBuf,
+        /// Where in it, `/` between the names; empty at its top
+        inside: String,
+    },
     Home,
     RecycleBin,
     /// Settings, What's new and other pages
@@ -744,12 +1045,26 @@ pub(crate) struct PaneState {
     pub(crate) location: Location,
     /// Full paths (URLs on a server)
     pub(crate) selection: Vec<String>,
+    /// The rename box, while one is open
+    pub(crate) rename: Option<RenameState>,
+}
+
+/// An open rename box (#1879).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RenameState {
+    pub(crate) text: String,
+    /// The bytes selected in it (empty: the caret)
+    pub(crate) selected: Range<usize>,
+    /// The extension left out of the box, with its dot; empty when it holds the whole name
+    pub(crate) extension: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TabState {
     pub(crate) panes: Vec<PaneState>,
     pub(crate) active_pane: usize,
+    /// It is the one shown on the other side of a window in two sides.
+    pub(crate) beside: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -759,21 +1074,42 @@ pub(crate) struct WindowState {
     pub(crate) active_tab: usize,
 }
 
+impl WindowState {
+    fn active_pane(&self) -> Option<&PaneState> {
+        let tab = self.tabs.get(self.active_tab)?;
+        tab.panes.get(tab.active_pane)
+    }
+}
+
 /// The windows a reply describes.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Snapshot {
     pub(crate) windows: Vec<Arc<WindowState>>,
 }
 
+impl Snapshot {
+    /// The window a request is for (see [`Target`]).
+    fn window(&self, target: Target) -> Option<&WindowState> {
+        let sent_to = match target {
+            Target::Window(hwnd) => self.windows.iter().find(|w| w.hwnd == hwnd),
+            Target::LastUsed => None,
+        };
+        sent_to.or_else(|| self.windows.first()).map(Arc::as_ref)
+    }
+}
+
 /// A pane as a window renders it, for [`publish`].
 pub(crate) struct PaneInput<'a> {
     pub(crate) explorer: &'a Explorer,
     pub(crate) page: Option<Page>,
+    /// The rename box, while one is open: what it holds, and the extension left out of it.
+    pub(crate) rename: Option<(&'a TextInput, &'a str)>,
 }
 
 pub(crate) struct TabInput<'a> {
     pub(crate) panes: Vec<PaneInput<'a>>,
     pub(crate) active_pane: usize,
+    pub(crate) beside: bool,
 }
 
 /// What a pane's state is made from. Every frame compares it with the pane in place
@@ -790,6 +1126,8 @@ struct PaneKey {
     entries: (u64, u64),
     /// Search results shown: see [`SearchKey`].
     search: Option<SearchKey>,
+    /// The rename box, compared in place.
+    rename: Option<RenameState>,
 }
 
 /// Search results shown: the hits (by address), the cursor, whether the user picked a
@@ -849,6 +1187,7 @@ impl PaneKey {
             selection: explorer.selection.revision(),
             entries: entries_key(explorer),
             search: search_key(explorer),
+            rename: rename_of(pane),
         }
     }
 
@@ -859,14 +1198,30 @@ impl PaneKey {
             && self.entries == entries_key(explorer)
             && self.search == search_key(explorer)
             && self.spot.is(pane)
+            && match (&self.rename, pane.rename) {
+                (None, None) => true,
+                (Some(was), Some((input, extension))) => {
+                    was.text == input.text()
+                        && was.selected == input.selection()
+                        && was.extension == extension
+                }
+                _ => false,
+            }
     }
+}
+
+#[derive(Debug)]
+struct TabKey {
+    active_pane: usize,
+    beside: bool,
+    panes: Vec<PaneKey>,
 }
 
 #[derive(Debug)]
 struct WindowKey {
     hwnd: isize,
     active_tab: usize,
-    tabs: Vec<(usize, Vec<PaneKey>)>,
+    tabs: Vec<TabKey>,
 }
 
 impl WindowKey {
@@ -876,7 +1231,11 @@ impl WindowKey {
             active_tab,
             tabs: tabs
                 .iter()
-                .map(|tab| (tab.active_pane, tab.panes.iter().map(PaneKey::of).collect()))
+                .map(|tab| TabKey {
+                    active_pane: tab.active_pane,
+                    beside: tab.beside,
+                    panes: tab.panes.iter().map(PaneKey::of).collect(),
+                })
                 .collect(),
         }
     }
@@ -886,18 +1245,16 @@ impl WindowKey {
         self.hwnd == hwnd
             && self.active_tab == active_tab
             && self.tabs.len() == tabs.len()
-            && self
-                .tabs
-                .iter()
-                .zip(tabs)
-                .all(|((active_pane, panes), tab)| {
-                    *active_pane == tab.active_pane
-                        && panes.len() == tab.panes.len()
-                        && panes
-                            .iter()
-                            .zip(&tab.panes)
-                            .all(|(key, pane)| key.matches(pane))
-                })
+            && self.tabs.iter().zip(tabs).all(|(was, tab)| {
+                was.active_pane == tab.active_pane
+                    && was.beside == tab.beside
+                    && was.panes.len() == tab.panes.len()
+                    && was
+                        .panes
+                        .iter()
+                        .zip(&tab.panes)
+                        .all(|(key, pane)| key.matches(pane))
+            })
     }
 }
 
@@ -911,7 +1268,7 @@ static WINDOWS: Mutex<BTreeMap<u64, Published>> = Mutex::new(BTreeMap::new());
 
 /// The pane is showing search results.
 fn searching(explorer: &Explorer) -> bool {
-    explorer.search.mode && !explorer.query.trim().is_empty()
+    explorer.searching() && !explorer.query.trim().is_empty()
 }
 
 fn location_of(pane: &PaneInput<'_>) -> Location {
@@ -923,15 +1280,33 @@ fn location_of(pane: &PaneInput<'_>) -> Location {
     }
     let explorer = pane.explorer;
     if searching(explorer) {
+        let path = search_root(explorer);
+        if path.is_some_and(in_archive) {
+            return Location::Other;
+        }
         return Location::Search {
-            path: search_root(explorer).map(Path::to_path_buf),
+            path: path.map(Path::to_path_buf),
             query: explorer.query.clone(),
         };
     }
-    match explorer.display_path() {
-        Some(path) if arke_core::remote::is_remote(path) => Location::Remote(remote_text(path)),
-        Some(path) => Location::Folder(path.to_path_buf()),
-        None => Location::Other,
+    let Some(path) = explorer.display_path() else {
+        return Location::Other;
+    };
+    match site_of(path) {
+        Site::Disk => Location::Folder(path.to_path_buf()),
+        Site::Server(url) => Location::Remote(url.to_string()),
+        Site::Archive(place) => {
+            // Through every archive, for one in another: as the path bar shows it.
+            let shown = place.shown();
+            let inside = shown.strip_prefix(place.file()).unwrap_or(&shown);
+            Location::Archive {
+                file: place.file().to_path_buf(),
+                inside: inside
+                    .to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
+            }
+        }
+        Site::Unknown => Location::Other,
     }
 }
 
@@ -948,20 +1323,20 @@ fn search_root(explorer: &Explorer) -> Option<&Path> {
     }
 }
 
-/// A server location as its URL.
-fn remote_text(path: &Path) -> String {
-    arke_core::remote::RemoteUrl::from_path(path).map_or_else(
-        || path.to_string_lossy().into_owned(),
-        |url| url.to_string(),
-    )
+/// A path as replies give it: a server location as its URL.
+fn path_text(path: &Path) -> String {
+    match site_of(path) {
+        Site::Server(url) => url.to_string(),
+        Site::Disk | Site::Archive(_) | Site::Unknown => path.to_string_lossy().into_owned(),
+    }
 }
 
-fn path_text(path: &Path) -> String {
-    if arke_core::remote::is_remote(path) {
-        remote_text(path)
-    } else {
-        path.to_string_lossy().into_owned()
-    }
+fn rename_of(pane: &PaneInput<'_>) -> Option<RenameState> {
+    pane.rename.map(|(input, extension)| RenameState {
+        text: input.text().to_owned(),
+        selected: input.selection(),
+        extension: extension.to_owned(),
+    })
 }
 
 /// The listing's generation and version (see [`PaneKey::entries`]).
@@ -991,13 +1366,16 @@ fn search_key(explorer: &Explorer) -> Option<SearchKey> {
 }
 
 /// The selection as full paths: the items selected in list order, or in a search the results
-/// selected (as the menus take them).
+/// selected (as the menus take them). None in an archive, whose items have no path to give.
 fn selection_of(pane: &PaneInput<'_>) -> Vec<String> {
     if pane.page.is_some() {
         return Vec::new();
     }
     let explorer = pane.explorer;
     if searching(explorer) {
+        if search_root(explorer).is_some_and(in_archive) {
+            return Vec::new();
+        }
         return explorer
             .selected_hits()
             .iter()
@@ -1008,6 +1386,9 @@ fn selection_of(pane: &PaneInput<'_>) -> Vec<String> {
     let Some(model) = explorer.model.as_ref().filter(|_| !selection.is_empty()) else {
         return Vec::new();
     };
+    if in_archive(&model.path) {
+        return Vec::new();
+    }
     let mut names: Vec<&Arc<str>> = model
         .entries
         .iter()
@@ -1054,12 +1435,14 @@ pub(crate) fn window_state(hwnd: isize, active_tab: usize, tabs: &[TabInput<'_>]
             .iter()
             .map(|tab| TabState {
                 active_pane: tab.active_pane,
+                beside: tab.beside,
                 panes: tab
                     .panes
                     .iter()
                     .map(|pane| PaneState {
                         location: location_of(pane),
                         selection: selection_of(pane),
+                        rename: rename_of(pane),
                     })
                     .collect(),
             })
@@ -1167,17 +1550,17 @@ mod tests {
         }
 
         fn probe(&self, _: &Path) -> Probe {
-            self.probe
+            self.probe.clone()
         }
 
-        fn search(&self, _: &str, _: usize) -> Result<Vec<Hit>, ApiError> {
-            Ok(Vec::new())
+        fn search(&self, _: &Search) -> Result<Found, ApiError> {
+            Ok(Found::default())
         }
     }
 
     /// A computer index of a few items, which notes what it was asked and on which thread.
     struct FakeIndex {
-        asked: Mutex<Vec<(String, usize, std::thread::ThreadId)>>,
+        asked: Mutex<Vec<(Search, std::thread::ThreadId)>>,
         /// `Err` for an index that is off or still being built
         index: Result<Vec<Hit>, &'static str>,
     }
@@ -1191,12 +1574,16 @@ mod tests {
             Probe::Unknown
         }
 
-        fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>, ApiError> {
+        fn search(&self, search: &Search) -> Result<Found, ApiError> {
             self.asked
                 .lock()
-                .push((query.to_owned(), limit, std::thread::current().id()));
+                .push((search.clone(), std::thread::current().id()));
             match &self.index {
-                Ok(hits) => Ok(hits.iter().take(limit).cloned().collect()),
+                Ok(hits) => Ok(Found {
+                    hits: hits.iter().take(search.limit).cloned().collect(),
+                    more: hits.len() > search.limit,
+                    total: Some(hits.len()),
+                }),
                 Err(why) => Err(ApiError::new(ErrorCode::Unavailable, *why)),
             }
         }
@@ -1302,6 +1689,7 @@ mod tests {
             r#"{"v":1,"cmd":"search","query":""}"#,
             r#"{"v":1,"cmd":"search","query":"  "}"#,
             r#"{"v":1,"cmd":"search","query":5}"#,
+            r#"{"v":1,"cmd":"search","query":"report tag:work"}"#,
             r#"{"v":1,"cmd":"search","query":"a","limit":0}"#,
             r#"{"v":1,"cmd":"search","query":"a","limit":-3}"#,
             r#"{"v":1,"cmd":"search","query":"a","limit":2.5}"#,
@@ -1314,6 +1702,10 @@ mod tests {
         assert_eq!(code(r#"{"v":2,"cmd":"state"}"#), "unsupported_version");
         assert_eq!(code(r#"{"v":0}"#), "unsupported_version");
         assert_eq!(code(r#"{"v":1,"cmd":"explode"}"#), "unknown_command");
+        // The test command is there only in a process started for tests.
+        if !crate::fresh_redraw::enabled() {
+            assert_eq!(code(r#"{"v":1,"cmd":"fresh_redraw"}"#), "unknown_command");
+        }
         assert_eq!(
             code(r#"{"v":1,"cmd":"run","id":"no_such_thing"}"#),
             "unknown_command"
@@ -1356,6 +1748,17 @@ mod tests {
                 select: vec!["report.docx".into()],
             })
         );
+        // A path through an archive: the place in it.
+        let place = PathBuf::from("archive://C:/work/a.zip!/in");
+        let (_, action) = reply(
+            r#"{"v":1,"cmd":"open","path":"C:\\work\\a.zip\\in"}"#,
+            Probe::Archive(place.clone()),
+        );
+        let opened = match action {
+            Some(Action::Open { path, .. }) => Some(path),
+            _ => None,
+        };
+        assert_eq!(opened, Some(place));
         // A share that doesn't answer in time is opened as it is.
         let (value, action) = reply(
             r#"{"v":1,"cmd":"open","path":"\\\\nas\\x"}"#,
@@ -1381,6 +1784,7 @@ mod tests {
         );
         for blocked in [
             "paste",
+            "paste_shortcut",
             "delete",
             "delete_permanently",
             "new_folder",
@@ -1433,8 +1837,10 @@ mod tests {
                     panes: vec![PaneState {
                         location,
                         selection: Vec::new(),
+                        rename: None,
                     }],
                     active_pane: 0,
+                    beside: false,
                 }],
                 active_tab: 0,
             })
@@ -1489,6 +1895,14 @@ mod tests {
             json!({ "kind": "recycle_bin" })
         );
         assert_eq!(location_json(&Location::Other), json!({ "kind": "other" }));
+        let archive = Location::Archive {
+            file: PathBuf::from("pack.zip"),
+            inside: String::from("photos/2024"),
+        };
+        assert_eq!(
+            location_json(&archive),
+            json!({ "kind": "archive", "path": "pack.zip", "inside": "photos/2024" })
+        );
     }
 
     #[test]
@@ -1505,9 +1919,20 @@ mod tests {
             Request::Run {
                 id: "refresh".into(),
             },
-            Request::Search {
-                query: "報告 ext:pdf".into(),
-                limit: 7,
+            whole_computer("報告 ext:pdf", 7),
+            Request::Search(Search {
+                query: "x".into(),
+                limit: 1,
+                folder: Some(PathBuf::from(r"D:\工作 a")),
+                kind: Some(Kind::Folder),
+            }),
+            Request::RenameText {
+                text: "報告.docx".into(),
+                caret: Some(2),
+            },
+            Request::RenameText {
+                text: String::new(),
+                caret: None,
             },
         ] {
             assert_eq!(parse(encode_request(&request).as_bytes()), Ok(request));
@@ -1528,17 +1953,31 @@ mod tests {
             "{}",
             path.display()
         );
+        let Request::Search(search) = absolute(Request::Search(Search {
+            query: "x".into(),
+            limit: 1,
+            folder: Some(PathBuf::from("sub")),
+            kind: None,
+        })) else {
+            panic!("still a search");
+        };
+        assert_eq!(search.folder, Some(path));
+        assert_eq!(absolute(whole_computer("x", 1)), whole_computer("x", 1));
+    }
+
+    fn whole_computer(query: &str, limit: usize) -> Request {
+        Request::Search(Search {
+            query: query.into(),
+            limit,
+            folder: None,
+            kind: None,
+        })
     }
 
     #[test]
     fn search_requests_parse_with_defaults_and_a_capped_limit() {
         let search = |json: &str| parse(json.as_bytes());
-        let request = |query: &str, limit: usize| -> Result<Request, ApiError> {
-            Ok(Request::Search {
-                query: query.into(),
-                limit,
-            })
-        };
+        let request = |query: &str, limit: usize| Ok(whole_computer(query, limit));
         assert_eq!(
             search(r#"{"v":1,"cmd":"search","query":"report ext:pdf"}"#),
             request("report ext:pdf", 50)
@@ -1602,13 +2041,203 @@ mod tests {
                     { "path": r"C:\docs\report.pdf", "is_dir": false, "size": 12345 },
                     { "path": r"C:\docs\reports", "is_dir": true, "size": null },
                 ],
+                "more": false,
+                "total": 2,
             })
         );
-        // Nothing found is an empty list, not an error.
-        let empty = search_json(&[]);
-        assert_eq!(empty, json!({ "v": 1, "hits": [] }));
-        assert_eq!(index.asked.lock()[0].0, "report");
-        assert_eq!(index.asked.lock()[0].1, 50);
+        // Nothing found is an empty list, not an error; a total that isn't known is null.
+        let empty = search_json(&Found::default());
+        assert_eq!(
+            empty,
+            json!({ "v": 1, "hits": [], "more": false, "total": null })
+        );
+        let asked = index.asked.lock()[0].0.clone();
+        assert_eq!(Request::Search(asked), whole_computer("report", 50));
+    }
+
+    /// A folder to search below and what to look for (#953): checked before anything is searched.
+    #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
+    fn a_search_can_be_of_one_folder_and_one_kind() {
+        let search = |rest: &str| {
+            parse(format!(r#"{{"v":1,"cmd":"search","query":"a \"b",{rest}}}"#).as_bytes())
+        };
+        let Ok(Request::Search(found)) =
+            search(r#""path":"D:\\Work","scope":"folder","kind":"file""#)
+        else {
+            panic!("a search");
+        };
+        assert_eq!(found.folder, Some(PathBuf::from(r"D:\Work")));
+        assert_eq!(found.kind, Some(Kind::File));
+        // An open quote in the query doesn't take the filter along.
+        let parsed = Query::parse(&found.text(), arke_core::index_query::Clock::default());
+        assert_eq!(parsed.kind, Some(Kind::File));
+        for wrong in [
+            r#""path":"""#,
+            r#""path":3"#,
+            r#""path":"D:\\Work","scope":"computer""#,
+            r#""scope":"folder""#,
+            r#""scope":"drive""#,
+            r#""kind":"image""#,
+            r#""kind":true"#,
+        ] {
+            assert_eq!(
+                search(wrong).map_err(|e| e.code),
+                Err(ErrorCode::BadRequest),
+                "{wrong}"
+            );
+        }
+        let below = |path: &str, probe: Probe| {
+            let request = format!(r#"{{"v":1,"cmd":"search","query":"a","path":"{path}"}}"#);
+            let (value, _) = reply(&request, probe);
+            value["error"]["code"].as_str().map(str::to_owned)
+        };
+        assert_eq!(below(r"D:\\Work", Probe::Folder), None);
+        assert_eq!(
+            below(r"D:\\Work", Probe::Missing).as_deref(),
+            Some("not_found")
+        );
+        assert_eq!(
+            below(r"D:\\a.txt", Probe::File).as_deref(),
+            Some("bad_request")
+        );
+        assert_eq!(below("Work", Probe::Folder).as_deref(), Some("bad_request"));
+        assert_eq!(
+            below("sftp://host/x", Probe::Unknown).as_deref(),
+            Some("bad_request")
+        );
+    }
+
+    #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
+    fn a_folder_is_searched_with_all_that_is_below_it() {
+        let file = |name: &str| arke_core::Entry::new(name, arke_core::EntryKind::File, 7, None, 0);
+        let dir = |name: &str| arke_core::Entry::new(name, arke_core::EntryKind::Dir, 0, None, 0);
+        let fs = arke_core::fake::FakeFs::new();
+        fs.insert_dir(
+            r"D:\Work",
+            vec![dir("reports"), file("report.txt"), file("b.txt")],
+        );
+        fs.insert_dir(
+            r"D:\Work\reports",
+            vec![file("report 2.txt"), file("r_eport.txt")],
+        );
+        let below = |search: &Search| {
+            let fs = Arc::clone(&fs);
+            let folder = search.folder.as_deref().unwrap();
+            search_below(fs, None, folder, &search.text(), search.limit)
+        };
+        let mut search = Search {
+            query: "report".into(),
+            limit: 10,
+            folder: Some(PathBuf::from(r"D:\Work")),
+            kind: None,
+        };
+        let paths = |found: &Found| {
+            let mut paths: Vec<String> = found
+                .hits
+                .iter()
+                .map(|h| h.path.to_string_lossy().into_owned())
+                .collect();
+            paths.sort_unstable();
+            paths
+        };
+        let found = below(&search);
+        assert_eq!(
+            paths(&found),
+            [
+                r"D:\Work\report.txt",
+                r"D:\Work\reports",
+                r"D:\Work\reports\report 2.txt"
+            ]
+        );
+        assert_eq!((found.total, found.more), (Some(3), false));
+        search.limit = 1;
+        let found = below(&search);
+        assert_eq!(
+            (found.hits.len(), found.total, found.more),
+            (1, Some(3), true)
+        );
+        search.kind = Some(Kind::Folder);
+        let found = below(&search);
+        assert_eq!(found.hits, [hit(r"D:\Work\reports", true, None)]);
+        assert!(!found.more);
+    }
+
+    /// Text for the rename box (#1879): only while one is open in the window's active pane, its
+    /// caret counted as Windows counts it, and nothing the box itself wouldn't take.
+    #[test]
+    fn rename_text_is_for_the_open_box() {
+        let window = |hwnd: isize, extension: Option<&str>| {
+            Arc::new(WindowState {
+                hwnd,
+                tabs: vec![TabState {
+                    panes: vec![PaneState {
+                        location: Location::Home,
+                        selection: Vec::new(),
+                        rename: extension.map(|extension| RenameState {
+                            text: "😀a".into(),
+                            selected: 4..5,
+                            extension: extension.into(),
+                        }),
+                    }],
+                    active_pane: 0,
+                    beside: false,
+                }],
+                active_tab: 0,
+            })
+        };
+        let env = Fake {
+            snapshot: Snapshot {
+                windows: vec![window(1, None), window(2, Some(".docx"))],
+            },
+            probe: Probe::Unknown,
+        };
+        let state = state_json(&env.snapshot, false);
+        let pane = |w: usize| state["windows"][w]["tabs"][0]["panes"][0].clone();
+        assert!(pane(0).get("rename").is_none());
+        assert_eq!(
+            pane(1)["rename"],
+            json!({ "text": "😀a", "selection": [2, 3], "extension": ".docx" })
+        );
+
+        let ask = |rest: &str, target: Target| {
+            let request = format!(r#"{{"v":1,"cmd":"rename_text",{rest}}}"#);
+            let answer = answer(request.as_bytes(), target, &env);
+            let value: Value = serde_json::from_slice(&answer.reply).unwrap();
+            let code = value["error"]["code"].as_str().map(str::to_owned);
+            (code, answer.action)
+        };
+        let second = Target::Window(2);
+        for (caret, at) in [("null", 5), ("0", 0), ("1", 0), ("2", 4), ("99", 5)] {
+            let (code, action) = ask(&format!(r#""text":"😀b","caret":{caret}"#), second);
+            assert_eq!(code, None);
+            assert_eq!(
+                action,
+                Some(Action::RenameText {
+                    target: second,
+                    text: "😀b".into(),
+                    caret: at,
+                }),
+                "caret {caret}"
+            );
+        }
+        // The window used last has no box open.
+        let (code, action) = ask(r#""text":"b""#, Target::LastUsed);
+        assert_eq!(code.as_deref(), Some("not_renaming"));
+        assert!(action.is_none());
+        let long = "x".repeat(251);
+        for wrong in [
+            r#""caret":1"#.to_owned(),
+            r#""text":1"#.to_owned(),
+            r#""text":"a\nb""#.to_owned(),
+            r#""text":"b","caret":-1"#.to_owned(),
+            format!(r#""text":"{long}""#),
+        ] {
+            let (code, action) = ask(&wrong, second);
+            assert_eq!(code.as_deref(), Some("bad_request"), "{wrong}");
+            assert!(action.is_none());
+        }
     }
 
     #[test]
@@ -1638,8 +2267,8 @@ mod tests {
         assert_eq!(value["hits"][2]["path"], r"C:\x\2.txt");
         let asked = index.asked.lock();
         assert_eq!(asked.len(), 1);
-        assert_eq!((asked[0].0.as_str(), asked[0].1), ("x", 3));
-        assert_ne!(asked[0].2, caller, "asked from the thread that answered");
+        assert_eq!((asked[0].0.query.as_str(), asked[0].0.limit), ("x", 3));
+        assert_ne!(asked[0].1, caller, "asked from the thread that answered");
     }
 
     #[test]
@@ -1698,5 +2327,21 @@ mod tests {
         assert_eq!(probe(&here), Probe::Folder);
         assert_eq!(probe(&here.join("arke-api-no-such-thing")), Probe::Missing);
         assert_eq!(probe(Path::new("sftp://host/x")), Probe::Unknown);
+    }
+
+    /// An archive's own path stays a file's, whose folder opens with it selected: the answer
+    /// version 1 promised. With a separator behind it, or a path into it, it is a folder.
+    #[test]
+    fn a_path_through_an_archive_probes_as_the_place_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.zip");
+        std::fs::write(&file, b"PK").unwrap();
+        assert_eq!(probe(&file), Probe::File);
+        let place = |inner| {
+            let place = arke_core::archive_path::ArchivePath::new(&file, inner);
+            Probe::Archive(place.unwrap().to_path())
+        };
+        assert_eq!(probe(&file.join("in").join("b")), place("in/b"));
+        assert_eq!(probe(&file.join("")), place(""));
     }
 }

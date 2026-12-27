@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Recycle Bin page. Opened from its row in the sidebar's pinned list; replaces the panes, like Settings.
 //! The page itself is in `recycle_bin.rs`; this handles open/close, the top bar, and yielding on navigation.
 
@@ -43,6 +47,9 @@ impl Workspace {
         if self.go_to_page(existing.as_ref(), window, cx) {
             return;
         }
+        // A pinned tab keeps what it shows: the bin gets a tab of its own, as Home and a folder do
+        // (#1558).
+        let new_tab = self.needs_own_tab(new_tab, cx);
         if new_tab {
             self.open_page_tab(window, cx);
         } else {
@@ -99,7 +106,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let shell = Arc::clone(&self.services.shell);
-        let view = cx.new(|cx| RecycleBin::new(shell, window, cx));
+        let fs = Arc::clone(&self.services.fs);
+        let view = cx.new(|cx| RecycleBin::new(shell, Some(fs), window, cx));
         // The tab's list, which hears the drops of what is dragged out of the page (#739).
         let runner = self.active_view().downgrade();
         view.update(cx, |page, _| page.set_runner(runner));
@@ -116,6 +124,22 @@ impl Workspace {
     pub(super) fn recycle_focus(&self, cx: &App) -> Option<gpui::FocusHandle> {
         use gpui::Focusable as _;
         self.pages.recycle.as_ref().map(|p| p.view.focus_handle(cx))
+    }
+
+    /// Whether the keyboard is in the command bar of the page the active tab shows (#1042).
+    pub(super) fn recycle_bar_held(&self, window: &Window, cx: &App) -> bool {
+        let page = self.pages.recycle.as_ref();
+        page.is_some_and(|p| self.shows(&p.owner) && p.view.read(cx).bar_held(window))
+    }
+
+    /// Puts the keyboard in that command bar; whether the active tab shows the page.
+    pub(super) fn focus_recycle_bar(&self, window: &mut Window, cx: &mut App) -> bool {
+        let shown = self.pages.recycle.as_ref().filter(|p| self.shows(&p.owner));
+        let Some(page) = shown else {
+            return false;
+        };
+        page.view.update(cx, |bin, cx| bin.focus_bar(window, cx));
+        true
     }
 
     /// Whether the page has notices of its own up.
@@ -177,6 +201,17 @@ impl Workspace {
     pub(super) fn recycle_refresh(&self, cx: &mut App) {
         if let Some(page) = &self.pages.recycle {
             page.view.update(cx, RecycleBin::refresh);
+        }
+    }
+
+    /// Refresh (the button, F5, the menu) while the tab shows the page: lists the bin again, as the
+    /// page's own F5 does, rather than the folder under it (#1881).
+    pub(super) fn recycle_reload(&self, source: &Entity<crate::explorer::Explorer>, cx: &mut App) {
+        let shown = self.pages.recycle.as_ref().filter(|p| {
+            self.shows(&p.owner) && self.active_view().entity_id() == source.entity_id()
+        });
+        if let Some(page) = shown {
+            page.view.update(cx, RecycleBin::reload);
         }
     }
 
@@ -258,7 +293,7 @@ impl Workspace {
                 .children(Self::page_lead(cx))
                 .children(middle)
                 .when(!pinned, |d| d.child(pin()))
-                .children(Self::page_caption(window, cx))
+                .children(self.page_caption(window, cx))
         });
         Some(
             div()

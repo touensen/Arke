@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The system clipboard on Linux, through GPUI's (X11 or Wayland), in the formats of
 //! `arke_platform::linux::clipboard`.
 //!

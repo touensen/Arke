@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The Recycle Bin page on Linux, over the trash of the freedesktop.org specification
 //! (`arke_platform::linux::trash`): the items of every trash as the page's rows, restoring them,
 //! and deleting them for good with the same report of what failed as on Windows.
@@ -58,7 +62,7 @@ pub(super) fn restore(items: &[RecycledItem]) -> Result<OpOutcome, ShellError> {
 }
 
 /// Deletes `items` for good, as the Windows Recycle Bin does: progress goes to `progress`
-/// (`work_done` of `work_total` items, `done` files and folders removed), `progress.cancel` stops
+/// (the items done of all, `done` files and folders removed), `progress.cancel` stops
 /// before the next file, and the items that fail are reported by name while the rest still go.
 /// Nothing is deleted if one of the items is not in a trash.
 pub(super) fn purge(
@@ -70,10 +74,7 @@ pub(super) fn purge(
             name: stray.now.clone(),
         });
     }
-    progress.work_total.store(
-        u64::try_from(items.len()).unwrap_or(u64::MAX),
-        Ordering::Relaxed,
-    );
+    progress.set_work_total(u64::try_from(items.len()).unwrap_or(u64::MAX), false);
     let mut failed: Vec<ItemFailure> = Vec::new();
     let mut cancelled = false;
     let mut partial: Option<&RecycledItem> = None;
@@ -103,7 +104,7 @@ pub(super) fn purge(
         if cancelled {
             break;
         }
-        progress.work_done.fetch_add(1, Ordering::Relaxed);
+        progress.add_work_done(1);
     }
     match (cancelled, partial) {
         (true, None) if failed.is_empty() => Ok(OpOutcome::Cancelled),

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Thumbnails as the freedesktop.org thumbnail specification has every desktop share them: looked
 //! up in the shared cache (`$XDG_CACHE_HOME/thumbnails`), else made by the thumbnailer the desktop
 //! has for the file's type (`thumbnailers/*.thumbnailer` in the XDG data folders: Totem's or
@@ -246,9 +250,7 @@ fn png_size(png: &[u8]) -> Option<(u32, u32)> {
 /// `picture` written as a PNG.
 fn encode_png(picture: &Thumbnail) -> Option<Vec<u8>> {
     let image = image::RgbaImage::from_raw(picture.width, picture.height, picture.rgba.clone())?;
-    let mut out = std::io::Cursor::new(Vec::new());
-    image.write_to(&mut out, image::ImageFormat::Png).ok()?;
-    Some(out.into_inner())
+    arke_core::thumbs::to_png(&image).ok()
 }
 
 // ─── The cache

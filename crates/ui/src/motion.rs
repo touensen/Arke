@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Transition animations and their timing tokens.
 //!
 //! Every animation in Arke uses one of these durations and easings:
@@ -311,6 +315,95 @@ impl Cue {
         let elapsed = now.saturating_duration_since(self.at?);
         (elapsed < BASE).then(|| elapsed.as_secs_f32() / BASE.as_secs_f32())
     }
+}
+
+/// Icons that grow while something they take is dragged over them, and spring back once it leaves
+/// or is let go. Kept by the view that draws them; an icon nothing was dragged over costs a lookup.
+#[derive(Default)]
+pub struct Swell {
+    /// The icons grown or still going back, by key: whether a drag is over it, and since when.
+    icons: std::cell::RefCell<std::collections::HashMap<gpui::SharedString, (bool, Cue)>>,
+}
+
+impl Swell {
+    /// How much larger an icon is under a drag.
+    const GROWN: f32 = 1.25;
+
+    /// How large the icon `key` is drawn now, `over`: a drag it takes is over it. While the second
+    /// is true it is on its way, and the view has to ask for the next frame.
+    pub fn scale(&self, key: &gpui::SharedString, over: bool) -> (f32, bool) {
+        let mut icons = self.icons.borrow_mut();
+        if !over && !icons.contains_key(key) {
+            return (1., false);
+        }
+        let (was, cue) = icons.entry(key.clone()).or_default();
+        if *was != over {
+            *was = over;
+            cue.fire();
+        }
+        let (from, to) = if over {
+            (1., Self::GROWN)
+        } else {
+            (Self::GROWN, 1.)
+        };
+        if let Some(t) = cue.progress() {
+            return ((to - from).mul_add(spring(t), from), true);
+        }
+        if !over {
+            icons.remove(key);
+        }
+        (to, false)
+    }
+}
+
+/// What was let go at `from` on an icon that takes it ([`Swell`]), shrinking into that icon: at
+/// linear progress `t` of the cue fired as it was let go, drawn by `draw` at a size (`size` at
+/// first), over everything. Put in the icon's box, which must be `relative`: it ends in the middle
+/// of it. Only in the window it was let go in, not in another one's icon of the same place. What
+/// the drop does never waits for this.
+pub fn shrink_into(
+    t: f32,
+    (window_id, from): (gpui::WindowId, gpui::Point<gpui::Pixels>),
+    size: gpui::Pixels,
+    draw: impl FnOnce(gpui::Pixels) -> AnyElement,
+) -> AnyElement {
+    /// How large it is as it goes, and from where on it fades.
+    const LEFT: f32 = 0.24;
+    const FADES: f32 = 0.7;
+    let way = 2.0_f32.mul_add(-t, 3.) * t * t;
+    let size = size * (1. - LEFT).mul_add(-way, 1.);
+    let faint = 0.9_f32.mul_add(-((t - FADES) / (1. - FADES)).max(0.), 1.);
+    let picture = div().opacity(faint).child(draw(size)).into_any_element();
+    let layer = gpui::canvas(
+        move |bounds, window, cx| {
+            if window.window_handle().window_id() != window_id {
+                return None;
+            }
+            let to = bounds.center();
+            let at = gpui::point(
+                from.x + (to.x - from.x) * way - size / 2.,
+                from.y + (to.y - from.y) * way - size / 2.,
+            );
+            let mut picture = picture;
+            let room = gpui::size(size, size).map(gpui::AvailableSpace::Definite);
+            picture.prepaint_as_root(at, room, window, cx);
+            Some(picture)
+        },
+        |_, picture, window, cx| {
+            if let Some(mut picture) = picture {
+                picture.paint(window, cx);
+            }
+        },
+    );
+    gpui::deferred(layer.absolute().top_0().left_0().size_full())
+        .with_priority(1)
+        .into_any_element()
+}
+
+/// How large an icon that has just come is drawn at linear progress `t`: it springs in from small.
+pub fn arrive(t: f32) -> f32 {
+    const FROM: f32 = 0.3;
+    (1. - FROM).mul_add(spring(t), FROM)
 }
 
 /// Rows just revealed under their heading (a tree node, a sidebar section, the Shelf) at linear
@@ -920,6 +1013,27 @@ mod tests {
             "passes the target a little: {peak}"
         );
         assert!((spring(0.9) - 1.).abs() < 0.02, "settled near the end");
+    }
+
+    /// An icon under a drag grows and goes back once it left; one nothing was dragged over keeps
+    /// its size and is kept no note of.
+    #[test]
+    fn an_icon_swells_under_a_drag() {
+        let swell = Swell::default();
+        let (shelf, bin) = ("shelf".into(), "bin".into());
+        let size = |key, over| swell.scale(key, over).0;
+        assert!((size(&shelf, false) - 1.).abs() < 1e-6);
+        assert!((size(&shelf, true) - Swell::GROWN).abs() < 1e-6);
+        assert!((size(&bin, false) - 1.).abs() < 1e-6);
+        assert_eq!(swell.icons.borrow().len(), 1);
+        assert!((size(&shelf, false) - 1.).abs() < 1e-6);
+        assert!(swell.icons.borrow().is_empty());
+
+        // Animated, it is on its way first, both times.
+        force_for_test(true);
+        assert!(swell.scale(&shelf, true).1);
+        assert!(swell.scale(&shelf, false).1);
+        force_for_test(false);
     }
 
     #[test]

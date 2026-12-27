@@ -1,7 +1,15 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Path string helpers: path bar input, breadcrumbs, file name validation and unique names.
 
 use rust_i18n::t;
+use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf, Prefix};
+
+use crate::archive_path::{ArchivePath, in_archive};
+use crate::site::{Site, off_disk, site_of};
 
 /// Turns path bar input into an absolute path. String handling only; never touches the
 /// file system (network paths could block). Environment variables are expanded in the app
@@ -14,12 +22,24 @@ pub fn resolve_input(current: &Path, input: &str) -> Option<PathBuf> {
     if let Some(url) = crate::remote::RemoteUrl::parse_input(trimmed) {
         return Some(url.to_path());
     }
-    // Relative input inside a remote folder stays on that server; a local absolute path
-    // (`C:\Windows`, `D:\`, `\\server\share`, `\\?\C:\x`) goes to that local location (#1343).
-    if let Some(here) = crate::remote::RemoteUrl::from_path(current)
-        && !is_local_absolute(trimmed)
-    {
-        return Some(here.join(trimmed).to_path());
+    // An address that names no server or device (`mtp://`, `sftp://`) stays as typed, so opening
+    // it says there is nothing there, and no name like it is looked for in this folder (#2443).
+    if crate::remote::names_no_target(trimmed) {
+        return Some(PathBuf::from(trimmed));
+    }
+    // A place in an archive as Arke writes it. One that can't be read stays as it is: opening it
+    // says it isn't there, where a name in this folder would be looked for on the disk.
+    if in_archive(Path::new(trimmed)) {
+        return Some(crate::site::canonical(PathBuf::from(trimmed)));
+    }
+    match site_of(current) {
+        // Relative input inside a remote folder stays on that server; a local absolute path
+        // (`C:\Windows`, `D:\`, `\\server\share`, `\\?\C:\x`) goes to that local location (#1343).
+        Site::Server(here) if !is_local_absolute(trimmed) => {
+            return Some(here.join(trimmed).to_path());
+        }
+        Site::Archive(here) => return here.resolve(trimmed),
+        _ => {}
     }
     // Windows takes either slash; a backslash elsewhere is part of a name.
     #[cfg(windows)]
@@ -58,8 +78,10 @@ fn is_local_absolute(text: &str) -> bool {
 
 /// Removes `.` and resolves `..` without following symlinks.
 pub fn normalize(path: &Path) -> PathBuf {
-    if let Some(url) = crate::remote::RemoteUrl::from_path(path) {
-        return url.to_path();
+    match site_of(path) {
+        Site::Server(url) => return url.to_path(),
+        Site::Archive(place) => return place.to_path(),
+        Site::Disk | Site::Unknown => {}
     }
     // `\\server` has no prefix in `std::path`, so rebuilding it from components would drop a
     // backslash.
@@ -83,10 +105,13 @@ pub fn normalize(path: &Path) -> PathBuf {
 }
 
 /// Parent directory. A UNC share root (\\server\share) goes up to its server (\\server). `None`
-/// for a drive root (C:\), a server (\\server) and a remote server's root.
+/// for a drive root (C:\), a server (\\server) and a remote server's root. An archive shown as a
+/// folder goes up to the folder the archive file is in, which `Path::parent` doesn't know.
 pub fn parent(path: &Path) -> Option<PathBuf> {
-    if let Some(url) = crate::remote::RemoteUrl::from_path(path) {
-        return url.parent().map(|u| u.to_path());
+    match site_of(path) {
+        Site::Server(url) => return url.parent().map(|u| u.to_path()),
+        Site::Archive(place) => return place.folder_above(),
+        Site::Disk | Site::Unknown => {}
     }
     if crate::net::bare_server(path).is_some() {
         return None;
@@ -108,8 +133,12 @@ pub fn parent(path: &Path) -> Option<PathBuf> {
 }
 
 /// Name of the item in its parent folder: the last component, or the share name of a UNC share
-/// root (`\\server\docs` -> `docs`, which is what its server lists). `None` for drive roots.
+/// root (`\\server\docs` -> `docs`, which is what its server lists). `None` for drive roots. The
+/// archive file's name for an archive shown as a folder.
 pub fn leaf_name(path: &Path) -> Option<String> {
+    if let Some(place) = ArchivePath::from_path(path) {
+        return Some(place.name());
+    }
     if let Some(name) = path.file_name() {
         return Some(name.to_string_lossy().into_owned());
     }
@@ -119,6 +148,68 @@ pub fn leaf_name(path: &Path) -> Option<String> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// Whether `path` is a saved search (`*.search-ms`): a query the shell runs, which has no folder
+/// to list. Whatever opens one, a double click or a typed path or a window to take over, hands it to
+/// the shell instead of listing it.
+pub fn is_saved_search(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("search-ms"))
+}
+
+/// Whether `path` is written with a separator at its end: `C:\docs\pack.zip\` asks for the archive
+/// as a folder, where `C:\docs\pack.zip` is the file. Comparing paths doesn't tell the two apart.
+pub fn ends_with_separator(path: &Path) -> bool {
+    let text = path.as_os_str().as_encoded_bytes();
+    text.last()
+        .is_some_and(|last| std::path::is_separator(char::from(*last)))
+}
+
+/// `path` the way people read and type it: a place in an archive as a path through the archive file
+/// (`C:\docs\pack.zip\photos`), any other as it is. For showing and copying only: given back to
+/// the system, the first kind names nothing.
+pub fn shown(path: &Path) -> Cow<'_, Path> {
+    ArchivePath::from_path(path).map_or(Cow::Borrowed(path), |place| Cow::Owned(place.shown()))
+}
+
+/// [`shown`] as text.
+pub fn shown_text(path: &Path) -> String {
+    shown(path).display().to_string()
+}
+
+/// What a folder or file is called where it is named without its path: the last name in it, or all
+/// of it when it has none (`C:\`, a share's root).
+pub fn shown_name(path: &Path) -> String {
+    if let Some(place) = ArchivePath::from_path(path) {
+        return place.name();
+    }
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// The folder an item is in and its name there, for showing it selected in that folder. `None` for
+/// one that isn't in a folder: a drive's or a share's root.
+pub fn folder_and_name(path: &Path) -> Option<(PathBuf, String)> {
+    let name = if in_archive(path) {
+        leaf_name(path)?
+    } else {
+        path.file_name()?.to_string_lossy().into_owned()
+    };
+    Some((folder_of(path)?, name))
+}
+
+/// The folder `path` is listed in: [`Path::parent`], but for an archive the folder its file is in,
+/// which is nothing `Path::parent` can say of it. Unlike [`parent`] it doesn't go from a share to
+/// its server.
+pub fn folder_of(path: &Path) -> Option<PathBuf> {
+    if in_archive(path) {
+        parent(path)
+    } else {
+        path.parent().map(Path::to_path_buf)
     }
 }
 
@@ -136,8 +227,10 @@ pub fn unquote(input: &str) -> &str {
 
 /// Breadcrumbs: display name and full path of each segment.
 pub fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
-    if let Some(url) = crate::remote::RemoteUrl::from_path(path) {
-        return url.breadcrumbs();
+    match site_of(path) {
+        Site::Server(url) => return url.breadcrumbs(),
+        Site::Archive(place) => return place.breadcrumbs(),
+        Site::Disk | Site::Unknown => {}
     }
     if let Some(server) = crate::net::bare_server(path) {
         return vec![(server.to_string(), normalize(path))];
@@ -347,6 +440,8 @@ const SEP: char = '/';
 ///
 /// - A remote URL ([`crate::remote::is_remote`]) is its canonical form, letter case kept: a server
 ///   may tell `Docs` from `docs`.
+/// - A place in an archive ([`crate::archive_path`]) is its canonical form, with the archive file
+///   keyed as below and what is in it as written: an archive can hold both `a.txt` and `A.TXT`.
 /// - On Windows: lowercase (non-ASCII letters too, as NTFS compares them), `/` taken as `\`, no
 ///   `\\?\` or `\\?\UNC\` prefix, no trailing separator except a root's (`c:\`, since `c:` alone
 ///   is the current folder on C:, not its root).
@@ -360,12 +455,27 @@ const SEP: char = '/';
 /// (`BuildRules::fingerprint`).
 #[must_use]
 pub fn key(path: &Path) -> String {
-    if crate::remote::is_remote(path) {
-        return crate::remote::canonical(path.to_path_buf())
-            .to_string_lossy()
-            .into_owned();
+    match site_of(path) {
+        Site::Disk => local_key(&path.to_string_lossy()),
+        Site::Server(url) => url.to_string(),
+        Site::Archive(place) => place.key(),
+        Site::Unknown => path.to_string_lossy().into_owned(),
     }
-    local_key(&path.to_string_lossy())
+}
+
+/// The [`key`] of `name` (a name, or names joined by the separator) in the folder on the disk
+/// keyed `folder`: the key of the joined path, without building the path first. For callers that
+/// key many items of one folder.
+#[must_use]
+pub fn child_key(folder: &str, name: &str) -> String {
+    let name = local_key(name);
+    let mut key = String::with_capacity(folder.len() + 1 + name.len());
+    key.push_str(folder);
+    if !key.ends_with(SEP) {
+        key.push(SEP);
+    }
+    key.push_str(&name);
+    key
 }
 
 #[cfg(windows)]
@@ -413,7 +523,8 @@ pub fn same(a: &Path, b: &Path) -> bool {
 }
 
 /// Whether `inner` is `outer` or inside it ([`key`]), on whole names only: `c:\ab` is not
-/// within `c:\a`. Nothing is within an empty path.
+/// within `c:\a`. Nothing is within an empty path. What is in an archive is within the archive
+/// file too, and so within the folders that is in.
 #[must_use]
 pub fn is_within(inner: &Path, outer: &Path) -> bool {
     key_within(&key(inner), &key(outer))
@@ -426,14 +537,13 @@ pub fn key_within(inner: &str, outer: &str) -> bool {
     if outer.is_empty() {
         return false;
     }
-    let sep = if crate::remote::is_remote(Path::new(outer)) {
-        '/'
-    } else {
-        SEP
-    };
-    inner
+    let sep = if off_disk(Path::new(outer)) { '/' } else { SEP };
+    let within = inner
         .strip_prefix(outer)
-        .is_some_and(|rest| rest.is_empty() || outer.ends_with(sep) || rest.starts_with(sep))
+        .is_some_and(|rest| rest.is_empty() || outer.ends_with(sep) || rest.starts_with(sep));
+    within
+        || ArchivePath::from_path(Path::new(inner))
+            .is_some_and(|place| key_within(&key(&place.archive()), outer))
 }
 
 /// Whether the Windows shell (Explorer's copy engine, the Recycle Bin) chokes on this name even
@@ -490,31 +600,41 @@ pub fn path_move(from: &Path, to: &Path) -> Option<PathMove> {
     None
 }
 
-/// Where `base` ends up after `step`. `None` if going up would pass the drive or share root.
+/// Where `base` ends up after `step`. `None` if going up would pass the drive or share root, or
+/// leave the archive `base` is in.
 pub fn apply_move(base: &Path, step: &PathMove) -> Option<PathBuf> {
-    match step {
+    let levels = match step {
         PathMove::Down(names) => {
             let mut out = base.to_path_buf();
             out.extend(names);
-            Some(out)
+            return Some(out);
         }
+        PathMove::Up(levels) => *levels,
+    };
+    match site_of(base) {
         // A server folder stops at the server's root, never at a bare `sftp:`.
-        PathMove::Up(levels) if crate::remote::is_remote(base) => {
-            let mut url = crate::remote::RemoteUrl::from_path(base)?;
-            for _ in 0..*levels {
+        Site::Server(mut url) => {
+            for _ in 0..levels {
                 url = url.parent()?;
             }
             Some(url.to_path())
         }
-        PathMove::Up(levels) => {
+        Site::Archive(mut place) => {
+            for _ in 0..levels {
+                place = place.parent_inside()?;
+            }
+            Some(place.to_path())
+        }
+        Site::Disk => {
             let mut out = normalize(base);
-            for _ in 0..*levels {
+            for _ in 0..levels {
                 if !out.pop() {
                     return None;
                 }
             }
             Some(out)
         }
+        Site::Unknown => None,
     }
 }
 
@@ -730,6 +850,18 @@ mod tests {
         );
         assert_eq!(parent(Path::new("sftp://h/")), None);
         assert_eq!(breadcrumbs(Path::new("https://h/a"))[0].0, "h");
+    }
+
+    /// #2443: a scheme with nothing after it is not a name in the folder shown.
+    #[test]
+    fn resolve_an_address_without_a_target() {
+        for cur in [r"D:\", "sftp://h/home"] {
+            for typed in ["mtp://", "sftp://", " ftp:// ", "https://"] {
+                let resolved = resolve_input(Path::new(cur), typed).expect(typed);
+                assert_eq!(resolved, PathBuf::from(typed.trim()), "{typed} in {cur}");
+                assert_eq!(site_of(&resolved), Site::Unknown, "{typed} in {cur}");
+            }
+        }
     }
 
     #[test]
@@ -1042,6 +1174,24 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(key(Path::new(path)), want, "{path:?}");
+        }
+    }
+
+    /// A child's key is the key of the joined path, below a drive root too.
+    #[test]
+    #[cfg(windows)]
+    fn a_child_key_is_the_joined_paths() {
+        for (folder, name) in [
+            (r"C:\Users", "Me"),
+            (r"C:\", "Users"),
+            (r"\\?\D:\Data", r"Photos\2024"),
+        ] {
+            let joined = Path::new(folder).join(name);
+            assert_eq!(
+                child_key(&key(Path::new(folder)), name),
+                key(&joined),
+                "{joined:?}"
+            );
         }
     }
 

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Arke as the desktop's file manager: the app that opens folders (`inode/directory`) in the
 //! user's `mimeapps.list`, and the session bus's activation file for
 //! `org.freedesktop.FileManager1`, which starts Arke when a program asks the file manager to show

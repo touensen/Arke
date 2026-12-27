@@ -29,7 +29,13 @@ use x11rb::{
 };
 
 use std::{
-    cell::RefCell, ffi::c_void, fmt::Display, num::NonZeroU32, ptr::NonNull, rc::Rc, sync::Arc,
+    cell::{Cell, RefCell},
+    ffi::c_void,
+    fmt::Display,
+    num::NonZeroU32,
+    ptr::NonNull,
+    rc::Rc,
+    sync::Arc,
 };
 
 use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES};
@@ -501,6 +507,37 @@ pub(crate) struct X11WindowStatePtr {
     pub(crate) callbacks: Rc<RefCell<Callbacks>>,
     xcb: Rc<XCBConnection>,
     pub(crate) x_window: xproto::Window,
+    /// Arke: whether the window wants frames, so its refresh loop stops while it is idle.
+    pub(crate) frame_demand: Rc<FrameDemand>,
+}
+
+/// Arke: a window's frame demand, after zed-industries/zed#67766 (open upstream). A visible
+/// window's refresh timer used to fire on every vblank whether or not anything changed. Now a
+/// tick in which GPUI neither asked for a frame (`schedule_frame`, the frame waker) nor presented
+/// one parks the loop (`RefreshState::Parked`), and the next demand pings the client to start it
+/// again. As on Windows (`frame_gate.rs` in gpui-pre-windows), one tick without demand is enough:
+/// a present counts as demand, which gives anything deferred during a draw its tick.
+#[derive(Default)]
+pub(crate) struct FrameDemand {
+    /// A frame was asked for, or presented, since the current tick began.
+    pub(crate) wanted: Cell<bool>,
+    /// The refresh loop is parked: the next demand pings `wake`.
+    pub(crate) parked: Cell<bool>,
+    /// Starts the parked loop again (`X11ClientState::wake_refresh_loop`) without borrowing the
+    /// client state, which may already be borrowed when GPUI asks for a frame. `None`: the loop
+    /// never parks.
+    pub(crate) wake: RefCell<Option<calloop::ping::Ping>>,
+}
+
+impl FrameDemand {
+    pub(crate) fn schedule(&self) {
+        self.wanted.set(true);
+        if self.parked.replace(false)
+            && let Some(wake) = self.wake.borrow().as_ref()
+        {
+            wake.ping();
+        }
+    }
 }
 
 impl rwh::HasWindowHandle for RawWindow {
@@ -1212,6 +1249,7 @@ impl X11Window {
             callbacks: Rc::new(RefCell::new(Callbacks::default())),
             xcb: xcb.clone(),
             x_window,
+            frame_demand: Rc::new(FrameDemand::default()),
         };
 
         let state = ptr.state.borrow_mut();
@@ -1707,6 +1745,20 @@ impl X11WindowStatePtr {
 }
 
 impl PlatformWindow for X11Window {
+    // Arke: frame demand restarts a parked refresh loop (see `FrameDemand`).
+    fn schedule_frame(&self) {
+        self.0.frame_demand.schedule();
+    }
+
+    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
+        let frame_demand = Rc::downgrade(&self.0.frame_demand);
+        Some(Rc::new(move || {
+            if let Some(frame_demand) = frame_demand.upgrade() {
+                frame_demand.schedule();
+            }
+        }))
+    }
+
     fn bounds(&self) -> Bounds<Pixels> {
         self.0.state.borrow().bounds
     }
@@ -2106,6 +2158,9 @@ impl PlatformWindow for X11Window {
     }
 
     fn draw(&self, scene: &Scene) {
+        // Arke: a window that draws gets one more tick, which serves anything deferred meanwhile
+        // and the frame a GPU recovery below asks for (see `FrameDemand`).
+        self.0.frame_demand.schedule();
         let mut inner = self.0.state.borrow_mut();
         let inner = &mut *inner;
         let Some(renderer) = &mut inner.renderer else {
@@ -2464,5 +2519,43 @@ mod startup_id_tests {
         ));
         assert!(!mesa_before_24_0_2("Mesa 25.2.0 (LLVM 20.1.8)"));
         assert!(!mesa_before_24_0_2("NVIDIA 550.54"));
+    }
+}
+
+#[cfg(test)]
+mod frame_demand_tests {
+    use super::FrameDemand;
+    use std::time::Duration;
+
+    #[test]
+    fn frame_demand_wakes_only_a_parked_refresh_loop() {
+        let mut event_loop = calloop::EventLoop::<usize>::try_new().expect("event loop");
+        let (ping, source) = calloop::ping::make_ping().expect("ping");
+        event_loop
+            .handle()
+            .insert_source(source, |(), &mut (), wakes| *wakes += 1)
+            .expect("ping source");
+        let demand = FrameDemand::default();
+        *demand.wake.borrow_mut() = Some(ping);
+        let mut wakes = 0;
+
+        // While the loop is running, a frame request only marks a frame as wanted.
+        demand.schedule();
+        event_loop
+            .dispatch(Some(Duration::ZERO), &mut wakes)
+            .expect("dispatch");
+        assert!(demand.wanted.get());
+        assert_eq!(wakes, 0);
+
+        // While the loop is parked, several frame requests wake it once.
+        demand.wanted.set(false);
+        demand.parked.set(true);
+        demand.schedule();
+        demand.schedule();
+        event_loop
+            .dispatch(Some(Duration::ZERO), &mut wakes)
+            .expect("dispatch");
+        assert!(!demand.parked.get());
+        assert_eq!(wakes, 1);
     }
 }

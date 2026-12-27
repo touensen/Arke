@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Buttons drawn with the pane's look that other views use too: the ghost icon buttons, the
 //! window's caption buttons and the bars' vertical divider.
 
@@ -12,13 +16,47 @@ use crate::chrome::ChromeExt as _;
 use crate::theme;
 use crate::workspace::TooltipBelowExt as _;
 
-pub(in crate::explorer) fn vertical_divider() -> impl IntoElement {
+pub(crate) fn vertical_divider() -> impl IntoElement {
     div()
         .w(px(1.))
         .h(theme::s_16())
         .mx(theme::s_4())
         .flex_none()
         .bg(theme::line())
+}
+
+/// One segment of the view switcher's segmented toggle: a folder's, and the Recycle Bin's
+/// (#1042).
+pub(crate) fn view_segment(
+    id: &'static str,
+    icon: Icon,
+    active: bool,
+    tip: impl std::fmt::Display,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .w(crate::theme::scaled_px(28.))
+        .h(super::super::viewopts::segment_h())
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .map(|d| crate::components::segment(d, active, theme::text_subtle()))
+        .toolbar_button(id, on_click)
+        .child(
+            svg()
+                .path(icon.path())
+                .size(theme::icon())
+                .text_color(if active {
+                    theme::text()
+                } else {
+                    theme::text_subtle()
+                }),
+        )
+        .a11y_lazy(gpui::Role::RadioButton, || tip.to_string())
+        .aria_toggled(crate::a11y::toggled(active))
+        .tooltip_below(tip.to_string())
 }
 
 /// Top bar icon button: no background until hover.

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Permanent delete (Shift+Delete, and deleting from the Recycle Bin; already confirmed by
 //! Arke), done with a custom walk instead of the Windows copy engine.
 //!
@@ -138,7 +142,8 @@ pub(crate) fn purge(paths: &[PathBuf], progress: &OpProgress) -> Result<OpOutcom
     let mut gone = Pending::default();
     let patience = Patience::none();
     let pace = walk::Pace::default();
-    for path in paths {
+    progress.set_work_total(paths.len() as u64, false);
+    for (ix, path) in paths.iter().enumerate() {
         let failed_before = failed.len();
         match remove_tree(
             &arke_core::path::verbatim(path),
@@ -155,6 +160,7 @@ pub(crate) fn purge(paths: &[PathBuf], progress: &OpProgress) -> Result<OpOutcom
                 is_dir,
             }),
         }
+        progress.settle_work((paths.len() - ix - 1) as u64);
     }
     drop(gone);
     if failed.is_empty() {
@@ -184,8 +190,8 @@ pub(crate) struct BinItem {
 /// continues. When the drive holding the bin is gone (a USB drive pulled out), its items are
 /// reported as such instead of counting as already deleted. Cancel stops before the next file;
 /// failures so far and an item left half deleted are still reported ([`PlatformError::Stopped`]).
-/// `work_done` counts finished items out of `work_total`; `done` counts files and folders
-/// removed.
+/// The work counts the files and folders removed out of a total that is the items asked for and
+/// grows by what each folder holds as it is listed; `done` counts files and folders removed.
 ///
 /// Every item must be a `$R...` entry of a `$Recycle.Bin\<SID>` folder (or of `$Recycle.Bin`
 /// itself on exFAT and FAT drives), or nothing is deleted.
@@ -199,9 +205,7 @@ pub(crate) fn purge_bin(
         });
     }
     progress.log.ran("purge");
-    progress
-        .work_total
-        .store(items.len() as u64, Ordering::Relaxed);
+    progress.set_work_total(items.len() as u64, false);
     // By their real path for now, with the item each belongs to.
     let mut failed: Vec<(usize, ItemFailure)> = Vec::new();
     let mut cancelled = false;
@@ -241,7 +245,7 @@ pub(crate) fn purge_bin(
         if cancelled {
             break;
         }
-        progress.work_done.fetch_add(1, Ordering::Relaxed);
+        progress.settle_work((items.len() - ix - 1) as u64);
     }
     // Programs holding files are looked up once for the whole batch (capped), by real path.
     let (owners, mut failed): (Vec<usize>, Vec<ItemFailure>) = failed.into_iter().unzip();
@@ -428,12 +432,19 @@ fn workers() -> usize {
     *WORKERS.get_or_init(|| std::thread::available_parallelism().map_or(4, |n| n.get().clamp(4, 8)))
 }
 
+/// Progress counts files and folders: the items asked for are in the work total from the start,
+/// and every folder adds what it holds when it is listed ([`walk`]), so the bar moves while one big
+/// item is emptied instead of waiting for it to end. When an item is dealt with, whatever of it
+/// could not be counted (already gone, failed) is settled as done through
+/// [`OpProgress::settle_work`], with only the items still to come outstanding.
+///
 /// Counts a finished removal. `Ok` is one more item done; an item that is already gone counts as
 /// deleted; anything else is handed back to be reported.
 fn account(result: io::Result<()>, progress: &OpProgress) -> Option<io::Error> {
     match result {
         Ok(()) => {
             progress.done.fetch_add(1, Ordering::Relaxed);
+            progress.add_work_done(1);
             #[cfg(test)]
             tests::after_removal(progress);
             None
@@ -523,7 +534,7 @@ fn remove_tree(
 }
 
 /// Removes `path`, clearing the read-only attribute and retrying if it was set (`readonly`).
-fn remove_writable(
+pub(crate) fn remove_writable(
     path: &Path,
     readonly: bool,
     remove: fn(&Path) -> io::Result<()>,
@@ -1116,7 +1127,11 @@ mod tests {
         assert!(folder.data.exists() && info_record(&folder.data).unwrap().exists());
         assert_eq!(fs::read_dir(&folder.data).unwrap().count(), 7);
         assert!(after.data.exists() && info_record(&after.data).unwrap().exists());
-        assert_eq!(progress.work_done.load(Ordering::Relaxed), 1);
+        // The locked file counted as dealt with, three of the folder's files went; the rest of
+        // the folder and the item after it were not reached.
+        let work = progress.work();
+        assert_eq!(work.total, 3 + 10, "three items and the folder's ten files");
+        assert!(work.done < work.total);
     }
 
     /// Programs holding files are looked up once for the whole batch, not once per item.
@@ -1272,8 +1287,10 @@ mod tests {
             );
             assert!(!exists(&info), "{} is still there", info.display());
         }
-        assert_eq!(progress.work_total.load(Ordering::Relaxed), 4);
-        assert_eq!(progress.work_done.load(Ordering::Relaxed), 4);
+        let work = progress.work();
+        // The four items, and the 13 files and folders inside `project`.
+        assert_eq!(work.total, 4 + 13, "the items and what the folders held");
+        assert_eq!(work.done, work.total);
         assert!(progress.done.load(Ordering::Relaxed) >= 14);
         assert_eq!(fs::read_to_string(&bystander.data).unwrap(), "keep");
         assert!(info_record(&bystander.data).unwrap().exists());
@@ -1340,7 +1357,52 @@ mod tests {
         assert!(held.exists() && info_record(&folder.data).unwrap().exists());
         assert!(lone.data.exists() && info_record(&lone.data).unwrap().exists());
         assert!(!fine.data.exists() && !info_record(&fine.data).unwrap().exists());
-        assert_eq!(progress.work_done.load(Ordering::Relaxed), 3);
+        // Dealt with all the same, also what stayed: the bar ends full.
+        let work = progress.work();
+        assert_eq!(
+            work.total,
+            3 + 2,
+            "three items and the two files of the folder"
+        );
+        assert_eq!(work.done, work.total);
+    }
+
+    /// One big item reports as it is emptied: the bar is part way for most of the walk instead of
+    /// waiting at the start until the item ends, and ends full.
+    #[test]
+    fn purge_bin_reports_progress_inside_one_big_item() {
+        let sb = Sandbox::new("bin-steady");
+        let bin = fake_bin(&sb);
+        let item = record(&bin, "AAAAA1", "big");
+        for dir in ["a", "b", r"b\c", "d"] {
+            for i in 0..5 {
+                let path = item.data.join(dir).join(format!("f{i}.txt"));
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, "x").unwrap();
+            }
+        }
+        let progress = OpProgress::default();
+        let seen = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let guard = hook_removals(&progress, {
+            let seen = std::sync::Arc::clone(&seen);
+            move |p| {
+                let work = p.work();
+                seen.lock().push((work.done, work.total));
+            }
+        });
+        let result = purge_bin(std::slice::from_ref(&item), &progress);
+        drop(guard);
+        assert_eq!(result.map_err(|e| e.to_string()), Ok(OpOutcome::Done));
+        let between = seen
+            .lock()
+            .iter()
+            .filter(|(done, total)| *done > 0 && done < total)
+            .count();
+        assert!(between >= 10, "{between} reports between start and end");
+        // The item, 4 folders under it and their 20 files.
+        let work = progress.work();
+        assert_eq!(work.total, 1 + 4 + 20);
+        assert_eq!(work.done, work.total);
     }
 
     #[test]

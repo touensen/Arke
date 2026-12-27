@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Reads the NTFS master file table ($MFT) directly to list a whole volume in seconds, so the
 //! first index build doesn't have to walk every folder.
 //!

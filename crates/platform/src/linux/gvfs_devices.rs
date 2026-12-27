@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Phones and cameras on Linux, through gvfs: where the desktop (GNOME, Cinnamon, XFCE, MATE; not
 //! KDE, which has its own) mounts an MTP phone or a PTP camera, `gvfsd-fuse` shows it as a folder
 //! of its own, `/run/user/<uid>/gvfs/mtp:host=<name>` (or `gphoto2:host=...`), with a folder for
@@ -42,17 +46,22 @@ impl Default for Gvfs {
     }
 }
 
+/// Where `gvfsd-fuse` shows the current user's mounts: `gvfs` in their runtime folder.
+pub fn gvfs_root() -> PathBuf {
+    // SAFETY: `getuid` takes nothing and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
+    runtime.join("gvfs")
+}
+
 impl Gvfs {
     /// gvfs's folder of the current user.
     pub fn new() -> Self {
-        // SAFETY: `getuid` takes nothing and cannot fail.
-        let uid = unsafe { libc::getuid() };
-        let runtime = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
         Self {
-            root: runtime.join("gvfs"),
+            root: gvfs_root(),
             ask_bus: true,
         }
     }

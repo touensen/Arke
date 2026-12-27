@@ -1,9 +1,14 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What the window has the file list's menu draw (`explorer/menu/side.rs`): the menus of places,
 //! and the submenus of the window's small menus ("Show hidden items ›" and "Add back default
 //! folders ›").
 //!
 //! The menu of a folder, a drive or a file, wherever it is opened, is the list's menu with the
-//! rows `folder_menu` or `file_menu` give, which the window runs.
+//! rows `folder_menu` or `file_menu` give, which the window runs, and their submenus ("Move to
+//! group ›").
 //!
 //! The submenus open beside their row when the pointer rests on it, or with Right, Enter or a
 //! click, so every submenu in Arke behaves alike. This keeps the two in step: which row's submenu
@@ -15,8 +20,11 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{AnyElement, Bounds, Context, Entity, Pixels, Window};
+use rust_i18n::t;
 
-use super::menu::{line_before, list_command, menu_access, menu_checked, menu_glyph, menu_place};
+use super::menu::{
+    line_before, list_command, menu_access, menu_checked, menu_glyph, menu_place, place_entry,
+};
 use super::{SidebarAction, SidebarRow, row};
 use crate::explorer::{Explorer, MenuCommand, PlaceMenu, SideMenu, SideRow};
 use crate::settings::SettingsStore;
@@ -72,13 +80,24 @@ fn side_rows(
             checked: menu_checked(action),
             line_before: line_before(rows, ix),
             shortcut: shortcut(action),
+            children: Vec::new(),
         })
         .collect()
 }
 
+/// Whether the menu `rows` has "Remove from favorites", as a favorite's does.
+fn removes_favorite(rows: &[SidebarRow]) -> bool {
+    rows.iter().any(|(label, action)| {
+        matches!(
+            action,
+            SidebarAction::TogglePin(_) | SidebarAction::TogglePinFile(_)
+        ) && *label == *t!("sidebar.remove_favorite")
+    })
+}
+
 /// What row `ix` of a place's menu is to the file list's menus.
 fn row_command(ix: usize, action: &SidebarAction) -> MenuCommand {
-    list_command(action).unwrap_or(MenuCommand::Side(ix))
+    list_command(action).unwrap_or_else(|| MenuCommand::Side(ix, place_entry(action)))
 }
 
 /// The open menu of a place, which the file list's menu draws (`open_folder_menu`).
@@ -91,7 +110,11 @@ pub(in crate::workspace) struct OpenPlaceMenu {
 
 /// Whether a row opens a submenu (it has a chevron).
 pub(super) const fn opens_submenu(action: &SidebarAction) -> bool {
-    matches!(action, SidebarAction::Layout(layout) if layout.opens_list())
+    match action {
+        SidebarAction::GroupsFor(_) => true,
+        SidebarAction::Layout(layout) => layout.opens_list(),
+        _ => false,
+    }
 }
 
 impl Workspace {
@@ -187,15 +210,12 @@ impl Workspace {
             entered: Rc::clone(&entered),
             back: Rc::clone(&back),
         };
-        let SidebarAction::Layout(layout) = &action else {
-            return;
-        };
-        if !layout.opens_list() {
+        if !opens_submenu(&action) {
             return;
         }
-        let listed = self.listed_rows(layout, cx);
+        let listed = self.listed_rows(&action, cx);
         // Each by its place: several may do the same to different things.
-        let rows = side_rows(&listed, |ix, _| MenuCommand::Side(ix), |_| None);
+        let rows = side_rows(&listed, |ix, _| MenuCommand::Side(ix, None), |_| None);
         let actions = listed.into_iter().map(|(_, action)| action).collect();
         let view = self.active_view().clone();
         view.update(cx, |view, cx| {
@@ -277,13 +297,32 @@ impl Workspace {
             }
             return;
         };
-        let rows = side_rows(&items, row_command, |action| self.menu_shortcut(action, cx));
+        let keeps = removes_favorite(&items).then_some("pin");
+        let mut rows = side_rows(&items, row_command, |action| self.menu_shortcut(action, cx));
+        let mut actions: Vec<(MenuCommand, SidebarAction)> = items
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (_, action))| (row_command(ix, &action), action))
+            .collect();
+        // The rows of its submenus, told apart by the places after the menu's own.
+        for (ix, row) in rows.iter_mut().enumerate() {
+            if !opens_submenu(&actions[ix].1) {
+                continue;
+            }
+            let listed = self.listed_rows(&actions[ix].1, cx);
+            let first = actions.len();
+            let command = |ix| MenuCommand::Side(first + ix, None);
+            row.children = side_rows(&listed, |ix, _| command(ix), |_| None);
+            let picked = listed.into_iter().enumerate();
+            actions.extend(picked.map(|(ix, (_, action))| (command(ix), action)));
+        }
         self.close_sub_menu(window, cx);
         let place = PlaceMenu {
             path,
             folder,
             rows,
             extended: !by_key && window.modifiers().shift,
+            keeps,
             by_key,
             position,
             back: self.keys_before_menu(window, cx),
@@ -291,11 +330,6 @@ impl Workspace {
         self.menu = None;
         let view = self.active_view().clone();
         view.update(cx, |view, cx| view.open_place_menu(place, window, cx));
-        let actions = items
-            .into_iter()
-            .enumerate()
-            .map(|(ix, (_, action))| (row_command(ix, &action), action))
-            .collect();
         self.place_menu = Some(OpenPlaceMenu { view, actions });
         cx.stop_propagation();
         cx.notify();
@@ -338,7 +372,7 @@ impl Workspace {
                 *forever = for_good;
             }
             picked.map(|(_, action)| action)
-        } else if let MenuCommand::Side(ix) = command {
+        } else if let MenuCommand::Side(ix, _) = command {
             (self.sub_menu.take()).and_then(|sub| sub.actions.get(ix).cloned())
         } else {
             None
@@ -348,16 +382,19 @@ impl Workspace {
         }
     }
 
-    /// What a row that lists things lists: the hidden items of an area, or the default folders
-    /// that aren't favorites now; picking one puts it back.
-    fn listed_rows(&self, action: &LayoutAction, cx: &gpui::App) -> Vec<SidebarRow> {
+    /// What a row that opens a submenu lists in it: the hidden items of an area, or the default
+    /// folders that aren't favorites now, where picking one puts it back; or the groups a favorite
+    /// can go to.
+    fn listed_rows(&self, action: &SidebarAction, cx: &gpui::App) -> Vec<SidebarRow> {
         let Some(store) = SettingsStore::try_global(cx) else {
             return Vec::new();
         };
         let settings = &store.read(cx).settings;
         let named = |name: String, action| row(std::borrow::Cow::Owned(name), action);
         match action {
-            LayoutAction::Hidden(area) => {
+            // "Move to group ›" (#1272).
+            SidebarAction::GroupsFor(path) => super::groups::group_rows(path, settings),
+            SidebarAction::Layout(LayoutAction::Hidden(area)) => {
                 let mut rows: Vec<SidebarRow> = crate::layout::hidden_items(*area, settings)
                     .into_iter()
                     .map(|item| row(item.name(), SidebarAction::Layout(LayoutAction::Show(item))))
@@ -378,7 +415,7 @@ impl Workspace {
                 rows
             }
             // "Add back default folders ›" (#1081).
-            LayoutAction::DefaultFolders => {
+            SidebarAction::Layout(LayoutAction::DefaultFolders) => {
                 crate::quick_access::default_folders_missing(settings, cx)
                     .into_iter()
                     .map(|place| {

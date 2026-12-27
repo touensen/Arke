@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! More of what a problem report says about the PC, read only while the report is prepared (the
 //! user asked for it): the Windows version in full, the libraries in Arke's process that Microsoft
 //! didn't publish, and how the monitors and Arke's window are scaled (#994: at 200% the window

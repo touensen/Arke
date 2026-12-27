@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Whether a drive is a BitLocker drive that is locked (#623). A locked drive can't be listed, so
 //! Arke shows an Unlock button in place of its contents; the dialog it opens is Windows' own, run
 //! with the shell's `unlock-bde` verb (`eject::run_shell_verb`). Nothing is written anywhere.

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Menus outside the file list, drawn and walked by its code.
 //!
 //! The menu of a folder, a drive or a file that isn't in the list (a row or a tile of the
@@ -19,10 +23,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use arke_core::path::NameError;
+use arke_core::site::{Site, site_of};
 use gpui::{AnyElement, Bounds, Context, FocusHandle, Pixels, Point, SharedString, Window};
 
 use super::access::Cues;
-use super::build::{as_set, more_options};
+use super::build::{add_custom_rows, as_set, more_options};
 use super::{ContextMenu, LevelPopup, MenuCommand, MenuEntry, MenuItem, action, lab, text_row};
 use crate::assets::Icon;
 use crate::explorer::ops::{OpFollowUp, commit_problem};
@@ -63,6 +68,50 @@ pub(crate) struct SideRow {
     pub(crate) line_before: bool,
     /// The key or click shown on its right ("Ctrl+click" for "Open in new tab").
     pub(crate) shortcut: Option<SharedString>,
+    /// It opens a submenu, with these rows, and does nothing else. The entry of a
+    /// [`MenuCommand::Side`] is then the submenu's.
+    pub(crate) children: Vec<Self>,
+}
+
+/// The menu entries of `rows`, with the lines between their groups.
+fn entries_of(rows: Vec<SideRow>) -> Vec<MenuEntry> {
+    let mut entries = Vec::with_capacity(rows.len());
+    for row in rows {
+        if row.line_before {
+            entries.push(MenuEntry::Separator);
+        }
+        entries.push(entry_of(row));
+    }
+    entries
+}
+
+/// The menu entry of `row`: an item, or a submenu of its own rows.
+fn entry_of(row: SideRow) -> MenuEntry {
+    if row.children.is_empty() {
+        let shortcut = row.shortcut.as_deref().map(kept);
+        return MenuEntry::Item(MenuItem {
+            access: row.access,
+            glyph: row.icon,
+            checked: row.checked,
+            ..text_row(row.label, shortcut, row.command, true)
+        });
+    }
+    let key = match row.command {
+        MenuCommand::Side(_, key) => key,
+        _ => None,
+    };
+    MenuEntry::Submenu {
+        label: row.label,
+        access: row.access,
+        enabled: true,
+        icon: None,
+        glyph: row.icon,
+        children: entries_of(row.children),
+        shell: false,
+        lazy: None,
+        key,
+        pin: None,
+    }
 }
 
 /// The menu of a folder, a drive or a file outside the file list.
@@ -72,6 +121,9 @@ pub(crate) struct PlaceMenu {
     pub(crate) rows: Vec<SideRow>,
     /// Shift was held: the whole menu, as in the list ([`as_set`], `add_windows_menu`).
     pub(crate) extended: bool,
+    /// The entry the menu has even where Settings turned it off: a favorite's is the one that
+    /// removes it, which nothing else does (#2785).
+    pub(crate) keeps: Option<&'static str>,
     /// Opened from the keyboard: the access keys are underlined from the start.
     pub(crate) by_key: bool,
     /// Where it opens, in the window.
@@ -107,11 +159,12 @@ const BUTTONS: [(MenuCommand, &str); 4] = [
 /// Open is a click there. The others change the place itself, and the menu has Arke's own where
 /// that is offered: Windows' would run without Arke's undo and questions, for a drive or a
 /// favorite too.
-const LEFT_OUT: [MenuCommand; 6] = [
+const LEFT_OUT: [MenuCommand; 7] = [
     MenuCommand::Open,
     MenuCommand::Cut,
     MenuCommand::Copy,
     MenuCommand::Paste,
+    MenuCommand::PasteInto,
     MenuCommand::Rename,
     MenuCommand::Delete,
 ];
@@ -132,14 +185,6 @@ impl Explorer {
     ) {
         self.cancel_early_menu();
         self.release_shell_menu();
-        let children = rows.into_iter().map(|row| {
-            let mut entry = text_row(row.label, None, row.command, true);
-            entry.access = row.access;
-            entry.glyph = row.icon;
-            entry.checked = row.checked;
-            entry.shortcut = row.shortcut.as_deref().map(kept);
-            MenuEntry::Item(entry)
-        });
         // The first level isn't drawn here.
         let entries = vec![MenuEntry::Submenu {
             label,
@@ -147,13 +192,13 @@ impl Explorer {
             enabled: true,
             icon: None,
             glyph: None,
-            children: children.collect(),
+            children: entries_of(rows),
             shell: false,
             lazy: None,
             key: None,
             pin: None,
         }];
-        let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), Vec::new());
+        let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), Vec::new(), None);
         menu.open = vec![0];
         menu.popups.push(LevelPopup {
             path: Vec::new(),
@@ -194,19 +239,17 @@ impl Explorer {
             if row.line_before {
                 entries.push(MenuEntry::Separator);
             }
+            // The letters were given out among these rows, each to one (`assign_access`).
+            let letter = row.access;
             let mut entry = if row.command == MenuCommand::MoreOptions {
                 more_options()
             } else {
-                let shortcut = row.shortcut.as_deref().map(kept);
-                let mut item = text_row(row.label, shortcut, row.command, true);
-                item.checked = row.checked;
-                MenuEntry::Item(item)
+                entry_of(row)
             };
-            // The letters were given out among these rows, each to one (`assign_access`).
             if let MenuEntry::Item(MenuItem { access, .. }) | MenuEntry::Submenu { access, .. } =
                 &mut entry
             {
-                *access = row.access;
+                *access = letter;
             }
             entries.push(entry);
         }
@@ -214,15 +257,21 @@ impl Explorer {
             entries.extend([MenuEntry::Separator, MenuEntry::Actions(buttons)]);
         }
         let targets = vec![(place.path, place.folder)];
-        let entries = as_set(entries, place.extended, cx);
+        add_custom_rows(&mut entries, self.custom_rows(&targets, cx), None);
+        let entries = as_set(entries, place.extended, place.keeps, cx);
         let entries = self.without_empty_more_options(entries, &targets);
-        let mut menu = ContextMenu::new(place.position, entries, cx.focus_handle(), targets);
+        let mut menu = ContextMenu::new(place.position, entries, cx.focus_handle(), targets, None);
         // A menu's icons go by command, which a row of the window's own has none of.
-        for entry in &mut menu.entries {
-            if let MenuEntry::Item(item) = entry
-                && let MenuCommand::Side(ix) = item.command
-            {
-                item.glyph = icons.get(ix).copied().flatten();
+        for entry in super::submenus::main_rows_mut(&mut menu.entries) {
+            let items = match entry {
+                MenuEntry::Item(item) => std::slice::from_mut(item),
+                MenuEntry::Actions(items) => items.as_mut_slice(),
+                _ => continue,
+            };
+            for item in items {
+                if let MenuCommand::Side(ix, _) = item.command {
+                    item.glyph = icons.get(ix).copied().flatten();
+                }
             }
         }
         menu.extended = place.extended;
@@ -239,10 +288,17 @@ impl Explorer {
     /// `can_paste_here` says for the folder shown.
     pub(crate) fn can_paste_into(&self, dest: &Path) -> bool {
         let shell = &self.services.shell;
-        if arke_core::remote::is_remote(dest) {
-            shell.clipboard_has_files()
-        } else {
-            shell.clipboard_can_paste()
+        match site_of(dest) {
+            Site::Disk => shell.clipboard_can_paste(),
+            // It can't be filled in with a picture or text; a device only where it takes files.
+            Site::Server(_) => {
+                let remotes = &self.services.remotes;
+                let takes = crate::remote_shell::device_allows(remotes, dest)
+                    .is_none_or(|allows| allows.create);
+                takes && shell.clipboard_has_files()
+            }
+            Site::Archive(_) => self.fixed_archive(dest).is_none() && shell.clipboard_can_paste(),
+            Site::Unknown => false,
         }
     }
 

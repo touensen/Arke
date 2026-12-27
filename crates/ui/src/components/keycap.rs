@@ -1,7 +1,12 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! A key shown as a label ("Ctrl", "Shift+F2").
 
-use gpui::{App, SharedString, StyleRefinement, Window, div, prelude::*};
+use gpui::{App, ElementId, SharedString, StyleRefinement, Window, div, prelude::*};
 
+use crate::a11y::A11yExt as _;
 use crate::theme;
 
 /// A key as a label: a subtle filled block, no outline, 12 px muted text. Everywhere a key is
@@ -12,6 +17,7 @@ use crate::theme;
 #[must_use]
 pub struct Keycap {
     text: SharedString,
+    readable: Option<ElementId>,
     refine: StyleRefinement,
 }
 
@@ -20,8 +26,16 @@ impl Keycap {
     pub fn new(text: impl Into<SharedString>) -> Self {
         Self {
             text: text.into(),
+            readable: None,
             refine: StyleRefinement::default(),
         }
+    }
+
+    /// Text of its own for a screen reader, as the element `id`: where no control around it says
+    /// the key.
+    pub fn readable(mut self, id: impl Into<ElementId>) -> Self {
+        self.readable = Some(id.into());
+        self
     }
 }
 
@@ -33,7 +47,12 @@ impl Styled for Keycap {
 
 impl RenderOnce for Keycap {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let Self { text, refine } = self;
+        let Self {
+            text,
+            readable,
+            refine,
+        } = self;
+        let spoken = text.clone();
         let mut el = div()
             .flex_none()
             .px(theme::s_6())
@@ -44,6 +63,12 @@ impl RenderOnce for Keycap {
             .whitespace_nowrap()
             .child(text);
         el.style().refine(&refine);
-        el
+        match readable {
+            Some(id) => el
+                .id(id)
+                .a11y_text_only(|| spoken.to_string())
+                .into_any_element(),
+            None => el.into_any_element(),
+        }
     }
 }

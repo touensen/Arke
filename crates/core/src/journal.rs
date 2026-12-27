@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Change journal (the NTFS USN journal): a more reliable change source than watching.
 //!
 //! `Fs::watch_tree` only works while Arke is running and overflows under load. The USN
@@ -29,6 +33,31 @@ pub struct Change {
     pub path: PathBuf,
     /// A folder moved in (or renamed): its contents need relisting too.
     pub moved_in: bool,
+    /// The folder at `path` was renamed or moved there from this path on the same volume: what
+    /// the index has there moves along, without listing it again. Only from a service that pairs
+    /// a rename's two records, for a client that said it takes them; `moved_in` is set too, for
+    /// when the old place isn't known.
+    pub renamed_from: Option<PathBuf>,
+}
+
+impl Change {
+    /// A change of `path` (`moved_in`: a folder moved in, list it too).
+    pub fn at(path: impl Into<PathBuf>, moved_in: bool) -> Self {
+        Self {
+            path: path.into(),
+            moved_in,
+            renamed_from: None,
+        }
+    }
+
+    /// The folder at `from` renamed or moved to `to`.
+    pub fn renamed(from: impl Into<PathBuf>, to: impl Into<PathBuf>) -> Self {
+        Self {
+            path: to.into(),
+            moved_in: true,
+            renamed_from: Some(from.into()),
+        }
+    }
 }
 
 /// Event delivered to a [`Journal::follow`] callback.
@@ -141,6 +170,8 @@ mod fake {
     #[derive(Default)]
     pub struct FakeJournal {
         state: Mutex<State>,
+        /// Wakes [`Journal::cursor`] calls held by [`FakeJournal::hold_cursor`].
+        released: parking_lot::Condvar,
     }
 
     #[derive(Default)]
@@ -156,6 +187,10 @@ mod fake {
         /// Listings returned by [`Journal::list`] (none means unsupported).
         listings: Vec<(PathBuf, Vec<Listed>)>,
         list_calls: usize,
+        /// [`Journal::cursor`] waits until this is unset (a service slow to answer).
+        cursor_held: bool,
+        /// [`Journal::cursor`] calls so far, held ones included.
+        cursor_calls: usize,
     }
 
     impl FakeJournal {
@@ -171,17 +206,49 @@ mod fake {
             Arc::new(this)
         }
 
+        /// Makes [`Journal::cursor`] wait until [`Self::release_cursor`], as a service that takes
+        /// its time to answer (one asked again in an older version).
+        pub fn hold_cursor(&self) {
+            self.state.lock().cursor_held = true;
+        }
+
+        /// Lets the calls held by [`Self::hold_cursor`] answer.
+        pub fn release_cursor(&self) {
+            self.state.lock().cursor_held = false;
+            self.released.notify_all();
+        }
+
+        /// Number of [`Journal::cursor`] calls so far, held ones included.
+        pub fn cursor_calls(&self) -> usize {
+            self.state.lock().cursor_calls
+        }
+
         /// Records a change (current followers get it immediately).
         pub fn push(&self, path: impl Into<PathBuf>, moved_in: bool) {
-            let change = Change {
-                path: path.into(),
-                moved_in,
-            };
+            self.push_change(Change::at(path, moved_in));
+        }
+
+        /// Records a folder renamed or moved from `from` to `to`, as a service that pairs a
+        /// rename's records sends it.
+        pub fn push_rename(&self, from: impl Into<PathBuf>, to: impl Into<PathBuf>) {
+            self.push_change(Change::renamed(from, to));
+        }
+
+        /// Records `change` (current followers get it immediately).
+        pub fn push_change(&self, change: Change) {
+            self.push_batch(vec![change]);
+        }
+
+        /// Records `changes` in order, which current followers get at once as one batch, as the
+        /// service sends what one read of the journal gave.
+        pub fn push_batch(&self, changes: Vec<Change>) {
             let (followers, cursor) = {
                 let mut s = self.state.lock();
-                let usn = s.next;
-                s.next += 1;
-                s.log.push((usn, change.clone()));
+                for change in &changes {
+                    let usn = s.next;
+                    s.next += 1;
+                    s.log.push((usn, change.clone()));
+                }
                 let cursor = Cursor {
                     journal: s.journal,
                     usn: s.next,
@@ -189,9 +256,14 @@ mod fake {
                 (s.followers.clone(), cursor)
             };
             for (root, cb) in followers {
-                if change.path.starts_with(&root) {
+                let mine: Vec<Change> = changes
+                    .iter()
+                    .filter(|change| change.path.starts_with(&root))
+                    .cloned()
+                    .collect();
+                if !mine.is_empty() {
                     cb(JournalEvent::Changed {
-                        changes: vec![change.clone()],
+                        changes: mine,
                         cursor,
                     });
                 }
@@ -300,7 +372,11 @@ mod fake {
         }
 
         fn cursor(&self, _root: &Path) -> Option<Cursor> {
-            let s = self.state.lock();
+            let mut s = self.state.lock();
+            s.cursor_calls += 1;
+            while s.cursor_held {
+                self.released.wait(&mut s);
+            }
             Some(Cursor {
                 journal: s.journal,
                 usn: s.next,

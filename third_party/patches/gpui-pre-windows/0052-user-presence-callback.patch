@@ -1,0 +1,63 @@
+Arke: extends 0049-gpu-let-go-only-while-away. The app is told, from the same detector the GPU release follows (the session lock, the display, sleep), as the user goes away and comes back (`on_user_presence`), so the menu host processes can close while the user is away and be made again ahead on return (#2157).
+
+diff --git a/src/gpui_windows.rs b/src/gpui_windows.rs
+index 04294caec4ede8423149897aca94f5e2dee81bbe..3102aac21ba53f6bf860ffbab48c3e0a9959016b 100644
+--- a/src/gpui_windows.rs
++++ b/src/gpui_windows.rs
+@@ -52,7 +52,8 @@ pub use platform::WindowsPlatform;
+ pub use directx_devices::{adapter_luid, when_devices_ready};
+ // Arke: letting the GPU devices go while no window is needed, and making them again ahead of one
+ // (see `platform.rs`).
+-pub use platform::{prepare_gpu, release_gpu_when_idle};
++// The same detector tells the app as the user goes away and comes back.
++pub use platform::{on_user_presence, prepare_gpu, release_gpu_when_idle};
+ // Arke: a minimized window's swap chain given back when memory is short (see `window.rs`).
+ pub use window::release_minimized_surface;
+ // Arke: the keys and the effect of drags from other programs (see `drop_effect.rs`).
+diff --git a/src/platform.rs b/src/platform.rs
+index 5ca5e7a601c8b3daca2556e88c34b865db3a1e52..6820f26e9838587dfddc447942672f9bcc03fbdf 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -1709,8 +1709,12 @@ impl WindowsPlatformInner {
+             (None, Some(why)) => {
+                 GpuWanted::set_away(Some(why));
+                 self.release_gpu_if_idle();
++                tell_presence(Some(why));
++            }
++            (Some(_), None) => {
++                GpuWanted::user_back();
++                tell_presence(None);
+             }
+-            (Some(_), None) => GpuWanted::user_back(),
+             // Still away, for another reason now.
+             (Some(_), Some(why)) => GpuWanted::set_away(Some(why)),
+             (None, None) => {}
+@@ -2459,6 +2463,28 @@ pub fn release_gpu_when_idle() {
+     GpuWanted::post_release_check();
+ }
+ 
++type PresenceCallback = std::sync::Arc<dyn Fn(Option<&'static str>) + Send + Sync>;
++
++static PRESENCE_CALLBACK: parking_lot::Mutex<Option<PresenceCallback>> =
++    parking_lot::Mutex::new(None);
++
++/// Arke: the app is told, by the one detector the GPU release follows (`Presence`), as the user
++/// goes away (`Some`, why: the session locked, the display off, the system going to sleep) and as
++/// they come back (`None`), so what else the app keeps for a user who is there can follow it. Runs
++/// on the platform's thread, so it must not wait for anything: hand work to a thread of its own.
++/// The platform watches this only once the app asked for the GPU to be let go
++/// ([`release_gpu_when_idle`]); one callback, a later one replaces it. Any thread.
++pub fn on_user_presence(callback: impl Fn(Option<&'static str>) + Send + Sync + 'static) {
++    *PRESENCE_CALLBACK.lock() = Some(std::sync::Arc::new(callback));
++}
++
++fn tell_presence(away: Option<&'static str>) {
++    let callback = PRESENCE_CALLBACK.lock().clone();
++    if let Some(callback) = callback {
++        callback(away);
++    }
++}
++
+ /// Arke: a window is about to be asked for. If the DirectX devices were let go
+ /// ([`release_gpu_when_idle`]) and nothing started them again since, they start being made now,
+ /// on a thread of their own, so the window waits only for what isn't ready by the time it is

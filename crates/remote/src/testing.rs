@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! A small SFTP server for tests (russh's own server side) serving a folder on 127.0.0.1, so
 //! remote locations can be checked end to end without installing anything.
 
@@ -197,6 +201,19 @@ impl russh_sftp::server::Handler for Sftp {
         Ok(ok(id))
     }
 
+    async fn setstat(
+        &mut self,
+        id: u32,
+        path: String,
+        attrs: FileAttributes,
+    ) -> Result<Status, Self::Error> {
+        if attrs.mtime.is_some() {
+            let time = attrs.modified().map_err(|e| code(&e))?;
+            arke_core::fs::set_modified(&self.local(&path), time).map_err(|e| code(&e))?;
+        }
+        Ok(ok(id))
+    }
+
     async fn lstat(&mut self, id: u32, path: String) -> Result<Attrs, Self::Error> {
         Ok(Attrs {
             id,
@@ -287,15 +304,30 @@ impl russh_sftp::server::Handler for Sftp {
 /// Serves `root` over SFTP on 127.0.0.1 from its own runtime thread; returns the port. The
 /// host key comes from `seed`.
 pub fn serve_sftp(root: PathBuf, seed: u8) -> u16 {
+    let key = russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&[seed; 32]);
+    serve_with(root, key.into(), russh::Preferred::DEFAULT)
+}
+
+/// [`serve_sftp`] with an RSA host key alone, made for the test; with `sha1`, one it signs with in
+/// SHA-1 only, as old servers do.
+pub fn serve_sftp_rsa(root: PathBuf, sha1: bool) -> u16 {
+    let rsa = |hash| russh::keys::Algorithm::Rsa { hash };
+    let key = PrivateKey::random(&mut russh::keys::key::safe_rng(), rsa(None)).unwrap();
+    let mut offered = russh::Preferred::DEFAULT;
+    if sha1 {
+        offered.key = vec![rsa(None)].into();
+    }
+    serve_with(root, key, offered)
+}
+
+fn serve_with(root: PathBuf, key: PrivateKey, preferred: russh::Preferred) -> u16 {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async move {
-            let key = PrivateKey::from(russh::keys::ssh_key::private::Ed25519Keypair::from_seed(
-                &[seed; 32],
-            ));
             let config = Arc::new(russh::server::Config {
                 keys: vec![key],
+                preferred,
                 auth_rejection_time: std::time::Duration::from_millis(10),
                 auth_rejection_time_initial: Some(std::time::Duration::ZERO),
                 ..Default::default()

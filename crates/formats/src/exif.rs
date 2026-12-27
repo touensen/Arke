@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Photo EXIF: date taken, camera, lens, exposure. Reads only the fields the preview
 //! shows; not a full EXIF parser.
 //!
@@ -9,6 +13,11 @@
 //! picture was taken) and where a camera's raw file keeps its JPEG previews (#333,
 //! [`jpeg_candidates`]). Camera raw files are TIFF files with their own signatures (Olympus `IIRO`,
 //! Panasonic `IIU`), which are read the same way.
+
+use std::borrow::Cow;
+use std::io::{Read, Seek};
+
+use crate::photo_header::read_at;
 
 /// Formatted capture info for the preview.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -56,6 +65,13 @@ const PIXEL_X: u16 = 0xA002;
 const PIXEL_Y: u16 = 0xA003;
 /// Panasonic's full-size preview in IFD0 of an `.rw2` file: a whole JPEG as the field's value.
 const JPG_FROM_RAW: u16 = 0x002E;
+/// The Exif directory's maker note.
+const MAKER_NOTE: u16 = 0x927C;
+/// An Olympus or OM System maker note's camera settings directory.
+const CAMERA_SETTINGS: u16 = 0x2020;
+/// Where, and how long, the preview JPEG is, in those camera settings.
+const PREVIEW_IMAGE_START: u16 = 0x0101;
+const PREVIEW_IMAGE_LENGTH: u16 = 0x0102;
 /// How many directories a file's chain and sub-directories are followed through at most.
 const MAX_IFDS: usize = 16;
 
@@ -149,7 +165,7 @@ impl<'a> Tiff<'a> {
     /// Where the directory after the one at `at` starts (`None` at the end of the chain).
     fn next_ifd(&self, at: usize) -> Option<usize> {
         let count = usize::from(self.u16(at)?);
-        let next = self.u32(at + 2 + count * 12)?;
+        let next = self.u32(at.checked_add(2)?.checked_add(count * 12)?)?;
         (next != 0).then(|| usize::try_from(next).ok()).flatten()
     }
 
@@ -168,13 +184,13 @@ impl<'a> Tiff<'a> {
         };
         let count = usize::try_from(f.count).unwrap_or(0).min(MAX_IFDS);
         (0..count)
-            .filter_map(|i| self.u32(f.value_at + i * 4))
+            .filter_map(|i| self.u32(f.value_at.checked_add(i * 4)?))
             .filter_map(|at| usize::try_from(at).ok())
             .collect()
     }
 
     fn u16(&self, at: usize) -> Option<u16> {
-        let b: [u8; 2] = self.data.get(at..at + 2)?.try_into().ok()?;
+        let b: [u8; 2] = self.data.get(at..at.checked_add(2)?)?.try_into().ok()?;
         Some(if self.little {
             u16::from_le_bytes(b)
         } else {
@@ -183,7 +199,7 @@ impl<'a> Tiff<'a> {
     }
 
     fn u32(&self, at: usize) -> Option<u32> {
-        let b: [u8; 4] = self.data.get(at..at + 4)?.try_into().ok()?;
+        let b: [u8; 4] = self.data.get(at..at.checked_add(4)?)?.try_into().ok()?;
         Some(if self.little {
             u32::from_le_bytes(b)
         } else {
@@ -198,10 +214,10 @@ impl<'a> Tiff<'a> {
         };
         (0..usize::from(count))
             .filter_map(|i| {
-                let entry = at + 2 + i * 12;
+                let entry = at.checked_add(2)?.checked_add(i * 12)?;
                 let tag = self.u16(entry)?;
-                let kind = self.u16(entry + 2)?;
-                let count = self.u32(entry + 4)?;
+                let kind = self.u16(entry.checked_add(2)?)?;
+                let count = self.u32(entry.checked_add(4)?)?;
                 let unit = match kind {
                     1 | 2 | 7 => 1,
                     3 => 2,
@@ -212,9 +228,9 @@ impl<'a> Tiff<'a> {
                 };
                 let size = usize::try_from(count).ok()?.checked_mul(unit)?;
                 let value_at = if size <= 4 {
-                    entry + 8
+                    entry.checked_add(8)?
                 } else {
-                    usize::try_from(self.u32(entry + 8)?).ok()?
+                    usize::try_from(self.u32(entry.checked_add(8)?)?).ok()?
                 };
                 Some((
                     tag,
@@ -234,7 +250,7 @@ impl<'a> Tiff<'a> {
         }
         let bytes = self
             .data
-            .get(f.value_at..f.value_at + usize::try_from(f.count).ok()?)?;
+            .get(f.value_at..f.value_at.checked_add(usize::try_from(f.count).ok()?)?)?;
         let text = String::from_utf8_lossy(bytes);
         let text = text.trim_matches(|c: char| c == '\0' || c.is_whitespace());
         (!text.is_empty()).then(|| text.to_owned())
@@ -244,7 +260,7 @@ impl<'a> Tiff<'a> {
         if f.kind != 5 && f.kind != 10 {
             return None;
         }
-        let (n, d) = (self.u32(f.value_at)?, self.u32(f.value_at + 4)?);
+        let (n, d) = (self.u32(f.value_at)?, self.u32(f.value_at.checked_add(4)?)?);
         (d != 0).then_some((n, d))
     }
 
@@ -358,45 +374,306 @@ pub fn summary(raw: &[u8]) -> Option<Summary> {
 }
 
 /// Where a TIFF-structured file (a camera's raw file) keeps JPEG pictures, as (offset, length)
-/// in the file (#333): the JPEG fields and single JPEG strips of IFD0, the directories chained
-/// after it and their SubIFDs, and Panasonic's full-size preview. `head` is the file's start;
-/// directories past it are not seen. Which of them is a viewable preview (not the raw data in a
-/// lossless JPEG) is for the caller to check.
-pub fn jpeg_candidates(head: &[u8]) -> Vec<(u64, u64)> {
-    let Some(tiff) = Tiff::open(head) else {
-        return Vec::new();
-    };
-    let mut queue: Vec<usize> = tiff.first_ifd().into_iter().collect();
-    let mut seen: Vec<usize> = Vec::new();
+/// in the file (#333, #2321): the JPEG fields and single JPEG strips of IFD0, the directories
+/// chained after it and their SubIFDs, Panasonic's full-size preview, and the preview an Olympus
+/// or OM System maker note names. `head` is the file's start, `len` the file's length. A
+/// directory is read where it lies: from `head` when it is inside it (no read), else with one
+/// bounded read, so a file whose directories or maker note lie far into it (a DNG that carries
+/// the camera's maker data) is seen whole. Which candidate is a viewable preview (not the raw data
+/// in a lossless JPEG) is for the caller to check.
+pub fn jpeg_candidates<R: Read + Seek + ?Sized>(
+    r: &mut R,
+    head: &[u8],
+    len: u64,
+) -> Vec<(u64, u64)> {
     let mut out = Vec::new();
+    let Some(tiff) = Tiff::open(head).filter(|_| !head.starts_with(b"Exif\0\0")) else {
+        return out;
+    };
+    let Some(first) = tiff.u32(4) else {
+        return out;
+    };
+    let frame = Frame {
+        base: 0,
+        little: tiff.little,
+    };
+    let mut walk = Walk { r, head, len };
+    let mut queue = vec![u64::from(first)];
+    let mut seen: Vec<u64> = Vec::new();
     while let Some(at) = queue.pop() {
         if seen.contains(&at) || seen.len() >= MAX_IFDS {
             continue;
         }
         seen.push(at);
-        let fields = tiff.ifd(at);
-        let value = |tag: u16| {
-            find(&fields, tag)
-                .and_then(|f| tiff.short(f))
-                .map(u64::from)
+        let Some(dir) = walk.dir(frame, at) else {
+            continue;
         };
-        if let (Some(offset), Some(len)) = (value(JPEG_OFFSET), value(JPEG_LENGTH)) {
+        walk.jpeg_fields(&dir, &mut out);
+        // The maker note lives in the Exif directory.
+        if let Some(exif_at) = walk.pointer(&dir, EXIF_IFD)
+            && !seen.contains(&exif_at)
+            && seen.len() < MAX_IFDS
+        {
+            seen.push(exif_at);
+            if let Some(exif) = walk.dir(frame, exif_at)
+                && let Some(found) = walk.maker_note_preview(&exif)
+            {
+                out.push(found);
+            }
+        }
+        queue.extend(walk.sub_ifds(&dir));
+        queue.extend(dir.next);
+    }
+    out
+}
+
+/// Where offsets inside a directory count from, and its byte order.
+#[derive(Clone, Copy)]
+struct Frame {
+    base: u64,
+    little: bool,
+}
+
+/// One directory entry, its value located in the file.
+#[derive(Clone, Copy)]
+struct Entry {
+    kind: u16,
+    count: u32,
+    /// Where the value lies in the file (the entry's own value field when `inline`).
+    value: u64,
+    /// The entry's four value bytes, the value itself when `inline`.
+    raw: [u8; 4],
+    inline: bool,
+}
+
+struct Dir {
+    frame: Frame,
+    fields: Vec<(u16, Entry)>,
+    /// Where the directory chained after this one starts.
+    next: Option<u64>,
+}
+
+impl Dir {
+    fn get(&self, tag: u16) -> Option<Entry> {
+        self.fields.iter().find(|(t, _)| *t == tag).map(|(_, e)| *e)
+    }
+}
+
+fn read16(b: &[u8], at: usize, little: bool) -> Option<u16> {
+    let b: [u8; 2] = b.get(at..at.checked_add(2)?)?.try_into().ok()?;
+    Some(if little {
+        u16::from_le_bytes(b)
+    } else {
+        u16::from_be_bytes(b)
+    })
+}
+
+fn read32(b: &[u8], at: usize, little: bool) -> Option<u32> {
+    let b: [u8; 4] = b.get(at..at.checked_add(4)?)?.try_into().ok()?;
+    Some(if little {
+        u32::from_le_bytes(b)
+    } else {
+        u32::from_be_bytes(b)
+    })
+}
+
+/// Reads a file's directories on demand: from its start (`head`) when they lie in it, else from
+/// the file with a bounded read.
+struct Walk<'a, R: ?Sized> {
+    r: &'a mut R,
+    head: &'a [u8],
+    len: u64,
+}
+
+impl<'a, R: Read + Seek + ?Sized> Walk<'a, R> {
+    /// Up to `n` bytes at `at`, fewer at the end of the file.
+    fn bytes_upto(&mut self, at: u64, n: u64) -> Option<Cow<'a, [u8]>> {
+        let head: &'a [u8] = self.head;
+        let end = at.checked_add(n)?.min(self.len);
+        if at > end {
+            return None;
+        }
+        if end <= head.len() as u64 {
+            let range = usize::try_from(at).ok()?..usize::try_from(end).ok()?;
+            return head.get(range).map(Cow::Borrowed);
+        }
+        read_at(self.r, at, n, self.len).map(Cow::Owned)
+    }
+
+    /// Exactly `n` bytes at `at`.
+    fn bytes(&mut self, at: u64, n: u64) -> Option<Cow<'a, [u8]>> {
+        self.bytes_upto(at, n).filter(|b| b.len() as u64 == n)
+    }
+
+    /// The directory at `at`; entries of a kind this doesn't know are left out.
+    fn dir(&mut self, frame: Frame, at: u64) -> Option<Dir> {
+        let little = frame.little;
+        let count = read16(&self.bytes(at, 2)?, 0, little)?;
+        let size = 2 + u64::from(count) * 12;
+        let buf = self.bytes_upto(at, size + 4)?;
+        if (buf.len() as u64) < size {
+            return None;
+        }
+        let next = read32(&buf, usize::try_from(size).ok()?, little)
+            .filter(|&n| n != 0)
+            .and_then(|n| frame.base.checked_add(u64::from(n)));
+        let fields = (0..usize::from(count))
+            .filter_map(|i| {
+                let entry = 2 + i * 12;
+                let tag = read16(&buf, entry, little)?;
+                let kind = read16(&buf, entry + 2, little)?;
+                let count = read32(&buf, entry + 4, little)?;
+                let raw: [u8; 4] = buf.get(entry + 8..entry + 12)?.try_into().ok()?;
+                let unit: u64 = match kind {
+                    1 | 2 | 7 => 1,
+                    3 => 2,
+                    4 | 9 | 13 => 4,
+                    5 | 10 => 8,
+                    _ => return None,
+                };
+                let inline = u64::from(count).checked_mul(unit)? <= 4;
+                let value = if inline {
+                    at.checked_add(u64::try_from(entry + 8).ok()?)?
+                } else {
+                    let offset = if little {
+                        u32::from_le_bytes(raw)
+                    } else {
+                        u32::from_be_bytes(raw)
+                    };
+                    frame.base.checked_add(u64::from(offset))?
+                };
+                Some((
+                    tag,
+                    Entry {
+                        kind,
+                        count,
+                        value,
+                        raw,
+                        inline,
+                    },
+                ))
+            })
+            .collect();
+        Some(Dir {
+            frame,
+            fields,
+            next,
+        })
+    }
+
+    /// A SHORT or LONG entry's number.
+    fn number(&mut self, little: bool, e: Entry) -> Option<u64> {
+        let width = match e.kind {
+            3 => 2,
+            4 | 13 => 4,
+            _ => return None,
+        };
+        let buf: Cow<'_, [u8]> = if e.inline {
+            Cow::Borrowed(&e.raw[..])
+        } else {
+            self.bytes(e.value, width)?
+        };
+        if width == 2 {
+            read16(&buf, 0, little).map(u64::from)
+        } else {
+            read32(&buf, 0, little).map(u64::from)
+        }
+    }
+
+    /// The number of `dir`'s entry `tag`.
+    fn tag(&mut self, dir: &Dir, tag: u16) -> Option<u64> {
+        let e = dir.get(tag)?;
+        self.number(dir.frame.little, e)
+    }
+
+    /// Where `dir`'s pointer entry `tag` leads in the file.
+    fn pointer(&mut self, dir: &Dir, tag: u16) -> Option<u64> {
+        dir.frame.base.checked_add(self.tag(dir, tag)?)
+    }
+
+    /// Where the SubIFDs of `dir` start.
+    fn sub_ifds(&mut self, dir: &Dir) -> Vec<u64> {
+        let Some(e) = dir.get(SUB_IFDS).filter(|e| matches!(e.kind, 4 | 13)) else {
+            return Vec::new();
+        };
+        let n = usize::try_from(e.count).unwrap_or(0).min(MAX_IFDS);
+        let buf: Cow<'_, [u8]> = if e.inline {
+            Cow::Borrowed(&e.raw[..])
+        } else if let Some(b) = self.bytes(e.value, n as u64 * 4) {
+            b
+        } else {
+            return Vec::new();
+        };
+        (0..n)
+            .filter_map(|i| read32(&buf, i * 4, dir.frame.little))
+            .filter_map(|o| dir.frame.base.checked_add(u64::from(o)))
+            .collect()
+    }
+
+    /// The JPEG places one directory names: its JPEG fields, a single JPEG strip, Panasonic's
+    /// full-size preview.
+    fn jpeg_fields(&mut self, dir: &Dir, out: &mut Vec<(u64, u64)>) {
+        let at = |base: u64, v: u64| base.checked_add(v);
+        if let (Some(offset), Some(len)) = (
+            self.tag(dir, JPEG_OFFSET)
+                .and_then(|v| at(dir.frame.base, v)),
+            self.tag(dir, JPEG_LENGTH),
+        ) {
             out.push((offset, len));
         }
-        let one_strip = find(&fields, STRIP_OFFSETS).is_some_and(|f| f.count == 1);
+        let one_strip = dir.get(STRIP_OFFSETS).is_some_and(|e| e.count == 1);
         if one_strip
-            && matches!(value(COMPRESSION), Some(6 | 7))
-            && let (Some(offset), Some(len)) = (value(STRIP_OFFSETS), value(STRIP_BYTE_COUNTS))
+            && matches!(self.tag(dir, COMPRESSION), Some(6 | 7))
+            && let (Some(offset), Some(len)) = (
+                self.tag(dir, STRIP_OFFSETS)
+                    .and_then(|v| at(dir.frame.base, v)),
+                self.tag(dir, STRIP_BYTE_COUNTS),
+            )
         {
             out.push((offset, len));
         }
-        if let Some(f) = find(&fields, JPG_FROM_RAW).filter(|f| f.kind == 7 && f.count > 4) {
-            out.push((f.value_at as u64, u64::from(f.count)));
+        if let Some(e) = dir.get(JPG_FROM_RAW).filter(|e| e.kind == 7 && e.count > 4) {
+            out.push((e.value, u64::from(e.count)));
         }
-        queue.extend(tiff.sub_ifds(&fields));
-        queue.extend(tiff.next_ifd(at));
     }
-    out
+
+    /// The preview an Olympus or OM System maker note (the Exif directory's `MakerNote`) names in
+    /// its camera settings: `PreviewImageStart` and `PreviewImageLength`.
+    fn maker_note_preview(&mut self, exif: &Dir) -> Option<(u64, u64)> {
+        let note = exif.get(MAKER_NOTE).filter(|e| e.kind == 7 && !e.inline)?;
+        let header = self.bytes_upto(note.value, u64::from(note.count).min(MAKER_HEADER))?;
+        let (start, frame) = olympus_header(&header, note.value, exif.frame)?;
+        let maker = self.dir(frame, start)?;
+        let settings_at = self.pointer(&maker, CAMERA_SETTINGS)?;
+        let settings = self.dir(frame, settings_at)?;
+        let offset = self.pointer(&settings, PREVIEW_IMAGE_START)?;
+        Some((offset, self.tag(&settings, PREVIEW_IMAGE_LENGTH)?))
+    }
+}
+
+/// How much of a maker note's start tells which header it has.
+const MAKER_HEADER: u64 = 16;
+
+/// Where the directory of an Olympus or OM System maker note at `note` starts, and what its
+/// offsets count from: the old `OLYMP\0` header (eight bytes, offsets from the TIFF start, the
+/// file's byte order), `OLYMPUS\0` and `OM SYSTEM\0` headers (twelve and sixteen bytes, their own
+/// byte order after the name, offsets from the note's start).
+fn olympus_header(header: &[u8], note: u64, outer: Frame) -> Option<(u64, Frame)> {
+    let order = |at: usize| match header.get(at..at.checked_add(2)?)? {
+        b"II" => Some(true),
+        b"MM" => Some(false),
+        _ => None,
+    };
+    let own = |little: bool| Frame { base: note, little };
+    if header.starts_with(b"OLYMPUS\0") {
+        Some((note.checked_add(12)?, own(order(8)?)))
+    } else if header.starts_with(b"OM SYSTEM\0") {
+        Some((note.checked_add(16)?, own(order(12)?)))
+    } else if header.starts_with(b"OLYMP\0") {
+        Some((note.checked_add(8)?, outer))
+    } else {
+        None
+    }
 }
 
 /// The small JPEG a photo's EXIF block carries as its thumbnail (IFD1's `JPEGInterchangeFormat`
@@ -571,7 +848,9 @@ mod tests {
         // Olympus' and Panasonic's signatures read as TIFF too.
         assert!(Tiff::open(b"IIRO\x08\0\0\0").is_some());
         assert!(Tiff::open(b"IIU\0\x08\0\0\0").is_some());
-        assert!(jpeg_candidates(b"nothing").is_empty());
+        let nothing = b"nothing";
+        let mut file = std::io::Cursor::new(&nothing[..]);
+        assert!(jpeg_candidates(&mut file, nothing, nothing.len() as u64).is_empty());
     }
 
     /// A TIFF block (with the `Exif\0\0` prefix) whose IFD0 holds one orientation field and whose

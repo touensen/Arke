@@ -11,6 +11,11 @@ on:
         description: Build both exes but publish nothing
         type: boolean
         default: false
+      channel:
+        description: What a dry run builds, the next RC for a full test before its tag
+        type: choice
+        options: [nightly, rc]
+        default: nightly
 
 permissions:
   contents: write
@@ -55,10 +60,19 @@ jobs:
         shell: bash
         env:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           cargo xtask sign-check
-          cargo xtask build nightly
+          cargo xtask build "$CHANNEL"
           ls -l dist
+      # To try the exes and installers on real machines before a tag is pushed. Not signed.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.changed.outputs.build == 'true' && inputs.dry_run
+        with:
+          name: dist
+          path: dist/*.exe
+          if-no-files-found: error
+          retention-days: 3
       - name: publish
         if: steps.changed.outputs.build == 'true' && !inputs.dry_run
         env:

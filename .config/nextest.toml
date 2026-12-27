@@ -29,6 +29,10 @@ slow-timeout = { period = "30s", terminate-after = 4 }
 filter = 'test(=tests::settings_search::every_page_is_searched)'
 slow-timeout = { period = "30s", terminate-after = 3 }
 
+# Lays the pane row out at 86 window widths, each with a selection in two folders.
+[[profile.default.overrides]]
+filter = 'test(=tests::top_bar::the_buttons_fold_by_the_width_alone)'
+slow-timeout = { period = "30s", terminate-after = 3 }
 
 # The UI tests (`tests::`) run real threads beside GPUI's test clock; on a slow, busy CI runner one
 # now and then misses a step. Retry them more before calling the run red.
@@ -41,6 +45,18 @@ retries = 3
 [[profile.default.overrides]]
 filter = 'test(purge_bin_empties_a_very_deep_folder_on_a_small_stack)'
 slow-timeout = { period = "30s", terminate-after = 4 }
+
+# Searches over two million items, one more than the cap a search used to stop at, to show every
+# item is kept: a few hundred megabytes and some seconds in a debug build.
+[[profile.default.overrides]]
+filter = 'package(arke-core) & test(every_item_is_kept_and_let_go_when_the_search_ends)'
+test-group = 'heavy'
+slow-timeout = { period = "60s", terminate-after = 3 }
+
+# Benchmarks, only run by hand: they take as long as they take.
+[[profile.default.overrides]]
+filter = 'test(/_timing$/)'
+slow-timeout = { period = "120s", terminate-after = 10 }
 
 # Each keyboard reach test opens its surface again in a fresh window for every button it presses,
 # and reads the whole accessibility tree at every step; over Settings that adds up.

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The socket Arke connects to, and one thread per connection.
 //!
 //! - Anyone may connect (the socket is open to all); only the users [`Service::allows`] get an
@@ -22,7 +26,7 @@ use arke_core::journal::{Change, Cursor};
 use super::changelog::Since;
 use super::privacy::{self, Sight};
 use super::service::Service;
-use crate::proto::{self, Reply, Request, VERSION};
+use crate::proto::{self, Reply, Request};
 
 /// The most changes in one message.
 const BATCH: usize = 2048;
@@ -87,11 +91,15 @@ fn serve(service: &Service, mut stream: UnixStream) -> io::Result<()> {
     privacy::become_peer(&peer)?;
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
-    let Request::Hello { version } = receive(&mut stream)? else {
+    let hello = receive(&mut stream)?;
+    if !matches!(hello, Request::Hello { .. }) {
         return Ok(());
-    };
-    send(&mut stream, &Reply::Hello { version: VERSION })?;
-    if version != VERSION {
+    }
+    // The changes kept here don't pair a folder's old and new paths: nothing beyond version 2's
+    // Hello is offered.
+    let (reply, agreed) = proto::answer(&hello, 0);
+    send(&mut stream, &reply)?;
+    if agreed.is_none() {
         return Ok(());
     }
     loop {

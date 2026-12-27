@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Where [`crate::fs::RealFs`] calls Win32 directly instead of going through std and notify:
 //!
 //! - [`DirWatcher`]: `ReadDirectoryChangesW` on one folder, waiting with no timeout. notify 8.2
@@ -10,14 +14,21 @@
 //!   [`Change`]s ask for `ReadDirectoryChangesExW`'s extended records, which carry each item's
 //!   size, times and attributes, so nothing has to be stat'ed; where the file system doesn't have
 //!   them (Windows 10 before 1709, FAT, most file servers) the call fails and that watch reads
-//!   plain records instead. A file server that takes the request and then answers in another
-//!   layout or refuses it (a NAS, #536) gets one relist, and plain records from then on, in that
-//!   watch and every later one on the volume.
+//!   plain records instead. One that takes the request and then answers in another layout or fails
+//!   it (a NAS, #536; a local drive, #2418) gets one relist, and plain records from then on, in
+//!   that watch and every later one on the volume. On the network they are asked for only on
+//!   Windows' own shares ([`share`]).
 //! - [`scan_sizes`]: one directory read for the folder size walk, with `FindFirstFileExW` (basic
 //!   info, large fetch) and no allocation per file.
 //! - [`read_dir`]: folder listings, the same entries as std's but fetched in large batches (one
-//!   round trip to a file server per few hundred entries instead of a few dozen).
+//!   round trip to a file server per few hundred entries instead of a few dozen), on this PC's
+//!   drives without a call per entry ([`by_handle`]). `ARKE_OLD_LISTING=1` keeps to
+//!   `FindFirstFileExW` ([`crate::fs::old_listing`]), and [`check`] compares the two.
 //! - [`is_network`]: whether a path is on a file server, from the drive type Windows records.
+
+mod by_handle;
+pub mod check;
+pub(crate) mod share;
 
 use crate::wide;
 use std::collections::HashMap;
@@ -134,29 +145,36 @@ enum Records {
 }
 
 impl Records {
-    /// What a new watch of `root` asks for first: plain records where extended ones turned out
-    /// unusable on its volume before ([`plain_only`]).
-    fn first(sink: &Sink, root: &Path) -> Self {
-        if matches!(sink, Sink::Paths(_)) {
-            return Self::Plain;
-        }
-        let volume = volume_of(root);
-        if plain_only().lock().contains(&volume) {
+    /// What a new watch of `root` asks for first: plain records where extended ones may not be
+    /// asked for (`allowed`, [`may_ask_extended`]) or turned out unusable on its volume before
+    /// ([`plain_only`]).
+    fn first(sink: &Sink, root: &Path, allowed: impl FnOnce() -> bool) -> Self {
+        if matches!(sink, Sink::Paths(_))
+            || !allowed()
+            || plain_only().lock().contains(&volume_of(root))
+        {
             Self::Plain
         } else {
             Self::Extended { confirmed: false }
         }
     }
 
-    /// Whether a read that failed with Win32 error `code` means this watch's file system (or this
-    /// Windows) has no extended records, so it should read plain ones instead. Also after extended
-    /// reads came back: a file server that took them at first and then refuses them (#536) would
-    /// otherwise stop the watch. A folder that is really gone fails the plain reads too.
-    fn falls_back(self, code: u32) -> bool {
-        /// `ERROR_INVALID_FUNCTION`, `ERROR_NOT_SUPPORTED`, `ERROR_INVALID_PARAMETER`,
-        /// `ERROR_CALL_NOT_IMPLEMENTED`, `ERROR_INVALID_LEVEL`.
-        const UNSUPPORTED: [u32; 5] = [1, 50, 87, 120, 124];
-        matches!(self, Self::Extended { .. }) && UNSUPPORTED.contains(&code)
+    /// Whether plain records are worth trying after a read failed: always when it asked for
+    /// extended ones and the folder is still there (`there`, [`Slot::is_there`]). Which error says
+    /// that they are the reason depends on the file system: some take them at first and refuse them
+    /// later (#536), and a local drive answered "the supplied user buffer is not valid" (#2418).
+    fn falls_back(self, there: Option<bool>) -> bool {
+        matches!(self, Self::Extended { .. }) && there == Some(true)
+    }
+}
+
+/// Whether the folder `path`, open as `dir`, may be asked for extended records at all: on this PC,
+/// and on the network only where Windows' own file sharing answers ([`share`]).
+fn may_ask_extended(path: &Path, dir: &Handle, network: bool) -> bool {
+    if network {
+        share::is_windows_share(path)
+    } else {
+        !share::leads_elsewhere(dir)
     }
 }
 
@@ -248,14 +266,16 @@ impl DirWatcher {
     pub(crate) fn start(path: &Path, recursive: bool, sink: Sink) -> io::Result<Self> {
         static NEXT_KEY: AtomicUsize = AtomicUsize::new(COMMAND_KEY + 1);
         let dir = open_dir(path)?;
-        let port = Port::get(is_network(path))?;
+        let network = is_network(path);
+        let port = Port::get(network)?;
         let key = NEXT_KEY.fetch_add(1, Ordering::Relaxed);
         // SAFETY: both handles are alive; reads on `dir` now complete to the port under `key`.
         unsafe { CreateIoCompletionPort(*dir.0, Some(*port.handle.0), key, 0) }?;
         let (done_tx, done) = flume::bounded(1);
         let (ready_tx, ready) = flume::bounded(1);
         let slot = Slot {
-            records: Records::first(&sink, path),
+            records: Records::first(&sink, path, || may_ask_extended(path, &dir, network)),
+            read_extended: read_changes_ex(),
             key,
             dir,
             root: path.to_path_buf(),
@@ -467,6 +487,8 @@ struct Slot {
     recursive: bool,
     sink: Sink,
     records: Records,
+    /// `ReadDirectoryChangesExW`, where Windows has it.
+    read_extended: Option<ReadChangesEx>,
     /// The read's OVERLAPPED and buffer, on the heap so they stay put while the kernel has them.
     overlapped: Box<OVERLAPPED>,
     /// u32s: the buffer must be DWORD-aligned.
@@ -486,7 +508,7 @@ impl Slot {
     /// Issues the first read: extended records if asked for and available, else plain ones.
     fn start(&mut self) -> io::Result<()> {
         let issued = match self.issue() {
-            Err(err) if self.records.falls_back(win32_code(&err)) => {
+            Err(err) if self.records.falls_back(self.is_there()) => {
                 log::debug!(
                     "no extended change records for {} ({err}), reading plain ones",
                     self.root.display()
@@ -518,7 +540,7 @@ impl Slot {
                     None,
                 )
             },
-            Records::Extended { .. } => match read_changes_ex() {
+            Records::Extended { .. } => match self.read_extended {
                 // SAFETY: as above; the arguments are those of ReadDirectoryChangesW plus the
                 // information class.
                 Some(read) => unsafe {
@@ -581,49 +603,61 @@ impl Slot {
             )
         };
         let before = self.records;
-        let mut refused = None;
         let read = match result {
             // The buffer overflowed: the changes are lost, the folder has to be listed again.
             Ok(()) if bytes == 0 => Read::Rescan,
             Ok(()) => self.parse(bytes as usize),
             Err(err) if err.code() == ERROR_NOTIFY_ENUM_DIR.to_hresult() => Read::Rescan,
             Err(err) if err.code() == ERROR_OPERATION_ABORTED.to_hresult() => return false,
-            // Extended records refused only now: changes since the last read may be lost.
-            Err(err) if self.records.falls_back(win32_code(&err)) => {
-                self.records = Records::Plain;
-                refused = Some(err);
-                Read::Rescan
-            }
-            Err(err) => {
-                // Logged where a reporter's log shows it: changes there go unseen from now on.
-                log::info!("stopped watching {}: {err}", self.root.display());
-                self.tell_if_deleted();
-                return false;
-            }
+            Err(err) => return self.failed(port, &err),
         };
-        if let Records::Extended { confirmed } = before
-            && self.records == Records::Plain
-            && let Err(err) = self.switch_to_plain(port, confirmed, refused.as_ref())
-        {
+        if before != Records::Plain && self.records == Records::Plain {
+            // Read, but not as extended records.
+            let switched = self.switch_to_plain(port, before, "unreadable records");
             self.deliver(read);
-            log::info!("stopped watching {}: {err}", self.root.display());
-            return false;
+            if let Err(err) = &switched {
+                log::info!("stopped watching {}: {err}", self.root.display());
+            }
+            return switched.is_ok();
         }
         // The records are copied out, so the buffer can take the next ones while they're handled.
         let issued = self.issue();
         self.deliver(read);
-        if let Err(err) = issued {
-            log::info!("stopped watching {}: {err}", self.root.display());
-            self.tell_if_deleted();
-            return false;
+        match issued {
+            Ok(()) => true,
+            Err(err) => self.failed(port, &err),
         }
-        true
     }
 
-    /// Watching stopped: if it is because the folder itself is being deleted (its delete waits
-    /// only for handles like this one), the owner is told to list it again, which finds it gone.
-    /// Otherwise it would keep showing the list of a folder that is no more, and never hear of it.
-    fn tell_if_deleted(&self) {
+    /// A read failed with `err`, or the next one couldn't be issued. Returns whether watching goes
+    /// on, with plain records ([`Records::falls_back`]); the folder is listed again then, since
+    /// changes since the last read may be lost.
+    ///
+    /// Where it stops because the folder itself is being deleted (its delete waits only for handles
+    /// like this one), the owner is told to list it again too, which finds it gone. Otherwise it
+    /// would keep showing the list of a folder that is no more, and never hear of it.
+    fn failed(&mut self, port: &Handle, err: &windows::core::Error) -> bool {
+        let there = self.is_there();
+        if self.records.falls_back(there)
+            && self
+                .switch_to_plain(port, self.records, &err.to_string())
+                .is_ok()
+        {
+            self.deliver(Read::Rescan);
+            return true;
+        }
+        // Logged where a reporter's log shows it: changes there go unseen from now on.
+        log::info!("stopped watching {}: {err}", self.root.display());
+        if there == Some(false) {
+            log::info!("{} is being deleted", self.root.display());
+            self.deliver(Read::Rescan);
+        }
+        false
+    }
+
+    /// Whether the watched folder is there: not once it is being deleted. `None` when its handle
+    /// doesn't answer any more (the drive is gone, the server doesn't answer).
+    fn is_there(&self) -> Option<bool> {
         let mut info = FILE_STANDARD_INFO::default();
         // SAFETY: `dir` is an open handle; `info` is a FILE_STANDARD_INFO of the size passed.
         let read = unsafe {
@@ -634,42 +668,34 @@ impl Slot {
                 size_of::<FILE_STANDARD_INFO>() as u32,
             )
         };
-        if read.is_ok() && info.DeletePending {
-            log::info!("{} is being deleted", self.root.display());
-            self.deliver(Read::Rescan);
-        }
+        read.is_ok().then_some(!info.DeletePending)
     }
 
-    /// Extended records turned out unusable here after a read with them was taken (`confirmed`
-    /// if one came back readable; `refused` the error if the file system refused them now rather
-    /// than answering in another layout): plain records from now on, on a new handle (the kernel
-    /// may keep queuing the old one's changes in the extended layout, and plain records are read
-    /// without such checks), and for the later watches of this volume. Logged, once per watch,
-    /// so a reporter's log shows it.
-    fn switch_to_plain(
-        &mut self,
-        port: &Handle,
-        confirmed: bool,
-        refused: Option<&windows::core::Error>,
-    ) -> io::Result<()> {
-        let why = refused.map_or_else(|| "unreadable records".to_owned(), ToString::to_string);
-        let after = if confirmed {
+    /// Extended records turned out unusable here after a read with them was taken (`why`: the
+    /// error, or that the answer was in another layout; `before`: whether one came back readable):
+    /// the next read is one of plain records, on a new handle (the kernel may keep queuing the old
+    /// one's changes in the extended layout, and plain records are read without such checks). Where
+    /// that works, the later watches of this volume read them too. Logged, once per watch, so a
+    /// reporter's log shows it.
+    fn switch_to_plain(&mut self, port: &Handle, before: Records, why: &str) -> io::Result<()> {
+        let dir = open_dir(&self.root)?;
+        // SAFETY: both handles are alive; reads on `dir` complete to the port under this watch's
+        // key, as those on the old handle did.
+        unsafe { CreateIoCompletionPort(*dir.0, Some(*port.0), self.key, 0) }?;
+        // No read is pending on the old handle (its last one came back): closing it is safe.
+        self.dir = dir;
+        self.records = Records::Plain;
+        self.issue()?;
+        let after = if before == (Records::Extended { confirmed: true }) {
             " after readable ones"
         } else {
             ""
         };
         log::info!(
-            "extended change records unusable for {} ({why}{after}): plain ones from now on",
+            "extended change records unusable ({why}{after}), plain ones from now on: {}",
             self.root.display()
         );
-        let volume = volume_of(&self.root);
-        plain_only().lock().insert(volume);
-        let dir = open_dir(&self.root)?;
-        // SAFETY: both handles are alive; reads on `dir` complete to the port under this watch's
-        // key, as those on the old handle did.
-        unsafe { CreateIoCompletionPort(*dir.0, Some(*port.0), self.key, 0) }?;
-        // No read is pending on the old handle (this one just came back): closing it is safe.
-        self.dir = dir;
+        plain_only().lock().insert(volume_of(&self.root));
         Ok(())
     }
 
@@ -881,10 +907,9 @@ impl Drop for Find {
 /// need the `\\?\` form, which std builds (see [`read_dir`]).
 const FIND_PATTERN_MAX: usize = 247;
 
-/// Lists `dir` with `FindFirstFileExW` asking for large fetches, the same entries as
-/// `std::fs::read_dir` (which asks for small ones). On a network share each fetch is a round
-/// trip to the server, so a folder of a few hundred files comes back in one instead of a dozen.
-/// `None` for paths too long for a plain pattern: std lists those.
+/// Lists `dir`, the same entries as `std::fs::read_dir`: by its handle where that works
+/// ([`by_handle`]), else with [`find_dir`]. `None` for paths too long for a plain pattern: std
+/// lists those.
 pub(crate) fn read_dir(dir: &Path) -> Option<io::Result<crate::fs::DirIter>> {
     // std refuses a path with a NUL in it; passed on, Windows would read it only up to the NUL.
     if dir.as_os_str().encode_wide().any(|c| c == 0) {
@@ -901,6 +926,19 @@ pub(crate) fn read_dir(dir: &Path) -> Option<io::Result<crate::fs::DirIter>> {
     if no_large_fetch().lock().contains(&volume) {
         return None;
     }
+    if !crate::fs::old_listing()
+        && let Some(listed) = by_handle::open(dir, &pattern)
+    {
+        return Some(listed.map(|entries| Box::new(entries) as crate::fs::DirIter));
+    }
+    find_dir(&pattern, volume)
+}
+
+/// Lists what `pattern` (`dir\*`, NUL-terminated) names with `FindFirstFileExW`, asking for large
+/// fetches (std asks for small ones). On a network share each fetch is a round trip to the
+/// server, so a folder of a few hundred files comes back in one instead of a dozen. `None` where
+/// `volume` doesn't take them: std lists it, from then on.
+fn find_dir(pattern: &[u16], volume: String) -> Option<io::Result<crate::fs::DirIter>> {
     let mut data = WIN32_FIND_DATAW::default();
     // SAFETY: `pattern` is NUL-terminated; `data` is a WIN32_FIND_DATAW as FindExInfoBasic wants.
     let find = unsafe {
@@ -916,7 +954,9 @@ pub(crate) fn read_dir(dir: &Path) -> Option<io::Result<crate::fs::DirIter>> {
     match find {
         Ok(find) => Some(Ok(Box::new(FindEntries {
             find: Some(Find(find)),
-            first: Some(data),
+            data,
+            first: true,
+            text: Vec::new(),
         }))),
         Err(err) => match find_failure(win32_code(&err)) {
             // Nothing matched, as for the root of an empty drive (which has no `.`): std lists
@@ -935,7 +975,7 @@ pub(crate) fn read_dir(dir: &Path) -> Option<io::Result<crate::fs::DirIter>> {
     }
 }
 
-/// What a failed `FindFirstFileExW` means for [`read_dir`].
+/// What a failed `FindFirstFileExW` means for [`find_dir`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FindFailure {
     /// Nothing matched: an empty listing.
@@ -1007,8 +1047,12 @@ pub(crate) fn is_network(path: &Path) -> bool {
 struct FindEntries {
     /// `None` once the listing has ended (or failed).
     find: Option<Find>,
-    /// What `FindFirstFileExW` returned, not handed out yet.
-    first: Option<WIN32_FIND_DATAW>,
+    /// The record read last. It stays here, half a kilobyte, instead of moving for every item.
+    data: WIN32_FIND_DATAW,
+    /// `data` is what `FindFirstFileExW` returned, not handed out yet.
+    first: bool,
+    /// Where names are converted ([`text_of`]).
+    text: Vec<u8>,
 }
 
 // SAFETY: a find handle may be used from any thread, one at a time (the iterator is not Sync).
@@ -1020,19 +1064,14 @@ impl Iterator for FindEntries {
     fn next(&mut self) -> Option<Self::Item> {
         loop {
             let find = self.find.as_ref()?;
-            let data = if let Some(first) = self.first.take() {
-                first
-            } else {
-                let mut data = WIN32_FIND_DATAW::default();
+            if !std::mem::take(&mut self.first)
                 // SAFETY: valid find handle and output buffer.
-                if let Err(err) = unsafe { FindNextFileW(find.0, &raw mut data) } {
-                    self.find = None;
-                    return (err.code() != ERROR_NO_MORE_FILES.to_hresult())
-                        .then(|| Err(err.into()));
-                }
-                data
-            };
-            if let Some(entry) = entry_of(&data) {
+                && let Err(err) = unsafe { FindNextFileW(find.0, &raw mut self.data) }
+            {
+                self.find = None;
+                return (err.code() != ERROR_NO_MORE_FILES.to_hresult()).then(|| Err(err.into()));
+            }
+            if let Some(entry) = entry_of(&self.data, &mut self.text) {
                 return Some(Ok(entry));
             }
         }
@@ -1040,47 +1079,98 @@ impl Iterator for FindEntries {
 }
 
 /// The entry `std::fs::DirEntry` would give for this find record; `None` for `.` and `..`.
-fn entry_of(data: &WIN32_FIND_DATAW) -> Option<Entry> {
-    let len = data
-        .cFileName
-        .iter()
-        .position(|&c| c == 0)
-        .unwrap_or(data.cFileName.len());
-    let name = &data.cFileName[..len];
-    if name == [u16::from(b'.')] || name == [u16::from(b'.'), u16::from(b'.')] {
-        return None;
+fn entry_of(data: &WIN32_FIND_DATAW, text: &mut Vec<u8>) -> Option<Entry> {
+    let ticks = |t: windows::Win32::Foundation::FILETIME| {
+        (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)
+    };
+    Listed {
+        name: &data.cFileName,
+        attributes: data.dwFileAttributes,
+        reparse_tag: data.dwReserved0,
+        size: (u64::from(data.nFileSizeHigh) << 32) | u64::from(data.nFileSizeLow),
+        modified: ticks(data.ftLastWriteTime),
+        created: ticks(data.ftCreationTime),
+        changed: 0,
     }
-    let attributes = data.dwFileAttributes;
-    let is_dir = attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
-    // dwReserved0 holds the reparse tag when the entry is a reparse point; std counts name
-    // surrogates (symlinks, junctions) as links.
-    let kind = if attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
-        && data.dwReserved0 & NAME_SURROGATE != 0
-    {
-        EntryKind::Link { is_dir }
-    } else if is_dir {
-        EntryKind::Dir
-    } else {
-        EntryKind::File
-    };
-    let size = if kind == EntryKind::File {
-        (u64::from(data.nFileSizeHigh) << 32) | u64::from(data.nFileSizeLow)
-    } else {
-        0
-    };
-    let time =
-        |t: windows::Win32::Foundation::FILETIME| filetime(t.dwLowDateTime, t.dwHighDateTime);
-    let name = OsString::from_wide(name);
-    Some(
-        Entry::new(
-            name.to_string_lossy(),
-            kind,
-            size,
-            time(data.ftLastWriteTime),
-            attributes,
+    .entry(text)
+}
+
+/// What a directory read says of one item.
+struct Listed<'a> {
+    /// The name, up to the first NUL if there is one.
+    name: &'a [u16],
+    attributes: u32,
+    /// The reparse tag when `attributes` has the reparse point bit (else anything).
+    reparse_tag: u32,
+    size: u64,
+    /// FILETIMEs.
+    modified: u64,
+    created: u64,
+    /// 0 where it isn't told: by `FindFirstFileExW`, and by file systems that don't keep it.
+    changed: u64,
+}
+
+impl Listed<'_> {
+    /// The entry `std::fs::DirEntry` would give for the item; `None` for `.` and `..`. `text` is
+    /// room to convert the name in, for the caller to keep from item to item: with it an item
+    /// costs no allocation but its own names.
+    fn entry(&self, text: &mut Vec<u8>) -> Option<Entry> {
+        /// `.`
+        const DOT: u16 = 0x2E;
+        let len = self.name.iter().position(|&c| c == 0);
+        let name = &self.name[..len.unwrap_or(self.name.len())];
+        if matches!(name, [DOT] | [DOT, DOT]) {
+            return None;
+        }
+        let is_dir = self.attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
+        // std counts name surrogates (symlinks, junctions) as links.
+        let kind = if self.attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+            && self.reparse_tag & NAME_SURROGATE != 0
+        {
+            EntryKind::Link { is_dir }
+        } else if is_dir {
+            EntryKind::Dir
+        } else {
+            EntryKind::File
+        };
+        let size = if kind == EntryKind::File {
+            self.size
+        } else {
+            0
+        };
+        let time = crate::time::system_time_from_filetime;
+        Some(
+            Entry::new(
+                text_of(name, text),
+                kind,
+                size,
+                time(self.modified),
+                self.attributes,
+            )
+            .with_created(time(self.created))
+            .with_changed(if self.changed == 0 {
+                None
+            } else {
+                time(self.changed)
+            }),
         )
-        .with_created(time(data.ftCreationTime)),
-    )
+    }
+}
+
+/// `name` as `OsString::from_wide(name).to_string_lossy()` has it (U+FFFD for each unpaired
+/// surrogate), converted in `text`, which is overwritten.
+fn text_of<'a>(name: &[u16], text: &'a mut Vec<u8>) -> &'a str {
+    text.clear();
+    if name.iter().fold(0u16, |seen, &unit| seen | unit) < 0x80 {
+        text.extend(name.iter().map(|&unit| unit as u8));
+    } else {
+        for c in char::decode_utf16(name.iter().copied()) {
+            let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
+            text.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+        }
+    }
+    // Always valid: ASCII, or whole `char`s.
+    std::str::from_utf8(text).unwrap_or_default()
 }
 
 /// The name the item at `path` is listed under in its folder (see
@@ -1123,7 +1213,12 @@ pub(crate) fn listed_name(path: &Path) -> Option<OsString> {
 
 /// Lists `dir` for a folder size walk (see [`crate::fs::Fs::scan_sizes`]).
 pub(crate) fn scan_sizes(dir: &Path, each: &mut dyn FnMut(SizeItem)) -> io::Result<()> {
-    let pattern = wide(dir.join("*"));
+    let mut pattern = wide(dir.join("*"));
+    if pattern.len() > FIND_PATTERN_MAX + 1 {
+        // Folders this deep are only reached by the `\\?\` form; without it everything below them
+        // was missing from the total.
+        pattern = wide(crate::path::verbatim(dir).join("*"));
+    }
     let mut data = WIN32_FIND_DATAW::default();
     // SAFETY: `pattern` is NUL-terminated; `data` is a WIN32_FIND_DATAW as FindExInfoBasic wants.
     let find = unsafe {
@@ -1255,6 +1350,260 @@ mod tests {
         assert_eq!(read_dir(&dir.join("empty")).unwrap().unwrap().count(), 0);
         assert!(read_dir(&dir.join("missing")).unwrap().is_err());
         let _ = std::fs::remove_dir(dir.join("link"));
+    }
+
+    /// What a listing says of one item: name, lowercase name, kind, size, times and attributes.
+    type Row = (
+        String,
+        String,
+        EntryKind,
+        u64,
+        Option<SystemTime>,
+        Option<SystemTime>,
+        u32,
+    );
+
+    fn row(e: &Entry) -> Row {
+        (
+            e.name.to_string(),
+            e.sort_key.to_string(),
+            e.kind,
+            e.size,
+            e.modified,
+            e.created,
+            e.attributes,
+        )
+    }
+
+    fn rows(dir: &Path) -> Vec<Row> {
+        read_dir(dir)
+            .unwrap()
+            .unwrap()
+            .map(|e| row(&e.unwrap()))
+            .collect()
+    }
+
+    /// [`rows`] as std lists `dir`.
+    fn std_rows(dir: &Path) -> Vec<Row> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| row(&Entry::from_dir_entry(&e.unwrap()).unwrap()))
+            .collect()
+    }
+
+    /// [`rows`] as [`find_dir`] lists `dir`, which is what file servers are listed with.
+    fn found_rows(dir: &Path) -> Vec<Row> {
+        find_dir(&wide(dir.join("*")), volume_of(dir))
+            .unwrap()
+            .unwrap()
+            .map(|e| row(&e.unwrap()))
+            .collect()
+    }
+
+    /// Makes `count` folders in `dir`, with names long enough that a few hundred of them fill the
+    /// buffer of a directory read. Folders, because an antivirus doesn't scan them.
+    pub(super) fn fill(dir: &Path, count: usize) {
+        std::fs::create_dir_all(dir).unwrap();
+        let padding = "x".repeat(180);
+        for i in 0..count {
+            std::fs::create_dir(dir.join(format!("{i:04} Name {padding}"))).unwrap();
+        }
+    }
+
+    /// Names that are easy to get wrong come out as std lists them, in the same order: emoji,
+    /// unpaired surrogates (not valid Unicode, valid on NTFS), 255 characters, capitals outside
+    /// ASCII, hidden and system files, a junction and a symlink.
+    #[test]
+    fn awkward_names_are_listed_as_std_lists_them() {
+        use windows::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM, SetFileAttributesW,
+        };
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let dir = tmp_dir.path();
+        let names: [OsString; 14] = [
+            "\u{1F389} party.txt".into(),
+            "ÉCLAIR Über.TXT".into(),
+            "İstanbul ΟΔΟΣ.md".into(),
+            "報告 ２０２６.docx".into(),
+            "MiXeD.JpG".into(),
+            "no-capitals.txt".into(),
+            ".dot".into(),
+            "...three".into(),
+            " space".into(),
+            OsString::from_wide(&[0xD83D, 0x61]),
+            OsString::from_wide(&[0x62, 0xDE00, 0xD83D]),
+            "X".repeat(255).into(),
+            "長".repeat(255).into(),
+            "hidden.ini".into(),
+        ];
+        for (i, name) in names.iter().enumerate() {
+            std::fs::write(dir.join(name), vec![0u8; i * 1000]).unwrap();
+        }
+        let hidden = wide(dir.join("hidden.ini"));
+        // SAFETY: `hidden` is NUL-terminated and outlives the call.
+        unsafe {
+            SetFileAttributesW(
+                PCWSTR(hidden.as_ptr()),
+                FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM,
+            )
+        }
+        .unwrap();
+        std::fs::create_dir(dir.join("Sub")).unwrap();
+        let linked = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(dir.join("junction"))
+            .arg(dir.join("Sub"))
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(linked, "failed to create junction");
+        // Ignored: only developers and administrators may make symlinks.
+        let _ = std::os::windows::fs::symlink_file("no-capitals.txt", dir.join("symlink"));
+
+        let listed = rows(dir);
+        assert_eq!(listed, std_rows(dir));
+        assert_eq!(listed, found_rows(dir), "both ways to list a folder");
+        assert!(listed.len() >= names.len() + 2);
+        let find = |name: &str| listed.iter().find(|row| row.0 == name);
+        assert!(find("\u{FFFD}a").is_some(), "one mark for one surrogate");
+        assert!(find("b\u{FFFD}\u{FFFD}").is_some());
+        assert_eq!(find("hidden.ini").map(|row| row.6 & 0x6), Some(0x6));
+        assert_eq!(
+            find("junction").map(|row| row.2),
+            Some(EntryKind::Link { is_dir: true })
+        );
+        assert!(rows(&dir.join("Sub")).is_empty());
+        let _ = std::fs::remove_dir(dir.join("junction"));
+    }
+
+    /// Names are converted as std converts them, whatever was converted before.
+    #[test]
+    fn names_are_converted_as_std_converts_them() {
+        let names: [Vec<u16>; 8] = [
+            "\u{1F389} a long name with an emoji"
+                .encode_utf16()
+                .collect(),
+            "a.txt".encode_utf16().collect(),
+            Vec::new(),
+            "報告 é".encode_utf16().collect(),
+            vec![0x7F, 0x80],
+            vec![0xD83D],
+            vec![0xD83D, 0xD83D, 0xDE00, 0xDE00],
+            vec![0xDC00, 0x61, 0xD800],
+        ];
+        let mut text = Vec::new();
+        for name in names {
+            let expected = OsString::from_wide(&name);
+            assert_eq!(text_of(&name, &mut text), expected.to_string_lossy());
+        }
+    }
+
+    /// A folder that takes many reads is listed whole and in order, and nothing of it stays open:
+    /// neither once the list has ended, nor when it is given up halfway. (An open folder keeps
+    /// Windows from moving the one it is in.)
+    #[test]
+    fn a_big_folder_is_listed_whole_and_closed_again() {
+        const ITEMS: usize = 1500;
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let (outer, moved) = (tmp_dir.path().join("outer"), tmp_dir.path().join("moved"));
+        fill(&outer.join("many"), ITEMS);
+
+        let mut listing = read_dir(&outer.join("many")).unwrap().unwrap();
+        let listed: Vec<Row> = listing.by_ref().map(|e| row(&e.unwrap())).collect();
+        assert_eq!(listed.len(), ITEMS);
+        assert_eq!(listed, std_rows(&outer.join("many")));
+        assert_eq!(listed, found_rows(&outer.join("many")));
+        assert!(listing.next().is_none(), "the end stays the end");
+        std::fs::rename(&outer, &moved).expect("closed at the end");
+        drop(listing);
+
+        let mut listing = read_dir(&moved.join("many")).unwrap().unwrap();
+        assert_eq!(listing.by_ref().take(900).count(), 900);
+        drop(listing);
+        std::fs::rename(&moved, &outer).expect("closed when given up");
+    }
+
+    /// A folder deleted while it is listed ends the list, with nothing made up or listed twice.
+    #[test]
+    fn a_folder_deleted_halfway_ends_the_list() {
+        const ITEMS: usize = 1500;
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let dir = tmp_dir.path().join("going");
+        fill(&dir, ITEMS);
+        let before: std::collections::HashSet<String> =
+            rows(&dir).into_iter().map(|row| row.0).collect();
+        assert_eq!(before.len(), ITEMS);
+
+        let mut listing = read_dir(&dir).unwrap().unwrap();
+        let mut seen: Vec<String> = listing
+            .by_ref()
+            .take(10)
+            .map(|e| e.unwrap().name.to_string())
+            .collect();
+        // Ignored: the folder itself may stay until the listing closes it.
+        let _ = std::fs::remove_dir_all(&dir);
+        seen.extend(listing.filter_map(Result::ok).map(|e| e.name.to_string()));
+        assert!(seen.len() >= 10);
+        assert!(seen.iter().all(|name| before.contains(name)));
+        let count = seen.len();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), count, "no item twice");
+    }
+
+    /// What listing a folder costs against std, and that both say the same of it: the folder
+    /// `ARKE_LIST_DIR` names (`cargo nextest run --release --workspace -E
+    /// "test(folder_listing_speed)" --run-ignored all --no-capture`). Also worth running on a
+    /// OneDrive folder, an exFAT disk and a subst drive. This crate's tests count every
+    /// allocation, which costs the threads that help with a big folder the most: for real numbers
+    /// take `arke --bench list`.
+    #[test]
+    #[ignore = "benchmark: lists the folder in ARKE_LIST_DIR"]
+    #[expect(
+        clippy::print_stdout,
+        reason = "a benchmark run by hand prints its timings"
+    )]
+    fn folder_listing_speed() {
+        const ROUNDS: usize = 15;
+        let dir = PathBuf::from(std::env::var_os("ARKE_LIST_DIR").expect("ARKE_LIST_DIR"));
+        assert_eq!(rows(&dir), std_rows(&dir));
+        let median = |name: &str, list: &dyn Fn() -> Vec<Entry>| {
+            let mut took: Vec<Duration> = (0..ROUNDS)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+                    let listed = list();
+                    let took = started.elapsed();
+                    drop(listed);
+                    took
+                })
+                .collect();
+            took.sort_unstable();
+            println!("{name}: {:.2?}", took[ROUNDS / 2]);
+        };
+        println!("{} items", list_of(&dir).len());
+        median("arke", &|| list_of(&dir));
+        median("FindFirstFileExW", &|| {
+            find_dir(&wide(dir.join("*")), volume_of(&dir))
+                .unwrap()
+                .unwrap()
+                .collect::<io::Result<_>>()
+                .unwrap()
+        });
+        median("std", &|| {
+            std::fs::read_dir(&dir)
+                .unwrap()
+                .filter_map(|e| Entry::from_dir_entry(&e.unwrap()))
+                .collect()
+        });
+    }
+
+    fn list_of(dir: &Path) -> Vec<Entry> {
+        read_dir(dir)
+            .unwrap()
+            .unwrap()
+            .collect::<io::Result<_>>()
+            .unwrap()
     }
 
     /// A path with a NUL in it is refused, as std refuses it, instead of listing what comes
@@ -1479,37 +1828,151 @@ mod tests {
         assert!(extended_records(&plain).is_none());
     }
 
-    /// Watches that want described changes ask for extended records first, and read plain ones
-    /// when that fails as unsupported, also after extended reads came back (#536); nothing else
-    /// falls back.
+    /// Watches that want described changes ask for extended records first where they may, and read
+    /// plain ones when that fails with the folder still there, also after extended reads came back
+    /// (#536). A folder that is gone, or that nothing is heard of, is a real failure.
     #[test]
-    fn extended_records_fall_back_only_when_unsupported() {
+    fn extended_records_fall_back_while_the_folder_is_there() {
         let paths = Sink::Paths(Arc::new(Box::new(|_| {}) as WatchCallback));
         let changes = Sink::Changes(Arc::new(Box::new(|_| {}) as ChangeCallback));
         let root = Path::new(r"C:\w");
-        assert_eq!(Records::first(&paths, root), Records::Plain);
-        let fresh = Records::first(&changes, root);
+        assert_eq!(Records::first(&paths, root, || true), Records::Plain);
+        let fresh = Records::first(&changes, root, || true);
         assert_eq!(fresh, Records::Extended { confirmed: false });
-        let confirmed = Records::Extended { confirmed: true };
-        // Invalid function (FAT, old Windows), not supported, invalid parameter or level.
-        for code in [1, 50, 87, 120, 124] {
-            assert!(fresh.falls_back(code), "{code}");
-            assert!(
-                confirmed.falls_back(code),
-                "{code} after extended reads worked"
-            );
-            assert!(
-                !Records::Plain.falls_back(code),
-                "{code} with plain records"
-            );
+        for records in [fresh, Records::Extended { confirmed: true }] {
+            assert!(records.falls_back(Some(true)));
+            assert!(!records.falls_back(Some(false)), "being deleted");
+            assert!(!records.falls_back(None), "no answer");
         }
-        // Access denied, folder gone, network errors: a real failure, as with plain records.
-        for code in [5, 2, 3, 53, 64, 1117] {
-            assert!(!fresh.falls_back(code), "{code}");
-            assert!(!confirmed.falls_back(code), "{code}");
+        assert!(!Records::Plain.falls_back(Some(true)));
+    }
+
+    /// #2517: a network folder is never asked for extended records before its share is known to be
+    /// one of Windows' own, not even to see whether they fail. A network client's driver that
+    /// doesn't know them stopped Windows.
+    #[test]
+    fn an_unknown_share_gets_plain_records_only() {
+        let changes = Sink::Changes(Arc::new(Box::new(|_| {}) as ChangeCallback));
+        let here = tempfile::tempdir().unwrap();
+        let dir = open_dir(here.path()).unwrap();
+        let root = Path::new(r"\\arke-2517\vol\docs");
+        assert!(is_network(root));
+        let first = |path: &Path, network| {
+            Records::first(&changes, path, || may_ask_extended(path, &dir, network))
+        };
+        assert_eq!(first(root, true), Records::Plain);
+        assert_eq!(
+            first(here.path(), false),
+            Records::Extended { confirmed: false },
+            "a local folder as before"
+        );
+    }
+
+    /// #2418: extended reads that start to fail with an error nobody lists, on a local drive with
+    /// the folder still there: the folder is relisted once and watched on.
+    #[test]
+    fn a_watch_goes_on_when_extended_reads_start_to_fail() {
+        use windows::Win32::Foundation::{ERROR_INVALID_USER_BUFFER, SetLastError};
+        /// How many reads were asked for: the first is Windows', the others fail.
+        static READS: AtomicUsize = AtomicUsize::new(0);
+        unsafe extern "system" fn fails_later(
+            dir: HANDLE,
+            buf: *mut core::ffi::c_void,
+            len: u32,
+            tree: i32,
+            filter: u32,
+            read: *mut u32,
+            overlapped: *mut OVERLAPPED,
+            routine: *const core::ffi::c_void,
+            class: i32,
+        ) -> i32 {
+            if READS.fetch_add(1, Ordering::Relaxed) == 0 {
+                let windows = read_changes_ex().expect("Windows has it");
+                // SAFETY: the caller's arguments, as they came.
+                return unsafe {
+                    windows(
+                        dir, buf, len, tree, filter, read, overlapped, routine, class,
+                    )
+                };
+            }
+            // SAFETY: only sets this thread's last error.
+            unsafe { SetLastError(ERROR_INVALID_USER_BUFFER) };
+            0
         }
-        let missing = windows::core::Error::from_hresult(windows::core::HRESULT::from_win32(1));
-        assert!(fresh.falls_back(win32_code(&missing)));
+        let here = tempfile::tempdir().unwrap();
+        let (tell, told) = std::sync::mpsc::channel();
+        let on_change: ChangeCallback = Box::new(move |event| {
+            let _ = tell.send(match event {
+                ChangeEvent::Rescan => None,
+                ChangeEvent::Changed(changes) => Some(
+                    changes
+                        .iter()
+                        .map(|c| c.path().to_path_buf())
+                        .collect::<Vec<_>>(),
+                ),
+            });
+        });
+        // A port of its own: what it remembers of the volume is undone below.
+        // SAFETY: a new port, not tied to any file yet.
+        let port = unsafe { CreateIoCompletionPort(INVALID_HANDLE_VALUE, None, 0, 1) }.unwrap();
+        // SAFETY: a new port that only this test holds.
+        let port = unsafe { Handle::new(port) };
+        let dir = open_dir(here.path()).unwrap();
+        // SAFETY: both handles are alive.
+        unsafe { CreateIoCompletionPort(*dir.0, Some(*port.0), 7, 0) }.unwrap();
+        let mut slot = Slot {
+            records: Records::Extended { confirmed: false },
+            read_extended: Some(fails_later),
+            key: 7,
+            dir,
+            root: here.path().to_path_buf(),
+            recursive: false,
+            sink: Sink::Changes(Arc::new(on_change)),
+            overlapped: Box::default(),
+            buf: vec![0u32; BUF_BYTES / 4],
+            pending: false,
+            stopping: false,
+            done: flume::bounded(1).0,
+        };
+        slot.start().unwrap();
+        // Until the pending read comes back.
+        let read_back = || {
+            let (mut bytes, mut key) = (0u32, 0usize);
+            let mut overlapped: *mut OVERLAPPED = std::ptr::null_mut();
+            // SAFETY: the out pointers are valid for the call.
+            unsafe {
+                GetQueuedCompletionStatus(
+                    *port.0,
+                    &raw mut bytes,
+                    &raw mut key,
+                    &raw mut overlapped,
+                    20_000,
+                )
+            }
+            .unwrap();
+        };
+        let next = |slot: &mut Slot| {
+            read_back();
+            slot.pending = false;
+            slot.completed(&port)
+        };
+        std::fs::write(here.path().join("one.txt"), "1").unwrap();
+        assert!(next(&mut slot), "the watch goes on");
+        assert_eq!(slot.records, Records::Plain);
+        assert!(told.recv().unwrap().is_some(), "the first change");
+        assert_eq!(told.recv().unwrap(), None, "the folder is listed again");
+        let two = here.path().join("two.txt");
+        std::fs::write(&two, "2").unwrap();
+        assert!(next(&mut slot));
+        assert!(
+            told.recv()
+                .unwrap()
+                .is_some_and(|paths| paths.contains(&two))
+        );
+        assert!(plain_only().lock().remove(&volume_of(here.path())));
+        // The pending read ends before its buffer does.
+        slot.cancel();
+        read_back();
     }
 
     /// A file server that takes the request for extended records and answers in another layout
@@ -1550,14 +2013,14 @@ mod tests {
         let changes = Sink::Changes(Arc::new(Box::new(|_| {}) as ChangeCallback));
         let other = Path::new(r"\\nas-536\other");
         assert_eq!(
-            Records::first(&changes, other),
+            Records::first(&changes, other, || true),
             Records::Extended { confirmed: false }
         );
         plain_only().lock().insert(volume_of(root));
         let later = Path::new(r"\\NAS-536\Share\docs\sub");
-        assert_eq!(Records::first(&changes, later), Records::Plain);
+        assert_eq!(Records::first(&changes, later, || true), Records::Plain);
         assert_eq!(
-            Records::first(&changes, other),
+            Records::first(&changes, other, || true),
             Records::Extended { confirmed: false }
         );
         plain_only().lock().remove(&volume_of(root));
@@ -1611,6 +2074,19 @@ mod tests {
         watcher.close();
         assert!(started.elapsed() < Duration::from_secs(1), "close waited");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The size walk goes into folders deeper than 260 characters too.
+    #[test]
+    fn a_folder_past_260_characters_counts_in_sizes() {
+        let base = tempfile::tempdir().unwrap();
+        let deep = base.path().join("a".repeat(200)).join("b".repeat(100));
+        std::fs::create_dir_all(deep.join("c")).unwrap();
+        std::fs::write(deep.join("one.txt"), [0; 10]).unwrap();
+        std::fs::write(deep.join("c").join("two.txt"), [0; 32]).unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let size = crate::dirsize::dir_size(&crate::fs::RealFs, base.path(), &cancel).unwrap();
+        assert_eq!((size.bytes, size.files, size.partial), (42, 2, false));
     }
 
     /// A folder deeper than 260 characters is watched too, and its changes keep the plain path

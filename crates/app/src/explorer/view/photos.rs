@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Drawing the photo wall (#289; the layout and its rules are `explorer/photos.rs`).
 //!
 //! The wall is a `uniform_list` of thin bands, so it scrolls, virtualizes and takes the scrollbar,
@@ -27,16 +31,19 @@ use gpui::{
 use rust_i18n::t;
 
 use super::super::drop_policy::Role;
+use super::super::hover_info::Spot;
 use super::super::layout;
 use super::super::photos::Laid;
 use super::super::photos::dates::{Period, Timeline, short_month};
+use super::super::tagging::TagDrag;
 use super::super::{DropPlace, Explorer, Look};
 use super::cells::{RenamePlace, copy_flash, name_cell};
 use super::decor::Decoration;
 use super::list::{flash_at, sideways_is_not_down};
+use super::name_text::NameText;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::media::MediaKey;
+use crate::media::{ItemPicture, MediaKey, icon_source_px};
 use crate::theme;
 
 /// The height of the wall's bands: the list's unit of scrolling, not anything drawn.
@@ -47,6 +54,31 @@ fn band_h() -> Pixels {
 /// The icon of a tile that isn't a picture, from the column's width.
 fn tile_icon(col_w: f32) -> Pixels {
     px((col_w * 0.36).clamp(f32::from(theme::s_32()), f32::from(theme::icon_hero())))
+}
+
+/// The room a tile with a program's or a shortcut's own icon keeps for its name: one line, off the
+/// tile's edge, as a picture's name has.
+fn name_room() -> Pixels {
+    theme::s_24() + theme::s_4()
+}
+
+/// How big a program's or a shortcut's own icon is on a tile `w` by `h` where other icons are
+/// `icon` wide: all its name leaves of the tile (#2315, #2441).
+fn own_icon((w, h): (f32, f32), icon: Pixels) -> Pixels {
+    let room = px(h) - name_room() - theme::s_8();
+    room.min(px(w) - theme::s_16()).max(icon)
+}
+
+/// [`own_icon`] for one that Windows has only small, which would be stretched: up to the picture of
+/// the largest tile in the icons view.
+fn small_own_icon(size: (f32, f32), icon: Pixels) -> Pixels {
+    let largest = crate::explorer::IconSize::LARGEST.tile().image;
+    own_icon(size, icon).min(largest).max(icon)
+}
+
+/// The physical size an own icon is asked for on such a tile.
+fn own_icon_px(size: (f32, f32), icon: Pixels, scale: f32) -> u32 {
+    icon_source_px(f32::from(own_icon(size, icon)), scale)
 }
 
 /// An item's rename box and what is wrong with the name typed, while it is renamed.
@@ -68,10 +100,13 @@ impl Explorer {
         } else {
             self.measured.pane_width - layout::paper_margin()
         };
-        let laid = self.photo_wall(&list, width);
+        let laid = self.photo_wall(&list, width - self.tag_corner_reserve(cx));
         let first = laid.wall.first_at(self.photo_scroll_top()).unwrap_or(0);
         if let Some(dir) = self.current_path().map(Path::to_path_buf) {
-            let allowed = self.media_ok(&dir, cx);
+            // The headers of the whole folder are read: a few reads for each picture, which over
+            // the network is the line taken for pictures not on screen (#1606). There the wall
+            // takes the shapes from the thumbnails as they come, as for videos.
+            let allowed = self.media_is_local(&dir, cx);
             self.photos.headers.want(
                 &dir,
                 &list,
@@ -153,7 +188,7 @@ impl Explorer {
             let run = timeline.run_at(first);
             if self.photos.shown_run.get() != Some(run) {
                 self.photos.shown_run.set(Some(run));
-                window.refresh();
+                crate::redraw::after_this_frame(window);
             }
         }
         let view_h = bottom - top;
@@ -169,7 +204,7 @@ impl Explorer {
         let tiles = self.photo_tiles(&laid, &shown, &ahead, top, focused, cx);
         // A thumbnail gave a tile its shape: laid out again on the next frame.
         if self.photo_thumb_revision() != shapes {
-            window.refresh();
+            crate::redraw::after_this_frame(window);
         }
         if self.photos.moves.borrow_mut().live(Instant::now()) {
             window.request_animation_frame();
@@ -212,19 +247,19 @@ impl Explorer {
         let icon = tile_icon(laid.wall.col_w);
         if let Some(dir) = self.current_path().map(Path::to_path_buf) {
             for (k, &ix) in shown.iter().enumerate() {
-                if let (Some(entry), Some(Some(image))) = (entries.get(ix), images.get(k))
+                if let (Some(entry), Some(Some(picture))) = (entries.get(ix), images.get(k))
                     && !entry.is_dir_like()
-                    && is_picture(image, icon, scale)
+                    && !picture.own_icon
+                    && is_picture(&picture.image, icon, scale)
                 {
-                    let size = image.size(0);
+                    let size = picture.image.size(0);
                     self.note_thumb_shape(&dir, entry, (size.width.0 as f32, size.height.0 as f32));
                 }
             }
         }
         let marks = self.marks(&entries, &names, shown.iter().copied(), images, icon, cx);
         let renaming = self
-            .renaming
-            .as_ref()
+            .list_renaming()
             .map(|r| (Arc::clone(&r.name), (r.input.clone(), r.problem)));
         let single = self.selection.len() <= 1;
         let unread = self
@@ -253,6 +288,7 @@ impl Explorer {
                     .filter(|(name, _)| *name == entry.name)
                     .map(|(_, rename)| rename.clone());
                 let decor = self.decoration(k, entry, &marks);
+                let decor = self.hover_info.watch(Spot::List(ix), decor);
                 // Sliding from where it was, or fading in, after a few pictures came or went.
                 let ((dx, dy), fade) = moves.at(&entry.name, now);
                 let tile = self
@@ -296,17 +332,19 @@ impl Explorer {
         let allowed = self.media_ok(&dir, cx);
         let thumbnails = self.display.show_thumbnails;
         let scale = self.measured.ui_scale;
-        let icon_px = crate::media::icon_source_px(f32::from(tile_icon(laid.wall.col_w)), scale);
+        let icon = tile_icon(laid.wall.col_w);
+        let icon_px = icon_source_px(f32::from(icon), scale);
         let media = self.media.read(cx);
         leaving
             .into_iter()
             .map(|(entry, cell, t)| {
                 let px_size =
                     thumbnails.then(|| arke_core::thumbs::source_size(cell.w.max(cell.h), scale));
+                let own_px = own_icon_px((cell.w, cell.h), icon, scale);
                 let image = allowed
                     .then(|| MediaKey::sized(&dir, &entry, px_size))
                     .flatten()
-                    .and_then(|k| media.get_or_nearby(&k.with_icon_px(icon_px)));
+                    .and_then(|k| media.get_or_nearby(&k.with_icon_sizes(icon_px, own_px)));
                 div()
                     .absolute()
                     .left(px(cell.x))
@@ -341,7 +379,7 @@ impl Explorer {
         let group = Self::check_group(ix);
         let radius = theme::r_photo();
         let scale = self.measured.ui_scale;
-        // A picture fills the tile; an icon (no thumbnail, or a program's) sits in its middle.
+        // A picture fills the tile; an icon (no thumbnail, or a program's) sits over its name.
         let picture = decor
             .picture()
             .filter(|image| is_picture(image, icon, scale));
@@ -360,12 +398,20 @@ impl Explorer {
                 .map(|picture| decor.fade_hidden(picture))
                 .into_any_element(),
             None if pictured && decor.picture().is_none() => div().into_any_element(),
-            None => icon_body(decor.visual(entry, icon, icon, scale)),
+            None if decor.shows_own_icon() => {
+                let own = if decor.has_small_icon() {
+                    small_own_icon(state.size, icon)
+                } else {
+                    own_icon(state.size, icon)
+                };
+                icon_body(decor.visual(entry, own, icon, scale), name_room())
+            }
+            None => icon_body(decor.visual(entry, icon, icon, scale), theme::s_20()),
         };
         let arrow = picture.and_then(|_| decor.arrow_on_picture(icon));
-        let name = decor.name();
         // A picture's name shows when hovered (or always while it is renamed); anything else's
         // under its icon.
+        let renaming = rename.is_some();
         let caption = match rename {
             Some(rename) => Some(
                 div()
@@ -377,36 +423,53 @@ impl Explorer {
                         entry,
                         Some(rename),
                         SharedString::default(),
-                        RenamePlace::Caption,
+                        RenamePlace::Tile,
                         None,
                         theme::s_24(),
+                        None,
                     ))
                     .into_any_element(),
             ),
-            None if pictured => Some(hover_name(name)),
-            None => Some(tile_name(name)),
+            None if pictured => Some(hover_name(decor.name_on_picture())),
+            None => {
+                let lines = if decor.shows_own_icon() { 1 } else { 2 };
+                Some(tile_name(decor.name_text(), lines))
+            }
         };
         let play = (video && picture.is_some()).then(play_mark);
-        let corner = self.corner_marks(ix, entry, decor);
+        let corner = self.corner_marks(ix, entry, decor, Self::picture_tag(decor, icon));
         let check = self.tile_check(ix, state.selected, cx);
         let ime_anchor =
             (state.focused && self.cursor == Some(ix)).then(|| self.ime_anchor_probe());
         let place = self.photo_drop_place(ix, cx);
-        Self::item_events(ix, place, cx)
+
+        self.item_events(ix, place, cx)
             .debug_selector(move || format!("photo-{ix}"))
             .a11y_item(ix, state.selected, self.cursor == Some(ix), || {
-                self.item_a11y_label(entry)
+                self.item_a11y_label(entry, decor)
             })
+
             .group(group.clone())
             .absolute()
-            // Nothing drawn in a tile reaches past it.
-            .overflow_hidden()
+            // Nothing drawn in a tile reaches past it, but the rename box, which grows down.
+            .when(!renaming, Styled::overflow_hidden)
             .rounded(radius)
             .bg(theme::wash())
             .map(|tile| decor.dress(tile))
             .child(body)
             .children(arrow)
             .child(selection_layer(state, radius, &group))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .border_2()
+                    .border_color(theme::clear())
+                    .group_drag_over::<TagDrag>(group.clone(), |s| {
+                        s.border_color(theme::signal())
+                    }),
+            )
             .children(caption)
             .children(play)
             // Last: GPUI paints in order, so they cover the picture (#746).
@@ -417,13 +480,12 @@ impl Explorer {
 
     /// Where a drop on item `ix` goes: into a folder, or to a program that opens it.
     fn photo_drop_place(&self, ix: usize, cx: &Context<Self>) -> Option<DropPlace> {
-        match self.drop_program(ix) {
-            Some(program) => Some(DropPlace::program(program, Self::drop_tab(cx))),
-            None => self.drop_dir(ix).map(|(dir, own): (PathBuf, bool)| {
+        self.drop_program(ix, cx).or_else(|| {
+            self.drop_dir(ix).map(|(dir, own): (PathBuf, bool)| {
                 let look = if own { Look::Itself } else { Look::Not };
                 DropPlace::folder(dir, Role::Tile, Self::drop_tab(cx)).look(look)
-            }),
-        }
+            })
+        })
     }
 
     /// Thumbnails (or icons) of the items `shown`, once loaded; `ahead` (a screen on either side)
@@ -435,10 +497,11 @@ impl Explorer {
         shown: &[usize],
         ahead: &[usize],
         cx: &mut Context<Self>,
-    ) -> Vec<Option<Arc<RenderImage>>> {
+    ) -> Vec<Option<ItemPicture>> {
         if let (Some(&lo), Some(&hi)) = (shown.first(), shown.last()) {
             self.folder_sizes_shown(entries, lo..hi + 1, cx);
             self.cloud_items_shown(entries, lo..hi + 1, cx);
+            self.marked_items_shown(entries, lo..hi + 1, cx);
         }
         let Some(dir) = self.current_path().map(Path::to_path_buf) else {
             return vec![None; shown.len()];
@@ -447,7 +510,25 @@ impl Explorer {
         let allowed = self.media_ok(&dir, cx);
         let thumbnails = self.display.show_thumbnails;
         let scale = self.measured.ui_scale;
-        let icon_px = crate::media::icon_source_px(f32::from(tile_icon(laid.wall.col_w)), scale);
+        let icon = tile_icon(laid.wall.col_w);
+        let icon_px = icon_source_px(f32::from(icon), scale);
+        let own_px = |ix: usize| {
+            laid.wall
+                .cells
+                .get(ix)
+                .map_or(icon_px, |cell| own_icon_px((cell.w, cell.h), icon, scale))
+        };
+        let px_of = |ix: usize| -> Option<u32> {
+            let cell = laid.wall.cells.get(ix)?;
+            thumbnails.then(|| arke_core::thumbs::source_size(cell.w.max(cell.h), scale))
+        };
+        // A shortcut to a picture shows the picture's thumbnail (#1660).
+        let shortcuts = if allowed {
+            let wanted = shown.iter().chain(ahead).map(|&ix| (ix, px_of(ix)));
+            self.shortcut_keys(&dir, entries, wanted, cx)
+        } else {
+            std::collections::HashMap::new()
+        };
         let key_of = |entry: &Entry, ix: usize| -> Option<MediaKey> {
             let cell = laid.wall.cells.get(ix)?;
             let px = thumbnails.then(|| arke_core::thumbs::source_size(cell.w.max(cell.h), scale));
@@ -456,9 +537,15 @@ impl Explorer {
             } else {
                 MediaKey::unread(&dir, entry, thumbnails)
             };
-            key.map(|k| k.with_icon_px(icon_px))
+            key.map(|k| k.with_icon_sizes(icon_px, own_px(ix)))
         };
-        let key = |ix: usize| key_of(entries.get(ix)?, ix);
+        let key = |ix: usize| {
+            let key = match shortcuts.get(&ix) {
+                Some(leads_to) => leads_to.clone(),
+                None => return key_of(entries.get(ix)?, ix),
+            };
+            key.map(|key| key.with_icon_sizes(icon_px, own_px(ix)))
+        };
         let keys: Vec<Option<MediaKey>> = shown.iter().map(|&ix| key(ix)).collect();
         // A picture renamed in place shows its old name's thumbnail until its own is loaded.
         let was: Vec<Option<MediaKey>> = {
@@ -484,8 +571,8 @@ impl Explorer {
             .zip(&was)
             .map(|(k, was)| {
                 k.as_ref()
-                    .and_then(|k| media.get_or_nearby(k))
-                    .or_else(|| was.as_ref().and_then(|w| media.get_or_nearby(w)))
+                    .and_then(|k| media.picture(k))
+                    .or_else(|| was.as_ref().and_then(|w| media.picture(w)))
             })
             .collect()
     }
@@ -737,21 +824,21 @@ fn is_picture(image: &RenderImage, icon: Pixels, scale: f32) -> bool {
         || crate::media::is_preview(image)
 }
 
-/// An icon in the middle of its tile.
-fn icon_body(icon: AnyElement) -> AnyElement {
+/// An icon in the middle of what `name` leaves of its tile.
+fn icon_body(icon: AnyElement, name: Pixels) -> AnyElement {
     div()
         .size_full()
         .flex()
         .items_center()
         .justify_center()
-        .pb(theme::s_20())
+        .pb(name)
         .child(icon)
         .into_any_element()
 }
 
 /// A picture's name over its bottom, on a shade that fades in from clear above it,
 /// so it reads as part of the picture rather than a label laid on it (the video player's scrim).
-fn hover_name(name: SharedString) -> AnyElement {
+fn hover_name(name: NameText) -> AnyElement {
     div()
         .absolute()
         .left_0()
@@ -773,15 +860,16 @@ fn hover_name(name: SharedString) -> AnyElement {
         .into_any_element()
 }
 
-/// A folder's or a document's name, under its icon.
-fn tile_name(name: SharedString) -> AnyElement {
+/// A folder's, a document's or a program's name, under its icon, on at most `lines`.
+fn tile_name(name: NameText, lines: usize) -> AnyElement {
     div()
+        .debug_selector(|| "photo-name".to_owned())
         .absolute()
         .left(theme::s_6())
         .right(theme::s_6())
         .bottom(theme::s_6())
         .text_center()
-        .line_clamp(2)
+        .line_clamp(lines)
         .text_ellipsis()
         .text_size(theme::fs_12())
         .child(name)

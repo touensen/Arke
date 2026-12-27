@@ -1,7 +1,7 @@
 Arke's changes to src/window.rs. (First export: one patch per file. Regroup them by change, see third_party/README.md.)
 
 diff --git a/src/window.rs b/src/window.rs
-index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1ddc510d2e 100644
+index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..4875f6837551f0ad907b94685102738b0e58764c 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -50,11 +50,17 @@ pub struct WindowsWindowState {
@@ -542,7 +542,7 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1d
  
  impl WindowsDragDropHandler {
      fn handle_drag_drop(&self, input: PlatformInput) {
-@@ -1153,6 +1392,84 @@ impl WindowsDragDropHandler {
+@@ -1153,6 +1392,90 @@ impl WindowsDragDropHandler {
              self.0.state.callbacks.input.set(Some(func));
          }
      }
@@ -569,7 +569,8 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1d
 +
 +/// The files a data object lists (`CF_HDROP`); else, when it describes virtual files, the marker
 +/// path of those; else, when it lists files but names none, the marker of a drop for the shell
-+/// to take (see `virtual_drop.rs`); else `None`.
++/// to take (see `virtual_drop.rs`); else, when it makes the files it lists only after the drop,
++/// the marker of virtual files too; else `None`.
 +pub(crate) unsafe fn dropped_paths(idata_obj: &IDataObject) -> Option<SmallVec<[PathBuf; 2]>> {
 +    let listed = unsafe { listed_paths(idata_obj) };
 +    let marker = |root: &str| SmallVec::from_elem(PathBuf::from(root), 1);
@@ -578,8 +579,13 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1d
 +        listed => {
 +            if crate::virtual_drop::offers_virtual_files(idata_obj) {
 +                Some(marker(crate::virtual_drop::VIRTUAL_DROP_ROOT))
++            } else if listed.is_some() {
++                Some(marker(crate::virtual_drop::SHELL_DROP_ROOT))
 +            } else {
-+                listed.map(|_| marker(crate::virtual_drop::SHELL_DROP_ROOT))
++                // Refused now, but made once the drop has returned (a browser's download): the
++                // app asks for them in the background, as for virtual files.
++                crate::virtual_drop::makes_files_later(idata_obj)
++                    .then(|| marker(crate::virtual_drop::VIRTUAL_DROP_ROOT))
 +            }
 +        }
 +    }
@@ -627,7 +633,7 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1d
  }
  
  #[allow(non_snake_case)]
-@@ -1160,36 +1477,18 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1160,36 +1483,18 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
      fn DragEnter(
          &self,
          pdataobj: windows::core::Ref<IDataObject>,
@@ -670,7 +676,7 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1d
                  let mut cursor_position = cursor_position;
                  ScreenToClient(self.0.hwnd, &mut cursor_position)
                      .ok()
-@@ -1203,9 +1502,14 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1203,9 +1508,14 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                      ),
                      paths: ExternalPaths(paths),
                  });
@@ -686,7 +692,7 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1d
              }
              self.0
                  .drop_target_helper
-@@ -1217,17 +1521,13 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1217,17 +1527,13 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
  
      fn DragOver(
          &self,
@@ -707,7 +713,7 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1d
              ScreenToClient(self.0.hwnd, &mut cursor_position)
                  .ok()
                  .log_err();
-@@ -1240,7 +1540,18 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1240,7 +1546,18 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                  scale_factor,
              ),
          });
@@ -727,7 +733,7 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1d
  
          Ok(())
      }
-@@ -1251,6 +1562,8 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1251,6 +1568,8 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
          }
          let input = PlatformInput::FileDrop(FileDropEvent::Exited);
          self.handle_drag_drop(input);
@@ -736,7 +742,7 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1d
  
          Ok(())
      }
-@@ -1258,13 +1571,18 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1258,13 +1577,18 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
      fn Drop(
          &self,
          pdataobj: windows::core::Ref<IDataObject>,
@@ -756,7 +762,7 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1d
              *pdweffect = DROPEFFECT_COPY;
              self.0
                  .drop_target_helper
-@@ -1275,14 +1593,42 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1275,14 +1599,42 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                  .log_err();
          }
          let scale_factor = self.0.state.scale_factor.get();
@@ -806,7 +812,7 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1d
  
          Ok(())
      }
-@@ -1423,24 +1769,132 @@ enum WindowOpenState {
+@@ -1423,24 +1775,132 @@ enum WindowOpenState {
      Windowed,
  }
  
@@ -950,7 +956,7 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1d
  unsafe extern "system" fn window_procedure(
      hwnd: HWND,
      msg: u32,
-@@ -1465,6 +1919,21 @@ unsafe extern "system" fn window_procedure(
+@@ -1465,6 +1925,21 @@ unsafe extern "system" fn window_procedure(
          };
      }
  
@@ -972,7 +978,7 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1d
      let ptr = unsafe { get_window_long(hwnd, GWLP_USERDATA) } as *mut Weak<WindowsWindowInner>;
      if ptr.is_null() {
          return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
-@@ -1487,6 +1956,90 @@ unsafe extern "system" fn window_procedure(
+@@ -1487,6 +1962,90 @@ unsafe extern "system" fn window_procedure(
      result
  }
  
@@ -1063,7 +1069,7 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1d
  pub(crate) fn window_from_hwnd(hwnd: HWND) -> Option<Rc<WindowsWindowInner>> {
      if hwnd.is_invalid() {
          return None;
-@@ -1517,7 +2070,7 @@ fn get_module_handle() -> HMODULE {
+@@ -1517,7 +2076,7 @@ fn get_module_handle() -> HMODULE {
  
  fn register_drag_drop(window: &Rc<WindowsWindowInner>) -> Result<()> {
      let window_handle = window.hwnd;
@@ -1072,7 +1078,7 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1d
      // The lifetime of `IDropTarget` is handled by Windows, it won't release until
      // we call `RevokeDragDrop`.
      // So, it's safe to drop it here.
-@@ -1574,6 +2127,56 @@ fn calculate_client_rect(
+@@ -1574,6 +2133,56 @@ fn calculate_client_rect(
      }
  }
  

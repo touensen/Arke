@@ -1,0 +1,18 @@
+[package]
+name = "arke-channel"
+description = "Arke's channels: flume's, with one copy in the program instead of one for each type of message"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Doc comments here are prose, not examples: no doctests.
+[lib]
+doctest = false
+
+[dependencies]
+# Not from the workspace, where `flume` is this crate.
+channel = { package = "flume", version = "0.12" }
+
+[lints]
+workspace = true

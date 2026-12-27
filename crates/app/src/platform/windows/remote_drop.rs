@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Remote items dragged to programs that only take files with a path (#1433).
 //!
 //! A drag of remote items hands over their contents as virtual files ([`super::remote_clip`]),
@@ -18,8 +22,8 @@ use std::sync::Arc;
 use arke_remote::RemoteError;
 use windows::Win32::Foundation::{E_ABORT, E_FAIL, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE,
-    PeekMessageW, PostQuitMessage, QS_ALLINPUT, TranslateMessage, WM_QUIT,
+    MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW,
+    PostQuitMessage, QS_ALLINPUT, WM_QUIT,
 };
 
 use super::fileops::Over;
@@ -154,7 +158,7 @@ impl Paths {
 
 /// Waits for `rx` with this thread's messages handled, as the drag loop around it does. `None`:
 /// the sender is gone, or Arke is quitting.
-fn wait_handling_messages<T>(rx: &flume::Receiver<T>) -> Option<T> {
+pub(super) fn wait_handling_messages<T: 'static>(rx: &flume::Receiver<T>) -> Option<T> {
     /// How long before looking at `rx` again when no message comes.
     const TICK_MS: u32 = 30;
     // The drag runs inside a task of the app's: the card is made and kept up by others.
@@ -176,10 +180,7 @@ fn wait_handling_messages<T>(rx: &flume::Receiver<T>) -> Option<T> {
                 unsafe { PostQuitMessage(i32::try_from(code).unwrap_or(0)) };
                 return None;
             }
-            // SAFETY: the message just taken.
-            let _ = unsafe { TranslateMessage(&raw const msg) };
-            // SAFETY: the message just taken.
-            unsafe { DispatchMessageW(&raw const msg) };
+            gpui_windows::handle_message(&msg);
         }
     }
 }

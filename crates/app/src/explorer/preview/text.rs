@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Text and code previews, virtualized: only the lines on screen (and a few around them) are laid
 //! out, so a log of a million lines scrolls like a short file.
 //!
@@ -30,7 +34,7 @@ use arke_core::text_lines::{LineIndex, read_lines};
 use gpui::{AnyElement, Pixels, ScrollHandle, SharedString, canvas, div, point, prelude::*, px};
 
 use super::super::{AppEvent, spawn_thread};
-use super::select::{Spot, TextSelect, select_highlights};
+use super::select::{LAST_PIECE, Spot, TextSelect, select_highlights};
 use super::{CodeLine, lines_with_marks};
 use crate::shell::Shell;
 use crate::theme;
@@ -319,6 +323,23 @@ impl TextDoc {
     /// clipboard: the lines in memory now, and where the rest of a long file is read from. Goes
     /// through the file a block at a time, not a line at a time.
     pub(crate) fn copy_job(&self, from: Spot, to: Spot) -> CopyJob {
+        // All of a long file: read from it whole, wherever the view has got to.
+        if from == Spot::default()
+            && to.piece == LAST_PIECE
+            && let Some((source, reader)) = self.source.as_ref().zip(self.reader.as_ref())
+        {
+            let whole = WholeFile {
+                fs: Arc::clone(&reader.fs),
+                shell: Arc::clone(&reader.shell),
+                source: source.clone(),
+            };
+            return CopyJob {
+                from,
+                to,
+                parts: vec![CopyPart::Whole(whole)],
+                file: None,
+            };
+        }
         let count = self.count();
         let (parts, file) = self.copy_parts(from, to, count);
         CopyJob {
@@ -417,6 +438,51 @@ enum CopyPart {
     Lines(Vec<SharedString>),
     /// Lines to read from the file
     Read(Range<usize>),
+    /// Every line of a file, none of them cut
+    Whole(WholeFile),
+}
+
+/// A long file to copy all the text of.
+struct WholeFile {
+    fs: Arc<dyn Fs>,
+    shell: Arc<dyn Shell>,
+    source: TextSource,
+}
+
+impl WholeFile {
+    /// Its text, lines ending in CRLF.
+    fn read(&self) -> std::io::Result<String> {
+        let mut file = self.fs.open(&self.source.path)?;
+        file.seek(SeekFrom::Start(self.source.first))?;
+        let index = LineIndex::build(
+            &mut *file,
+            self.source.first,
+            self.source.encoding,
+            &AtomicBool::new(false),
+        )?
+        .ok_or(std::io::ErrorKind::Interrupted)?;
+        let bytes =
+            usize::try_from(index.span(0..index.len()).end).map_err(std::io::Error::other)?;
+        // The text, and what is made of it on its way to the clipboard, two bytes a letter and
+        // more than once (`set_clipboard_text`). Asked for first, since running out half way
+        // would end Arke.
+        Vec::<u8>::new().try_reserve_exact(bytes.saturating_mul(9))?;
+        let legacy = |bytes: &[u8]| self.shell.decode_ansi(bytes);
+        let mut out = String::with_capacity(bytes);
+        for start in (0..index.len()).step_by(COPY_CHUNK) {
+            let chunk = start..(start + COPY_CHUNK).min(index.len());
+            for (k, line) in read_lines(&mut *file, &index, chunk, bytes, &legacy)?
+                .iter()
+                .enumerate()
+            {
+                if start + k > 0 {
+                    out.push_str("\r\n");
+                }
+                out.push_str(line);
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// The file a copy reads lines from.
@@ -458,14 +524,23 @@ impl CopyJob {
         }
     }
 
-    /// The text, lines ending in CRLF as Windows programs paste them. Background thread: it may
-    /// read the file.
-    pub(crate) fn run(self) -> String {
+    /// The text, lines ending in CRLF as Windows programs paste them; `None` when all of a file
+    /// was asked for and it can't be had, rather than some of it. Background thread: it may read
+    /// the file.
+    pub(crate) fn run(self) -> Option<String> {
         let mut out = String::new();
         let mut ix = self.from.piece;
         for part in &self.parts {
             match part {
                 CopyPart::Text(text) => out.push_str(text),
+                CopyPart::Whole(file) => {
+                    return file
+                        .read()
+                        .inspect_err(|err| {
+                            log::warn!("preview: couldn't read the file to copy: {err}");
+                        })
+                        .ok();
+                }
                 CopyPart::Lines(lines) => {
                     for line in lines {
                         self.push(&mut out, ix, line);
@@ -484,7 +559,7 @@ impl CopyJob {
                 }
             }
         }
-        out
+        Some(out)
     }
 
     /// Line `ix`, `line`, cut where the selection starts or ends in it.

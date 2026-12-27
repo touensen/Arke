@@ -1,0 +1,55 @@
+Arke (#1868): on Windows 10 1809 the frame around a window with `WS_EX_NOREDIRECTIONBITMAP` gets no mouse input, so a resizable window is made without the style there and can be resized by every edge and corner.
+
+diff --git a/src/util.rs b/src/util.rs
+index dfc91264f42a584bec58c41713ee847b9c51c3c3..68fd7df539eb658d2b64443b1a4585ba95ca36d3 100644
+--- a/src/util.rs
++++ b/src/util.rs
+@@ -224,6 +224,15 @@ fn dark_mode_attribute(build: u32) -> Option<DWMWINDOWATTRIBUTE> {
+     }
+ }
+ 
++/// Arke (#1868): whether `build` keeps the mouse from the frame around a window made with
++/// `WS_EX_NOREDIRECTIONBITMAP`. On Windows 10 1809 (17763) input there goes to whatever is behind
++/// the window, though `WindowFromPoint` and `WM_NCHITTEST` answer for the window: none of the
++/// edges outside its client area resized it. Made with a redirection bitmap, under what
++/// DirectComposition draws, all of them do. 1903 (18362) is the first build after it.
++pub(crate) const fn frame_needs_redirection_bitmap(build: u32) -> bool {
++    build != 0 && build < 18362
++}
++
+ /// Arke: the Windows build number, read once. 0 when it can't be read.
+ pub(crate) fn windows_build_number() -> u32 {
+     static BUILD: OnceLock<u32> = OnceLock::new();
+@@ -252,6 +261,14 @@ mod dark_mode_tests {
+         assert_eq!(dark_mode_attribute(18985), Some(DWMWA_USE_IMMERSIVE_DARK_MODE));
+         assert_eq!(dark_mode_attribute(26100), Some(DWMWA_USE_IMMERSIVE_DARK_MODE));
+     }
++
++    #[test]
++    fn only_1809_needs_a_redirection_bitmap_for_its_frame() {
++        assert!(frame_needs_redirection_bitmap(17763));
++        for build in [0, 18362, 19045, 22631, 26100] {
++            assert!(!frame_needs_redirection_bitmap(build), "{build}");
++        }
++    }
+ }
+ 
+ #[inline]
+diff --git a/src/window.rs b/src/window.rs
+index 4384d46278987285daa5153cf59960d35e459193..e59826f77ddf0beb2fc8bdb671709edcbdbd8946 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -704,7 +704,12 @@ impl WindowsWindow {
+ 
+             (dwexstyle, dwstyle)
+         };
+-        if !disable_direct_composition {
++        // Arke (#1868): not where it would keep the mouse from the frame a window is resized by.
++        let resized_by_frame =
++            popup.is_none() && params.kind != WindowKind::PopUp && params.is_resizable;
++        if !disable_direct_composition
++            && !(resized_by_frame && frame_needs_redirection_bitmap(windows_build_number()))
++        {
+             dwexstyle |= WS_EX_NOREDIRECTIONBITMAP;
+         }
+ 

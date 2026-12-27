@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Drives as UDisks2 (the disk service of GNOME, KDE and the rest) knows them: which physical
 //! drive a mounted folder is on, whether it can be ejected, what an optical drive holds, and
 //! ejecting it. All of it is read from one `GetManagedObjects` call on the system bus, so

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests: checks over the source: design tokens, UI text and which layer code is in.
 
 use super::*;
@@ -167,12 +171,7 @@ fn ui_text_comes_from_locales() {
         "UI text hard-coded in source:\n{}",
         hardcoded.join("\n")
     );
-    let languages: BTreeSet<String> = [
-        "en", "zh-TW", "zh-CN", "ja", "de", "es", "pt-BR", "ru", "fr", "ko", "th",
-    ]
-    .iter()
-    .map(|s| (*s).to_owned())
-    .collect();
+    let languages: BTreeSet<String> = arke_lang::codes().map(str::to_owned).collect();
     let missing: Vec<String> = used
         .iter()
         .filter(|k| {
@@ -286,6 +285,9 @@ const STAYS_LOCAL: &[&str] = &[
     // A row of the network dialog's chips read as one radio group, one Tab stop whose arrows
     // pick (#795): the chips are the dialog's own, and the settings' radio group draws tiles.
     "net_dialog.rs chip_group",
+    // The Shelf over the sidebar's bottom row: a panel of rows with the paper's fill, not a
+    // settings card.
+    "workspace/shelf_view/card.rs shelf_card",
     // The open menu's rows as a screen reader is told them, never drawn: the menu draws its
     // rows with MenuRow in its own window.
     "workspace/sidebar/menu.rs told_menu_rows",
@@ -299,18 +301,28 @@ const STAYS_LOCAL: &[&str] = &[
     "explorer/compare.rs render_compare_chip",
     "explorer/view/context_bar.rs render_folder_buttons",
     // Shorthands for `compare::toggle`, `action_button` and `ghost_button`, which draw the
-    // Toggle and IconButton components: one per button of the pane bar the user arranges.
+    // Toggle and IconButton components: one per button of the pane bar the user arranges, "New
+    // folder", which is there with and without a selection, and "Extract", which is there in an
+    // archive.
     "explorer/compare.rs render_sync_toggle",
     "explorer/compare.rs render_compare_toggle",
     "explorer/view/context_bar.rs selection_button",
+    "explorer/view/context_bar.rs new_folder_button",
+    "explorer/view/context_bar.rs extract_button",
     "explorer/bar_layout.rs edit_layout_button",
     // Named like a control, but only lays out a version's highlight cards in What's new (one
     // large, the others under it); `highlight_view` draws each card.
     "workspace/whats_new_page.rs cards",
+    // Two picture choices of one radio group on the welcome page, over its colored lights: the
+    // group is the settings' `radio_group_with`, the tiles have the lights' own fills.
+    "workspace/welcome/page.rs cards",
     // Shorthands for `view::buttons::ghost_button_inked`, which draws an IconButton.
     "explorer/view/buttons.rs ghost_button",
     "explorer/view/buttons.rs ghost_button_turned",
     "explorer/view/buttons.rs ghost_button_signal",
+    // What a click on a command's key records in its place: a ghost around the Keycap, with an
+    // outline only while a key is waited for, which no Button has.
+    "workspace/settings_panel/shortcuts.rs key_button",
     // The context menu's rows carry access-key underlines, a pin that shows on hover, and
     // submenus that open after a pause; MenuRow is the same look without them.
     "explorer/menu/render.rs pin_button",
@@ -371,15 +383,15 @@ const STAYS_LOCAL: &[&str] = &[
     // Navigation rows at the sidebar's foot (Home, Settings): a sidebar row's look, with the
     // current place's selection.
     "workspace/home_page.rs render_home_button",
-    "workspace/settings_panel.rs render_settings_button",
+    // The sidebar's bottom row: square buttons, raised while what they stand for is shown.
+    "workspace/sidebar/foot.rs foot_button",
     // The collapsed sidebar's rail: square buttons the rail's width, named on hover.
     "workspace/rail.rs rail_button",
     "workspace/rail.rs sidebar_toggle",
     // Settings sections and rows built from the components (Card, Switch, Button and the
-    // dropdown); `card` and `wrapping_card` are a settings row, not the Card component.
+    // dropdown); `card` is a settings row, not the Card component.
     "workspace/report_page.rs report_card",
     "workspace/settings_panel/rows.rs card",
-    "workspace/settings_panel/rows.rs wrapping_card",
     "workspace/settings_panel/appearance.rs font_card",
     "workspace/settings_panel/search_page.rs search_history_card",
     "workspace/update_page.rs update_card",
@@ -394,6 +406,7 @@ const STAYS_LOCAL: &[&str] = &[
     "workspace/tabstrip.rs strip_scroll_button",
     // The bubble every tooltip draws in: a tooltip, not a control.
     "workspace/tooltips.rs tooltip_card",
+    "explorer/hover_info.rs card",
 ];
 /// What drawing through a component looks like in a function's body.
 const COMPONENTS: &[&str] = &[
@@ -505,10 +518,24 @@ fn the_remote_shell_passes_everything_on() {
         ("app/src/shell.rs", "pub(crate) trait Shell:"),
         ("app/src/remote_shell.rs", "impl Shell for RemoteShell {"),
         "self.inner",
-        &[(
-            "device_thumbnail",
-            "only a phone or camera has one, and the default for any other item is none as well",
-        )],
+        &[
+            (
+                "device_thumbnail",
+                "only a phone or camera has one, and the default for any other item is none as \
+                 well",
+            ),
+            ("archive_items", "the system has no places in archives"),
+            (
+                "local_copies",
+                "unpacks what is in an archive; the rest is on the disk",
+            ),
+            ("staged_copies", "the same, with folders"),
+            (
+                "needs_password",
+                "the app's archives know, not the system's",
+            ),
+            ("unlock_archive", "the same"),
+        ],
     );
 }
 
@@ -791,7 +818,24 @@ const DROPS: &[(&str, usize, usize, &str)] = &[
         "the path bar: \"...\", and a folder in the bar or its menu",
     ),
     ("explorer/view.rs", 0, 1, "the list's background"),
-    ("explorer/view/list.rs", 0, 2, "a row and a tile"),
+    (
+        "explorer/view/context_bar.rs",
+        0,
+        1,
+        "the split button, which opens folders side by side",
+    ),
+    (
+        "explorer/tagging/list.rs",
+        1,
+        1,
+        "a tag in the list: files get it; the tags reordered",
+    ),
+    (
+        "explorer/view/list.rs",
+        1,
+        2,
+        "a row and a tile; a tag let go on an item",
+    ),
     (
         "explorer/view/photos.rs",
         0,
@@ -807,15 +851,21 @@ const DROPS: &[(&str, usize, usize, &str)] = &[
     ("spring.rs", 0, 1, "the Back buttons"),
     (
         "workspace/edit_layout.rs",
-        3,
+        4,
         0,
         "the layout editor's pieces",
     ),
     (
-        "workspace/menuprefs.rs",
+        "workspace/edit_layout/places.rs",
         1,
         0,
-        "Settings' context menu rows",
+        "the drives and folders of This PC and Network in the layout editor",
+    ),
+    (
+        "workspace/menu_editor.rs",
+        3,
+        0,
+        "the menu order page's menu, its row of icons and its box of hidden entries: rows reordered",
     ),
     (
         "workspace/panes.rs",
@@ -828,15 +878,33 @@ const DROPS: &[(&str, usize, usize, &str)] = &[
         "workspace/rail.rs",
         0,
         2,
-        "the collapsed sidebar's folders and its Recycle Bin",
+        "the collapsed sidebar's folders and the zips among its favorites",
     ),
     ("workspace/render.rs", 1, 0, "a tab after the last one"),
+    (
+        "workspace/settings_panel/sorting.rs",
+        1,
+        0,
+        "the details columns' labels in Settings: labels reordered",
+    ),
     ("workspace/sidebar.rs", 0, 1, "the shelf"),
     (
         "workspace/sidebar/favorites.rs",
         3,
         3,
         "a favorite's folder, the gaps between favorites, the Recycle Bin; favorites reordered",
+    ),
+    (
+        "workspace/sidebar/foot.rs",
+        0,
+        2,
+        "the bottom row's Recycle Bin, and a workspace, which takes an icon",
+    ),
+    (
+        "workspace/sidebar/groups.rs",
+        2,
+        0,
+        "a group of favorites: a favorite into it, the groups reordered",
     ),
     (
         "workspace/sidebar/layout.rs",
@@ -930,10 +998,27 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "caption.rs CLOSE_EDGE_HOVERED",
         "drawn by Close; a change refreshes the window (`caption.rs`)",
     ),
+    (
+        "commands.rs OWN",
+        "the user's commands from the settings; changes with them, and what draws from it follows \
+         the settings",
+    ),
     ("crashlog.rs LOG_PATH", "where the crash log goes; set once"),
     (
         "crashlog.rs QUEUE",
         "the crash log writer's queue; never drawn",
+    ),
+    (
+        "crashlog.rs WHO",
+        "the user and machine names the log leaves out; read once, never drawn",
+    ),
+    (
+        "crashlog.rs ON_PANIC",
+        "what a panic saves before the process ends; never drawn",
+    ),
+    (
+        "custom_commands.rs KEPT",
+        "the texts of keys, each kept once; only added to",
     ),
     (
         "explorer.rs CLAIMED",
@@ -960,6 +1045,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ("explorer/dnd/hold.rs NEXT", "id counter; never drawn"),
     ("explorer/menu/archive.rs NEXT", "id counter; never drawn"),
     (
+        "explorer/menu/parts.rs ABSENT",
+        "owners found gone, read only as a menu opens to decide what to draw ahead; the open menu itself is changed by the `Coming` event, which redraws it, and no other view follows it",
+    ),
+    (
         "explorer/menu/windows_menu.rs EVERY_FILE",
         "which packaged commands the classic menu brings, learned from each; never drawn",
     ),
@@ -970,6 +1059,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ),
     ("explorer/menu.rs NEXT_MENU", "id counter; never drawn"),
     ("explorer/menu.rs NEXT_REQUEST", "id counter; never drawn"),
+    (
+        "explorer/packed.rs SAID",
+        "whether a notice was shown in this run; the notice itself is the pane's",
+    ),
     ("explorer/path_bar.rs NEXT", "id counter; never drawn"),
     (
         "explorer/preview/load.rs MEDIA_DETAILS",
@@ -989,9 +1082,13 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ),
     ("external.rs NEXT", "id counter for list files; never drawn"),
     (
-        "locked_drives.rs LOCKED",
-        "drawn as the lock on drive icons; every change is followed by cx.notify() \
-         (LockedDrivesChanged, DriveLocked, DriveUnlocked)",
+        "drive_looks.rs LOOKS",
+        "drawn as the icons of drives; every change sets the global `DriveLooks`, which the views \
+         that draw drives follow (Stores::DRIVES)",
+    ),
+    (
+        "system_look.rs ON",
+        "whether the system's icons are drawn; a change redraws every window (WINDOW_REFRESHES)",
     ),
     (
         "net_space.rs SLOW",
@@ -1008,13 +1105,13 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "id counter for copy flashes; never drawn",
     ),
     (
-        "media.rs THUMBNAIL_HANDLERS",
+        "type_facts.rs THUMBNAILS",
         "which extensions have a Windows thumbnail handler, read once in the background; the \
          window draws again when the answer comes",
     ),
     (
-        "media.rs HANDLER_PROBE",
-        "whether the thumbnail handler probe has started; never drawn",
+        "type_facts.rs TAKES_FILES",
+        "which extensions run with files dropped on them; as above",
     ),
     (
         "search_history.rs PUBLISHED",
@@ -1079,12 +1176,8 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "the host process for online-only files; pictures reach the views through the media store",
     ),
     (
-        "media.rs PER_FILE_ICONS",
-        "icon lookup cache; an answer calls the probe's `changed`, which redraws",
-    ),
-    (
-        "media.rs PROBE",
-        "the icon probe thread's queue; never drawn",
+        "type_facts.rs OWN_ICON",
+        "which extensions have no icon of their own; as `THUMBNAILS`",
     ),
     (
         "media.rs PREVIEW_IMAGES",
@@ -1092,12 +1185,16 @@ const SHARED_STATE: &[(&str, &str)] = &[
          whose events redraw the views that draw them",
     ),
     (
+        "media.rs SMALL_ART",
+        "which decoded images are an icon Windows has only small; as `PREVIEW_IMAGES`",
+    ),
+    (
         "layout.rs ORDERS",
         "memo of the regions' stored orders, which come from the settings",
     ),
     (
-        "menu_order.rs RANKS",
-        "memo of the ranks of the stored order, which comes from the settings",
+        "menu_layout.rs PLAN",
+        "memo of the plan of the stored layout, which comes from the settings",
     ),
     (
         "menu_pin_looks.rs LOOKS",
@@ -1108,6 +1205,11 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "menu_pin_looks.rs SAVING",
         "a write in progress; never drawn",
     ),
+    (
+        "menu_rows.rs MEMORY",
+        "other programs' items in the last menus, copied into a menu as it is made",
+    ),
+    ("menu_rows.rs SAVING", "a write in progress; never drawn"),
     (
         "finish_first.rs TABLESS",
         "where operations report once their tab closed; set once, never drawn",
@@ -1144,6 +1246,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "platform/linux/shell.rs ACTIONS",
         "other file managers' actions, read when a menu is built; never drawn",
+    ),
+    (
+        "platform/linux/shell.rs GIO",
+        "whether `gio` is on `$PATH`, looked up once; never changes while Arke runs",
     ),
     (
         "platform/linux/shell.rs NEXT_SESSION",
@@ -1196,6 +1302,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "whether Arke runs elevated, read once",
     ),
     (
+        "platform/windows.rs UI_THREAD",
+        "the UI thread's handle for the stall log's CPU reading; set once, never drawn",
+    ),
+    (
         "platform/windows/folder_com.rs LAST_CALL_MS",
         "COM server idle timer; never drawn",
     ),
@@ -1228,6 +1338,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "clipboard ownership check; never drawn",
     ),
     (
+        "prefs.rs ARCHIVES_AS_FOLDERS",
+        "asked when an archive is opened; never drawn",
+    ),
+    (
         "prefs.rs FULL_DATES",
         "display preference: set only in prefs::apply, which bumps prefs::Revision",
     ),
@@ -1256,6 +1370,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "display preference: set only through its setter, which bumps prefs::Revision",
     ),
     (
+        "prefs.rs PREVIEW_ROOM",
+        "display preference: set only through its setter, which bumps prefs::Revision",
+    ),
+    (
         "prefs.rs PREVIEW_W",
         "display preference: set only through its setter, which bumps prefs::Revision",
     ),
@@ -1269,6 +1387,14 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ),
     (
         "prefs.rs SHOW_DIMENSIONS",
+        "display preference: set only in prefs::apply, which bumps prefs::Revision",
+    ),
+    (
+        "prefs.rs SHOW_LENGTH",
+        "display preference: set only in prefs::apply, which bumps prefs::Revision",
+    ),
+    (
+        "prefs.rs SHOW_BITRATE",
         "display preference: set only in prefs::apply, which bumps prefs::Revision",
     ),
     (
@@ -1304,6 +1430,14 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "display preference: set only through its setter, which bumps prefs::Revision",
     ),
     (
+        "resource_growth.rs LOGGED_GROWTH",
+        "the resource counts a log line was last written at; never drawn",
+    ),
+    (
+        "startup_wait.rs READY",
+        "closes when the first window's devices are there; read at startup, never drawn",
+    ),
+    (
         "remote_shell.rs CHANGED",
         "queue of folders changed remotely; never drawn",
     ),
@@ -1314,6 +1448,22 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "remote_shell.rs PHONES",
         "phones last read; the sidebar reloads its places when a new list is in",
+    ),
+    (
+        "remote_shell.rs PHONE_NAMES",
+        "phones' names by key, kept with PHONES, whose reload draws them",
+    ),
+    (
+        "remote_shell.rs PHONES_ASKED",
+        "number of the last read of the phones asked for; never drawn",
+    ),
+    (
+        "remote_shell/phone.rs PHONE_ACCESS",
+        "what the devices allow, set once; the drop policy reads it as a drag moves, never drawn",
+    ),
+    (
+        "remote_shell/unpack.rs NEXT",
+        "counter for the names of files on their way; never drawn",
     ),
     (
         "resident.rs RESIDENT",
@@ -1340,6 +1490,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "shell helper process: the spare's handle; never drawn",
     ),
     (
+        "host_pipe.rs SINK",
+        "a helper process: where its log lines go to Arke; never drawn",
+    ),
+    (
         "shell_host.rs NEXT_GENERATION",
         "shell helper process: id counter; never drawn",
     ),
@@ -1364,8 +1518,52 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "shell helper process: who serves menus; never drawn",
     ),
     (
+        "shell_host.rs TRIMMED",
+        "shell helper process: its pages were trimmed while idle, for the log; never drawn",
+    ),
+    (
+        "shell_host.rs WAS_SPARE",
+        "shell helper process: it started as a spare, for the log; never drawn",
+    ),
+    (
+        "shell_host.rs STARTED",
+        "shell helper process: when it started, for the log; never drawn",
+    ),
+    (
+        "shell_host.rs MENU",
+        "shell helper process: the menu being read, for the log; never drawn",
+    ),
+    (
         "shell_host/again.rs READ",
         "shell helper process: what open menus were read from; never drawn",
+    ),
+    (
+        "shell_host/away.rs FOLLOW",
+        "whether the menu hosts are closed while the user is away (#2157); never drawn",
+    ),
+    (
+        "shell_host/away.rs QUEUE",
+        "closing and rebuilding the menu hosts, in order; never drawn",
+    ),
+    (
+        "shell_host/away.rs RUNNING",
+        "whether a thread carries out the queue; never drawn",
+    ),
+    (
+        "shell_host/away.rs REBUILT",
+        "when the hosts were made again, for the first menu's log line; never drawn",
+    ),
+    (
+        "shell_host/away.rs SPARE_WAS",
+        "whether a spare host existed when they were closed; never drawn",
+    ),
+    (
+        "shell_host/learned.rs LEARNED",
+        "shell helper process: what it warms up with; never drawn",
+    ),
+    (
+        "shell_host/learned.rs SAVING",
+        "a write in progress; never drawn",
     ),
     (
         "texts.rs LINUX",
@@ -1380,6 +1578,20 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "a language's texts, unpacked once; never change",
     ),
     (
+        "commands.rs KEPT",
+        "the keys shown in menu rows, each kept once as a text; never drawn itself",
+    ),
+    (
+        "platform/windows/overlay_host.rs PROGRAMS",
+        "the programs that mark files and their helper processes, found once; their marks reach \
+         the views through each tab's `program_marks`",
+    ),
+    (
+        "thumb_host.rs PDF_MISSING",
+        "Windows has no PDF component, found out once; PDFs are asked of no host after that, and \
+         the previews say it; never drawn",
+    ),
+    (
         "thumb_host.rs PDF_NEXT",
         "thumbnail helper process: which to wait for; never drawn",
     ),
@@ -1392,6 +1604,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "thumbnail helper process handle; never drawn",
     ),
     ("update.rs FOUND", "how Arke was installed, read once"),
+    (
+        "update.rs LAST_LOOK",
+        "when the program file was last checked for a replacement; never drawn",
+    ),
     (
         "update.rs MISSING",
         "whether a package install has Arke's repository, read once",
@@ -1467,6 +1683,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "read when a tooltip is about to show, not while a view draws",
     ),
     (
+        "workspace/tooltips.rs DROPPED",
+        "read when a tooltip is made, not while a view draws",
+    ),
+    (
         "workspace.rs PIN_FLASH",
         "set with the settings change the sidebar follows; the flash then animates itself",
     ),
@@ -1475,24 +1695,16 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "set with the settings change the sidebar follows; the flash then animates itself",
     ),
     (
-        "workspace/menuprefs.rs ORIGIN",
-        "a menu row drag's starting order, read on Esc; never drawn",
-    ),
-    (
-        "workspace/menuprefs.rs REORDER",
-        "a menu row drag in Settings; GPUI refreshes the window on every move of a drag",
-    ),
-    (
-        "workspace/menuprefs.rs ROW_W",
-        "a menu row drag in Settings; GPUI refreshes the window on every move of a drag",
-    ),
-    (
         "workspace/settings_panel/registry.rs DEFAULTS",
         "Settings::default(), made once; never changes",
     ),
     (
         "workspace/settings_panel/reset.rs MARK",
         "the Settings row being drawn, set and read within one draw",
+    ),
+    (
+        "workspace/settings_panel/rows.rs ROW_TEXTS",
+        "the Settings row being drawn and how many of its texts have a node, set and read within one draw",
     ),
     (
         "workspace/settings_panel/search.rs BUILD",
@@ -1561,9 +1773,26 @@ fn shared_state_is_listed() {
 /// refreshed anyway. Keys are `path Type`.
 const NOT_DRAWN: &[(&str, &str)] = &[
     (
+        "explorer/ahead.rs OpeningList",
+        "the folder listed for a window being opened, until its pane takes it; never drawn",
+    ),
+    (
         "file_icons.rs Drawn",
-        "type icons already drawn, filled in as a view draws; the same look always gives the \
-         same picture",
+        "type and place icons already drawn, filled in as a view draws; the same look always \
+         gives the same picture",
+    ),
+    (
+        "system_look.rs Icons",
+        "the system's icons as read; one that comes redraws every window (WINDOW_REFRESHES)",
+    ),
+    (
+        "drive_looks.rs Reads",
+        "whether the drives are being looked at, so a read isn't started twice; never drawn (what \
+         was found is `DriveLooks`)",
+    ),
+    (
+        "drive_check.rs State",
+        "the drives as last read, to see whether one came or went; never drawn",
     ),
     (
         "quick_access.rs DefaultFolders",
@@ -1619,6 +1848,11 @@ const NOT_DRAWN: &[(&str, &str)] = &[
         "a drag; GPUI refreshes the window on every move of a drag",
     ),
     (
+        "explorer/dnd.rs Landing",
+        "what a drop puts in the icon it was let go on; GPUI refreshes the window on a drop, and \
+         the sidebar asks for each frame while it goes in",
+    ),
+    (
         "explorer/dnd.rs EdgeScrolling",
         "an edge scroll running; never drawn",
     ),
@@ -1635,13 +1869,44 @@ const NOT_DRAWN: &[(&str, &str)] = &[
         "a drag; GPUI refreshes the window on every move of a drag",
     ),
     (
+        "explorer/dnd/shortcut.rs Leads",
+        "where the shortcuts under a drag lead; an answer refreshes the window, and so does every \
+         move of a drag",
+    ),
+    (
         "explorer/menu/new_types.rs Known",
         "the file types under \"New\": copied into a menu as it opens; an open one is updated \
          by its pane's event, which notifies",
     ),
     (
+        "droppable.rs Registered",
+        "the functions that drop the caches; never drawn",
+    ),
+    (
         "explorer/sizes.rs SizeCache",
         "folder sizes; results reach the lists through their own events",
+    ),
+    (
+        "explorer/backdrop.rs BackdropHeld",
+        "which background image is held in memory; what is set to be drawn comes from the theme, \
+         not from this",
+    ),
+    (
+        "platform/windows/folder_handler.rs Wishes",
+        "where the folder handler's thread takes a moved exe and the give-back on quit; never \
+         drawn",
+    ),
+    (
+        "json_store.rs OpenFiles",
+        "the stores with a file, to save them all; never drawn",
+    ),
+    (
+        "low_memory.rs Subscribers",
+        "who is told when memory runs short; never drawn",
+    ),
+    (
+        "low_memory.rs Watching",
+        "whether the low-memory watch has started; never drawn",
     ),
     (
         "folder_views.rs GlobalFolderViews",
@@ -1664,8 +1929,24 @@ const NOT_DRAWN: &[(&str, &str)] = &[
         "when Quick Access was last read; never drawn",
     ),
     (
+        "disk_turns.rs GlobalTurns",
+        "the disks' reading turns, set once; background readers wait on them, never drawn",
+    ),
+    (
+        "recent_watch.rs RecentWatch",
+        "whether the recent items changed since they were read; read on activation, never drawn",
+    ),
+    (
+        "follow_settings.rs JumpList",
+        "the jump list's thread and what it was last given; never drawn",
+    ),
+    (
         "saved_workspaces.rs GlobalWorkspaces",
         "holds the WorkspaceStore entity, which views follow",
+    ),
+    (
+        "tags.rs GlobalTags",
+        "holds the TagStore entity, which views follow",
     ),
     (
         "search_history.rs GlobalHistory",
@@ -1674,6 +1955,10 @@ const NOT_DRAWN: &[(&str, &str)] = &[
     (
         "session.rs OpenWindows",
         "the session's windows, for saving; never drawn",
+    ),
+    (
+        "session.rs Opened",
+        "the order the windows opened in, for saving their taskbar order; never drawn",
     ),
     (
         "settings.rs GlobalSettings",
@@ -1692,6 +1977,11 @@ const NOT_DRAWN: &[(&str, &str)] = &[
         "a press comes from a finger; read when a drag starts",
     ),
     (
+        "update.rs AdminSetup",
+        "whether the installer run as administrator is running; read when a quit is asked for, \
+         never drawn (the card follows UpdateState)",
+    ),
+    (
         "update_quiet.rs HostGlobal",
         "the updater's system access; never drawn",
     ),
@@ -1702,6 +1992,10 @@ const NOT_DRAWN: &[(&str, &str)] = &[
     (
         "workspace/pindrop.rs PinDrop",
         "a drag; GPUI refreshes the window on every move, and the folder check refreshes too",
+    ),
+    (
+        "workspace/shelf_hint.rs DragRest",
+        "a drag; the window is refreshed as the hint comes, and as the drag ends",
     ),
     (
         "workspace/welcome.rs WelcomeDecided",
@@ -1875,6 +2169,8 @@ fn non_test_lines(source: &str) -> Vec<(usize, &str, bool)> {
 fn mutable_statics(source: &str) -> Vec<(usize, String)> {
     const INTERIOR: &[&str] = &[
         "Atomic", "Mutex", "RwLock", "OnceLock", "LazyLock", "OnceCell", "Cell<", "Condvar",
+        // Arke's own, with a lock inside.
+        "TypeFact",
     ];
     let lines: Vec<&str> = source.lines().collect();
     let mut found = Vec::new();
@@ -1936,6 +2232,8 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         SETS_UP,
     ),
     ("app/explorer/elevate.rs run_elevated_for_test", INSIDE),
+    ("app/resident.rs gpu_release_for_test", INSIDE),
+    ("app/shell_host/away.rs steps_for_test", INSIDE),
     ("app/archive_password.rs appears_for_test", MOTION),
     ("app/explorer/confirm.rs confirm_pressed_for_test", DRAWN),
     ("app/explorer/details.rs header_columns_for_test", DRAWN),
@@ -1944,9 +2242,11 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         "app/explorer/dimensions.rs dimension_reads_for_test",
         INSIDE,
     ),
+    ("app/explorer/length.rs length_reads_for_test", INSIDE),
     ("app/explorer/dnd.rs decide_for_test", OUTSIDE),
     ("app/explorer/dnd.rs drop_for_test", OUTSIDE),
     ("app/explorer/dnd.rs drop_hover_for_test", INSIDE),
+    ("app/explorer/dnd.rs landed_for_test", MOTION),
     ("app/explorer/dnd.rs on_row_mouse_down_for_test", OUTSIDE),
     ("app/explorer/filters.rs panel_geometry_for_test", DRAWN),
     ("app/explorer/marquee.rs grid_left_for_test", DRAWN),
@@ -1957,6 +2257,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/explorer/marquee.rs marquee_started_for_test", INSIDE),
     ("app/explorer/marquee.rs set_list_scroll_for_test", DRAWN),
     ("app/explorer/menu.rs cues_shown_for_test", DRAWN),
+    ("app/explorer/menu.rs icon_buttons_for_test", DRAWN),
     ("app/explorer/menu.rs icon_row_for_test", DRAWN),
     ("app/explorer/menu.rs opened_at_for_test", SETS_UP),
     ("app/explorer/menu.rs opens_left_for_test", DRAWN),
@@ -2024,6 +2325,8 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ),
     ("app/explorer/view/context_bar.rs row_debug_for_test", DRAWN),
     ("app/home.rs card_drag_for_test", MOTION),
+    // The field is masked: the window never shows what is in it.
+    ("app/net_dialog.rs password_for_test", INSIDE),
     ("app/net_dialog.rs remote_url_for_test", INSIDE),
     ("app/op_center.rs notified_for_test", OUTSIDE),
     ("app/properties.rs cancel_for_test", INSIDE),
@@ -2109,8 +2412,16 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         "app/workspace/whats_new_page.rs whats_new_for_test",
         REACHES,
     ),
+    // Stands in for a server that keeps no extended attributes (#2228).
+    ("platform/windows/fast_copy.rs refuse_eas_for_test", SETS_UP),
     // Stands in for security software that refuses Arke's own copy of a file.
     ("platform/windows/fast_copy.rs refuse_for_test", SETS_UP),
+    // Stands in for a drive that refuses copy flags (Remote Desktop's redirected drives, #1804),
+    // which a test can't have.
+    (
+        "platform/windows/fast_copy.rs refuse_flags_for_test",
+        SETS_UP,
+    ),
     ("ui/motion.rs force_for_test", SETS_UP),
     ("ui/motion.rs set_playing_for_test", MOTION),
     ("ui/splitter.rs hover_color_for_test", DRAWN),
@@ -2188,10 +2499,270 @@ fn test_hooks(source: &str) -> Vec<(usize, String)> {
     found
 }
 
+/// Where code asks whether a path is on a server (`remote::is_remote`, `RemoteUrl::from_path`), on
+/// how many lines, and why that is the question there. The answer "no" doesn't make a path one on
+/// the disk: it can be in an archive.
+const ASKS_FOR_A_SERVER: &[(&str, usize, &str)] = &[
+    (
+        "app/assets.rs",
+        2,
+        "the icon of a network place says what its server speaks, and a mapped drive has one of \
+         the system's",
+    ),
+    (
+        "app/explorer.rs",
+        1,
+        "the key file of a saved server: the saved ones are all servers",
+    ),
+    (
+        "app/explorer/dnd.rs",
+        1,
+        "virtual files for another program come from a server; a drag with anything else off the \
+         disk stays in Arke",
+    ),
+    (
+        "app/explorer/ops.rs",
+        1,
+        "servers send no change notices; the folder an archive file is in does",
+    ),
+    (
+        "app/media.rs",
+        1,
+        "a phone has pictures of its photos to ask for",
+    ),
+    (
+        "app/net_dialog.rs",
+        5,
+        "the dialog a server is added and signed in with",
+    ),
+    (
+        "app/op_queue.rs",
+        1,
+        "a server's connection stands in for a drive; an archive has its file's drive",
+    ),
+    (
+        "app/remote_shell.rs",
+        1,
+        "what is done on a server; what goes on to the system asks on_disk or off_disk (see \
+         the_remote_shell_keeps_other_paths_from_the_system)",
+    ),
+    (
+        "app/settings.rs",
+        1,
+        "whether a web address is on a WebDAV server the user has",
+    ),
+    (
+        "app/workspace/events.rs",
+        5,
+        "signing in to a server; a place in an archive signs in to the share its file is on",
+    ),
+    (
+        "app/workspace/sidebar.rs",
+        1,
+        "the icon of a server's top; a place in an archive has the archive's",
+    ),
+    (
+        "app/workspace/sidebar/actions.rs",
+        2,
+        "taking a saved server off the list",
+    ),
+    (
+        "app/workspace/sidebar/menu.rs",
+        2,
+        "what can't be done on a phone or at a server's top; both ask in_archive as well",
+    ),
+    (
+        "app/workspace/sidebar/tree.rs",
+        1,
+        "the name of a saved server",
+    ),
+    (
+        "core/remote.rs",
+        2,
+        "where it is defined, and a remote address logged without its user",
+    ),
+    (
+        "core/site.rs",
+        2,
+        "site_of and off_disk themselves, which ask about archives too",
+    ),
+];
+
+/// Whether `code` asks if a path is on a server. Not a method or another function that happens to
+/// end in the name.
+fn asks_for_a_server(code: &str) -> bool {
+    const NAME: &str = "is_remote";
+    let called = code.match_indices(NAME).any(|(at, _)| {
+        let after = &code[at + NAME.len()..];
+        !code[..at].ends_with(['_', '.'])
+            && !after.starts_with("(&self")
+            && !after.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+    });
+    called || code.contains("RemoteUrl::from_path")
+}
+
+/// Code that finds a path isn't on a server and takes it for one on the disk is how a new kind of
+/// place ends up in Windows' shell, in a terminal or in the search index: it happened one bug
+/// report at a time when phones came. So code asks `arke_core::site` instead: `off_disk`, whose
+/// "no" does mean the disk, or `site_of`, whose match leaves no kind of place out. Where a server
+/// really is the question is listed in [`ASKS_FOR_A_SERVER`]. The crate that talks to the servers
+/// (`remote`) only gets theirs, from `routing.rs`.
+#[test]
+fn only_what_is_about_servers_asks_for_one() {
+    let mut problems = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (name, path) in workspace_sources() {
+        if name == "app/tests.rs"
+            || name.starts_with("app/tests/")
+            || name.ends_with("/tests.rs")
+            || (name.starts_with("remote/") && name != "remote/routing.rs")
+        {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let found: Vec<String> = non_test_lines(&source)
+            .into_iter()
+            .filter(|(_, code, _)| asks_for_a_server(code))
+            .map(|(no, code, _)| format!("    {}: {}", no + 1, code.trim()))
+            .collect();
+        let listed = ASKS_FOR_A_SERVER
+            .iter()
+            .find(|(file, _, _)| *file == name)
+            .map_or(0, |(_, count, _)| *count);
+        if listed != 0 {
+            seen.insert(name.clone());
+        }
+        if found.len() != listed {
+            problems.push(format!(
+                "{name}: asks {} times whether a path is on a server, listed {listed}. If the \
+                 other answer is taken for \"on the disk\", ask arke_core::site (off_disk, \
+                 site_of): a place in an archive is neither. If it really is about servers, list \
+                 it in ASKS_FOR_A_SERVER with the reason\n{}",
+                found.len(),
+                found.join("\n")
+            ));
+        }
+    }
+    for (file, _, _) in ASKS_FOR_A_SERVER {
+        if !seen.contains(*file) {
+            problems.push(format!(
+                "{file}: listed in ASKS_FOR_A_SERVER, but there is no such file"
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
+/// The functions of `RemoteShell` that take a path and hand it on without asking where it is.
+const HANDED_ON_UNASKED: &[(&str, &str)] = &[
+    (
+        "device_thumbnail",
+        "only a phone's items have one: any other has none, and the system isn't asked",
+    ),
+    (
+        "disk_spaces",
+        "the drives and shares the system itself listed",
+    ),
+    (
+        "eject_drive",
+        "a drive the system itself said can be ejected",
+    ),
+    (
+        "eject_with_windows",
+        "a drive the system itself said can be ejected",
+    ),
+    (
+        "hand_drive_to_explorer",
+        "a drive's root, as the system named it",
+    ),
+    ("net_disconnect", "a mapped drive the system listed"),
+    (
+        "add_network_location",
+        "a share the user typed into the network dialog: a \\\\server\\share path, never a remote \
+         one",
+    ),
+    (
+        "opens_as_folder",
+        "by the type in its name: the system sees no path",
+    ),
+    (
+        "opens_with_arke",
+        "by the type in its name: the system sees no path",
+    ),
+    ("remove_recent_file", "an entry of the system's own list"),
+    (
+        "run_program",
+        "a program from the settings; the files for it are written on its command line by \
+         external.rs, which is only given ones on the disk",
+    ),
+];
+
+/// `RemoteShell` is the last thing between a path and the system, so each of its functions that
+/// takes one asks first whether the system has such a place: `on_disk`, `all_on_disk`,
+/// `off_disk`, `site_of`, `local` or `locals` for what is given a copy, or `outside_archives` for
+/// an operation. One that can't be given any other is listed in [`HANDED_ON_UNASKED`] with the
+/// reason.
+#[test]
+fn the_remote_shell_keeps_other_paths_from_the_system() {
+    const PATHS: &[&str] = &[
+        "&Path",
+        "PathBuf",
+        "&FileOp",
+        "&SettledOp",
+        "&ClipboardFiles",
+        "&DragImageRequest",
+        "FolderVisit",
+    ];
+    const ASKS: &[&str] = &[
+        "on_disk(",
+        "off_disk(",
+        "site_of(",
+        "outside_archives(",
+        "in_archive(",
+        "self.local(",
+        "self.locals(",
+    ];
+    let functions = item_functions("app/src/remote_shell.rs", "impl Shell for RemoteShell {");
+    let mut taking = 0;
+    let mut problems = Vec::new();
+    for (name, code) in &functions {
+        let params = code.split(")->").next().unwrap_or_default();
+        let params = params.split("){").next().unwrap_or_default();
+        if !PATHS.iter().any(|path| params.contains(path)) {
+            continue;
+        }
+        taking += 1;
+        let asks = ASKS.iter().any(|ask| code.contains(ask));
+        let listed = HANDED_ON_UNASKED.iter().any(|(listed, _)| listed == name);
+        if !asks && !listed {
+            problems.push(format!(
+                "{name}: hands a path to the system without asking on_disk or off_disk whether it \
+                 is one there"
+            ));
+        }
+        if asks && listed {
+            problems.push(format!("{name}: asks, take it off HANDED_ON_UNASKED"));
+        }
+    }
+    for (name, _) in HANDED_ON_UNASKED {
+        if !functions.contains_key(*name) {
+            problems.push(format!("{name}: listed, but there is no such function"));
+        }
+    }
+    assert!(taking > 50, "found too few functions: {taking}");
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
 /// Files that redraw every window, with how many times and why: a change that reaches everything
 /// drawn, or state no view can follow. Everything else changes a store or a global through `cx`,
 /// and the views that draw it follow it (`redraw::follow`).
 const WINDOW_REFRESHES: &[(&str, usize, &str)] = &[
+    (
+        "system_look.rs",
+        3,
+        "whose icons files, folders and drives have, and the system's as they are read: every \
+         view draws them",
+    ),
     (
         "follow_settings.rs",
         2,
@@ -2207,6 +2778,18 @@ const WINDOW_REFRESHES: &[(&str, usize, &str)] = &[
         "workspace/pindrop.rs",
         1,
         "the pin zone's folder check during a drag (PinDrop, listed in NOT_DRAWN)",
+    ),
+    (
+        "explorer/backdrop.rs",
+        1,
+        "the background image is made anew for a larger screen: every window drew the one that \
+         goes",
+    ),
+    (
+        "fresh_redraw.rs",
+        1,
+        "the hidden command for screenshot comparisons: drawing every window from nothing is \
+         what it is for",
     ),
 ];
 
@@ -2236,6 +2819,190 @@ fn window_refreshes_are_listed() {
                  draw it follow it (redraw::follow); if every window really must redraw, list it \
                  in WINDOW_REFRESHES with the reason"
             ));
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
+/// Locale texts that name a key a command has by default although it isn't Arke's key, each with
+/// why.
+const KEY_IN_TEXT_ALLOWED: &[(&str, &str)] = &[
+    (
+        "report.paste_hint",
+        "Ctrl+V in a web form of another program, not Paste in Arke",
+    ),
+    (
+        "menuorder.keys",
+        "Shift+Alt (and Alt) with the arrows on a row of the menu order's lists: the rows' own \
+         keys in their own key context (menu_editor::bind_keys), not Go up",
+    ),
+    (
+        "menuorder.group_keys",
+        "the same rows' keys for groups, not Back, Forward and Rename",
+    ),
+];
+
+/// The ways a default key chord (`ctrl-shift-n`) is written in a text: the modifiers as the
+/// languages call them, the arrow keys as arrows or names. Empty for a chord too plain to look for
+/// (a lone `delete` is also an ordinary word).
+fn written_forms(chord: &str) -> Vec<String> {
+    let parts: Vec<&str> = chord.split('-').collect();
+    let Some((key, modifiers)) = parts.split_last() else {
+        return Vec::new();
+    };
+    if key.is_empty() {
+        return Vec::new();
+    }
+    if modifiers.is_empty() {
+        let function = key
+            .strip_prefix('f')
+            .is_some_and(|n| n.parse::<u8>().is_ok());
+        return if function {
+            vec![key.to_uppercase()]
+        } else {
+            Vec::new()
+        };
+    }
+    let mut keys = Vec::new();
+    let arrow_key = match *key {
+        "up" => Some(("Up", "↑")),
+        "down" => Some(("Down", "↓")),
+        "left" => Some(("Left", "←")),
+        "right" => Some(("Right", "→")),
+        _ => None,
+    };
+    if let Some((name, arrow)) = arrow_key {
+        keys.extend([name.to_owned(), arrow.to_owned()]);
+    } else {
+        let mut letters = key.chars();
+        let first = letters.next().map(|c| c.to_uppercase().collect::<String>());
+        keys.push(first.unwrap_or_default() + letters.as_str());
+    }
+    let mut forms = vec![String::new()];
+    for modifier in modifiers {
+        let names: &[&str] = match *modifier {
+            "ctrl" => &["Ctrl", "Strg"],
+            "shift" => &["Shift", "Umschalt", "Maj", "Mayús"],
+            "alt" => &["Alt"],
+            _ => return Vec::new(),
+        };
+        forms = forms
+            .iter()
+            .flat_map(|done| names.iter().map(move |name| format!("{done}{name}+")))
+            .collect();
+    }
+    forms
+        .iter()
+        .flat_map(|done| keys.iter().map(move |key| format!("{done}{key}")))
+        .collect()
+}
+
+/// Every way the default keys of the commands are written, with the command's id.
+fn default_key_forms() -> Vec<(String, &'static str)> {
+    let mut chords = Vec::new();
+    for command in crate::commands::COMMANDS {
+        for chord in command.default_keys() {
+            for form in written_forms(chord) {
+                chords.push((form, command.id));
+            }
+        }
+    }
+    chords
+}
+
+/// Keys written out in code that are not the command's key: the program source and file, the key,
+/// and why.
+const KEY_IN_CODE_ALLOWED: &[(&str, &str, &str)] = &[
+    (
+        "explorer/menu/build.rs",
+        "Ctrl+C",
+        "the preview's text selection copies with Ctrl+C: a text key, not the Copy command",
+    ),
+    (
+        "palette.rs",
+        "Shift+Enter",
+        "the palette's own key for opening in a split, bound in its own context",
+    ),
+];
+
+/// The key a menu row, a tooltip or an accelerator shows for a command whose key the user can
+/// change comes from `commands::key_now` or `with_key`, never from a string written in the code
+/// (#1778): such a string is exactly a key as the commands spell it ("Ctrl+Shift+N").
+#[test]
+fn code_doesnt_write_keys_the_user_can_change() {
+    let forms = default_key_forms();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut problems = Vec::new();
+    for (name, path) in rust_sources(&dir) {
+        if name == "tests.rs" || name.starts_with("tests/") || name == "commands.rs" {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        for (no, code, _) in non_test_lines(&source) {
+            for (form, id) in &forms {
+                let literal = format!("\"{form}\"");
+                if !code.contains(&literal)
+                    || KEY_IN_CODE_ALLOWED
+                        .iter()
+                        .any(|(file, key, _)| *file == name && *key == form.as_str())
+                {
+                    continue;
+                }
+                problems.push(format!(
+                    "app/{name}:{} writes {literal}, which command {id} has by default and the \
+                     user can change: take it from commands::key_now (or key_static, with_key)",
+                    no + 1
+                ));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
+/// A locale text doesn't spell out a key that a command has by default (#1778): the user can
+/// change it, so the text takes the key as it is now (`commands::with_key`, `commands::key_now`),
+/// or names the command instead. A text that really is about another program's key is in
+/// [`KEY_IN_TEXT_ALLOWED`].
+#[test]
+fn locale_texts_dont_spell_out_keys_the_user_can_change() {
+    let chords = default_key_forms();
+    assert!(!chords.is_empty());
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
+    let mut problems = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let file = path.file_name().unwrap().to_string_lossy().into_owned();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut current = String::new();
+        for line in text.lines() {
+            if line.starts_with('#') || line.trim().is_empty() {
+                continue;
+            }
+            if !line.starts_with(' ') {
+                current = line.trim_end_matches(':').to_owned();
+                continue;
+            }
+            if KEY_IN_TEXT_ALLOWED.iter().any(|(key, _)| *key == current) {
+                continue;
+            }
+            let Some((lang, said)) = line.trim().split_once(':') else {
+                continue;
+            };
+            for (form, id) in &chords {
+                let named_here = said.match_indices(form.as_str()).any(|(at, _)| {
+                    let after = said[at + form.len()..].chars().next();
+                    let before = said[..at].chars().next_back();
+                    !after.is_some_and(char::is_alphanumeric)
+                        && !before.is_some_and(|c| c.is_alphanumeric() || c == '+')
+                });
+                if named_here {
+                    problems.push(format!(
+                        "{file}: {current} ({lang}) names {form}, which command {id} has by \
+                         default and the user can change: take it from commands::with_key or \
+                         commands::key_now, or word the text without it"
+                    ));
+                }
+            }
         }
     }
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));

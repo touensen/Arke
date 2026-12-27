@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Tab reordering by drag. Dragging over another tab swaps it immediately and the displaced tabs
 //! slide into place, like browsers and Arc, with the favorites' drag (`arke_ui::reorder`): the
 //! dragged tab's place stays empty while its copy follows the pointer, and let go over the tabs
@@ -29,9 +33,9 @@ use crate::assets::Icon;
 use crate::explorer::DropPlace;
 use crate::explorer::drop_policy::{Role, Target};
 use crate::reorder::Reorder;
+use crate::settings::{FavoriteGroup, Settings};
 use crate::theme;
 
-use super::pindrop::{self};
 use super::sidebar::{DraggedPin, Sidebar};
 use super::{DraggedTab, Workspace};
 
@@ -57,9 +61,32 @@ pub(super) struct TabDrag {
     pub(super) tabs: std::rc::Rc<Reorder<u64>>,
     /// Already swapped during this mouse move; blocks further swaps until the next frame.
     moved: bool,
-    /// The tabs (id, pinned) as they were when a tab drag started: the drag reorders them live,
-    /// and Esc puts them back. Dropped when the drag ends.
-    pub(super) tabs_origin: Option<Vec<(u64, bool)>>,
+    /// The tabs as they were when a tab drag started: the drag reorders them live, and Esc puts
+    /// them back. Dropped when the drag ends.
+    pub(super) tabs_origin: Option<TabsOrigin>,
+    /// The tab the last single click on a tab landed on (`Workspace::tab_clicked`): a double
+    /// click closes a tab only when both of its clicks are on it (#471).
+    pub(super) clicked: Option<u64>,
+}
+
+/// Where the tabs were when a tab drag started.
+pub(super) struct TabsOrigin {
+    /// The tabs, in order.
+    tabs: Vec<TabOrigin>,
+    /// The tab in use.
+    active: Option<u64>,
+    /// The tabs the window's two sides showed.
+    shown: Option<[u64; 2]>,
+}
+
+/// What a drag can change of a tab, as it was when the drag started.
+struct TabOrigin {
+    id: u64,
+    pinned: bool,
+    /// The pinned tab's own name, which goes with the pin.
+    name: Option<String>,
+    /// Whether it was on the right side.
+    right: bool,
 }
 
 /// Drag state of the favorites (the tiles and the list), the sidebar's own
@@ -70,7 +97,7 @@ pub(super) struct TabDrag {
     reason = "independent flags of one drag (a pin held, swapped this move, from the tiles, outside the sidebar), not a state machine"
 )]
 pub(super) struct FavoriteDrag {
-    /// Dragging a pinned folder; an empty list needs a drop target.
+    /// Dragging a pinned folder, or a group by its title; an empty list needs a drop target.
     pub(super) pin_dragging: bool,
     /// Already swapped during this mouse move; blocks further swaps until the next frame.
     moved: bool,
@@ -79,6 +106,8 @@ pub(super) struct FavoriteDrag {
     /// Favorite being dragged, from the tiles or the list: dropped outside the sidebar, it leaves
     /// the favorites (`workspace/sidebar.rs`).
     pin: Option<PathBuf>,
+    /// The group of favorites being dragged, by its name; then no favorite is.
+    group: Option<String>,
     /// That favorite is outside the sidebar now: its copy under the pointer shows it would go.
     pin_out: bool,
     /// Last reported bounds of each cell of the tile grid, in grid order (outer, without the
@@ -116,14 +145,36 @@ pub(super) struct FavoriteDrag {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum PlaceRow {
     Pinned(PathBuf, usize),
+    /// The block of a group of favorites (#1272), by its name. Its favorites' rows are drawn in it,
+    /// each one of the kind above: a row's slide is measured from where the block is drawn, so it
+    /// moves with the block and on its own only by what changed within it.
+    Group(String),
     After(usize),
 }
 
-/// Both favorites lists, as saved (`Settings::favorites`, `Settings::pinned`).
-#[derive(Clone, Debug)]
+/// The favorites, as saved (`Settings::favorites`, `Settings::pinned` and its groups).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PinSnapshot {
-    pub(super) favorites: Option<Vec<std::path::PathBuf>>,
-    pub(super) pinned: Vec<std::path::PathBuf>,
+    favorites: Option<Vec<PathBuf>>,
+    pinned: Vec<PathBuf>,
+    groups: Vec<FavoriteGroup>,
+}
+
+impl PinSnapshot {
+    pub(super) fn of(settings: &Settings) -> Self {
+        Self {
+            favorites: settings.favorites.clone(),
+            pinned: settings.pinned.clone(),
+            groups: settings.favorite_groups.clone(),
+        }
+    }
+
+    /// Puts the favorites back the way they were.
+    pub(super) fn restore(self, settings: &mut Settings) {
+        settings.favorites = self.favorites;
+        settings.pinned = self.pinned;
+        settings.favorite_groups = self.groups;
+    }
 }
 
 impl TabDrag {
@@ -153,16 +204,31 @@ impl FavoriteDrag {
             self.tiles.watch(grab);
         }
         self.pin = Some(path);
+        self.group = None;
         self.pin_out = false;
         self.rows.watch(grab);
         // The grid may have moved since the last drag (a wider sidebar): every cell reports again.
         self.tile_cells.clear();
     }
 
+    /// A drag of the group called `name` starts, taken hold of by its title at `grab`.
+    pub(super) fn start_group(&mut self, name: String, grab: Point<Pixels>) {
+        self.end_tile();
+        self.from_tile = false;
+        self.group = Some(name);
+        self.rows.watch(grab);
+    }
+
+    /// The group being dragged, if one is.
+    pub(super) fn dragged_group(&self) -> Option<&str> {
+        self.group.as_deref()
+    }
+
     /// The pin drag ended (dropped or cancelled). Slides still running finish.
     pub(super) fn end_tile(&mut self) {
         self.tile = None;
         self.pin = None;
+        self.group = None;
         self.pin_out = false;
         self.grid_hold = None;
         self.tiles.end();
@@ -242,7 +308,7 @@ impl FavoriteDrag {
 
 /// Whether dragging `from` past `over` (start and length along the strip) at `pos` should move it.
 /// The cursor has to cross the midline in either direction so touching an edge does not swap.
-fn crosses(from: usize, over: usize, pos: f32, start: f32, len: f32) -> bool {
+pub(super) fn crosses(from: usize, over: usize, pos: f32, start: f32, len: f32) -> bool {
     let mid = start + len / 2.;
     (from < over && pos > mid) || (from > over && pos < mid)
 }
@@ -257,7 +323,8 @@ impl Workspace {
         let Some(over) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
-        if over == from || self.tab_drag.moved {
+        // Over the other side's strip, the strip takes it there (`on_tab_over_strip`).
+        if over == from || self.tab_drag.moved || self.is_right(over) != self.is_right(from) {
             return;
         }
         let horizontal = Self::horizontal_tabs(cx);
@@ -287,32 +354,121 @@ impl Workspace {
         self.reorder_dragged_tab(from, over, cx);
     }
 
-    /// A tab drag starts: the tabs' order as it is, for Esc to put back.
-    pub(super) fn note_tabs_origin(&mut self) {
-        self.tab_drag.tabs_origin = Some(self.tabs.iter().map(|t| (t.id, t.pinned)).collect());
-    }
-
-    /// Esc during a tab drag: the tabs go back to the order (and pinned group) they had when it
-    /// started, the active tab staying the active one.
-    pub(super) fn restore_tabs_origin(&mut self, cx: &mut Context<Self>) {
-        let Some(order) = self.tab_drag.tabs_origin.take() else {
+    /// A tab dragged over the strip of side `right`, coming from the other side: it goes over
+    /// there at once, between the tabs under the pointer, and that side shows it. The last tab
+    /// of its side only goes when it is let go, as the side goes with it.
+    pub(super) fn on_tab_over_strip(
+        &mut self,
+        right: bool,
+        e: &DragMoveEvent<DraggedTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = e.event.position;
+        let Some(from) = self.tab_drag.tab else {
             return;
         };
-        let active = self.tabs.get(self.active).map(|t| t.id);
+        if self.tab_drag.moved
+            || !self.two_strips()
+            || self.is_right(from) == right
+            || !e.bounds.contains(&at)
+            || self.side_range(!right).len() < 2
+        {
+            return;
+        }
+        self.tab_to_strip(from, right, at, window, cx);
+        self.tab_drag.tab = Some(self.active);
+        self.tab_drag.moved = true;
+    }
+
+    /// Moves tab `from` to side `right`, between the tabs of its strip at `at`.
+    fn tab_to_strip(
+        &mut self,
+        from: usize,
+        right: bool,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let slot = self.strip_index(at, right, cx);
+        self.tab_drag.tabs.moving();
+        self.move_to_side(from, right, Some(slot), cx);
+        self.focus_active(window, cx);
+    }
+
+    /// A tab let go on the strip of side `right` (`None`: the only strip): from the other side it
+    /// goes over there, else it ends where the drag has it, or with `end` after the last tab.
+    pub(super) fn drop_tab_on_strip(
+        &mut self,
+        right: Option<bool>,
+        end: bool,
+        dragged: &DraggedTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The tab may already have moved during the drag; use its current index.
+        let from = self.tab_drag.tab.take().unwrap_or(dragged.ix);
+        let Some(id) = self.tabs.get(from).map(|t| t.id) else {
+            return;
+        };
+        if let Some(right) = right.filter(|&right| self.is_right(from) != right) {
+            self.tab_to_strip(from, right, window.mouse_position(), window, cx);
+        } else if end {
+            // The tabs after it slide over.
+            self.tab_drag.tabs.moving();
+            self.move_tab(from, self.tabs.len(), cx);
+        }
+        // It glides from under the pointer into its place.
+        self.tab_drag.tabs.settle(id, window.mouse_position(), 1.);
+        cx.notify();
+    }
+
+    /// A tab drag starts: the tabs' order as it is, for Esc to put back.
+    pub(super) fn note_tabs_origin(&mut self) {
+        self.tab_drag.tabs_origin = Some(TabsOrigin {
+            tabs: self
+                .tabs
+                .iter()
+                .map(|t| TabOrigin {
+                    id: t.id,
+                    pinned: t.pinned,
+                    name: t.name.clone(),
+                    right: t.right,
+                })
+                .collect(),
+            active: self.tabs.get(self.active).map(|t| t.id),
+            shown: self.sides.as_ref().map(|s| s.shown),
+        });
+    }
+
+    /// Esc during a tab drag: the tabs go back to the order (and pinned group, with their names, and
+    /// side) they had when it started, the tab in use then back in front.
+    pub(super) fn restore_tabs_origin(&mut self, cx: &mut Context<Self>) {
+        let Some(origin) = self.tab_drag.tabs_origin.take() else {
+            return;
+        };
         let mut left = std::mem::take(&mut self.tabs);
         let mut tabs = Vec::with_capacity(left.len());
-        for (id, pinned) in order {
-            if let Some(ix) = left.iter().position(|t| t.id == id) {
+        for was in origin.tabs {
+            if let Some(ix) = left.iter().position(|t| t.id == was.id) {
                 let mut tab = left.remove(ix);
-                tab.pinned = pinned;
+                tab.pinned = was.pinned;
+                tab.name = was.name;
+                tab.right = was.right;
                 tabs.push(tab);
             }
         }
         // Opened while it was dragged (none can be, but none is lost either).
         tabs.extend(left);
         self.tabs = tabs;
-        if let Some(ix) = active.and_then(|id| self.tabs.iter().position(|t| t.id == id)) {
+        if let Some(ix) = origin
+            .active
+            .and_then(|id| self.tabs.iter().position(|t| t.id == id))
+        {
             self.active = ix;
+        }
+        if let (Some(sides), Some(shown)) = (&mut self.sides, origin.shown) {
+            sides.shown = shown;
         }
         // They slide back from where they are drawn.
         self.tab_drag.tabs.moving();
@@ -481,13 +637,10 @@ impl Sidebar {
             // Let go over the tabs: its position was already updated during the drag, so it only
             // glides into its place. Taken by the slot, which is there for its own tab too (the
             // dragged tab is hidden, and a hidden tab takes no drop).
-            .on_drop(self.on_window(|this, _: &DraggedTab, window, cx| {
-                if let Some(tab) = this.tab_drag.tab.take().and_then(|ix| this.tabs.get(ix)) {
-                    this.tab_drag
-                        .tabs
-                        .settle(tab.id, window.mouse_position(), 1.);
-                }
-                cx.notify();
+            .on_drop(self.on_window(move |this, dragged: &DraggedTab, window, cx| {
+                let over = this.tabs.iter().find(|t| t.id == id);
+                let right = this.sides.as_ref().and(over).map(|t| t.right);
+                this.drop_tab_on_strip(right, false, dragged, window, cx);
             }))
             .child(inner)
             .into_any_element()
@@ -582,12 +735,7 @@ impl Workspace {
             window.mouse_position(),
             super::sidebar::TILE_LIFT,
         );
-        self.sidebar
-            .update(cx, |s, _| s.favorite_drag.pin_dragging = false);
-        self.sidebar
-            .update(cx, |s, _| s.favorite_drag.origin = None);
-        self.sidebar.update(cx, |s, _| s.favorite_drag.end_tile());
-        pindrop::clear(cx);
+        self.keep_pins(cx);
         cx.notify();
     }
 }

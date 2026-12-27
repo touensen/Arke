@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! A small WebDAV server for tests: plain HTTP on 127.0.0.1 over a folder.
 
 #![expect(
@@ -22,6 +26,9 @@ pub struct DavOptions {
     pub open: bool,
     /// Hands every GET to another server: a 302 to this base URL plus the path.
     pub redirect_gets: Option<String>,
+    /// Answers a request for a folder without the trailing slash with a 301 to the address with
+    /// it, for any method, as a server that serves folders as `/folder/` does.
+    pub slash_redirects: bool,
     /// Set when a request came with an `Authorization` header.
     pub saw_auth: Arc<AtomicBool>,
 }
@@ -98,6 +105,14 @@ fn connection(
                 extra = format!("Location: {base}{}\r\n", server_path(&target));
                 (302, Vec::new())
             }
+            _ if signed_in && options.slash_redirects && slashless_folder(&target, root) => {
+                let host = headers.get("host").cloned().unwrap_or_default();
+                extra = format!(
+                    "Location: http://{host}{}/\r\n",
+                    target.split('?').next().unwrap()
+                );
+                (301, Vec::new())
+            }
             _ if signed_in => handle(&method, &target, &headers, &body, root),
             _ => (401, Vec::new()),
         };
@@ -122,6 +137,12 @@ fn server_path(target: &str) -> String {
     percent_encoding::percent_decode_str(path)
         .decode_utf8_lossy()
         .into_owned()
+}
+
+/// Whether `target` names an existing folder without the trailing slash.
+fn slashless_folder(target: &str, root: &Path) -> bool {
+    let path = server_path(target);
+    !path.ends_with('/') && local(root, &path).is_dir()
 }
 
 fn local(root: &Path, path: &str) -> PathBuf {

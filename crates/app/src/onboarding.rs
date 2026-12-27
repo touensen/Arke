@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The welcome page's presets ("Where are you coming from?") and the folder handling choice.
 //!
 //! A preset is a list of existing Arke settings set to the defaults of another file manager, so
@@ -8,7 +12,7 @@
 //! where Directory Opus and XYplorer (or Total Commander and Double Commander) may differ, the
 //! setting is left alone.
 //!
-//! The page itself (the first run's first tab) is `workspace/welcome.rs`.
+//! The page itself (the first run's first tab) is `workspace/welcome/page.rs`.
 
 use std::borrow::Cow;
 
@@ -231,108 +235,6 @@ impl Item {
             Self::DragDefault(v) => s.drag_default == v,
         }
     }
-
-    /// The setting's name, as Settings shows it.
-    pub(crate) fn name(self) -> Cow<'static, str> {
-        match self {
-            Self::SingleClick(_) => t!("settings.single_click"),
-            Self::Folders(_) => t!("settings.folders"),
-            Self::Sort(..) => t!("settings.sort_by"),
-            Self::View(_) => t!("settings.default_view"),
-            Self::ShowHidden(_) => t!("settings.show_hidden"),
-            Self::HideDotfiles(_) => t!("settings.hide_dotfiles"),
-            Self::ShowExtensions(_) => t!("settings.show_extensions"),
-            Self::ExtensionColumn(_) => column(t!("col.extension")),
-            Self::TypeColumn(_) => column(t!("col.type")),
-            Self::AttributesColumn(_) => column(crate::prefs::attributes_title()),
-            Self::FullDates(_) => t!("settings.dates"),
-            Self::DecimalSizes(_) => t!("settings.size_units"),
-            Self::FolderSizes(_) => t!("settings.folder_sizes"),
-            Self::Tabs(_) => t!("settings.tabs"),
-            Self::NewTab(_) => t!("settings.new_tab"),
-            Self::Start(_) => t!("settings.start"),
-            Self::NavScope(_) => t!("settings.nav_scope"),
-            Self::SidebarFollow(_) => t!("settings.sidebar_follow"),
-            Self::Checkboxes(_) => t!("settings.checkboxes"),
-            Self::ConfirmRecycle(_) => t!("settings.confirm_recycle"),
-            Self::DragDefault(_) => t!("settings.drag_default"),
-        }
-    }
-
-    /// The value, in the words of its choice in Settings.
-    pub(crate) fn value(self) -> Cow<'static, str> {
-        match self {
-            Self::SingleClick(v)
-            | Self::ShowHidden(v)
-            | Self::HideDotfiles(v)
-            | Self::ShowExtensions(v)
-            | Self::ExtensionColumn(v)
-            | Self::TypeColumn(v)
-            | Self::AttributesColumn(v)
-            | Self::FolderSizes(v)
-            | Self::SidebarFollow(v)
-            | Self::Checkboxes(v)
-            | Self::ConfirmRecycle(v) => on_off(v),
-            Self::Folders(FolderOrder::First) => t!("settings.folders_first"),
-            Self::Folders(FolderOrder::AlwaysFirst) => t!("settings.folders_always_first"),
-            Self::Folders(FolderOrder::Mixed) => t!("settings.folders_mixed"),
-            Self::Sort(by, descending) => Cow::Owned(format!(
-                "{}, {}",
-                sort_name(by),
-                if descending {
-                    t!("settings.descending")
-                } else {
-                    t!("settings.ascending")
-                }
-            )),
-            Self::View(ViewMode::Details) => t!("settings.view_details"),
-            Self::View(ViewMode::Icons) => t!("settings.view_icons"),
-            Self::View(ViewMode::Columns) => t!("settings.view_columns"),
-            Self::View(ViewMode::Photos) => t!("settings.view_photos"),
-            Self::View(ViewMode::List) => t!("view.list"),
-            Self::FullDates(full) => crate::prefs::dates_label(full),
-            Self::DecimalSizes(true) => t!("settings.size_units_decimal"),
-            Self::DecimalSizes(false) => t!("settings.size_units_binary"),
-            Self::Tabs(TabLayout::Horizontal) => t!("settings.tabs_top"),
-            Self::Tabs(TabLayout::Vertical) => t!("settings.tabs_side"),
-            Self::NewTab(NewTabAction::GoToFolder) => t!("settings.new_tab_box"),
-            Self::NewTab(NewTabAction::Home) => t!("settings.new_tab_home"),
-            Self::NewTab(NewTabAction::CurrentFolder) => t!("settings.new_tab_here"),
-            Self::Start(StartLocation::HomePage) => t!("home.title"),
-            Self::Start(StartLocation::Home) => t!("settings.start_home"),
-            Self::Start(StartLocation::LastFolder) => t!("settings.start_last"),
-            Self::Start(StartLocation::LastSession) => t!("settings.start_session"),
-            Self::NavScope(NavScope::AcrossTabs) => t!("settings.nav_scope_across"),
-            Self::NavScope(NavScope::WithinTab) => t!("settings.nav_scope_within"),
-            Self::DragDefault(DragDefault::Explorer) => t!("settings.drag_default_explorer"),
-            Self::DragDefault(DragDefault::Copy) => t!("settings.drag_default_copy"),
-        }
-    }
-}
-
-fn column(name: Cow<'static, str>) -> Cow<'static, str> {
-    Cow::Owned(t!("onboarding.column", name = name).into_owned())
-}
-
-fn on_off(on: bool) -> Cow<'static, str> {
-    if on {
-        t!("onboarding.on")
-    } else {
-        t!("onboarding.off")
-    }
-}
-
-fn sort_name(by: SortBy) -> Cow<'static, str> {
-    match by {
-        SortBy::Name => t!("col.name"),
-        SortBy::Modified => t!("col.modified"),
-        SortBy::Type => t!("col.type"),
-        SortBy::Size => t!("col.size"),
-        SortBy::Created => t!("col.created"),
-        SortBy::Extension => t!("col.extension"),
-        SortBy::Attributes => crate::prefs::attributes_title(),
-        SortBy::Dimensions => t!("col.dimensions"),
-    }
 }
 
 /// The name of [`Takeover::Off`]: File Explorer, or whichever file manager the desktop has.
@@ -342,45 +244,7 @@ pub(crate) const KEEP_TITLE: &str = if cfg!(windows) {
     "onboarding.takeover_off_linux"
 };
 
-/// The folders the first run brings into the favorites, and where from: File Explorer's Quick
-/// access, or on Linux the file manager's bookmarks (GTK's, which GNOME Files, Caja, Nemo and
-/// Thunar share): `(title, description, reading, failed, summary, summary line)`.
-const fn pins_keys() -> [&'static str; 6] {
-    if cfg!(windows) {
-        [
-            "onboarding.pins_title",
-            "onboarding.pins_desc",
-            "onboarding.pins_reading",
-            "onboarding.pins_failed",
-            "welcome.sum_pins",
-            "welcome.pins_sub",
-        ]
-    } else {
-        [
-            "onboarding.pins_title_linux",
-            "onboarding.pins_desc_linux",
-            "onboarding.pins_reading_linux",
-            "onboarding.pins_failed_linux",
-            "welcome.sum_pins_linux",
-            "welcome.pins_sub_linux",
-        ]
-    }
-}
-
-/// The pins section's title ([`pins_keys`]).
-pub(crate) const PINS_TITLE: &str = pins_keys()[0];
-/// Its description.
-pub(crate) const PINS_DESC: &str = pins_keys()[1];
-/// While the pins are read.
-pub(crate) const PINS_READING: &str = pins_keys()[2];
-/// When they can't be.
-pub(crate) const PINS_FAILED: &str = pins_keys()[3];
-/// The section's name in the welcome page's summary.
-pub(crate) const SUM_PINS: &str = pins_keys()[4];
-/// The summary's line under the folders' names (`%{names}`).
-pub(crate) const PINS_SUB: &str = pins_keys()[5];
-
-/// How Arke takes over from File Explorer (the page's third section). The same three switches as
+/// How Arke takes over from File Explorer (the page's third step). The same three switches as
 /// Settings › Integration, with the same rules: taking over needs Arke to keep running in the
 /// background, and Win+E only means something while Arke opens folders.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -419,7 +283,7 @@ impl Takeover {
     }
 }
 
-/// The page's third section, held until Get started.
+/// What the page's third step sets, held until Get started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Connect {
     pub(crate) takeover: Takeover,
@@ -596,17 +460,6 @@ mod tests {
         assert_eq!(finder.default_view, ViewMode::Icons);
         assert_eq!(finder.folders, FolderOrder::Mixed);
         assert!(finder.decimal_sizes && finder.hide_dotfiles && !finder.folder_sizes);
-    }
-
-    #[test]
-    fn every_value_has_words() {
-        for source in Source::ALL {
-            assert!(!source.label().is_empty());
-            for item in source.items() {
-                assert!(!item.name().starts_with("settings."), "{item:?}");
-                assert!(!item.value().starts_with("settings."), "{item:?}");
-            }
-        }
     }
 
     #[test]

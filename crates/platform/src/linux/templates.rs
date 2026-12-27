@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "New" in a folder's menu on Linux: the files in the user's Templates folder
 //! (`XDG_TEMPLATES_DIR`), each a type of new file, as GNOME Files, Nemo and Dolphin list them.
 

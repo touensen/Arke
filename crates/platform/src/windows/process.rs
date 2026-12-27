@@ -1,23 +1,32 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Arke's own processes: their priority and memory while they wait in the background (the
 //! resident Arke, the context menu host), and how the helper processes Arke starts are started.
 
 use std::os::windows::io::AsRawHandle as _;
 use std::os::windows::process::CommandExt as _;
+use std::path::Path;
 use std::process::{Child, Command};
 use std::sync::OnceLock;
 
-use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM};
 use windows::Win32::System::Memory::{
     GetProcessWorkingSetSizeEx, QUOTA_LIMITS_HARDWS_MAX_DISABLE, QUOTA_LIMITS_HARDWS_MAX_ENABLE,
     QUOTA_LIMITS_HARDWS_MIN_DISABLE, SetProcessWorkingSetSizeEx,
 };
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
-use windows::Win32::System::Threading::GetCurrentProcess;
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, PROCESS_CREATION_FLAGS, SetPriorityClass,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, EnumWindows, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible,
+    ASFW_ANY, AllowSetForegroundWindow, EnumWindows, GetForegroundWindow, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible,
 };
 use windows::core::{BOOL, Owned};
+
+use crate::types::ResourceCounts;
 
 /// No console window for a console process.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -37,18 +46,59 @@ pub fn without_any_console(command: &mut Command) -> &mut Command {
     command.creation_flags(DETACHED_PROCESS)
 }
 
-/// `command` starts a helper that works in the background (the thumbnail host): no console window,
-/// below normal priority.
-pub fn as_background_helper(command: &mut Command) -> &mut Command {
-    command.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS)
+/// Starts a helper that works in the background (the thumbnail host): no console window, below
+/// normal priority.
+///
+/// On one PC no helper started at that priority at all ("file not found"), while the menu host, the
+/// same exe started without it, did (#2885): it is started as that one then, and its priority
+/// lowered once it runs.
+///
+/// # Errors
+/// Why it couldn't be started the first way, when the other fails too.
+pub fn start_background_helper(command: &mut Command) -> std::io::Result<Child> {
+    let first = match command
+        .creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS)
+        .spawn()
+    {
+        Ok(child) => return Ok(child),
+        Err(err) => err,
+    };
+    match without_console(command).spawn() {
+        Ok(child) => {
+            log::info!("helper: not started below normal priority ({first}), started without");
+            // SAFETY: the child's handle is open for as long as `child` is.
+            let lowered = unsafe {
+                SetPriorityClass(
+                    HANDLE(child.as_raw_handle().cast()),
+                    PROCESS_CREATION_FLAGS(BELOW_NORMAL_PRIORITY_CLASS),
+                )
+            };
+            if let Err(err) = lowered {
+                log::info!("helper: stays at normal priority: {err}");
+            }
+            Ok(child)
+        }
+        Err(second) => {
+            let exe = Path::new(command.get_program());
+            log::info!(
+                "helper: not started at normal priority either ({second}); its exe is there: {:?}",
+                exe.try_exists()
+            );
+            Err(first)
+        }
+    }
 }
 
-/// Lets the process `pid` bring its windows to the front while Arke owns the foreground.
-pub fn allow_foreground(pid: u32) {
-    // Ignored: only a hint to Windows. When it is refused, the helper's window opens behind Arke's
-    // instead of in front, and there is nothing else to try.
-    // SAFETY: plain Win32 call taking the process's PID.
-    let _ = unsafe { AllowSetForegroundWindow(pid) };
+/// Lets what the user just asked for bring its window to the front, while Arke owns the foreground;
+/// Windows takes the leave back at the user's next click or key. Not for one process: the window
+/// is seldom the helper's own. A menu command runs in the menu host, a packaged app's in a process
+/// Windows starts for it, and that starts the program (#2337); leave given to the host alone does
+/// not reach the program.
+pub fn allow_foreground() {
+    // Ignored: only a hint to Windows. When it is refused (this process isn't in front itself),
+    // the window opens behind Arke's instead of in front, and there is nothing else to try.
+    // SAFETY: plain Win32 call, no pointers.
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
 /// Whether the window in front on the desktop is one of this process's, and can be seen. A window
@@ -564,15 +614,17 @@ fn module_offset(address: usize, full: bool) -> String {
     format!("{name}+0x{:X}", address.wrapping_sub(module.0 as usize))
 }
 
-/// Whether the process `pid` still runs.
+/// Whether the process `pid` still runs: also one this process may not open, such as another
+/// user's or an administrator's.
 pub fn process_running(pid: u32) -> bool {
-    use windows::Win32::Foundation::WAIT_TIMEOUT;
+    use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, WAIT_TIMEOUT};
     use windows::Win32::System::Threading::{
         OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
     };
     // SAFETY: only requests wait access; no pointers.
-    let Ok(handle) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }) else {
-        return false;
+    let handle = match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
+        Ok(handle) => handle,
+        Err(error) => return error.code() == ERROR_ACCESS_DENIED.to_hresult(),
     };
     // SAFETY: OpenProcess returned a new handle that only this function holds.
     let handle = unsafe { Owned::new(handle) };
@@ -600,6 +652,126 @@ pub fn memory_use() -> Option<(u64, u64, u64, u64)> {
         counters.PeakPagefileUsage as u64,
         counters.PagefileUsage as u64,
     ))
+}
+
+/// How many handles, GDI objects, USER objects and threads this process holds. The first three
+/// are one call each; the thread count lists the system's threads (a snapshot), so read it where
+/// a few milliseconds don't matter (a report, the log, a background thread), never per frame.
+pub fn resource_counts() -> ResourceCounts {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows::Win32::System::Threading::{
+        GR_GDIOBJECTS, GR_USEROBJECTS, GetGuiResources, GetProcessHandleCount,
+    };
+    // SAFETY: GetCurrentProcess returns a pseudo handle that needs no closing.
+    let process = unsafe { GetCurrentProcess() };
+    let mut handles = 0u32;
+    // SAFETY: `process` is this process's pseudo handle; `handles` is valid for the call.
+    let handles = unsafe { GetProcessHandleCount(process, &raw mut handles) }
+        .ok()
+        .map(|()| handles);
+    // SAFETY: `process` is this process's pseudo handle; no pointers.
+    let gdi = unsafe { GetGuiResources(process, GR_GDIOBJECTS) };
+    // SAFETY: as above.
+    let user = unsafe { GetGuiResources(process, GR_USEROBJECTS) };
+    let threads = (|| {
+        let me = std::process::id();
+        // SAFETY: a snapshot of every thread in the system; no pointers.
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) }.ok()?;
+        // SAFETY: CreateToolhelp32Snapshot returned a new handle that only this closure holds.
+        let snapshot = unsafe { Owned::new(snapshot) };
+        let mut entry = THREADENTRY32 {
+            dwSize: size_of::<THREADENTRY32>() as u32,
+            ..Default::default()
+        };
+        let mut count = 0u32;
+        // SAFETY: `entry.dwSize` is set; `entry` is valid for the call.
+        let mut more = unsafe { Thread32First(*snapshot, &raw mut entry) }.is_ok();
+        while more {
+            if entry.th32OwnerProcessID == me {
+                count += 1;
+            }
+            // SAFETY: as above.
+            more = unsafe { Thread32Next(*snapshot, &raw mut entry) }.is_ok();
+        }
+        Some(count)
+    })();
+    ResourceCounts {
+        handles,
+        gdi: Some(gdi),
+        user: Some(user),
+        threads,
+    }
+}
+
+/// This process's private working set in bytes: the "Memory" Task Manager shows for it (shared
+/// libraries and mapped files left out). `None` on a Windows too old to count it.
+pub fn private_working_set() -> Option<u64> {
+    use windows::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
+    };
+    let cb = u32::try_from(size_of::<PROCESS_MEMORY_COUNTERS_EX2>()).ok()?;
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX2 {
+        cb,
+        ..Default::default()
+    };
+    // SAFETY: GetCurrentProcess returns a pseudo handle that needs no closing.
+    let process = unsafe { GetCurrentProcess() };
+    let at: *mut PROCESS_MEMORY_COUNTERS = (&raw mut counters).cast();
+    // SAFETY: `at` is a PROCESS_MEMORY_COUNTERS_EX2 of size `cb`, which begins with the fields of
+    // PROCESS_MEMORY_COUNTERS; `cb` tells the call how much it may fill. Valid for the call.
+    unsafe { GetProcessMemoryInfo(process, at, cb) }.ok()?;
+    let private = counters.PrivateWorkingSetSize as u64;
+    // An older Windows fills only the fields it knows.
+    (private != 0).then_some(private)
+}
+
+/// The video memory this process uses, summed over the graphics adapters (software ones left
+/// out): what the adapters' own memory holds (dedicated) and what is in the system's memory
+/// (shared), in bytes, as DXGI counts each process's use. `None` when DXGI can't say.
+pub fn gpu_memory() -> Option<(u64, u64)> {
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_MEMORY_SEGMENT_GROUP,
+        DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
+        DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter3, IDXGIFactory1,
+    };
+    use windows::core::Interface as _;
+    // SAFETY: no pointers; the factory is released when dropped.
+    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
+    let (mut dedicated, mut shared, mut any) = (0u64, 0u64, false);
+    for at in 0.. {
+        // SAFETY: an index past the last adapter fails (DXGI_ERROR_NOT_FOUND), which ends this.
+        let Ok(adapter) = (unsafe { factory.EnumAdapters1(at) }) else {
+            break;
+        };
+        // SAFETY: `adapter` is a live adapter of the factory.
+        let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
+            continue;
+        };
+        if desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 {
+            continue;
+        }
+        let Ok(adapter) = adapter.cast::<IDXGIAdapter3>() else {
+            continue;
+        };
+        let used = |group: DXGI_MEMORY_SEGMENT_GROUP| {
+            let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+            // SAFETY: `info` is valid for the call; node 0 is every adapter's first.
+            unsafe { adapter.QueryVideoMemoryInfo(0, group, &raw mut info) }
+                .ok()
+                .map(|()| info.CurrentUsage)
+        };
+        if let (Some(local), Some(non_local)) = (
+            used(DXGI_MEMORY_SEGMENT_GROUP_LOCAL),
+            used(DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL),
+        ) {
+            dedicated += local;
+            shared += non_local;
+            any = true;
+        }
+    }
+    any.then_some((dedicated, shared))
 }
 
 /// Makes stdout/stderr reach the terminal that started this process (a GUI program has no console
@@ -684,6 +856,15 @@ pub fn set_thread_background_priority() -> Result<(), impl std::fmt::Display> {
 mod tests {
     use super::*;
     use windows::Win32::System::Diagnostics::Debug::{CONTEXT, RtlCaptureContext};
+
+    /// A process that may not be opened still runs: here the system's own, which always has id 4.
+    #[test]
+    fn a_process_closed_to_this_one_still_runs() {
+        assert!(process_running(std::process::id()));
+        assert!(process_running(4));
+        // Ids are multiples of 4, and none is that high.
+        assert!(!process_running(u32::MAX - 3));
+    }
 
     /// The stack this test's thread is on, walked from a context captured three calls deep.
     #[inline(never)]

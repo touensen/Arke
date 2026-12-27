@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What the window does when asked: the attribute check boxes, the quick actions, the checksum
 //! and closing. Renaming is in `rename.rs`.
 
@@ -122,6 +126,25 @@ impl Properties {
         });
     }
 
+    /// "Share...": Windows' window for choosing who the folder is shared with on the network;
+    /// once it is closed, whether it is shared is read again.
+    pub(super) fn share_on_network(&self, window: &Window) {
+        let Some(row) = self.single() else {
+            return;
+        };
+        let path = row.path.clone();
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.tx.clone();
+        let owner = Explorer::owner_from(window);
+        spawn_thread("properties-share", move || {
+            let result = shell
+                .share_on_network(&path, owner)
+                .map(|()| shell.network_shared(&path))
+                .map_err(|e| e.to_string());
+            let _ = tx.send(Msg::Shared(result));
+        });
+    }
+
     pub(super) fn windows_properties(&self, window: &Window) {
         let paths: Vec<PathBuf> = self.targets.iter().map(|(p, _)| p.clone()).collect();
         let shell = Arc::clone(&self.services.shell);
@@ -137,13 +160,10 @@ impl Properties {
 
     /// Shows `path` in Arke: its folder in the window used last, with the item selected.
     pub(crate) fn reveal(path: &Path, cx: &mut Context<Self>) {
-        let (folder, select) = match (path.parent(), path.file_name()) {
-            (Some(parent), Some(name)) => (
-                parent.to_path_buf(),
-                vec![Arc::<str>::from(name.to_string_lossy().as_ref())],
-            ),
-            _ => (path.to_path_buf(), Vec::new()),
-        };
+        let (folder, select) = arke_core::path::folder_and_name(path).map_or_else(
+            || (path.to_path_buf(), Vec::new()),
+            |(folder, name)| (folder, vec![Arc::from(name)]),
+        );
         cx.defer(move |cx| show_in_arke(folder, select, false, cx));
     }
 
@@ -178,7 +198,7 @@ impl Properties {
         let text = self
             .targets
             .iter()
-            .map(|(p, _)| format!("\"{}\"", p.display()))
+            .map(|(p, _)| format!("\"{}\"", arke_core::path::shown_text(p)))
             .collect::<Vec<_>>()
             .join("\r\n");
         self.copy_text(text);

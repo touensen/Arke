@@ -1,6 +1,10 @@
-//! Settings › Context menu: which entries the folder's menu shows and in what order, and the
-//! extra "Open with" programs (`menuprefs.rs` draws them). The page's own state is the box a
-//! program's path is typed into.
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
+//! Settings › Context menu: the menus' "More options" and "Copy path", the way to the page that
+//! arranges the menus (`menu_editor.rs`), and the extra "Open with" programs (`menuprefs.rs`
+//! draws them). The page's own state is the box a program's path is typed into.
 
 use std::borrow::Cow;
 
@@ -53,7 +57,23 @@ pub(super) fn copy_path_style(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> A
     )
 }
 
-/// The whole page: its groups, one under the other as a page's are.
+/// "Customize menu order": its page, where the menus are arranged by dragging (#1431).
+pub(super) fn customize(_: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::ViewList,
+        t!("menuorder.title"),
+        None,
+        super::rows::text_button(
+            "menu-order-edit",
+            t!("menuorder.edit"),
+            cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                this.open_menu_editor(window, cx);
+            }),
+        ),
+    )
+}
+
+/// The "Open with" programs, one under the other as a page's groups are.
 pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
     let sections = super::super::menuprefs::menu_section(
         p.s,

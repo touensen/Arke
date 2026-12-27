@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Arranging the window's regions in place (`layout.rs` has the model): the rows the regions'
 //! right-click menus get, what they do, and the notices and words screen readers are told.
 //!
@@ -47,6 +51,9 @@ pub(super) enum LayoutAction {
     Reset(Area),
     /// A button of the navigation group goes there.
     NavTo(Item, NavPlace),
+    /// The Shelf or the Recycle Bin goes to the sidebar's bottom row (`true`), or among the
+    /// sections above it.
+    ToFoot(Item, bool),
     /// "Edit layout…".
     Edit,
 }
@@ -59,7 +66,7 @@ impl LayoutAction {
             Self::Hide(_) => Icon::EyeOff,
             Self::Reset(_) => Icon::Undo,
             Self::NavTo(_, NavPlace::SidebarTop) => Icon::Sidebar,
-            Self::NavTo(..) => Icon::ArrowRight,
+            Self::NavTo(..) | Self::ToFoot(..) => Icon::ArrowRight,
             Self::Edit => Icon::Rename,
             Self::DefaultFolders => Icon::Plus,
             Self::Move { .. } | Self::Show(_) | Self::ShowPlace(_) | Self::Hidden(_) => {
@@ -71,7 +78,7 @@ impl LayoutAction {
     /// Which group of the menu it is in: a line parts the groups (`sidebar/menu.rs`).
     pub(super) const fn group(&self) -> u8 {
         match self {
-            Self::Move { .. } | Self::Hide(_) | Self::DefaultFolders => 0,
+            Self::Move { .. } | Self::Hide(_) | Self::DefaultFolders | Self::ToFoot(..) => 0,
             Self::NavTo(..) => 1,
             Self::Hidden(_) | Self::Reset(_) => 2,
             Self::Edit => 3,
@@ -235,10 +242,25 @@ pub(super) fn sidebar_shown(cx: &App) -> Vec<Item> {
     };
     let vertical = !Workspace::horizontal_tabs(cx);
     let s = &store.read(cx).settings;
-    layout::order(Region::Sidebar, s)
+    layout::sections(s)
         .into_iter()
         .filter(|item| !layout::is_hidden(*item, s) && (*item != Item::Tabs || vertical))
         .collect()
+}
+
+/// The row that takes `item` to the sidebar's bottom row, or from there back into the list; `None`
+/// for one the bottom row has no room for.
+pub(super) fn foot_row(item: Item, cx: &App) -> Option<SidebarRow> {
+    if !layout::fits_foot(item) {
+        return None;
+    }
+    let in_foot = layout::foot(&SettingsStore::try_global(cx)?.read(cx).settings).contains(&item);
+    let label = if in_foot {
+        t!("layout.to_list")
+    } else {
+        t!("layout.to_foot")
+    };
+    Some(row(label, LayoutAction::ToFoot(item, !in_foot)))
 }
 
 impl Workspace {
@@ -283,6 +305,15 @@ impl Workspace {
                         e.notice.text = Some(t!("sidebar.recycle_on_home").into_owned());
                         cx.notify();
                     });
+                }
+            }
+            LayoutAction::ToFoot(item, to_foot) => {
+                let mut moved = false;
+                SettingsStore::global(cx).update(cx, |s, cx| {
+                    s.update(|st| moved = layout::move_foot(st, item, to_foot), cx);
+                });
+                if moved {
+                    self.tell(item, layout::foot_text(item, to_foot), cx);
                 }
             }
             LayoutAction::ShowPlace(path) => {

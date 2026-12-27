@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "Continue as administrator" (#586): an operation refused for lack of permission (in Program
 //! Files, at the root of the system drive) runs again with the system's permission prompt, but
 //! only once the user says so; nothing asks for permission by itself.
@@ -13,6 +17,10 @@
 //!   conflict by replacing what is there. A copy or move settles its names with the user first,
 //!   in the same dialog as any other (`conflicts.rs`, `conflict_dialog.rs`), on the job's thread
 //!   before anything runs; the platform layer stops the engine if a name is taken after that.
+//! - A compression or extraction asks on its card too, before it does anything: it is made as the
+//!   user in a folder of Arke's own, and only moved as administrator (`menu/archive/admin.rs`).
+//!   So does a copy or move out of an open archive (`remote_shell/unpack.rs`); a move then
+//!   deletes from the archive, as the user, only what got there.
 //! - The operation itself runs like any other job (`ops.rs`, `Explorer::run_elevated`), with
 //!   nothing to undo. A "no" at the system's prompt changes nothing, and the card or the dialog
 //!   asks again.
@@ -28,11 +36,22 @@ use super::Explorer;
 use crate::op_center::{AdminAsk, AdminPhase, OpCenter};
 use crate::shell::{FileOp, ShellError};
 
+/// What is told when the disk of `folder`, one of Arke's own that something is made in before it
+/// is put in place as administrator, is full: that disk, not the one the user chose.
+pub(crate) fn no_room(folder: &Path) -> std::io::Error {
+    let drive = folder.ancestors().last().unwrap_or(folder);
+    let drive = drive.display().to_string();
+    std::io::Error::other(t!("elevate.no_room", drive = drive).into_owned())
+}
+
 /// What can run again as administrator after `op` failed with `error`: the items refused with
-/// "access denied" (a folder when something inside it was), or the whole operation when it was
-/// refused before it started. `None` when nothing was refused for lack of permission: an item in
-/// use, gone or with a path too long fails the same way as administrator. Whether the places are
-/// ones elevation can help with is `Shell::can_elevate`'s to say.
+/// "access denied" (for a delete, a folder when something inside it was), or the whole operation
+/// when it was refused before it started. An item refused inside a folder being copied or moved is
+/// not in it: running the folder again would make a second copy of all that did arrive (#2698), so
+/// only what was refused runs again, where it was going (`ops::denied_rerun`). `None` when nothing
+/// was refused for lack of permission: an item in use, gone or with a path too long fails the same
+/// way as administrator. Whether the places are ones elevation can help with is
+/// `Shell::can_elevate`'s to say.
 pub(crate) fn elevation_of(op: &FileOp, error: &ShellError) -> Option<FileOp> {
     use arke_core::failure::{from_hresult, from_io};
     let denied: Vec<&Path> = match error {
@@ -47,12 +66,14 @@ pub(crate) fn elevation_of(op: &FileOp, error: &ShellError) -> Option<FileOp> {
         ShellError::Io(e) => return (from_io(e) == FailReason::AccessDenied).then(|| op.clone()),
         _ => return None,
     };
-    roots_with(op, &denied)
+    let inside = !matches!(op, FileOp::Copy { .. } | FileOp::Move { .. });
+    roots_with(op, &denied, inside)
 }
 
-/// The part of `op` on the items `failed` names: each by itself, inside it, or (a copy or move)
-/// where it was going; or by name alone, when the engine gave no path. `None` when none is.
-fn roots_with(op: &FileOp, failed: &[&Path]) -> Option<FileOp> {
+/// The part of `op` on the items `failed` names: each by itself, `inside` it when that counts, or
+/// (a copy or move) where it was going; or by name alone, when the engine gave no path. `None`
+/// when none is.
+fn roots_with(op: &FileOp, failed: &[&Path], inside: bool) -> Option<FileOp> {
     if failed.is_empty() {
         return None;
     }
@@ -60,7 +81,7 @@ fn roots_with(op: &FileOp, failed: &[&Path]) -> Option<FileOp> {
     // A failure reported by name alone (the engine gave no path) still finds its item.
     let hit = |path: &Path| {
         denied.iter().any(|d| {
-            arke_core::path::is_within(d, path)
+            (arke_core::path::is_within(d, path) && (inside || arke_core::path::is_within(path, d)))
                 || (d.parent().is_none_or(|p| p.as_os_str().is_empty())
                     && path
                         .file_name()
@@ -118,7 +139,7 @@ pub(crate) fn failed_items(op: &FileOp, error: &ShellError) -> usize {
     match error {
         ShellError::Items { failed } | ShellError::Stopped { failed, .. } => {
             let paths: Vec<&Path> = failed.iter().map(|f| f.path.as_path()).collect();
-            roots_with(op, &paths).map_or(0, |part| crate::op_center::item_count(&part))
+            roots_with(op, &paths, true).map_or(0, |part| crate::op_center::item_count(&part))
         }
         _ => crate::op_center::item_count(op),
     }
@@ -157,10 +178,21 @@ pub(crate) fn shorten(name: &str, max: usize) -> String {
     out
 }
 
+/// The name of `path` as the sentence that asks has it.
+pub(crate) fn place_name(path: &Path) -> String {
+    shorten(&super::confirm::item_name(path), SENTENCE_NAME)
+}
+
+/// The sentence that asks, on a card: a compression's or extraction's own, else [`sentence`].
+pub(crate) fn card_sentence(ask: &AdminAsk) -> String {
+    let own = ask.pack.as_ref().map(super::menu::Pack::sentence);
+    own.unwrap_or_else(|| sentence(&ask.op))
+}
+
 /// The sentence that asks, naming what and where: "Copying to “Program Files” needs administrator
 /// permission", "Deleting 3 items needs administrator permission".
 pub(crate) fn sentence(op: &FileOp) -> String {
-    let short = |path: &Path| shorten(&super::confirm::item_name(path), SENTENCE_NAME);
+    let short = place_name;
     let count = |n: usize| format_count(n);
     match op {
         FileOp::Copy { dest, .. } => t!("elevate.title_copy", place = short(dest)),
@@ -200,7 +232,7 @@ pub(crate) fn first_name(op: &FileOp) -> String {
 /// "Not approved. Nothing was changed." after a no.
 pub(crate) fn status(ask: &AdminAsk) -> String {
     match ask.phase {
-        AdminPhase::Approving => t!("search.service_busy").into_owned(),
+        AdminPhase::Preparing | AdminPhase::Approving => t!("search.service_busy").into_owned(),
         AdminPhase::NotApproved => t!("elevate.not_approved").into_owned(),
         AdminPhase::Asking if ask.of > 1 && ask.done == 0 => {
             tn!("elevate.items_waiting", ask.waiting()).into_owned()
@@ -221,8 +253,16 @@ impl Explorer {
     /// destination first, on the job's thread, so nothing lands on a taken name without a
     /// decision; names the user settled before Continue, still as they were, aren't asked again.
     pub(crate) fn continue_admin(&mut self, job: u64, cx: &mut Context<Self>) {
-        if let Some((op, progress, answers)) = OpCenter::continue_admin(cx, job) {
-            self.run_elevated(op, Some((job, progress)), answers, cx);
+        if let Some(run) = OpCenter::continue_admin(cx, job) {
+            if let Some(pack) = run.pack {
+                self.pack_as_admin(job, run.progress, pack, cx);
+            } else {
+                let settled = match run.placed {
+                    Some(placed) => super::ops::Names::Placed(placed),
+                    None => super::ops::Names::Ask(run.answers),
+                };
+                self.run_elevated(run.op, Some((job, run.progress)), settled, cx);
+            }
         }
         cx.notify();
     }
@@ -231,7 +271,7 @@ impl Explorer {
     /// does: settling names, the engine's run).
     #[cfg(test)]
     pub(crate) fn run_elevated_for_test(&mut self, op: FileOp, cx: &mut Context<Self>) {
-        self.run_elevated(op, None, Vec::new(), cx);
+        self.run_elevated(op, None, super::ops::Names::Ask(Vec::new()), cx);
     }
 }
 
@@ -252,7 +292,8 @@ mod tests {
     }
 
     /// Only items refused for lack of permission run again as administrator: a copy keeps the
-    /// sources that were refused (by themselves, inside them, or where they were going), a delete
+    /// sources that were refused (by themselves or where they were going, not for something inside
+    /// them: that runs again alone, #2698), a delete
     /// the selected items holding a refused path. Items in use, gone or with a path too long
     /// aren't offered: permission doesn't fix them.
     #[test]
@@ -265,13 +306,25 @@ mod tests {
         let error = ShellError::Items {
             failed: vec![
                 failure(r"C:\s\a.txt", FailReason::AccessDenied),
-                failure(r"C:\Program Files\X\b\inner.dll", FailReason::AccessDenied),
+                failure(r"C:\Program Files\X\b", FailReason::AccessDenied),
                 failure(r"C:\s\c.txt", FailReason::InUse),
             ],
         };
         assert_eq!(
             elevation_of(&op, &error),
             Some(copy(&[r"C:\s\a.txt", r"C:\s\b"], r"C:\Program Files\X"))
+        );
+        let inside = ShellError::Items {
+            failed: vec![
+                failure(r"C:\Program Files\X\b\inner.dll", FailReason::AccessDenied),
+                failure(r"C:\s\b\deep\locked", FailReason::AccessDenied),
+            ],
+        };
+        assert_eq!(elevation_of(&op, &inside), None);
+        assert_eq!(
+            failed_items(&op, &inside),
+            1,
+            "the card still counts the folder"
         );
         let delete = FileOp::Delete {
             paths: vec![PathBuf::from(r"C:\.cache"), PathBuf::from(r"C:\other")],

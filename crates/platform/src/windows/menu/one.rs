@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! A pinned Windows command read on its own when it isn't an extension (#278): a command in the
 //! registry (`<class>\shell\<verb>`) or a packaged app's command (an `IExplorerCommand`, from
 //! `desktop5:ItemType` in its manifest: Windows Terminal, VS Code, Zed, Notepad...).
@@ -809,28 +813,49 @@ fn file_icon(path: &Path) -> Option<arke_core::thumbs::Thumbnail> {
 /// Runs a "Send to" target: `items` dropped on `target`'s drop target, as File Explorer's Send
 /// To does. Never a move, which isn't offered: a folder on the items' own drive or share would
 /// choose it. A program's shortcut gets the files as arguments, the "Compressed folder" target
-/// zips them (in the background: the menu host lingers after a command).
+/// zips them. Many targets take the drop and go on in the background, reading the items from a
+/// thread of their own through this one: the menu host lingers after a command, and this thread
+/// keeps answering until it exits (`menu::Lifetime`, #1877).
 fn drop_on(target: &Path, items: &IShellItemArray, owner: HWND) -> windows::core::Result<()> {
     // SAFETY: plain COM call on this STA thread.
     let data: IDataObject = unsafe { items.BindToHandler(None, &BHID_DataObject) }?;
-    let target = crate::windows::shell_drop::drop_target_of(target, owner)?;
+    let name = target.display();
+    let target = crate::windows::shell_drop::drop_target_of(target, owner)
+        .inspect_err(|e| log::info!("send to {name}: no drop target: {e}"))?;
     let keys = MODIFIERKEYS_FLAGS(MK_LBUTTON.0);
     let mut effect = DROPEFFECT_COPY | DROPEFFECT_LINK;
     // SAFETY: plain COM call; effect is a valid in/out pointer.
-    unsafe { target.DragEnter(&data, keys, POINTL::default(), &raw mut effect) }?;
+    unsafe { target.DragEnter(&data, keys, POINTL::default(), &raw mut effect) }
+        .inspect_err(|e| log::info!("send to {name}: the drop was turned down: {e}"))?;
     if effect == DROPEFFECT_NONE {
+        log::info!("send to {name}: the drop target takes no copy or link");
         // Ignored: the target refused the drop, which is what is reported either way.
         // SAFETY: plain COM call, ending the DragEnter above.
         let _ = unsafe { target.DragLeave() };
         return Err(E_FAIL.into());
     }
+    let offered = effect;
     let mut effect = if effect.0 & DROPEFFECT_COPY.0 == 0 {
         effect
     } else {
         DROPEFFECT_COPY
     };
     // SAFETY: plain COM call; effect is a valid in/out pointer.
-    unsafe { target.Drop(&data, keys, POINTL::default(), &raw mut effect) }
+    let dropped = unsafe { target.Drop(&data, keys, POINTL::default(), &raw mut effect) };
+    // What the target did with it, for a target that seemed to do nothing (#1877): many take
+    // the drop and go on in the background, reading the items through this thread.
+    match &dropped {
+        Ok(()) => log::info!(
+            "send to {name}: taken (offered {:#x}, dropped as {:#x})",
+            offered.0,
+            effect.0
+        ),
+        Err(e) => log::info!(
+            "send to {name}: the drop failed (offered {:#x}): {e}",
+            offered.0
+        ),
+    }
+    dropped
 }
 
 /// The one-item menu's object: what runs the command when the item is invoked.
@@ -872,6 +897,10 @@ mod single {
             // MAKEINTRESOURCE: the row's place (`menu::invoke_in`); a text verb isn't one.
             let place = info.map_or(0, |i| i.lpVerb.0 as usize);
             let Some(action) = self.0.get(place).filter(|_| place >> 16 == 0) else {
+                log::info!(
+                    "menu command at {place:#x}: no such row of {}",
+                    self.0.len()
+                );
                 return Err(E_NOTIMPL.into());
             };
             match action {
@@ -1015,6 +1044,44 @@ mod tests {
             .map(|(name, _)| name)
             .collect();
         assert_eq!(names, ["Args tool"]);
+    }
+
+    /// Row `n` of a menu read on its own ("Send to" among them) runs its `n`th action, through
+    /// the same invoke as any Windows menu item; a row it doesn't have runs nothing (#1877).
+    #[test]
+    fn each_row_runs_its_own_action() {
+        let _com = crate::windows::fileops::Com::init().unwrap();
+        // A registry command of a class that isn't there: it fails on opening the class, which
+        // tells it apart from a row that runs nothing.
+        let missing = Action::Verb {
+            class: "ArkeNoSuchClass.1877".into(),
+            verb: "open".into(),
+            file: PathBuf::from(r"C:\"),
+            folder: PathBuf::from(r"C:\"),
+        };
+        let menu: IContextMenu = super::single::Single(vec![Action::None, missing], None).into();
+        let directory = wide("");
+        fill_single(
+            menu,
+            HWND::default(),
+            Pidls(Vec::new()),
+            directory,
+            Vec::new(),
+        )
+        .unwrap();
+        let session = super::super::CURRENT
+            .with(|c| c.borrow_mut().take())
+            .unwrap();
+        let code = |id| match super::super::invoke_in(&session, id, (0, 0), None) {
+            Err(PlatformError::Os(e)) => e.code(),
+            other => panic!("row {id}: {other:?}"),
+        };
+        let not_found = windows::Win32::Foundation::ERROR_FILE_NOT_FOUND
+            .to_hresult()
+            .0;
+        assert_eq!(code(2), not_found, "the second row runs the second action");
+        assert_eq!(code(1), E_NOTIMPL.0, "the first is a submenu's own place");
+        assert_eq!(code(3), E_NOTIMPL.0, "there is no third");
     }
 
     /// The real thing: a file sent to a program's shortcut reaches the program as an argument,

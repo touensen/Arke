@@ -1,0 +1,330 @@
+Arke: input methods are told where the text is in every way they ask (`WM_IME_REQUEST`: `IMR_QUERYCHARPOSITION`, `IMR_COMPOSITIONWINDOW`, `IMR_CANDIDATEWINDOW`), fall back to the text field when the text can't say, and a field taking the keyboard gets the window's input context back if it was left without one.
+
+diff --git a/src/events.rs b/src/events.rs
+index 9a2a9fbdc5ae35552a7838f9bb1023103a685389..069ddbc876513796fdc59e84153aa671ce4effec 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -190,6 +190,8 @@ impl WindowsWindowInner {
+             WM_APPCOMMAND_MSG => self.handle_appcommand_msg(lparam),
+             WM_IME_STARTCOMPOSITION => self.handle_ime_position(handle),
+             WM_IME_COMPOSITION => self.handle_ime_composition(handle, lparam),
++            // Arke: an input method asking where the text being composed is (see `handle_ime_request`).
++            WM_IME_REQUEST => self.handle_ime_request(handle, wparam, lparam),
+             WM_SETCURSOR => self.handle_set_cursor(handle, lparam),
+             WM_SETTINGCHANGE => self.handle_system_settings_changed(handle, wparam, lparam),
+             WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
+@@ -956,14 +958,10 @@ impl WindowsWindowInner {
+ 
+     fn retrieve_caret_position(&self) -> Option<POINT> {
+         self.with_input_handler_and_scale_factor(|input_handler, scale_factor| {
+-            let caret_range = input_handler.selected_text_range(false)?;
+-            let caret_position = input_handler.bounds_for_range(caret_range.range)?;
+-            Some(POINT {
+-                // logical to physical
+-                x: (caret_position.origin.x.as_f32() * scale_factor) as i32,
+-                y: (caret_position.origin.y.as_f32() * scale_factor) as i32
+-                    + ((caret_position.size.height.as_f32() * scale_factor) as i32 / 2),
+-            })
++            Some(ime_caret_point(
++                ime_caret_bounds(input_handler)?,
++                scale_factor,
++            ))
+         })
+     }
+ 
+@@ -979,35 +977,110 @@ impl WindowsWindowInner {
+             return;
+         };
+         unsafe {
+-            ImmSetCompositionWindow(
+-                *ctx,
+-                &COMPOSITIONFORM {
+-                    dwStyle: CFS_POINT,
+-                    ptCurrentPos: caret_position,
+-                    ..Default::default()
+-                },
+-            )
+-            .ok()
+-            .log_err();
++            ImmSetCompositionWindow(*ctx, &ime_composition_form(caret_position))
++                .ok()
++                .log_err();
+ 
+-            ImmSetCandidateWindow(
+-                *ctx,
+-                &CANDIDATEFORM {
+-                    dwStyle: CFS_CANDIDATEPOS,
+-                    ptCurrentPos: caret_position,
+-                    ..Default::default()
+-                },
+-            )
+-            .ok()
+-            .log_err();
++            ImmSetCandidateWindow(*ctx, &ime_candidate_form(0, caret_position))
++                .ok()
++                .log_err();
++        }
++    }
++
++    /// Arke: `WM_IME_REQUEST`. The bridge Windows runs between a window that speaks IMM32 and
++    /// the input methods built on Text Services (the current Microsoft Pinyin, WeChat's and most
++    /// Chinese ones) asks where a character of the composition is drawn
++    /// (`IMR_QUERYCHARPOSITION`) before it falls back to the composition and candidate windows
++    /// set when the composition started, and some input methods ask for those
++    /// (`IMR_COMPOSITIONWINDOW`, `IMR_CANDIDATEWINDOW`) instead of reading what was set.
++    /// Upstream left them all to `DefWindowProc`, which knows nothing of GPUI's text, so the
++    /// candidate window went where the bridge guessed: a corner of the screen, or off it (#2140).
++    fn handle_ime_request(&self, handle: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
++        if lparam.0 == 0 {
++            return None;
++        }
++        match wparam.0 as u32 {
++            IMR_QUERYCHARPOSITION => {
++                // SAFETY: for this request `lparam` points to the input method's
++                // `IMECHARPOSITION`, which it sized in `dwSize` (checked below).
++                let query = unsafe { &mut *(lparam.0 as *mut IMECHARPOSITION) };
++                if (query.dwSize as usize) < std::mem::size_of::<IMECHARPOSITION>() {
++                    return None;
++                }
++                let char_pos = query.dwCharPos as usize;
++                let (char_rect, document) =
++                    self.with_input_handler_and_scale_factor(|input_handler, scale_factor| {
++                        // `dwCharPos` counts from the start of the composition, or of the
++                        // selection a composition about to start replaces.
++                        let start = input_handler
++                            .marked_text_range()
++                            .map(|marked| marked.start)
++                            .or_else(|| {
++                                input_handler
++                                    .selected_text_range(false)
++                                    .map(|selection| selection.range.start)
++                            })?;
++                        let at = start + char_pos;
++                        let char_bounds = input_handler
++                            .bounds_for_range(at..at)
++                            .or_else(|| ime_caret_bounds(input_handler))?;
++                        let document = input_handler.element_bounds().unwrap_or(char_bounds);
++                        Some((
++                            ime_physical_rect(char_bounds, scale_factor),
++                            ime_physical_rect(document, scale_factor),
++                        ))
++                    })?;
++                let char_rect = client_rect_to_screen(handle, char_rect)?;
++                let document = client_rect_to_screen(handle, document)?;
++                query.pt = POINT {
++                    x: char_rect.left,
++                    y: char_rect.top,
++                };
++                query.cLineHeight = (char_rect.bottom - char_rect.top).max(1) as u32;
++                query.rcDocument = document;
++                Some(1)
++            }
++            IMR_COMPOSITIONWINDOW => {
++                let caret = self.retrieve_caret_position()?;
++                // SAFETY: for this request `lparam` points to a `COMPOSITIONFORM` to fill.
++                let form = unsafe { &mut *(lparam.0 as *mut COMPOSITIONFORM) };
++                *form = ime_composition_form(caret);
++                Some(1)
++            }
++            IMR_CANDIDATEWINDOW => {
++                let caret = self.retrieve_caret_position()?;
++                // SAFETY: for this request `lparam` points to a `CANDIDATEFORM` to fill; its
++                // `dwIndex` says which candidate window is asked about.
++                let form = unsafe { &mut *(lparam.0 as *mut CANDIDATEFORM) };
++                *form = ime_candidate_form(form.dwIndex, caret);
++                Some(1)
++            }
++            _ => None,
+         }
+     }
+ 
+     fn update_ime_enabled(&self, handle: HWND) {
+-        let ime_enabled = self
+-            .with_input_handler(|input_handler| input_handler.query_accepts_text_input())
+-            .unwrap_or(false);
++        let (ime_enabled, field) = self
++            .with_input_handler(|input_handler| {
++                (
++                    input_handler.query_accepts_text_input(),
++                    input_handler.focus_id(),
++                )
++            })
++            .unwrap_or((false, None));
++        // Arke: a text field that just took the keyboard gets the window's input context back if
++        // the window is left without one, whatever was last set here: the state kept here only
++        // says what was set, and a field typed in with no context takes Latin letters only
++        // (D#2075). Asked only when the field changes, so frames cost nothing more.
++        let field_changed = self.state.ime_field.replace(field) != field;
+         if ime_enabled == self.state.ime_enabled.get() {
++            if ime_enabled && field_changed && ImeContext::get(handle).is_none() {
++                unsafe {
++                    ImmAssociateContextEx(handle, HIMC::default(), IACE_DEFAULT)
++                        .ok()
++                        .log_err();
++                }
++            }
+             return;
+         }
+         self.state.ime_enabled.set(ime_enabled);
+@@ -1995,6 +2068,83 @@ fn is_under_pointer(handle: HWND) -> bool {
+     unsafe { GetCursorPos(&mut at).is_ok() && WindowFromPoint(at) == handle }
+ }
+ 
++/// Arke: where the caret of the focused text is, for the input method (logical pixels, client
++/// area): the selection a composition replaces, from its start, or, when the text can't say (not
++/// laid out yet), the text field itself. Upstream told the input method nothing then, and its
++/// candidate window went to a corner of the screen, or with some input methods didn't show (#2140).
++fn ime_caret_bounds(input_handler: &mut PlatformInputHandler) -> Option<Bounds<Pixels>> {
++    input_handler
++        .selected_text_range(false)
++        .and_then(|selection| input_handler.bounds_for_range(selection.range))
++        .or_else(|| input_handler.element_bounds())
++}
++
++/// The point the composition and candidate windows are placed at for `caret` (logical pixels,
++/// client area): its left edge, half way down, in physical pixels of the client area.
++pub(crate) fn ime_caret_point(caret: Bounds<Pixels>, scale_factor: f32) -> POINT {
++    POINT {
++        x: (caret.origin.x.as_f32() * scale_factor) as i32,
++        y: (caret.origin.y.as_f32() * scale_factor) as i32
++            + ((caret.size.height.as_f32() * scale_factor) as i32 / 2),
++    }
++}
++
++/// Arke: `bounds` (logical pixels) in physical pixels.
++fn ime_physical_rect(bounds: Bounds<Pixels>, scale_factor: f32) -> RECT {
++    RECT {
++        left: (bounds.left().as_f32() * scale_factor) as i32,
++        top: (bounds.top().as_f32() * scale_factor) as i32,
++        right: (bounds.right().as_f32() * scale_factor) as i32,
++        bottom: (bounds.bottom().as_f32() * scale_factor) as i32,
++    }
++}
++
++/// Arke: `rect` in the client area of `handle` on the screen.
++fn client_rect_to_screen(handle: HWND, rect: RECT) -> Option<RECT> {
++    let mut top_left = POINT {
++        x: rect.left,
++        y: rect.top,
++    };
++    let mut bottom_right = POINT {
++        x: rect.right,
++        y: rect.bottom,
++    };
++    unsafe {
++        if !ClientToScreen(handle, &mut top_left).as_bool()
++            || !ClientToScreen(handle, &mut bottom_right).as_bool()
++        {
++            return None;
++        }
++    }
++    Some(RECT {
++        left: top_left.x,
++        top: top_left.y,
++        right: bottom_right.x,
++        bottom: bottom_right.y,
++    })
++}
++
++/// The composition window at `caret` (`ime_caret_point`), set when a composition starts and
++/// answered when an input method asks.
++fn ime_composition_form(caret: POINT) -> COMPOSITIONFORM {
++    COMPOSITIONFORM {
++        dwStyle: CFS_POINT,
++        ptCurrentPos: caret,
++        ..Default::default()
++    }
++}
++
++/// Candidate window `index` at `caret` (`ime_caret_point`), set when a composition starts and
++/// answered when an input method asks.
++fn ime_candidate_form(index: u32, caret: POINT) -> CANDIDATEFORM {
++    CANDIDATEFORM {
++        dwIndex: index,
++        dwStyle: CFS_CANDIDATEPOS,
++        ptCurrentPos: caret,
++        ..Default::default()
++    }
++}
++
+ struct ImeContext {
+     hwnd: HWND,
+     himc: HIMC,
+@@ -2456,7 +2606,10 @@ fn notify_frame_changed(handle: HWND) {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{in_client_area, is_resize_border, mouse_activate_answer, paste_keystroke};
++    use super::{
++        ime_caret_point, ime_physical_rect, in_client_area, is_resize_border,
++        mouse_activate_answer, paste_keystroke,
++    };
+     use windows::Win32::Foundation::{POINT, RECT};
+     use windows::Win32::UI::WindowsAndMessaging::*;
+ 
+@@ -2556,4 +2709,29 @@ mod tests {
+             );
+         }
+     }
++
++    /// The input method is given physical pixels of the client area: the caret's left edge half
++    /// way down for its windows, the character's whole box when it asks where one is (#2140).
++    #[test]
++    fn ime_positions_are_physical_pixels() {
++        let caret = gpui::Bounds::new(
++            gpui::point(gpui::px(100.), gpui::px(40.)),
++            gpui::size(gpui::px(0.), gpui::px(20.)),
++        );
++        assert_eq!(ime_caret_point(caret, 1.), POINT { x: 100, y: 50 });
++        assert_eq!(ime_caret_point(caret, 1.5), POINT { x: 150, y: 75 });
++        let field = gpui::Bounds::new(
++            gpui::point(gpui::px(10.), gpui::px(40.)),
++            gpui::size(gpui::px(200.), gpui::px(24.)),
++        );
++        assert_eq!(
++            ime_physical_rect(field, 2.),
++            RECT {
++                left: 20,
++                top: 80,
++                right: 420,
++                bottom: 128,
++            }
++        );
++    }
+ }
+diff --git a/src/window.rs b/src/window.rs
+index 01b3922157bb40ed6c6e7f50e90a6bacf0ca894c..b5a3378da55e006937f82f4fe86d531474f77af4 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -63,6 +63,8 @@ pub struct WindowsWindowState {
+     pub(crate) frames: Arc<WindowFrames>,
+     pub input_handler: Cell<Option<PlatformInputHandler>>,
+     pub ime_enabled: Cell<bool>,
++    /// Arke: the text field whose input handler the window last had (see `update_ime_enabled`).
++    pub ime_field: Cell<Option<FocusId>>,
+     pub pending_surrogate: Cell<Option<u16>>,
+     pub last_reported_modifiers: Cell<Option<Modifiers>>,
+     pub last_reported_capslock: Cell<Option<Capslock>>,
+@@ -213,6 +215,7 @@ impl WindowsWindowState {
+             frames: Arc::new(WindowFrames::new(vsync_wake)),
+             input_handler: Cell::new(input_handler),
+             ime_enabled: Cell::new(true),
++            ime_field: Cell::new(None),
+             pending_surrogate: Cell::new(pending_surrogate),
+             last_reported_modifiers: Cell::new(last_reported_modifiers),
+             last_reported_capslock: Cell::new(last_reported_capslock),
+@@ -1380,12 +1383,8 @@ impl PlatformWindow for WindowsWindow {
+     }
+ 
+     fn update_ime_position(&self, bounds: Bounds<Pixels>) {
+-        let scale_factor = self.state.scale_factor.get();
+-        let caret_position = POINT {
+-            x: (bounds.origin.x.as_f32() * scale_factor) as i32,
+-            y: (bounds.origin.y.as_f32() * scale_factor) as i32
+-                + ((bounds.size.height.as_f32() * scale_factor) as i32 / 2),
+-        };
++        // Arke: the same point as at the start of a composition (`events.rs`).
++        let caret_position = crate::events::ime_caret_point(bounds, self.state.scale_factor.get());
+ 
+         self.0.update_ime_position(self.0.hwnd, caret_position);
+     }

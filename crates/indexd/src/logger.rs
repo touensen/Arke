@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Service log: written to the install folder (admin-only, so it can't be swapped for a link);
 //! console mode logs to stderr.
 

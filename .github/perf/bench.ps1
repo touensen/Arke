@@ -4,18 +4,22 @@
 #   bench.ps1 -Base <exe> -Head <exe> [-Runs 5] [-Fail]
 #
 # - list benchmark (`arke <folder> --bench list`, headless): listing + sorting 100,000 items, and
-#   the process's peak working set.
+#   the process's peak working set; and the same folder listed through the listing service as a
+#   window does it (`service_*` lines: list, sort, whole, giving the list up).
 # - startup benchmark (`arke <folder> --bench startup`, opens a window): first frame and first
-#   full listing of the same folder, and the peak working set sampled while it ran. A runner
+#   full listing of the same folder from a cold start, and the peak working set sampled while it
+#   ran. A runner
 #   without a usable display or GPU can't open it; that is reported, not failed.
 # - scroll benchmark (`arke <folder> --bench scroll`, opens a window): scrolls the same folder to the
 #   bottom, 40 rows a frame, with the frame log on (`ARKE_FRAME_LOG`). The median and 90th
-#   percentile of each scroll frame's CPU time, from the window's render to the end of its paint.
+#   percentile of each scroll frame's CPU time, from the window's render to the end of its paint,
+#   and the 90th percentile of the interval between the scroll's frames.
 # - The two builds run alternately (the order flips every round) so drift on the runner hits both
 #   alike, after one discarded warm-up run each. The medians are compared.
 # - A median that is worse than the base by more than the threshold (and by more than a minimum
 #   amount, so noise on small numbers is ignored) is a warning annotation. With -Fail it fails the
-#   job instead.
+#   job instead. A table row may bring limits of its own (the service lines and the cold-start
+#   listing do, being noisier on a shared runner).
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Base,
@@ -101,11 +105,17 @@ function Invoke-Scroll([string] $exe) {
         if (-not $p.WaitForExit(180000)) { $p.Kill() }
         $scrollFrames = [int][math]::Floor(100000 / 40)
         if (Test-Path $log) {
-            $cpu = @(Get-Content $log | Select-Object -Skip 1 | ForEach-Object { [double](($_ -split "`t")[2]) })
-            if ($cpu.Count -gt $scrollFrames) {
-                $sorted = @($cpu[($cpu.Count - $scrollFrames)..($cpu.Count - 1)] | Sort-Object)
+            # Columns: t_ms, interval_ms (since the previous frame began), cpu_ms.
+            $rows = @(Get-Content $log | Select-Object -Skip 1 | ForEach-Object { , ($_ -split "`t") })
+            if ($rows.Count -gt $scrollFrames) {
+                $last = $rows[($rows.Count - $scrollFrames)..($rows.Count - 1)]
+                $sorted = @($last | ForEach-Object { [double] $_[2] } | Sort-Object)
                 $r['frame_cpu_ms'] = Get-Median $sorted
                 $r['frame_cpu_p90_ms'] = $sorted[[int][math]::Floor(0.9 * ($sorted.Count - 1))]
+                # How long the user waits between two frames of the scroll, which is what a slow
+                # frame, a wait for the display or the GPU show in and the CPU time doesn't.
+                $gaps = @($last | ForEach-Object { [double] $_[1] } | Sort-Object)
+                $r['frame_interval_p90_ms'] = $gaps[[int][math]::Floor(0.9 * ($gaps.Count - 1))]
             }
         }
     } catch {
@@ -139,16 +149,18 @@ function Measure-Pair([scriptblock] $run, [int] $rounds = $Runs) {
 function Add-Table([string] $title, $samples, $rows) {
     $lines = @("### $title", '', '| metric | base | PR | change |', '| --- | ---: | ---: | ---: |')
     foreach ($row in $rows) {
-        $key, $label, $unit = $row
-        $b = if ($samples.base.ContainsKey($key)) { Get-Median $samples.base[$key] } else { $null }
+        # A row may bring limits of its own: the relative worsening (percent) and the least
+        # absolute one (ms) that count, where the default's noise on a shared runner is too small.
+        $key, $label, $unit, $rowPercent, $rowLeast = $row
+        $b =if ($samples.base.ContainsKey($key)) { Get-Median $samples.base[$key] } else { $null }
         $h = if ($samples.head.ContainsKey($key)) { Get-Median $samples.head[$key] } else { $null }
         if ($null -eq $h) { $lines += "| $label | n/a | n/a | not measured |"; continue }
         if ($null -eq $b) { $lines += ('| {0} | n/a | {1:N1} {2} | no base number |' -f $label, $h, $unit); continue }
         $delta = $h - $b
         $percent = if ($b -gt 0) { 100 * $delta / $b } else { 0 }
         $isMemory = $unit -eq 'MB'
-        $limit = if ($isMemory) { $MemoryPercent } else { $TimePercent }
-        $least = if ($isMemory) { $MinMegabytes } else { $MinMs }
+        $limit = if ($isMemory) { $MemoryPercent } elseif ($null -ne $rowPercent) { $rowPercent } else { $TimePercent }
+        $least = if ($isMemory) { $MinMegabytes } elseif ($null -ne $rowLeast) { $rowLeast } else { $MinMs }
         $worse = ($percent -gt $limit) -and ($delta -gt $least)
         $mark = if ($worse) { ' :warning:' } else { '' }
         $lines += ('| {0} | {1:N1} {3} | {2:N1} {3} | {4:+0.0;-0.0}% ({5:+0.0;-0.0} {3}){6} |' -f $label, $b, $h, $unit, $percent, $delta, $mark)
@@ -178,14 +190,25 @@ Add-Table '100k folder, headless (list + sort)' $list @(
     , @('list_total_ms', 'list + sort', 'ms')
     , @('peak_mb', 'peak working set', 'MB')
 )
+# The same folder listed as a window does it (`DirService`): medians of 9 listings inside each run.
+# The limits are wider than the default: the folder is on the runner's shared disk, and a few
+# milliseconds of the small parts (sort, giving the list up) are noise.
+Add-Table '100k folder through the listing service' $list @(
+    , @('service_enumerate_ms', 'list', 'ms', 30, 15)
+    , @('service_sort_ms', 'sort', 'ms', 40, 8)
+    , @('service_total_ms', 'list + sort (request to complete listing)', 'ms', 30, 15)
+    , @('service_free_ms', 'giving the list up', 'ms', 60, 6)
+)
 
-$window = Measure-Pair { param($exe) Invoke-Window $exe }
+$window =Measure-Pair { param($exe) Invoke-Window $exe }
 if ($window.head.Count -eq 0) {
     Add-Content -Path $summary -Value @('### Startup (window)', '', 'The window benchmark could not run on this runner (no display or GPU?). Not compared.', '')
 } else {
     Add-Table 'startup on the 100k folder (window)' $window @(
         , @('first_frame_ms', 'first frame', 'ms')
-        , @('first_listing_ms', 'first full listing', 'ms')
+        # From a cold start (`--no-resident`: the process, the window and the listing); it carries
+        # the runner's process start and disk noise, so it needs a bigger step than the others.
+        , @('first_listing_ms', 'first full listing (cold start)', 'ms', 30, 40)
         , @('list_total_ms', 'listing in the app (enumerate + sort)', 'ms')
         , @('peak_mb', 'peak working set', 'MB')
     )
@@ -199,9 +222,11 @@ if ($scroll.head.Count -eq 0) {
     # Frame times are a few milliseconds: any worsening above the percentage counts.
     $savedMin = $MinMs
     $MinMs = 0.5
-    Add-Table 'scrolling the 100k folder (CPU per frame)' $scroll @(
-        , @('frame_cpu_ms', 'median frame', 'ms')
-        , @('frame_cpu_p90_ms', '90th percentile frame', 'ms')
+    Add-Table 'scrolling the 100k folder (per frame)' $scroll @(
+        , @('frame_cpu_ms', 'median frame CPU', 'ms')
+        , @('frame_cpu_p90_ms', '90th percentile frame CPU', 'ms')
+        # Follows the runner's display pacing as well as Arke, so it gets a wider step.
+        , @('frame_interval_p90_ms', '90th percentile interval between frames', 'ms', 30, 2)
     )
     $MinMs = $savedMin
 }

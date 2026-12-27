@@ -1,15 +1,22 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Sorting of directory listings (natural name order, folders first like File Explorer).
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::entry::{Entry, EntryKind};
 use crate::search::SearchHit;
 use crate::time::civil_from_days;
 
-/// Column a listing is sorted by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+/// Column a listing is sorted by. Serializable for the menu host, which opens a file from the
+/// view's order ("Open with", #2172).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum SortColumn {
     /// Name in natural order ("file2" before "file10"), case-insensitive.
     #[default]
@@ -29,6 +36,13 @@ pub enum SortColumn {
     /// Pixel count (width times height) of pictures, which the caller reads from their headers
     /// ([`SortSpec::sorted_with_extras`]); anything else counts as 0.
     Dimensions,
+    /// Length in milliseconds of videos and audio files, which the caller reads from the files
+    /// ([`SortSpec::sorted_with_extras`]). Anything without one comes last, whichever way the
+    /// sort runs.
+    Length,
+    /// Bits per second of videos and audio files, read by the caller as lengths are. Anything
+    /// without one comes last, whichever way the sort runs.
+    Bitrate,
 }
 
 impl SortColumn {
@@ -41,10 +55,17 @@ impl SortColumn {
             Self::Name | Self::Type | Self::Extension | Self::Attributes
         )
     }
+
+    /// Whether folders fall into this column's groups as files do, by their names or dates
+    /// (#1814, #286). By the other columns they make a group of their own in any case.
+    #[must_use]
+    pub const fn groups_folders(self) -> bool {
+        matches!(self, Self::Name | Self::Modified | Self::Created)
+    }
 }
 
 /// One sort key: a column and its direction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SortKey {
     /// Column compared.
     pub column: SortColumn,
@@ -91,19 +112,20 @@ pub struct GroupKey {
     pub column: SortColumn,
     /// The groups' own direction (the items within each keep the sort's).
     pub ascending: bool,
-    /// Folders form a group of their own even by a date, where they would otherwise go into the
-    /// group of their date (#995; #286 is the other way).
+    /// Folders form a group of their own even by name or a date, where they would otherwise go
+    /// into the group of their letter or date (#995; #1814 and #286 are the other way).
     pub folders_own: bool,
     /// The day date groups are counted from.
     pub days: DayBuckets,
 }
 
 impl GroupKey {
-    /// Whether folders go into the groups, each into the one of its date (#286), rather than
-    /// forming a group of their own: by a date, unless [`Self::folders_own`].
+    /// Whether folders go into the groups, each into the one of its name or date, rather than
+    /// forming a group of their own: where they can ([`SortColumn::groups_folders`]), unless
+    /// [`Self::folders_own`].
     #[must_use]
     pub const fn folders_join(&self) -> bool {
-        !self.folders_own && matches!(self.column, SortColumn::Modified | SortColumn::Created)
+        !self.folders_own && self.column.groups_folders()
     }
 
     /// What orders `e`'s group, for the columns whose groups aren't the column's own values (the
@@ -117,13 +139,15 @@ impl GroupKey {
             SortColumn::Type
             | SortColumn::Extension
             | SortColumn::Attributes
-            | SortColumn::Dimensions => GroupRank::Small(0),
+            | SortColumn::Dimensions
+            | SortColumn::Length
+            | SortColumn::Bitrate => GroupRank::Small(0),
         }
     }
 
     /// The order of `a`'s and `b`'s groups, `Equal` when they share one. By Type, Extension and
-    /// Attributes the group is the value itself; by Dimensions it is the type, since pixel counts
-    /// arrive in the background and groups can't wait for them.
+    /// Attributes the group is the value itself; by Dimensions, Length and Bitrate it is the type,
+    /// since those values arrive in the background and groups can't wait for them.
     fn order(
         &self,
         a: &Entry,
@@ -132,7 +156,10 @@ impl GroupKey {
         types: &TypeKeys,
     ) -> Ordering {
         let ord = match self.column {
-            SortColumn::Type | SortColumn::Dimensions => type_cmp(a, b, types),
+            SortColumn::Type
+            | SortColumn::Dimensions
+            | SortColumn::Length
+            | SortColumn::Bitrate => type_cmp(a, b, types),
             SortColumn::Extension => a.extension().cmp(b.extension()),
             SortColumn::Attributes => a.attribute_letters().cmp(b.attribute_letters()),
             SortColumn::Name | SortColumn::Size | SortColumn::Modified | SortColumn::Created => {
@@ -421,17 +448,24 @@ impl SortSpec {
 
     /// [`Self::compare`] with type texts frozen in `types`.
     pub fn compare_with(&self, a: &Entry, b: &Entry, types: &TypeKeys) -> Ordering {
-        self.compare_sized(a, b, (a.size, b.size), (0, 0), types)
+        self.compare_sized(
+            a,
+            b,
+            (a.size, b.size),
+            (FromFile::default(), FromFile::default()),
+            types,
+        )
     }
 
     /// Like `compare`, but the caller supplies sizes (folder sizes are computed separately, not in
-    /// `Entry`) and pixel counts (read from picture headers, not in `Entry` either).
+    /// `Entry`) and what it read from the files (pixel counts, lengths, bitrates; not in `Entry`
+    /// either).
     fn compare_sized(
         &self,
         a: &Entry,
         b: &Entry,
         sizes: (u64, u64),
-        pixels: (u64, u64),
+        pixels: (FromFile, FromFile),
         types: &TypeKeys,
     ) -> Ordering {
         if let Some(group) = self.group {
@@ -458,7 +492,7 @@ impl SortSpec {
         &self,
         a: &Entry,
         b: &Entry,
-        (sizes, pixels): ((u64, u64), (u64, u64)),
+        (sizes, pixels): ((u64, u64), (FromFile, FromFile)),
         ranks: (GroupRank, GroupRank),
         types: &TypeKeys,
     ) -> Ordering {
@@ -501,7 +535,7 @@ impl SortSpec {
         a: &Entry,
         b: &Entry,
         sizes: (u64, u64),
-        pixels: (u64, u64),
+        pixels: (FromFile, FromFile),
         types: &TypeKeys,
     ) -> Ordering {
         if self.folders_apart() {
@@ -524,14 +558,14 @@ impl SortSpec {
                 _ => {}
             }
         }
-        let ord = column_cmp(self.column, a, b, (sizes, pixels), types);
+        let ord = directed_cmp(self.column, self.ascending, a, b, (sizes, pixels), types);
         if ord != Ordering::Equal {
-            return if self.ascending { ord } else { ord.reverse() };
+            return ord;
         }
         for key in self.then.iter().flatten() {
-            let ord = column_cmp(key.column, a, b, (sizes, pixels), types);
+            let ord = directed_cmp(key.column, key.ascending, a, b, (sizes, pixels), types);
             if ord != Ordering::Equal {
-                return if key.ascending { ord } else { ord.reverse() };
+                return ord;
             }
         }
         let ord = name_cmp(a, b);
@@ -567,7 +601,7 @@ impl SortSpec {
                 self.compare_grouped(
                     a,
                     b,
-                    ((a.size, b.size), (0, 0)),
+                    ((a.size, b.size), (FromFile::default(), FromFile::default())),
                     (ranks[i], ranks[j]),
                     &types,
                 )
@@ -614,6 +648,34 @@ impl SortSpec {
         entries.sort_unstable_by(|a, b| self.compare_with(a, b, &types));
     }
 
+    /// `sorted` (in this order already) with `fresh` put in, and room for `room` more: only
+    /// `fresh` is sorted, then one pass merges the two, so a list that grows (a folder still being
+    /// listed) costs what its new items cost instead of a sort of all of it again. `sorted`'s
+    /// entries are moved when nothing else holds it, copied (reference counts) otherwise. Gives
+    /// the order [`Self::sort`] gives the whole list: the order is total, so the merge can't put
+    /// two entries otherwise.
+    #[must_use]
+    pub fn merged(
+        &self,
+        sorted: Arc<Vec<Entry>>,
+        mut fresh: Vec<Entry>,
+        room: usize,
+    ) -> Vec<Entry> {
+        self.sort(&mut fresh);
+        if sorted.is_empty() {
+            fresh.reserve(room);
+            return fresh;
+        }
+        let types = TypeKeys::for_entries(self, sorted.iter().chain(&fresh));
+        let mut out = Vec::with_capacity(sorted.len() + fresh.len() + room);
+        let before = |a: &Entry, b: &Entry| self.compare_with(a, b, &types) == Ordering::Less;
+        match Arc::try_unwrap(sorted) {
+            Ok(old) => merge_into(&mut out, old.into_iter(), fresh, before),
+            Err(shared) => merge_into(&mut out, shared.iter().cloned(), fresh, before),
+        }
+        out
+    }
+
     /// Returns a sorted copy. When sorting by size, folders use separately computed sizes
     /// (`dir_sizes`: name -> bytes, missing counts as 0). Otherwise same as `sort`.
     #[must_use]
@@ -622,42 +684,52 @@ impl SortSpec {
         entries: &[Entry],
         dir_sizes: &HashMap<Arc<str>, u64>,
     ) -> Vec<Entry> {
-        self.sorted_with_extras(entries, Some(dir_sizes), None)
+        self.sorted_with_extras(entries, Some(dir_sizes), None, None, None)
     }
 
     /// Returns a sorted copy with the values `Entry` doesn't hold: folder sizes (`dir_sizes`: name
-    /// to bytes) for a size sort, and pixel counts (`pixels`: name to width times height) for a
-    /// Dimensions sort. A name missing from the map counts as 0 (for sizes, only folders look
-    /// there). Otherwise same as `sort`.
+    /// to bytes) for a size sort, pixel counts (`pixels`: name to width times height) for a
+    /// Dimensions sort, lengths (`lengths`: name to milliseconds) for a Length sort and bitrates
+    /// (`bitrates`: name to bits per second) for a Bitrate sort. A name missing from a map counts
+    /// as 0 (for sizes, only folders look there; a length or bitrate of 0 is none, which comes
+    /// last). Otherwise same as `sort`.
     #[must_use]
     pub fn sorted_with_extras(
         &self,
         entries: &[Entry],
         dir_sizes: Option<&HashMap<Arc<str>, u64>>,
         pixels: Option<&HashMap<Arc<str>, u64>>,
+        lengths: Option<&HashMap<Arc<str>, u64>>,
+        bitrates: Option<&HashMap<Arc<str>, u64>>,
     ) -> Vec<Entry> {
         let by_size = dir_sizes.filter(|_| self.uses(SortColumn::Size));
         let by_pixels = pixels.filter(|_| self.uses(SortColumn::Dimensions));
-        if by_size.is_none() && by_pixels.is_none() {
+        let by_length = lengths.filter(|_| self.uses(SortColumn::Length));
+        let by_bitrate = bitrates.filter(|_| self.uses(SortColumn::Bitrate));
+        if by_size.is_none() && by_pixels.is_none() && by_length.is_none() && by_bitrate.is_none() {
             let mut v = entries.to_vec();
             self.sort(&mut v);
             return v;
         }
         // Look values up once up front instead of in every comparison.
-        let mut keyed: Vec<((u64, u64), &Entry)> = entries
+        let mut keyed: Vec<((u64, FromFile), &Entry)> = entries
             .iter()
             .map(|e| {
                 let size = match by_size {
                     Some(sizes) if e.is_dir_like() => sizes.get(&e.name).copied().unwrap_or(0),
                     _ => e.size,
                 };
-                let px = by_pixels.map_or(0, |p| p.get(&e.name).copied().unwrap_or(0));
-                ((size, px), e)
+                let read = FromFile {
+                    pixels: by_pixels.map_or(0, |p| p.get(&e.name).copied().unwrap_or(0)),
+                    millis: by_length.map_or(0, |l| l.get(&e.name).copied().unwrap_or(0)),
+                    bits: by_bitrate.map_or(0, |b| b.get(&e.name).copied().unwrap_or(0)),
+                };
+                ((size, read), e)
             })
             .collect();
         let types = TypeKeys::for_entries(self, entries);
         if let Some(group) = self.group {
-            let mut ranked: Vec<(GroupRank, (u64, u64), &Entry)> = keyed
+            let mut ranked: Vec<(GroupRank, (u64, FromFile), &Entry)> = keyed
                 .into_iter()
                 .map(|(values, e)| (group.rank(e), values, e))
                 .collect();
@@ -677,6 +749,28 @@ impl SortSpec {
         });
         keyed.into_iter().map(|(_, e)| e.clone()).collect()
     }
+}
+
+/// Appends `old` and `fresh`, each in order, to `out` in one order: an entry of `fresh` goes ahead
+/// of the `old` one it comes `before`; on a tie the older one stays first.
+fn merge_into(
+    out: &mut Vec<Entry>,
+    old: impl Iterator<Item = Entry>,
+    fresh: Vec<Entry>,
+    before: impl Fn(&Entry, &Entry) -> bool,
+) {
+    let mut old = old.peekable();
+    let mut fresh = fresh.into_iter().peekable();
+    while let (Some(a), Some(b)) = (old.peek(), fresh.peek()) {
+        let fresh_first = before(b, a);
+        out.extend(if fresh_first {
+            fresh.next()
+        } else {
+            old.next()
+        });
+    }
+    out.extend(old);
+    out.extend(fresh);
 }
 
 /// Moves `entries` into the order `from` gives (`from[k]` is where the item now at `k` comes
@@ -699,12 +793,54 @@ const fn matches_column(a: SortColumn, b: SortColumn) -> bool {
     a as u8 == b as u8
 }
 
+/// What a sort needs of a file that `Entry` doesn't hold, read from the file by the caller: 0 when
+/// not known.
+#[derive(Clone, Copy, Debug, Default)]
+struct FromFile {
+    /// Width times height of a picture.
+    pixels: u64,
+    /// Length of a video or audio file, in milliseconds.
+    millis: u64,
+    /// Bitrate of a video or audio file, in bits per second.
+    bits: u64,
+}
+
+/// One key's order for two entries in its own direction. Lengths and bitrates are the columns
+/// whose blanks don't follow the direction: a file with none comes after every file with one,
+/// ascending or descending, so the files that have one stay together at the top.
+fn directed_cmp(
+    column: SortColumn,
+    ascending: bool,
+    a: &Entry,
+    b: &Entry,
+    values: ((u64, u64), (FromFile, FromFile)),
+    types: &TypeKeys,
+) -> Ordering {
+    let (read_a, read_b) = values.1;
+    let blanks = match column {
+        SortColumn::Length => Some((read_a.millis == 0, read_b.millis == 0)),
+        SortColumn::Bitrate => Some((read_a.bits == 0, read_b.bits == 0)),
+        _ => None,
+    };
+    if let Some((blank_a, blank_b)) = blanks
+        && blank_a != blank_b
+    {
+        return if blank_a {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
+    }
+    let ord = column_cmp(column, a, b, values, types);
+    if ascending { ord } else { ord.reverse() }
+}
+
 /// One column's order for two entries (ascending), `Equal` when they tie on it.
 fn column_cmp(
     column: SortColumn,
     a: &Entry,
     b: &Entry,
-    ((size_a, size_b), (pixels_a, pixels_b)): ((u64, u64), (u64, u64)),
+    ((size_a, size_b), (read_a, read_b)): ((u64, u64), (FromFile, FromFile)),
     types: &TypeKeys,
 ) -> Ordering {
     match column {
@@ -719,7 +855,9 @@ fn column_cmp(
         SortColumn::Attributes => (a.mode & 0o7777)
             .cmp(&(b.mode & 0o7777))
             .then_with(|| a.attributes_shown().cmp(b.attributes_shown())),
-        SortColumn::Dimensions => pixels_a.cmp(&pixels_b),
+        SortColumn::Dimensions => read_a.pixels.cmp(&read_b.pixels),
+        SortColumn::Length => read_a.millis.cmp(&read_b.millis),
+        SortColumn::Bitrate => read_a.bits.cmp(&read_b.bits),
     }
 }
 
@@ -767,9 +905,15 @@ impl TypeKeys {
     /// none are needed). Takes one text per distinct extension.
     pub fn for_entries<'a>(spec: &SortSpec, entries: impl IntoIterator<Item = &'a Entry>) -> Self {
         let mut keys = HashMap::new();
-        let grouped_by_type = spec
-            .group
-            .is_some_and(|g| matches!(g.column, SortColumn::Type | SortColumn::Dimensions));
+        let grouped_by_type = spec.group.is_some_and(|g| {
+            matches!(
+                g.column,
+                SortColumn::Type
+                    | SortColumn::Dimensions
+                    | SortColumn::Length
+                    | SortColumn::Bitrate
+            )
+        });
         if spec.uses(SortColumn::Type) || grouped_by_type {
             for e in entries {
                 let id = type_id(e);
@@ -814,13 +958,67 @@ fn type_cmp(a: &Entry, b: &Entry, types: &TypeKeys) -> Ordering {
 
 /// File Explorer's name order (`collate.rs`), or the natural, case-insensitive order where Windows
 /// can't give it; then the exact name so the order is total.
-fn name_cmp(a: &Entry, b: &Entry) -> Ordering {
+pub fn name_cmp(a: &Entry, b: &Entry) -> Ordering {
     let ord = if crate::collate::available() {
         a.collation().cmp(b.collation())
     } else {
         natural_cmp(&a.shown_key(), &b.shown_key())
     };
     ord.then_with(|| a.name.cmp(&b.name))
+}
+
+/// [`name_cmp`] for two names on their own, in any case. It makes both keys each time: to sort a
+/// list, sort its entries.
+pub fn text_cmp(a: &str, b: &str) -> Ordering {
+    let ord = if crate::collate::available() {
+        crate::collate::key(a).cmp(&crate::collate::key(b))
+    } else {
+        natural_cmp(&a.to_lowercase(), &b.to_lowercase())
+    };
+    ord.then_with(|| a.cmp(b))
+}
+
+/// A name's place in [`text_cmp`]'s order, made once so that a sort doesn't make it at every
+/// comparison. It ignores case, so two names can share a place: settle those by the names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NameKey(KeyOrder);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum KeyOrder {
+    /// Windows' sort key.
+    Collated(Arc<[u8]>),
+    /// The lowercased name, for [`natural_cmp`] where Windows can't give a key.
+    Natural(String),
+}
+
+impl NameKey {
+    /// The key of `name`, in any case.
+    #[must_use]
+    pub fn new(name: &str) -> Self {
+        Self(if crate::collate::available() {
+            KeyOrder::Collated(crate::collate::key(name))
+        } else {
+            KeyOrder::Natural(name.to_lowercase())
+        })
+    }
+}
+
+impl Ord for NameKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (&self.0, &other.0) {
+            (KeyOrder::Collated(a), KeyOrder::Collated(b)) => a.cmp(b),
+            (KeyOrder::Natural(a), KeyOrder::Natural(b)) => natural_cmp(a, b),
+            // One process makes one kind only.
+            (KeyOrder::Collated(_), KeyOrder::Natural(_)) => Ordering::Less,
+            (KeyOrder::Natural(_), KeyOrder::Collated(_)) => Ordering::Greater,
+        }
+    }
+}
+
+impl PartialOrd for NameKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 /// Natural sort: digit runs compare numerically (file2 < file10), everything else per char, with
@@ -1368,7 +1566,8 @@ mod tests {
 
     /// #402: grouped by another column, the groups come in that column's order and the sort orders
     /// the items within each. Folders are a group of their own, where the folder block goes; by a
-    /// date they go into the group of their date (#286), unless they form their own (#995).
+    /// date they go into the group of their date (#286), unless they form their own (#995). By
+    /// name: `name_groups_take_the_folders_in`.
     #[test]
     #[expect(clippy::too_many_lines, reason = "one table of cases")]
     fn groups_by_another_column() {
@@ -1480,6 +1679,155 @@ mod tests {
         }
     }
 
+    /// #1814: grouped by name, folders go into the groups of their letters. Within a group they
+    /// go where "Folders" puts them: before files (after them when descending), always first, or
+    /// among them by name. As a group of their own they are one block, as in every version
+    /// before.
+    #[test]
+    fn name_groups_take_the_folders_in() {
+        let dir = |name: &str| Entry::new(name, EntryKind::Dir, 0, None, 0);
+        let file = |name: &str| Entry::new(name, EntryKind::File, 1, None, 0);
+        // Out of order, and with folders that come before and after the files of their letter.
+        let entries = vec![
+            file("b1.txt"),
+            dir("az"),
+            file("a1.txt"),
+            dir("ba"),
+            file("a2.txt"),
+            dir("aa"),
+            dir("c"),
+            file("7.txt"),
+        ];
+        let spec = |ascending, mixed, always_first, folders_own| SortSpec {
+            group: Some(GroupKey {
+                column: SortColumn::Name,
+                ascending,
+                folders_own,
+                days: DayBuckets { day: 0, offset: 0 },
+            }),
+            ..SortSpec::by(SortColumn::Name, ascending, mixed).with_always_first(always_first)
+        };
+        let up_first = ["7.txt", "aa", "az", "a1.txt", "a2.txt", "ba", "b1.txt", "c"];
+        let cases = [
+            (
+                "before files, A to Z",
+                spec(true, false, false, false),
+                up_first,
+            ),
+            (
+                "always first, A to Z",
+                spec(true, false, true, false),
+                up_first,
+            ),
+            (
+                "mixed, A to Z",
+                spec(true, true, false, false),
+                ["7.txt", "a1.txt", "a2.txt", "aa", "az", "b1.txt", "ba", "c"],
+            ),
+            (
+                "before files, Z to A",
+                spec(false, false, false, false),
+                ["c", "b1.txt", "ba", "a2.txt", "a1.txt", "az", "aa", "7.txt"],
+            ),
+            (
+                "always first, Z to A",
+                spec(false, false, true, false),
+                ["c", "ba", "b1.txt", "az", "aa", "a2.txt", "a1.txt", "7.txt"],
+            ),
+            (
+                "mixed, Z to A",
+                spec(false, true, false, false),
+                ["c", "ba", "b1.txt", "az", "aa", "a2.txt", "a1.txt", "7.txt"],
+            ),
+            (
+                "their own group, A to Z",
+                spec(true, false, false, true),
+                ["aa", "az", "ba", "c", "7.txt", "a1.txt", "a2.txt", "b1.txt"],
+            ),
+            (
+                "their own group, Z to A",
+                spec(false, false, false, true),
+                ["b1.txt", "a2.txt", "a1.txt", "7.txt", "c", "ba", "az", "aa"],
+            ),
+        ];
+        for (what, spec, want) in cases {
+            let mut sorted = entries.clone();
+            spec.sort(&mut sorted);
+            assert_eq!(names(&sorted), want, "{what}");
+            // The same from any order it starts in, and sorted again: the order is total.
+            for turn in 0..entries.len() {
+                let mut turned = entries.clone();
+                turned.rotate_left(turn);
+                spec.sort(&mut turned);
+                assert_eq!(names(&turned), want, "{what}, turned by {turn}");
+                spec.sort(&mut turned);
+                assert_eq!(names(&turned), want, "{what}, again");
+            }
+            // As comparing pairs has it (a change goes into its place that way), and with folder
+            // sizes supplied.
+            let mut compared = entries.clone();
+            compared.sort_by(|a, b| spec.compare(a, b));
+            assert_eq!(names(&compared), want, "{what}, by pairs");
+            let sized = SortSpec {
+                then: [
+                    Some(SortKey {
+                        column: SortColumn::Size,
+                        ascending: true,
+                    }),
+                    None,
+                ],
+                ..spec
+            };
+            let sized = sized.sorted_with_dir_sizes(&entries, &HashMap::new());
+            assert_eq!(names(&sized), want, "{what}, with folder sizes");
+        }
+    }
+
+    /// Sorting 100,000 items, a third of them folders, grouped by name: folders in the letter
+    /// groups (#1814) against folders as one group, the order it had before. Each item's group is
+    /// worked out once either way (`cargo nextest run --release -p arke-core -E
+    /// "test(name_groups_speed)" --run-ignored all --no-capture`).
+    #[test]
+    #[ignore = "benchmark; run manually"]
+    #[expect(
+        clippy::print_stdout,
+        reason = "a benchmark run by hand prints its timings"
+    )]
+    fn name_groups_speed() {
+        let list: Vec<Entry> = (0..100_000u32)
+            .map(|i| {
+                let n = i.wrapping_mul(2_654_435_761) % 1_000_000;
+                let letter = char::from(b'a' + (n % 26) as u8);
+                if i % 3 == 0 {
+                    Entry::new(format!("{letter}-folder {n}"), EntryKind::Dir, 0, None, 0)
+                } else {
+                    Entry::new(format!("{letter}-{n}.txt"), EntryKind::File, 1, None, 0)
+                }
+            })
+            .collect();
+        for (what, folders_own) in [("in the groups", false), ("their own group", true)] {
+            let spec = SortSpec {
+                group: Some(GroupKey {
+                    column: SortColumn::Name,
+                    ascending: true,
+                    folders_own,
+                    days: DayBuckets { day: 0, offset: 0 },
+                }),
+                ..SortSpec::default()
+            };
+            let mut took: Vec<std::time::Duration> = (0..15)
+                .map(|_| {
+                    let mut v = list.clone();
+                    let started = std::time::Instant::now();
+                    spec.sort(&mut v);
+                    started.elapsed()
+                })
+                .collect();
+            took.sort_unstable();
+            println!("{what}: {:.2?}", took[took.len() / 2]);
+        }
+    }
+
     #[test]
     fn name_and_size_buckets() {
         assert_eq!(name_bucket("7up"), 0);
@@ -1534,7 +1882,7 @@ mod tests {
         .into_iter()
         .collect();
         let names = |spec: SortSpec| -> Vec<String> {
-            spec.sorted_with_extras(&entries, None, Some(&pixels))
+            spec.sorted_with_extras(&entries, None, Some(&pixels), None, None)
                 .iter()
                 .map(|e| e.name.to_string())
                 .collect()
@@ -1546,15 +1894,98 @@ mod tests {
         assert!(!SortColumn::Dimensions.starts_ascending(), "largest first");
         // Without pixel counts everything ties and the name decides.
         let plain = SortSpec::by(SortColumn::Dimensions, true, false)
-            .sorted_with_extras(&entries, None, None);
+            .sorted_with_extras(&entries, None, None, None, None);
         let plain: Vec<_> = plain.iter().map(|e| e.name.to_string()).collect();
         assert_eq!(plain, ["a.png", "b.png", "c.png", "d.txt"]);
         // Size next to it still uses file sizes.
         let both = SortSpec::by(SortColumn::Size, true, false)
             .shift_toggled(SortColumn::Dimensions)
-            .sorted_with_extras(&entries, None, Some(&pixels));
+            .sorted_with_extras(&entries, None, Some(&pixels), None, None);
         let both: Vec<_> = both.iter().map(|e| e.name.to_string()).collect();
         assert_eq!(both, ["d.txt", "b.png", "c.png", "a.png"]);
+    }
+
+    /// Lengths order by milliseconds, longest first when picked; a file with no length comes last
+    /// in both directions, and Length next to Dimensions uses each one's own values.
+    #[test]
+    fn lengths_order_by_time_with_blanks_last() {
+        let entries = vec![
+            Entry::new("a.mp4", EntryKind::File, 100, None, 0),
+            Entry::new("b.mp3", EntryKind::File, 200, None, 0),
+            Entry::new("c.flac", EntryKind::File, 300, None, 0),
+            Entry::new("d.txt", EntryKind::File, 50, None, 0),
+            Entry::new("e.mkv", EntryKind::File, 400, None, 0),
+        ];
+        // e is a video the caller could not read, d is no media at all.
+        let lengths: HashMap<Arc<str>, u64> = [
+            ("a.mp4".into(), 187_000),
+            ("b.mp3".into(), 5_000),
+            ("c.flac".into(), 3_723_000),
+        ]
+        .into_iter()
+        .collect();
+        let names = |spec: SortSpec| -> Vec<String> {
+            spec.sorted_with_extras(&entries, None, None, Some(&lengths), None)
+                .iter()
+                .map(|e| e.name.to_string())
+                .collect()
+        };
+        assert!(!SortColumn::Length.starts_ascending(), "longest first");
+        let mut spec = SortSpec::by(SortColumn::Length, false, false);
+        // The blanks tie, so their names order them, in the sort's direction.
+        assert_eq!(names(spec), ["c.flac", "a.mp4", "b.mp3", "e.mkv", "d.txt"]);
+        spec.ascending = true;
+        assert_eq!(names(spec), ["b.mp3", "a.mp4", "c.flac", "d.txt", "e.mkv"]);
+        // As a second key: files of one size are ordered by length, blanks last.
+        let same = vec![
+            Entry::new("x.mp4", EntryKind::File, 10, None, 0),
+            Entry::new("y.mp4", EntryKind::File, 10, None, 0),
+            Entry::new("z.mp4", EntryKind::File, 10, None, 0),
+        ];
+        let lengths: HashMap<Arc<str>, u64> = [("y.mp4".into(), 9_000), ("z.mp4".into(), 1_000)]
+            .into_iter()
+            .collect();
+        for (ascending, want) in [
+            (true, ["z.mp4", "y.mp4", "x.mp4"]),
+            (false, ["y.mp4", "z.mp4", "x.mp4"]),
+        ] {
+            let mut spec =
+                SortSpec::by(SortColumn::Size, true, false).shift_toggled(SortColumn::Length);
+            spec.then[0] = spec.then[0].map(|key| SortKey { ascending, ..key });
+            let sorted = spec.sorted_with_extras(&same, None, None, Some(&lengths), None);
+            let sorted: Vec<_> = sorted.iter().map(|e| e.name.to_string()).collect();
+            assert_eq!(sorted, want, "ascending {ascending}");
+        }
+    }
+
+    /// Bitrates order by their number, highest first when picked; a file with none comes last in
+    /// both directions.
+    #[test]
+    fn bitrates_order_by_number_with_blanks_last() {
+        let entries = vec![
+            Entry::new("a.mp4", EntryKind::File, 100, None, 0),
+            Entry::new("b.mp3", EntryKind::File, 200, None, 0),
+            Entry::new("c.flac", EntryKind::File, 300, None, 0),
+            Entry::new("d.txt", EntryKind::File, 50, None, 0),
+        ];
+        let bitrates: HashMap<Arc<str>, u64> = [
+            ("a.mp4".into(), 4_500_000),
+            ("b.mp3".into(), 128_000),
+            ("c.flac".into(), 9_216_000),
+        ]
+        .into_iter()
+        .collect();
+        let names = |spec: SortSpec| -> Vec<String> {
+            spec.sorted_with_extras(&entries, None, None, None, Some(&bitrates))
+                .iter()
+                .map(|e| e.name.to_string())
+                .collect()
+        };
+        assert!(!SortColumn::Bitrate.starts_ascending(), "highest first");
+        let mut spec = SortSpec::by(SortColumn::Bitrate, false, false);
+        assert_eq!(names(spec), ["c.flac", "a.mp4", "b.mp3", "d.txt"]);
+        spec.ascending = true;
+        assert_eq!(names(spec), ["b.mp3", "a.mp4", "c.flac", "d.txt"]);
     }
 
     #[test]
@@ -2016,5 +2447,90 @@ mod tests {
             SearchSort::after_click(date, Modified).map(|s| s.ascending),
             Some(true)
         );
+    }
+
+    /// A list that grows by parts, each sorted and merged in (a folder's snapshots while it is
+    /// listed), ends in the order a sort of all of it gives, by every kind of order, whether the
+    /// last part is still shown elsewhere (shared) or not; the room asked for is there.
+    #[test]
+    fn merging_new_entries_gives_the_order_of_a_whole_sort() {
+        let exts = ["txt", "JPG", "rs", "", "tar.gz"];
+        let all: Vec<Entry> = (0..400u64)
+            .map(|i| {
+                let kind = if i % 5 == 0 {
+                    EntryKind::Dir
+                } else {
+                    EntryKind::File
+                };
+                let ext = exts[(i % 5) as usize];
+                let name = if ext.is_empty() {
+                    format!("File{}", i * 7 % 131)
+                } else {
+                    format!("file{}-{i}.{ext}", i * 7 % 131)
+                };
+                Entry::new(
+                    name,
+                    kind,
+                    i * 37 % 5000,
+                    Some(
+                        std::time::UNIX_EPOCH
+                            + std::time::Duration::from_secs(i * 13 % 97 * 86_400),
+                    ),
+                    0,
+                )
+            })
+            .collect();
+        let days = DayBuckets {
+            day: 100,
+            offset: 0,
+        };
+        let by_name = SortSpec::by(SortColumn::Name, true, false);
+        let specs = [
+            by_name,
+            SortSpec::by(SortColumn::Name, false, false),
+            SortSpec::by(SortColumn::Name, true, true),
+            SortSpec::by(SortColumn::Size, false, false),
+            SortSpec::by(SortColumn::Type, true, false),
+            SortSpec::by(SortColumn::Modified, false, false).with_always_first(true),
+            SortSpec {
+                sections: Some(days),
+                ..SortSpec::by(SortColumn::Modified, false, false)
+            },
+            SortSpec {
+                group: Some(GroupKey {
+                    column: SortColumn::Size,
+                    ascending: true,
+                    folders_own: false,
+                    days,
+                }),
+                ..by_name
+            },
+        ];
+        let names = |v: &[Entry]| v.iter().map(|e| e.name.to_string()).collect::<Vec<_>>();
+        for spec in specs {
+            let mut whole = all.clone();
+            spec.sort(&mut whole);
+            for shared in [false, true] {
+                let mut shown: Arc<Vec<Entry>> = Arc::default();
+                let mut held = Vec::new();
+                let mut from = 0;
+                for part in [1, 7, 50, 342] {
+                    let fresh = all[from..from + part].to_vec();
+                    from += part;
+                    let room = if from == all.len() { 9 } else { 0 };
+                    let merged = spec.merged(shown, fresh, room);
+                    assert!(merged.capacity() >= merged.len() + room);
+                    shown = Arc::new(merged);
+                    if shared {
+                        held.push(Arc::clone(&shown));
+                    }
+                }
+                assert_eq!(
+                    names(shown.as_slice()),
+                    names(whole.as_slice()),
+                    "{spec:?}, shared: {shared}"
+                );
+            }
+        }
     }
 }

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for renaming mapped network drives and network places (`place_names.rs`,
 //! `workspace/place_rename.rs`): the menu entry, the box in the sidebar and on Home, F2, and the
 //! name showing wherever the drive's name does.
@@ -16,6 +20,14 @@ const SHARE_ROW: &str = "docs (nas)";
 
 fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut crate::settings::Settings) + 'static) {
     cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx)));
+    cx.run_until_parked();
+}
+
+/// "Remove from the list" on the share, as the sidebar's menu does.
+fn forget(cx: &mut VisualTestContext, share: &str) {
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.forget_share(Path::new(share), cx));
+    });
     cx.run_until_parked();
 }
 
@@ -79,7 +91,7 @@ fn window_on(
     wait_until(cx, &view, "load", |v| {
         loaded(r"C:\a")(v) && v.places.len() > 2
     });
-    change(cx, |st| st.net_places = vec![PathBuf::from(SHARE)]);
+    change_shares(cx, |shares| *shares = vec![PathBuf::from(SHARE)]);
     cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
     refresh(cx);
     (ws, cx)
@@ -278,7 +290,7 @@ fn a_network_place_is_renamed_and_forgotten_with_its_name(cx: &mut TestAppContex
         vec![(r"\\nas\docs".to_owned(), "Team files".to_owned())]
     );
     assert!(sidebar_shows(cx, "Team files"));
-    change(cx, |st| st.forget_share(Path::new(SHARE)));
+    forget(cx, SHARE);
     assert!(names(cx).is_empty());
 }
 
@@ -308,8 +320,13 @@ fn a_share_with_a_network_shortcut_is_listed_once(cx: &mut TestAppContext) {
 fn a_removed_share_stays_removed_when_visited(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
     assert!(sidebar_shows(cx, SHARE_ROW));
-    change(cx, |st| st.forget_share(Path::new(SHARE)));
-    change(cx, |st| st.remember_share(Path::new(r"\\nas\docs\sub")));
+    forget(cx, SHARE);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.remember_share(Path::new(r"\\nas\docs\sub"), cx);
+        });
+    });
+    cx.run_until_parked();
     assert!(!sidebar_shows(cx, SHARE_ROW));
 }
 
@@ -318,7 +335,7 @@ fn a_removed_share_stays_removed_when_visited(cx: &mut TestAppContext) {
 #[cfg_attr(not(windows), ignore = "UNC paths")]
 fn a_removed_share_comes_back_when_typed(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
-    change(cx, |st| st.forget_share(Path::new(SHARE)));
+    forget(cx, SHARE);
     refresh(cx);
     assert!(!sidebar_shows(cx, SHARE_ROW));
     cx.simulate_keystrokes("ctrl-l");
@@ -465,6 +482,62 @@ fn the_collapsed_sidebar_uses_the_name(cx: &mut TestAppContext) {
     change(cx, |st| st.sidebar_collapsed = true);
     refresh(cx);
     assert!(cx.debug_bounds("rail Backup (Z:)").is_some());
+}
+
+/// The collapsed sidebar lists every place the full one lists under This PC: a Linux distribution
+/// and a phone too, not only the drives (#2270).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
+fn the_collapsed_sidebar_lists_the_distributions_and_phones(cx: &mut TestAppContext) {
+    let (_ws, cx) = window_with(
+        cx,
+        vec![
+            Place {
+                label: "Ubuntu".into(),
+                path: PathBuf::from(r"\\wsl.localhost\Ubuntu"),
+                kind: PlaceKind::Wsl,
+            },
+            Place {
+                label: "GFY-AL00".into(),
+                path: PathBuf::from("mtp://phone1"),
+                kind: PlaceKind::Phone,
+            },
+        ],
+    );
+    // Both are in the full sidebar's This PC.
+    assert!(sidebar_shows(cx, "Ubuntu"));
+    assert!(sidebar_shows(cx, "GFY-AL00"));
+    change(cx, |st| st.sidebar_collapsed = true);
+    refresh(cx);
+    assert!(cx.debug_bounds("rail Ubuntu").is_some());
+    assert!(cx.debug_bounds("rail GFY-AL00").is_some());
+    // The drives are still there.
+    assert!(cx.debug_bounds("rail Local Disk (C:)").is_some());
+}
+
+/// The collapsed sidebar shows a drive as its letter, and a network place that has none as its
+/// icon, not as its whole path (#2548).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
+fn the_collapsed_sidebar_shows_a_place_without_a_letter_as_its_icon(cx: &mut TestAppContext) {
+    let (_ws, cx) = window_with(
+        cx,
+        vec![Place {
+            label: "Files".into(),
+            path: PathBuf::from(r"\\cloud.example@SSL\DavWWWRoot"),
+            kind: PlaceKind::Drive {
+                remote: true,
+                space: None,
+            },
+        }],
+    );
+    change(cx, |st| st.sidebar_collapsed = true);
+    refresh(cx);
+    assert!(cx.debug_bounds("rail-drive-icon Files None").is_some());
+    assert!(
+        cx.debug_bounds("rail-drive-icon Local Disk (C:) Some('C')")
+            .is_some()
+    );
 }
 
 /// What the submenu of a place's menu shows once Windows' menu is in, waiting for it.
@@ -769,13 +842,18 @@ fn a_folders_menu_has_the_windows_items_in_it(cx: &mut TestAppContext) {
     refresh(cx);
     assert_eq!(side_menus::labels(cx), None, "closed");
 
-    // And a Windows item runs for the folder.
+    // And a Windows item runs for the folder: it is there from the last time, and runs once it is
+    // read.
     open_menu(cx, "sidebar a");
     whole_rows(cx);
     side_menus::pick(cx, "Compress with 7-Zip");
-    cx.executor().advance_clock(Duration::from_millis(500));
-    refresh(cx);
-    assert_eq!(side_menus::labels(cx), None, "closed");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while side_menus::labels(cx).is_some() {
+        assert!(Instant::now() < deadline, "never closed");
+        std::thread::sleep(Duration::from_millis(5));
+        cx.executor().advance_clock(Duration::from_millis(500));
+        refresh(cx);
+    }
 }
 
 /// Shift held asks for the items in the menu itself, with the setting off, as in the file list

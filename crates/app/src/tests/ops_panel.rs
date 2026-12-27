@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for the operation center's list (#403): the header lines up with the rows and
 //! always offers the same buttons, a hairline separates the header and each job from the next,
 //! a job's icon and button sit on the middle of its text, a long name gives way before the item
@@ -67,6 +71,38 @@ fn open_list(cx: &mut VisualTestContext, view: &Entity<Explorer>) {
         view.update(cx, |v, _| v.ops_list.is_open()),
         "the list is open"
     );
+}
+
+/// #2821: a page with a title row of its own has the button too, as soon as a job starts: a copy
+/// can be paused or cancelled from there as from a folder.
+#[gpui::test]
+fn the_button_is_on_the_pages_too(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+    for page in ["Home", "the Recycle Bin", "Settings"] {
+        match page {
+            "Home" => open_home(cx, false),
+            "Settings" => click_drawn(cx, "open-settings"),
+            _ => open_recycle(cx),
+        }
+        cx.run_until_parked();
+        assert!(!drawn(cx, "op-center"), "{page}: no job yet");
+        let (id, _progress) =
+            cx.update(|_, cx| OpCenter::begin(cx, "op.copy", Some((LONG_NAME.to_owned(), 4))));
+        cx.run_until_parked();
+        let button = bounds(cx, "op-center");
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(drawn(cx, "op-center-panel"), "{page}: the list opens");
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        cx.update(|_, cx| {
+            OpCenter::finish::<String>(cx, id, "op.copy", &Ok(OpOutcome::Done));
+            OpCenter::clear_finished(cx);
+        });
+        cx.run_until_parked();
+    }
 }
 
 /// A copy that took a while is said to be done in a status line, which a screen reader reads
@@ -266,4 +302,34 @@ fn the_ops_list_fits_a_short_narrow_window(cx: &mut TestAppContext) {
         actions.left() >= panel.left() && actions.right() <= panel.right(),
         "the header's buttons inside the list: {actions:?} / {panel:?}"
     );
+}
+
+/// However a producer counted, an operation that ended well shows complete: one that never
+/// reported, and one that stopped short of its own total. One that was cancelled keeps what it
+/// did.
+#[gpui::test]
+fn a_finished_job_always_shows_complete(cx: &mut TestAppContext) {
+    let start = |cx: &mut TestAppContext| {
+        cx.update(|cx| OpCenter::begin(cx, "op.copy", Some(("a.txt".to_owned(), 1))))
+    };
+    let (silent, silent_progress) = start(cx);
+    let (short, short_progress) = start(cx);
+    short_progress.set_work_total(4, false);
+    short_progress.add_work_done(1);
+    let (stopped, stopped_progress) = start(cx);
+    stopped_progress.set_work_total(4, false);
+    stopped_progress.add_work_done(1);
+    assert_eq!(silent_progress.work().fraction(), None);
+    assert_eq!(short_progress.work().fraction(), Some(0.25));
+
+    cx.update(|cx| {
+        OpCenter::finish::<String>(cx, silent, "op.copy", &Ok(OpOutcome::Done));
+        OpCenter::finish::<String>(cx, short, "op.copy", &Ok(OpOutcome::Done));
+        OpCenter::finish::<String>(cx, stopped, "op.copy", &Ok(OpOutcome::Cancelled));
+    });
+    assert!(silent_progress.work().is_complete());
+    assert_eq!(silent_progress.work().fraction(), Some(1.0));
+    assert!(short_progress.work().is_complete());
+    assert_eq!(short_progress.work().fraction(), Some(1.0));
+    assert_eq!(stopped_progress.work().fraction(), Some(0.25));
 }

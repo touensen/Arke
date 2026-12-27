@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Thumbnails of online-only cloud files ([`MediaKind::Cloud`], #1317, #1626).
 //!
 //! A sync client that makes them from its server has none to give when a file is first asked

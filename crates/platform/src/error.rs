@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What a platform call failed with: [`PlatformError`], and the reasons network shares
 //! ([`NetError`]) and drives ([`EjectError`]) give.
 //!
@@ -86,6 +90,14 @@ pub enum PlatformError {
     /// The program files were dropped or copied from handed none of them over.
     #[error("the program the files came from didn't hand them over")]
     VirtualNone,
+    /// The program a dropped or copied file came from stopped before the end of it.
+    #[error("only {got} of {size} bytes came")]
+    VirtualShort {
+        /// How many bytes came.
+        got: u64,
+        /// How many it said there were.
+        size: u64,
+    },
     /// A drop the folder's shell drop target turned down (`windows/shell_drop.rs`).
     #[error("this folder doesn't take what was dropped")]
     DropRefused,

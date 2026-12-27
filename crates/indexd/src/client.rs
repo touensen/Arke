@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Arke's side: connects to the background service and implements [`arke_core::journal::Journal`].
 //!
 //! - If the service isn't running, asks the system to start it (install granted this user that
@@ -31,7 +35,7 @@ use windows::Win32::System::Services::{
 };
 use windows::core::{Owned, PCWSTR};
 
-use crate::proto::{self, Reply, Request, VERSION};
+use crate::proto::{self, Agreed, Reply, Request};
 use crate::sec::OwnedHandle;
 
 /// Timeout for connecting, including asking the system to start the service.
@@ -298,19 +302,49 @@ fn receive(pipe: &OwnedHandle) -> io::Result<Reply> {
     Reply::decode(&frame).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad reply"))
 }
 
-/// Connects and checks the protocol version.
-fn session(custom: Option<&str>) -> Option<OwnedHandle> {
-    let pipe = connect(custom).ok()?;
-    let reply = send(&pipe, &Request::Hello { version: VERSION }).and_then(|()| receive(&pipe));
-    let reply = reply
-        .inspect_err(|err| log::warn!("Arke index service didn't answer: {err}"))
-        .ok()?;
-    match reply {
-        Reply::Hello { version } if version == VERSION => Some(pipe),
-        other => {
-            log::warn!("Arke index service version mismatch: {other:?}");
+/// The service hung up on the newer Hello without answering (one of version 1, which can't read
+/// it): later connections open with the Hello of version 1 straight away. Cleared when a
+/// connection to it ends ([`JournalEvent::Disconnected`]): the service may have been updated.
+static LEGACY_SERVICE: AtomicBool = AtomicBool::new(false);
+
+/// Connects and agrees on the protocol version and what both sides can do
+/// ([`proto::answer`]). A service of version 1 hangs up on the newer Hello without a word: the
+/// connection is opened again with the Hello it knows.
+fn session(custom: Option<&str>) -> Option<(OwnedHandle, Agreed)> {
+    let legacy = LEGACY_SERVICE.load(Ordering::Relaxed);
+    log::debug!(
+        "index service: connecting (Hello of version {})",
+        if legacy { 1 } else { proto::VERSION }
+    );
+    match hello_on(connect(custom).ok()?, legacy) {
+        Ok(session) => Some(session),
+        Err(err) if !legacy => {
+            log::debug!("index service: no answer to the newer Hello ({err}), asking in version 1");
+            let session = hello_on(connect(custom).ok()?, true)
+                .inspect_err(|err| log::warn!("Arke index service didn't answer: {err}"))
+                .ok()?;
+            log::info!("Arke index service speaks version 1 only: {err}");
+            LEGACY_SERVICE.store(true, Ordering::Relaxed);
+            Some(session)
+        }
+        Err(err) => {
+            log::warn!("Arke index service didn't answer: {err}");
             None
         }
+    }
+}
+
+/// Sends the Hello (of version 1 when `legacy`) and reads what both use from the answer.
+fn hello_on(pipe: OwnedHandle, legacy: bool) -> io::Result<(OwnedHandle, Agreed)> {
+    let hello = proto::hello(legacy, proto::CAPS);
+    send(&pipe, &hello)?;
+    let reply = receive(&pipe)?;
+    match proto::agreed(&hello, &reply) {
+        Some(agreed) => {
+            log::debug!("index service: Hello answered, using {agreed:?}");
+            Ok((pipe, agreed))
+        }
+        None => Err(io::Error::other(format!("version mismatch: {reply:?}"))),
     }
 }
 
@@ -407,14 +441,25 @@ impl Journal for ServiceJournal {
     fn cursor(&self, root: &Path) -> Option<Cursor> {
         let root = root.to_path_buf();
         let custom = self.custom.clone();
-        with_timeout(CONNECT_TIMEOUT * 2, move || {
-            let pipe = session(custom.as_deref())?;
+        let asked = root.display().to_string();
+        let answer = with_timeout(CONNECT_TIMEOUT * 2, move || {
+            let (pipe, _) = session(custom.as_deref())?;
+            log::debug!(
+                "index service: asking the journal position of {}",
+                root.display()
+            );
             send(&pipe, &Request::Cursor { root }).ok()?;
-            match receive(&pipe).ok()? {
+            let reply = receive(&pipe);
+            log::debug!("index service: journal position answer: {reply:?}");
+            match reply.ok()? {
                 Reply::Cursor(cursor) => cursor,
                 _ => None,
             }
-        })
+        });
+        if answer.is_none() {
+            log::debug!("index service: no journal position for {asked} (no answer, or none)");
+        }
+        answer
     }
 
     fn list(&self, root: &Path, sink: ListSink) -> io::Result<()> {
@@ -424,7 +469,7 @@ impl Journal for ServiceJournal {
         // Connecting may wait for the service to start: the sink is asked meanwhile too. A pipe
         // that comes after it gave up is dropped, which tells the service nobody is listening.
         let pipe = with_timeout_while(CONNECT_TIMEOUT * 2, &mut || sink(Vec::new()), move || {
-            let pipe = session(custom.as_deref())?;
+            let (pipe, _) = session(custom.as_deref())?;
             send(&pipe, &Request::List { root, background }).ok()?;
             Some(pipe)
         })?
@@ -501,7 +546,10 @@ impl Journal for ServiceJournal {
         let root = root.to_path_buf();
         let custom = self.custom.clone();
         let pipe = with_timeout(CONNECT_TIMEOUT * 2, move || {
-            let pipe = session(custom.as_deref())?;
+            // Changes come as this side reads them whatever was agreed: the service sends only
+            // what both can do.
+            let (pipe, _) = session(custom.as_deref())?;
+            log::debug!("index service: following {} from {from:?}", root.display());
             send(&pipe, &Request::Follow { root, from }).ok()?;
             Some(pipe)
         })
@@ -523,7 +571,10 @@ impl Journal for ServiceJournal {
                         Ok(Reply::Changes { changes, cursor }) => {
                             JournalEvent::Changed { changes, cursor }
                         }
-                        Ok(Reply::CaughtUp) => JournalEvent::CaughtUp,
+                        Ok(Reply::CaughtUp) => {
+                            log::debug!("index service: caught up with the journal");
+                            JournalEvent::CaughtUp
+                        }
                         Ok(Reply::Ping) => continue,
                         // Unknown reply: changes may be missed.
                         Ok(_) => {
@@ -531,8 +582,10 @@ impl Journal for ServiceJournal {
                             return;
                         }
                         // The service stopped or is being updated; the journal itself goes on, so
-                        // following again from the last position misses nothing (#343).
+                        // following again from the last position misses nothing (#343). The one
+                        // that comes back may speak a newer version.
                         Err(_) => {
+                            LEGACY_SERVICE.store(false, Ordering::Relaxed);
                             on_event(JournalEvent::Disconnected);
                             return;
                         }

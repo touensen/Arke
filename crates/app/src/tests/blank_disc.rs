@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for a blank optical disc (#470): opening its drive shows a note and a button for
 //! File Explorer instead of an empty list, and other drives are left alone.
 

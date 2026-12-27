@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Query syntax for global search (close to Everything):
 //!
 //! | Syntax | Meaning |
@@ -14,6 +18,7 @@
 //! | `file:`, `folder:` | files only / folders only |
 //! | `type:image`, `type:document;video` | file type ([`TypeFilter`]; `type:folder` is folders only) |
 //! | `content:invoice`, `content:"due date"` | text inside files (this folder and subfolders only) |
+//! | `tag:work`, `tag:work,"to do"` | any of these tags ([`crate::tags`]); two terms: both. The word for it in any language Arke has works too (`query.tag`) |
 //!
 //! Unknown `xxx:` is treated as part of the name. With filters but no name, results are
 //! listed newest first. Quotes keep spaces inside one term. Pure computation, no file system
@@ -23,6 +28,7 @@
 //! [`type_state`] and friends, so the typed syntax and the chips are always one model.
 
 use crate::filetype::{EXT_MAX, FileKind, ext_lowercase, kind_for_extension};
+use crate::sort::{SearchColumn, SearchSort};
 use crate::time::{civil_from_days, days_from_civil};
 use crate::wildcard::{Wildcard, has_wildcard};
 
@@ -159,9 +165,113 @@ pub struct Query {
     /// Explorer-style name patterns (`*.*`, `a*b`, `x?`), compiled once by [`Self::parse`]; a
     /// name must match all of them. Filters like the rest: a walk applies them as it goes.
     pub globs: Vec<Wildcard>,
+    /// Names of tags: an item has one of each of these. Which items those are is only known to
+    /// the list of tagged items, so whoever has it takes this out ([`std::mem::take`]) and searches
+    /// among them; left in, nothing passes [`Self::accepts`].
+    pub tags: Vec<Vec<String>>,
     /// How the name text matches (not part of the typed text; [`Self::parse`] gives
     /// [`NameMatch::Any`]).
     pub names: NameMatch,
+    /// Which of the matches are listed when there are more than asked for (not part of the typed
+    /// text either; [`Self::parse`] gives [`BestBy::Match`]).
+    pub best: BestBy,
+}
+
+/// Which matches a search lists when there are more than it was asked for. Results put in the order
+/// of a column have to be picked by it too: sorting the best matching ones by date afterwards
+/// leaves out newer files that match no worse.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BestBy {
+    /// How well the name matches; without a name (filters only) the newest.
+    #[default]
+    Match,
+    /// The latest modified.
+    Newest,
+    /// The earliest modified.
+    Oldest,
+    /// The largest.
+    Largest,
+    /// The smallest.
+    Smallest,
+}
+
+impl BestBy {
+    /// Where an item comes among the matches, larger first; `None` for [`Self::Match`].
+    /// `modified` is Unix seconds.
+    #[inline]
+    pub(crate) const fn place(self, modified: u32, size: u64) -> Option<u32> {
+        match self {
+            Self::Match => None,
+            Self::Newest => Some(modified),
+            Self::Oldest => Some(u32::MAX - modified),
+            Self::Largest => Some(size_place(size)),
+            Self::Smallest => Some(u32::MAX - size_place(size)),
+        }
+    }
+
+    /// Whether the dates decide what is listed.
+    pub const fn by_date(self) -> bool {
+        matches!(self, Self::Newest | Self::Oldest)
+    }
+
+    /// Whether the sizes decide what is listed.
+    pub const fn by_size(self) -> bool {
+        matches!(self, Self::Largest | Self::Smallest)
+    }
+}
+
+/// A size in 32 bits that orders as the sizes do: the bits of a positive float grow with it. Sizes
+/// closer together than a float tells apart count as equal.
+const fn size_place(size: u64) -> u32 {
+    (size as f32).to_bits()
+}
+
+impl From<Option<SearchSort>> for BestBy {
+    /// What to pick for results in the order of `sort`. Names and folders have no value to pick
+    /// by in passing, so those order the best matches.
+    fn from(sort: Option<SearchSort>) -> Self {
+        match sort {
+            Some(SearchSort {
+                column: SearchColumn::Modified,
+                ascending,
+            }) => {
+                if ascending {
+                    Self::Oldest
+                } else {
+                    Self::Newest
+                }
+            }
+            Some(SearchSort {
+                column: SearchColumn::Size,
+                ascending,
+            }) => {
+                if ascending {
+                    Self::Smallest
+                } else {
+                    Self::Largest
+                }
+            }
+            _ => Self::Match,
+        }
+    }
+}
+
+/// What a query wants beside its text: how names match, and which matches when there are too many.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Wanted {
+    /// See [`Query::names`].
+    pub names: NameMatch,
+    /// See [`Query::best`].
+    pub best: BestBy,
+}
+
+impl From<NameMatch> for Wanted {
+    fn from(names: NameMatch) -> Self {
+        Self {
+            names,
+            best: BestBy::Match,
+        }
+    }
 }
 
 /// How a search matches the name text (#396). Searches list the names that have the text as
@@ -169,7 +279,7 @@ pub struct Query {
 /// are looked for only when asked, or when nothing matches as typed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NameMatch {
-    /// Fuzzy, exact matches included (the filter of this folder and Ctrl+T).
+    /// Fuzzy, exact matches included (Ctrl+T).
     #[default]
     Any,
     /// As typed: every term appears in the name as it was typed.
@@ -217,7 +327,7 @@ impl Query {
         self
     }
 
-    /// Whether any filter (extension, size, date, kind, type, wildcard name) is set. Content
+    /// Whether any filter (extension, size, date, kind, type, wildcard name, tag) is set. Content
     /// search (`content:`) is not one of them; see [`Self::content_needle`].
     pub const fn has_filters(&self) -> bool {
         !self.ext.is_empty()
@@ -226,6 +336,7 @@ impl Query {
             || self.kind.is_some()
             || !self.types.is_empty()
             || !self.globs.is_empty()
+            || !self.tags.is_empty()
     }
 
     /// Text to search for inside files: `content:` with something after it.
@@ -246,6 +357,7 @@ impl Query {
             && self.kind == other.kind
             && self.types == other.types
             && self.globs == other.globs
+            && self.tags == other.tags
             && self.content_needle() == other.content_needle()
     }
 
@@ -257,7 +369,7 @@ impl Query {
             Some(Kind::Folder) if !is_dir => return false,
             _ => {}
         }
-        if !self.globs.iter().all(|g| g.is_match(name)) {
+        if !self.tags.is_empty() || !self.globs.iter().all(|g| g.is_match(name)) {
             return false;
         }
         if !self.ext.is_empty() {
@@ -287,6 +399,13 @@ impl Query {
     }
 
     fn apply_filter(&mut self, token: &str, clock: Clock) -> bool {
+        if let Some(names) = tag_names(token) {
+            // Nothing typed after it yet: no filter.
+            if !names.is_empty() {
+                self.tags.push(names);
+            }
+            return true;
+        }
         // *.pdf
         if let Some(ext) = token.strip_prefix("*.")
             && !ext.is_empty()
@@ -359,6 +478,78 @@ impl Query {
     }
 }
 
+// ───────────────────────── Tags ─────────────────────────
+
+/// Whether `word` is "tag" as a search has it: in English, or in any language Arke has
+/// (`query.tag` in `locales/core.yml`, comma-separated alternatives), so a search written down in
+/// one works after another was chosen.
+fn is_tag_word(word: &str) -> bool {
+    static WORDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let words = WORDS.get_or_init(|| {
+        let mut words = vec![String::from("tag")];
+        for locale in rust_i18n::available_locales!() {
+            let local = rust_i18n::t!("query.tag", locale = &locale);
+            words.extend(local.split(',').map(|word| word.trim().to_lowercase()));
+        }
+        words
+    });
+    let word = word.to_lowercase();
+    words.contains(&word)
+}
+
+/// The names in a `tag:` term, as an input method may have typed its colon and commas too; `None`
+/// for another term.
+fn tag_names(token: &str) -> Option<Vec<String>> {
+    let (word, names) = token.split_once([':', '：'])?;
+    if !is_tag_word(word) {
+        return None;
+    }
+    let mut quoted = false;
+    let names = names.split(|c| {
+        quoted ^= c == '"';
+        !quoted && matches!(c, ',' | '，')
+    });
+    Some(
+        names
+            .map(|name| name.replace('"', "").trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .collect(),
+    )
+}
+
+/// The term that finds what has any of the tags called `names`, with `word` for "tag" in the
+/// interface's language.
+#[must_use]
+pub fn tag_term<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) -> String {
+    let names: Vec<String> = names
+        .into_iter()
+        .map(|name| {
+            if name.contains(|c: char| c.is_whitespace() || c == '，') {
+                format!("\"{name}\"")
+            } else {
+                name.to_owned()
+            }
+        })
+        .collect();
+    format!("{word}:{}", names.join(","))
+}
+
+/// Whether the text has a `tag:` term with a name in it. Asked as rows are drawn: a text with no
+/// colon is told apart at once.
+#[must_use]
+pub fn has_tag_term(input: &str) -> bool {
+    input.contains([':', '：'])
+        && tokens(input)
+            .iter()
+            .any(|(_, token)| tag_term_names(token).is_some())
+}
+
+/// The names a `tag:` term asks for (any of them); `None` for another term.
+#[must_use]
+pub fn tag_term_names(term: &str) -> Option<Vec<String>> {
+    tag_names(term).filter(|names| !names.is_empty())
+}
+
 // ───────────────────────── Terms and chips ─────────────────────────
 
 /// Splits input into terms at whitespace outside double quotes; each with its byte offset.
@@ -395,10 +586,15 @@ pub enum Facet {
     Date,
     /// `content:`.
     Content,
+    /// `tag:`. It has no chip in the panel: the tags' own list and menu are where it is chosen.
+    Tag,
 }
 
 /// The facet of one term, `None` for name text (anything not recognized as a filter).
 fn facet_of(token: &str) -> Option<Facet> {
+    if tag_names(token).is_some() {
+        return Some(Facet::Tag);
+    }
     let mut q = Query::default();
     if !q.apply_filter(token, Clock::default()) || !q.globs.is_empty() {
         // A wildcard name has no chip: it stays in the text, where it is typed.
@@ -603,7 +799,7 @@ pub fn set_content_search(input: &str, on: bool) -> String {
     out.join(" ")
 }
 
-/// The conditions in `input` (Type, Size and Date terms, which the search box shows as tokens), in
+/// The conditions in `input` (Type, Size, Date and Tag terms, which the search box shows as tokens), in
 /// order, and the text left. `finished_only`: a term still being typed (the last one, with nothing
 /// after it) stays in the text, and the text keeps its own spacing, less the space after each term
 /// taken; otherwise every condition is taken and the text is trimmed. `content:` stays in the
@@ -615,10 +811,12 @@ pub fn take_conditions(input: &str, finished_only: bool) -> (Vec<String>, String
     let mut rest = String::with_capacity(input.len());
     let mut from = 0;
     for (i, &(at, token)) in found.iter().enumerate() {
-        let typing = finished_only && open_end && i + 1 == found.len();
+        // A quote still open (`tag:"to `) is a name still being typed, space and all.
+        let unclosed = token.matches('"').count() % 2 == 1;
+        let typing = finished_only && (open_end || unclosed) && i + 1 == found.len();
         let condition = matches!(
             facet_of(token),
-            Some(Facet::Type | Facet::Size | Facet::Date)
+            Some(Facet::Type | Facet::Size | Facet::Date | Facet::Tag)
         );
         if !condition || typing {
             continue;
@@ -925,6 +1123,43 @@ mod tests {
         );
         assert_eq!(join_conditions(&owned(&["type:image"]), ""), "type:image");
         assert_eq!(join_conditions(&[], "x "), "x ");
+    }
+
+    /// `tag:` in any language, as an input method types it too: one term is any of its tags, two
+    /// terms both.
+    #[test]
+    fn tags_are_asked_for_by_name() {
+        let tags = |input: &str| Query::parse(input, tw()).tags;
+        assert_eq!(tags("tag:work"), [["work"]]);
+        assert_eq!(tags("標籤:工作，要修 report"), [["工作", "要修"]]);
+        assert_eq!(tags("标签：工作"), [["工作"]]);
+        assert_eq!(
+            tags(r#"TAG:"to do",work type:image tag:old"#),
+            [vec!["to do", "work"], vec!["old"]]
+        );
+        let q = Query::parse("tag:work", tw());
+        assert!(!q.is_empty() && q.has_filters());
+        assert!(
+            !q.accepts("a.txt", false, 1, 0),
+            "only the list of tags can tell"
+        );
+        assert!(Query::parse("tag:", tw()).is_empty(), "still being typed");
+        assert_eq!(tag_term("標籤", ["工作", "to do"]), r#"標籤:工作,"to do""#);
+        assert_eq!(
+            take_conditions(r#"a 標籤:"to do" b"#, false),
+            (vec![r#"標籤:"to do""#.to_owned()], "a b".to_owned())
+        );
+        // A name with a space in it, still being typed: it stays in the box as it is.
+        assert_eq!(
+            take_conditions(r#"a tag:"to "#, true),
+            (Vec::new(), r#"a tag:"to "#.to_owned())
+        );
+        assert_eq!(
+            take_conditions(r#"tag:"to do" "#, true),
+            (vec![r#"tag:"to do""#.to_owned()], String::new())
+        );
+        assert_eq!(set_facet("tag:work a", Facet::Tag, None), "a");
+        assert_eq!(Query::parse("stage:work", tw()).text, "stage:work");
     }
 
     #[test]

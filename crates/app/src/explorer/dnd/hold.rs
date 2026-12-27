@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Files dropped from the temp folder are taken before the drop returns (#168).
 //!
 //! An archive manager (7-Zip, NanaZip and others built on 7-Zip; WinRAR) can't know where a drop
@@ -75,6 +79,12 @@ pub(crate) fn in_temp_folder<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -
 /// `%TEMP%\Arke drops`.
 fn drops_root(temp: &Path) -> PathBuf {
     temp.join("Arke drops")
+}
+
+/// Whether `path` is in a folder of [`new_drop_folder`]'s: what Arke wrote there itself, or holds
+/// for a program that has its own.
+pub(crate) fn in_drop_folder(path: &Path) -> bool {
+    is_within(path, &drops_root(&std::env::temp_dir()))
 }
 
 /// A new, empty folder of Arke's own in the temp folder to hold a drop in. Clears the ones

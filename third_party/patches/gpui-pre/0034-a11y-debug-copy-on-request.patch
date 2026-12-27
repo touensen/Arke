@@ -1,0 +1,171 @@
+perf(gpui): copy the a11y tree for debugging only when asked
+
+A11yDebug cloned the whole TreeUpdate and formatted a time every frame an assistive technology was connected, in release builds too. Window::set_a11y_debug_tree turns the copy on; the test platform's simulate_window_a11y_activation does, so tests that read debug_a11y_tree_json are unchanged.
+
+
+diff --git a/src/app/test_context.rs b/src/app/test_context.rs
+index fb3a05fb8570f4dde710c7ebf0b9264ce82af3e8..8412515de4a17555fc2551429f1e106cbc4156b9 100644
+--- a/src/app/test_context.rs
++++ b/src/app/test_context.rs
+@@ -509,6 +509,14 @@ impl TestAppContext {
+     /// Simulates an assistive technology, such as a screen reader, connecting to the window.
+     /// From the next frame on, the window builds its accessibility tree.
+     pub fn simulate_window_a11y_activation(&self, window_handle: AnyWindowHandle) {
++        // Arke: tests read the tree the window then builds (`Window::debug_a11y_tree_json`),
++        // which it keeps only when asked to.
++        self.app
++            .borrow_mut()
++            .update_window(window_handle, |_, window, _| {
++                window.set_a11y_debug_tree(true)
++            })
++            .ok();
+         self.test_window(window_handle).simulate_a11y_activation();
+     }
+ 
+diff --git a/src/window.rs b/src/window.rs
+index 926dddae8a2dc054121a9f60708bd5d3146688c0..b2c1bacdf3eb21156c61dbbff35acb1cd903e2fc 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -7763,10 +7763,20 @@ impl Window {
+     }
+ 
+     /// Debug representation of the last frame's accessibility information.
++    ///
++    /// Arke: `None` unless [`Self::set_a11y_debug_tree`] turned keeping it on before that frame.
+     pub fn debug_a11y_tree_json(&self) -> Option<String> {
+         self.a11y.debug_tree_json()
+     }
+ 
++    /// Arke: keeps a copy of each frame's accessibility tree for
++    /// [`Self::debug_a11y_tree_json`], from the next frame on. Off by default: the copy is a clone
++    /// of the whole tree every frame while an assistive technology is connected. The test
++    /// platform turns it on when it connects one (`simulate_window_a11y_activation`).
++    pub fn set_a11y_debug_tree(&mut self, enabled: bool) {
++        self.a11y.set_debug_tree(enabled);
++    }
++
+     /// Register a listener for an accessibility action on a specific node.
+     /// The listener will be called when a screen reader requests the given
+     /// action on the node identified by `node_id`.
+@@ -9494,6 +9504,39 @@ mod tests {
+         assert_eq!(window_state(cx), (false, resized_size, resized_size));
+     }
+ 
++    /// Arke: the accessibility tree is copied for `debug_a11y_tree_json` only while asked for,
++    /// not on every frame a screen reader is connected.
++    #[gpui::test]
++    fn a11y_debug_tree_is_kept_only_when_asked(cx: &mut TestAppContext) {
++        let window = cx.add_window(|_, _| EmptyView);
++        let draw = |cx: &mut TestAppContext| {
++            for _ in 0..3 {
++                window.update(cx, |_, window, _| window.refresh()).unwrap();
++                cx.run_until_parked();
++            }
++        };
++        let kept = |cx: &mut TestAppContext| {
++            window
++                .update(cx, |_, window, _| window.debug_a11y_tree_json())
++                .unwrap()
++        };
++
++        // A screen reader connects: the tree is built and sent, but no copy is kept.
++        cx.test_window(window.into()).simulate_a11y_activation();
++        draw(cx);
++        assert_eq!(kept(cx), None);
++
++        // The test platform's own activation asks for the copy.
++        cx.simulate_window_a11y_activation(window.into());
++        draw(cx);
++        assert!(kept(cx).is_some());
++
++        window
++            .update(cx, |_, window, _| window.set_a11y_debug_tree(false))
++            .unwrap();
++        assert_eq!(kept(cx), None);
++    }
++
+     /// Platforms that stop requesting frames for idle windows (currently web)
+     /// rely on the frame waker firing whenever frame demand arises; a demand
+     /// source that skips the waker shows up there as a window that silently
+diff --git a/src/window/a11y.rs b/src/window/a11y.rs
+index 477fccbaa820cf9a0c7f465f93b9abceea8e9ae7..6ee368667ed86b09f78a8a247fa556cada51c79f 100644
+--- a/src/window/a11y.rs
++++ b/src/window/a11y.rs
+@@ -311,6 +311,11 @@ impl A11y {
+     pub(crate) fn debug_tree_json(&self) -> Option<String> {
+         self.debug.to_json()
+     }
++
++    /// Arke: see [`crate::Window::set_a11y_debug_tree`].
++    pub(crate) fn set_debug_tree(&mut self, enabled: bool) {
++        self.debug.set_enabled(enabled);
++    }
+ }
+ 
+ /// Builder API for synthetic children. See the docs for
+diff --git a/src/window/a11y/debug.rs b/src/window/a11y/debug.rs
+index 34bfd7a70fc5b743ca4bf29a9a1ff990b3b996a3..af61eb8fb0902fda3dd7fecec2daf58ae511dca2 100644
+--- a/src/window/a11y/debug.rs
++++ b/src/window/a11y/debug.rs
+@@ -3,7 +3,8 @@
+ //! [`A11yDebug`] retains the last [`TreeUpdate`] sent to the platform adapter so
+ //! it can be serialized on demand (see
+ //! [`crate::Window::debug_a11y_tree_json`]). In `cfg(debug_assertions)` builds,
+-//! we capture extra info.
++//! we capture extra info. Arke: only while turned on
++//! ([`crate::Window::set_a11y_debug_tree`]).
+ 
+ use accesskit::{Action, NodeId, TreeUpdate};
+ use collections::FxHashMap;
+@@ -55,6 +56,10 @@ pub(crate) struct NodeCreator {
+ 
+ #[derive(Default)]
+ pub(crate) struct A11yDebug {
++    /// Arke: whether frames are captured at all ([`crate::Window::set_a11y_debug_tree`]). A
++    /// capture clones the whole tree and formats the time, every frame an assistive technology
++    /// (or any UI Automation client) is connected, so it is off unless someone will read it.
++    enabled: bool,
+     last_tree_update: Option<TreeUpdate>,
+     last_gpui_focus: Option<NodeId>,
+     last_active_descendant: Option<NodeId>,
+@@ -68,6 +73,19 @@ pub(crate) struct A11yDebug {
+ }
+ 
+ impl A11yDebug {
++    /// Arke: turns capturing on or off; off drops what was captured.
++    pub(crate) fn set_enabled(&mut self, enabled: bool) {
++        self.enabled = enabled;
++        if !enabled {
++            self.last_tree_update = None;
++            self.last_gpui_focus = None;
++            self.last_active_descendant = None;
++            self.last_frame = None;
++            #[cfg(debug_assertions)]
++            self.last_node_info.clear();
++        }
++    }
++
+     pub(crate) fn capture(
+         &mut self,
+         update: &TreeUpdate,
+@@ -76,6 +94,9 @@ impl A11yDebug {
+         window_title: Option<&SharedString>,
+         frame: FrameDebugInfo,
+     ) {
++        if !self.enabled {
++            return;
++        }
+         self.last_tree_update = Some(update.clone());
+         self.last_gpui_focus = gpui_focus;
+         self.last_active_descendant = active_descendant;
+@@ -93,7 +114,9 @@ impl A11yDebug {
+ 
+     #[cfg(debug_assertions)]
+     pub(crate) fn capture_node_info(&mut self, node_info: &FxHashMap<NodeId, NodeDebugInfo>) {
+-        self.last_node_info = node_info.clone();
++        if self.enabled {
++            self.last_node_info = node_info.clone();
++        }
+     }
+ 
+     /// Serialize the last tree update to a readable JSON string. Node ids are

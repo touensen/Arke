@@ -1,0 +1,111 @@
+Arke: `Window::last_key_down_repeated` (platform trait `PlatformWindow::last_key_down_repeated`, default false): whether the last key message of the window was a repeat of a held key, for the text an input method hands over instead of a key event. The test window answers what `TestWindow::set_key_down_repeated` set; `VisualTestContext::simulate_input_method_text` hands text to the input handler.
+
+diff --git a/src/app/test_context.rs b/src/app/test_context.rs
+index a55cf853223714cb3f928778ea9bbcb655652854..fb3a05fb8570f4dde710c7ebf0b9264ce82af3e8 100644
+--- a/src/app/test_context.rs
++++ b/src/app/test_context.rs
+@@ -954,6 +954,26 @@ impl VisualTestContext {
+         self.cx.test_window(self.window).0.lock().title.clone()
+     }
+ 
++    /// Arke: text arrives from an input method as if it were typed, with no key event: the
++    /// window's input handler gets it, as it does on Windows when a method took the key.
++    /// `repeated`: the key message before it was the keyboard repeating a held key. Runs until
++    /// parked.
++    pub fn simulate_input_method_text(&mut self, text: &str, repeated: bool) {
++        self.cx
++            .test_window(self.window)
++            .set_key_down_repeated(repeated);
++        let window = self.window;
++        self.cx
++            .update_window(window, |_, window, cx| {
++                if let Some(mut handler) = window.platform_window.take_input_handler() {
++                    handler.dispatch_input(text, window, cx);
++                    window.platform_window.set_input_handler(handler);
++                }
++            })
++            .ok();
++        self.run_until_parked();
++    }
++
+     /// Read the document path off the window (set by `Window#set_document_path`)
+     pub fn document_path(&mut self) -> Option<std::path::PathBuf> {
+         self.cx
+diff --git a/src/platform.rs b/src/platform.rs
+index a9c60a2ddc070dca41264aa7d85606e3bde782b5..f5fcfbc9ec0ebe2dcf93aa9a9db3470798d681aa 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -1503,6 +1503,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     }
+     fn request_decorations(&self, _decorations: WindowDecorations) {}
+     fn show_window_menu(&self, _position: Point<Pixels>) {}
++    /// Arke: whether the last key message the window got was the keyboard repeating a held key.
++    /// Text that an input method sends (a key it took, `VK_PROCESSKEY`) comes without a key
++    /// event of its own; this tells the handler of that text whether it is a repeat.
++    fn last_key_down_repeated(&self) -> bool {
++        false
++    }
+     fn start_window_move(&self) {}
+     fn can_start_external_drag(&self) -> bool {
+         false
+diff --git a/src/platform/test/window.rs b/src/platform/test/window.rs
+index ccb7ed2d62c10d402f4e8c7eacbdc069c2def29f..aa920ac2b9a4e70c3444f7437864b4a10ea47bfc 100644
+--- a/src/platform/test/window.rs
++++ b/src/platform/test/window.rs
+@@ -67,6 +67,7 @@ pub(crate) struct TestWindowState {
+     external_drag_files: Vec<(PathBuf, bool)>,
+     start_external_drag_result: bool,
+     window_moves: usize,
++    key_down_repeated: bool,
+     a11y: Option<A11yCallbacks>,
+ }
+ 
+@@ -151,6 +152,7 @@ impl TestWindow {
+             external_drag_files: Vec::new(),
+             start_external_drag_result: false,
+             window_moves: 0,
++            key_down_repeated: false,
+             a11y: None,
+         })))
+     }
+@@ -403,6 +405,11 @@ impl TestWindow {
+         self.0.lock().external_drag_files.clone()
+     }
+ 
++    /// Arke: what [`Window::last_key_down_repeated`] answers from now on.
++    pub fn set_key_down_repeated(&self, repeated: bool) {
++        self.0.lock().key_down_repeated = repeated;
++    }
++
+     /// How many times the window asked the platform to start moving it ([`Window::start_window_move`]).
+     pub fn window_moves(&self) -> usize {
+         self.0.lock().window_moves
+@@ -765,6 +772,10 @@ impl PlatformWindow for TestWindow {
+         self.0.lock().window_moves += 1;
+     }
+ 
++    fn last_key_down_repeated(&self) -> bool {
++        self.0.lock().key_down_repeated
++    }
++
+     fn can_start_external_drag(&self) -> bool {
+         true
+     }
+diff --git a/src/window.rs b/src/window.rs
+index d761b5e636881d607119e5d19cf82a4deaa29c28..d9513183a9a8d69e29380f613bf96b5ffedf2273 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3940,6 +3940,13 @@ impl Window {
+         self.key_held
+     }
+ 
++    /// Arke: whether the last key message of the window was the keyboard repeating a held key,
++    /// whether or not it became a key event: for the text an input method hands over instead
++    /// (`InputHandler::replace_text_in_range`), which has no [`Self::key_event_is_held`] of its own.
++    pub fn last_key_down_repeated(&self) -> bool {
++        self.platform_window.last_key_down_repeated()
++    }
++
+     /// The current state of the keyboard's capslock
+     pub fn capslock(&self) -> Capslock {
+         self.capslock

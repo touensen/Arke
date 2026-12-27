@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The service's pipe server: accepts only allowed users, one thread per connection.
 //!
 //! - The pipe ACL grants only SYSTEM and the users named at install (read and write data, no
@@ -15,7 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::proto::{self, Reply, Request, VERSION};
+use crate::proto::{self, Agreed, Reply, Request};
 use crate::sec::{OwnedHandle, SecurityDescriptor, is_plain_sid, token_user_sid};
 use arke_core::journal::Cursor;
 use arke_core::wide;
@@ -37,6 +41,7 @@ use windows::Win32::UI::Shell::{GetProfilesDirectoryW, GetUserProfileDirectoryW}
 use windows::core::{PCWSTR, PWSTR};
 
 use crate::changes::{Cached, Privacy, to_changes};
+use crate::removal::Lent;
 use crate::usn::{ReadError, Volume, Wait, Waiter};
 
 /// While reading the MFT for a listing, how often to look whether the client is still there.
@@ -308,11 +313,12 @@ impl Server {
             mine: client.profile,
             everything: false,
         };
-        // On a version mismatch still send our version so the client knows, then disconnect.
-        write_reply(&mut io, &Reply::Hello { version: VERSION })?;
-        if hello != (Request::Hello { version: VERSION }) {
+        // With no version both speak still send ours so the client knows, then disconnect.
+        let (reply, agreed) = proto::answer(&hello, proto::CAPS);
+        write_reply(&mut io, &reply)?;
+        let Some(agreed) = agreed else {
             return Ok(());
-        }
+        };
         loop {
             match read_request(&mut io)? {
                 Request::Cursor { root } => {
@@ -326,7 +332,7 @@ impl Server {
                     write_reply(&mut io, &Reply::Cursor(cursor))?;
                 }
                 Request::Follow { root, from } => {
-                    return self.follow(&mut io, &root, from, &privacy);
+                    return self.follow(&mut io, &root, from, &privacy, agreed);
                 }
                 Request::List { root, background } => {
                     return self.list(&mut io, &root, background, &privacy);
@@ -393,13 +399,19 @@ impl Server {
     }
 
     /// Sends changes from `from`; once caught up, waits for new ones (a waiting journal read,
-    /// woken by the file system; polling where that isn't available).
+    /// woken by the file system; polling where that isn't available). A folder renamed or moved
+    /// goes as one change with its old path when the client takes that ([`Agreed::renames`]).
+    ///
+    /// Ends with an error once Windows wants the drive to itself ([`Lent`]). The client sees the
+    /// connection end and follows again from the last position it got, which misses nothing if
+    /// the drive stayed after all.
     fn follow(
         &self,
         io: &mut PipeIo,
         root: &Path,
         from: Cursor,
         privacy: &Privacy,
+        agreed: Agreed,
     ) -> io::Result<()> {
         let Ok(volume) = Volume::open(root) else {
             return write_reply(io, &Reply::Lost);
@@ -414,20 +426,32 @@ impl Server {
         let mut caught_up = false;
         let mut last_sent = Instant::now();
         let mut buf = vec![0u8; READ_BUF];
-        let mut resolve = Cached::new(|frn| volume.path_of(frn));
-        let mut waiter = self.stop_event.as_ref().and_then(|_| {
+        let waiter = self.stop_event.as_ref().and_then(|_| {
             Waiter::open(root)
                 .inspect_err(|err| {
                     log::info!("{}: no waiting reads, polling: {err}", root.display());
                 })
                 .ok()
         });
+        let on = volume.handle();
+        let drive = Lent::new(Followed { volume, waiter }, on)?;
+        if let Err(err) = drive.registered() {
+            log::info!("{}: not told before a removal: {err}", root.display());
+        }
+        let asked_back = || {
+            log::info!("{}: let go, Windows wants the drive", root.display());
+            io::Error::other("the drive is wanted back")
+        };
+        let mut resolve = Cached::new(|frn| drive.with(|f| f.volume.path_of(frn)).flatten());
         let mut empty_wakes = 0u32;
         loop {
             if self.stopped() {
                 return Ok(());
             }
-            let (next, records) = match volume.read(data.id, usn, &mut buf) {
+            let read = drive
+                .with(|f| f.volume.read(data.id, usn, &mut buf))
+                .ok_or_else(asked_back)?;
+            let (next, records) = match read {
                 Ok(batch) => batch,
                 Err(ReadError::Lost) => return write_reply(io, &Reply::Lost),
                 Err(ReadError::Io(err)) => {
@@ -444,47 +468,25 @@ impl Server {
                     write_reply(io, &Reply::Ping)?;
                     last_sent = Instant::now();
                 }
-                match (&waiter, &self.stop_event) {
-                    (Some(w), Some(stop)) => {
-                        // Wake for the next ping at the latest (it also notices a gone client).
-                        let left = PING
-                            .saturating_sub(last_sent.elapsed())
-                            .max(Duration::from_millis(50));
-                        // Waking with nothing to read, or a failed wait, counts against the
-                        // waiter; one poll interval is slept after a failure so it can't spin.
-                        let failed = match w.wait(data.id, usn, left, stop.0) {
-                            Ok(Wait::Ready) => None,
-                            Ok(Wait::TimedOut | Wait::Stopped) => {
-                                empty_wakes = 0;
-                                continue;
-                            }
-                            Err(err) => {
-                                std::thread::sleep(POLL);
-                                Some(err)
-                            }
-                        };
-                        empty_wakes += 1;
-                        if empty_wakes > MAX_EMPTY_WAKES {
-                            match failed {
-                                Some(err) => log::info!(
-                                    "{}: waiting reads keep failing, polling: {err}",
-                                    root.display()
-                                ),
-                                None => log::info!(
-                                    "{}: waiting reads return early, polling",
-                                    root.display()
-                                ),
-                            }
-                            waiter = None;
-                        }
-                    }
-                    _ => std::thread::sleep(POLL),
-                }
+                // Wake for the next ping at the latest (it also notices a gone client).
+                let left = PING
+                    .saturating_sub(last_sent.elapsed())
+                    .max(Duration::from_millis(50));
+                let at = Cursor {
+                    journal: data.id,
+                    usn,
+                };
+                self.rest(&drive, root, at, left, &mut empty_wakes)
+                    .ok_or_else(asked_back)?;
                 continue;
             }
             empty_wakes = 0;
             usn = next;
-            let changes = to_changes(&records, &mut resolve, privacy);
+            let changes = to_changes(&records, &mut resolve, privacy, agreed.renames());
+            // Let go halfway through these: some have no path, so they are read again later.
+            if drive.with(|_| ()).is_none() {
+                return Err(asked_back());
+            }
             if !changes.is_empty() {
                 write_reply(
                     io,
@@ -500,6 +502,57 @@ impl Server {
             }
         }
     }
+
+    /// Sleeps until there may be records past `at`, for at most `limit`. `None` once the drive is
+    /// wanted back. `empty_wakes` counts the times in a row that this returned too early.
+    fn rest(
+        &self,
+        drive: &Lent<Followed>,
+        root: &Path,
+        at: Cursor,
+        limit: Duration,
+        empty_wakes: &mut u32,
+    ) -> Option<()> {
+        let woke = drive.with(|f| {
+            let (waiter, stop) = f.waiter.as_ref().zip(self.stop_event.as_ref())?;
+            Some(waiter.wait(at.journal, at.usn, limit, &[stop.0, drive.asked()]))
+        })?;
+        // Waking with nothing to read, or a failed wait, counts against the waiter; one poll
+        // interval is slept after a failure so it can't spin.
+        let failed = match woke {
+            Some(Ok(Wait::Ready)) => None,
+            Some(Ok(Wait::TimedOut | Wait::Stopped)) => {
+                *empty_wakes = 0;
+                return Some(());
+            }
+            Some(Err(err)) => {
+                std::thread::sleep(POLL);
+                Some(err)
+            }
+            None => {
+                std::thread::sleep(POLL);
+                return Some(());
+            }
+        };
+        *empty_wakes += 1;
+        if *empty_wakes > MAX_EMPTY_WAKES {
+            match failed {
+                Some(err) => log::info!(
+                    "{}: waiting reads keep failing, polling: {err}",
+                    root.display()
+                ),
+                None => log::info!("{}: waiting reads return early, polling", root.display()),
+            }
+            drive.with(|f| f.waiter = None)?;
+        }
+        Some(())
+    }
+}
+
+/// What following a drive's journal holds open on it.
+struct Followed {
+    volume: Volume,
+    waiter: Option<Waiter>,
 }
 
 struct Client {
@@ -811,6 +864,195 @@ mod tests {
             .is_err()
         );
         server.stop();
+    }
+
+    /// Serves one connection as a service of version 1 (0.8 to 0.14) does: a first message
+    /// other than the Hello of version 1, byte for byte, ends the connection without a word;
+    /// then a journal position, and following, which says it caught up and stays open.
+    fn serve_as_version_1(pipe: &OwnedHandle) {
+        let mut io = PipeIo(pipe);
+        let Ok(first) = proto::read_frame(&mut io) else {
+            return;
+        };
+        if first != [0, 1, 0, 0, 0] {
+            return;
+        }
+        if proto::write_frame(&mut io, &[0, 1, 0, 0, 0]).is_err() {
+            return;
+        }
+        while let Ok(frame) = proto::read_frame(&mut io) {
+            let reply = match Request::decode(&frame) {
+                Some(Request::Cursor { .. }) => Reply::Cursor(Some(Cursor {
+                    journal: 7,
+                    usn: 100,
+                })),
+                Some(Request::Follow { .. }) => Reply::CaughtUp,
+                _ => return,
+            };
+            if write_reply(&mut io, &reply).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// A service of version 1 on pipe `name`: one thread per connection, as many as come.
+    fn start_version_1(name: &str) {
+        let name = wide(name);
+        std::thread::spawn(move || {
+            loop {
+                // SAFETY: name is NUL-terminated; default security.
+                let pipe = OwnedHandle(unsafe {
+                    CreateNamedPipeW(
+                        PCWSTR(name.as_ptr()),
+                        PIPE_ACCESS_DUPLEX,
+                        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                        8,
+                        4096,
+                        4096,
+                        0,
+                        None,
+                    )
+                });
+                // SAFETY: pipe is a valid pipe handle in synchronous mode.
+                let connected = unsafe { ConnectNamedPipe(pipe.0, None) };
+                if let Err(err) = connected
+                    && err.code() != ERROR_PIPE_CONNECTED.to_hresult()
+                {
+                    return;
+                }
+                std::thread::spawn(move || {
+                    serve_as_version_1(&pipe);
+                    // SAFETY: pipe is a valid pipe handle; what the client hasn't read is
+                    // dropped with the connection, as the old service's end of one did.
+                    let _ = unsafe { DisconnectNamedPipe(pipe.0) };
+                });
+            }
+        });
+    }
+
+    /// This Arke with a service of version 1, as at a start that resumes a saved index: the
+    /// journal position (the newer Hello refused, asked again in version 1), then following,
+    /// which catches up; later connections go straight to version 1 and answer at once.
+    #[test]
+    fn a_version_1_service_is_followed_after_the_older_hello() {
+        let pipe = test_pipe("v1");
+        start_version_1(&pipe);
+        let journal = ServiceJournal::at(&pipe);
+        let root = Path::new(r"C:\");
+        let cursor = journal.cursor(root).expect("a journal position");
+        assert_eq!(
+            cursor,
+            Cursor {
+                journal: 7,
+                usn: 100
+            }
+        );
+        let (tx, rx) = flume::unbounded();
+        let guard = journal
+            .follow(
+                root,
+                cursor,
+                Box::new(move |e| {
+                    let _ = tx.send(e);
+                }),
+            )
+            .expect("following");
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            JournalEvent::CaughtUp
+        );
+        let started = Instant::now();
+        assert_eq!(journal.cursor(root), Some(cursor));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        drop(guard);
+    }
+
+    /// The whole index over a service of version 1, as on a PC that updated Arke but not the
+    /// service: built once, then started again from the saved index and its log with a journal
+    /// position. It follows the journal, an exclusion set then is brought in line, and it doesn't
+    /// stay updating.
+    #[test]
+    fn an_index_resumes_over_a_version_1_service() {
+        use arke_core::entry::{Entry, EntryKind};
+        use arke_core::fake::FakeFs;
+        use arke_core::index_query::Clock;
+        use arke_core::index_service::{IndexOptions, IndexService};
+
+        let pipe = test_pipe("v1-resume");
+        start_version_1(&pipe);
+        let fs = FakeFs::new();
+        fs.insert_dir(
+            r"C:\data\hot",
+            vec![Entry::new("hot-report.txt", EntryKind::File, 1, None, 0)],
+        );
+        fs.insert_dir(
+            r"C:\keep",
+            vec![Entry::new("keep-report.txt", EntryKind::File, 1, None, 0)],
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("index.bin");
+        let opts = || IndexOptions {
+            roots: vec![PathBuf::from(r"C:\")],
+            drives: Vec::new(),
+            cache: Some(cache.clone()),
+            threads: 2,
+            thread_init: Arc::new(|| {}),
+            refresh_after: Duration::ZERO,
+            journal: Some(Arc::new(ServiceJournal::at(&pipe)) as Arc<dyn Journal>),
+            can_build: Arc::new(|| true),
+            skip_build_dirs: false,
+            passive: false,
+            excluded: Vec::new(),
+            defaults: arke_core::index::DefaultExclusions::default(),
+            max_items: None,
+            incremental: false,
+            private_bytes: || None,
+            searches: Arc::default(),
+        };
+        let start =
+            || IndexService::start(Arc::clone(&fs) as Arc<dyn arke_core::fs::Fs>, opts(), || {});
+        let wait = |what: &str, ok: &dyn Fn() -> bool| {
+            let started = Instant::now();
+            while !ok() {
+                assert!(
+                    started.elapsed() < Duration::from_secs(30),
+                    "timeout: {what}"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let settled = |svc: &IndexService| {
+            let status = svc.status();
+            status.count.is_some() && status.scanning.is_none() && status.live
+        };
+        let found = |svc: &IndexService, query: &str| -> Vec<String> {
+            svc.search(query, Clock::default(), 10, false)
+                .into_iter()
+                .map(|hit| hit.path.display().to_string())
+                .collect()
+        };
+        {
+            let svc = start();
+            wait("built and following", &|| settled(&svc));
+            svc.save_changes();
+        }
+        assert!(
+            dir.path().join("index.delta").exists(),
+            "a log to resume with"
+        );
+        let svc = start();
+        wait("resumed and following", &|| settled(&svc));
+        assert_eq!(svc.rebuilds(), 0, "resumed, not rebuilt");
+        svc.set_excluded(vec![PathBuf::from(r"C:\data\hot")]);
+        wait("the exclusion brought in line", &|| {
+            found(&svc, "hot-report").is_empty()
+        });
+        assert_eq!(found(&svc, "keep-report"), [r"C:\keep\keep-report.txt"]);
+        assert!(svc.status().scanning.is_none());
     }
 
     #[test]

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The Windows "Open" dialog behind the Browse buttons in Settings (background image, "Open
 //! with" program, settings import).
 //!
@@ -22,8 +26,9 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTask
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FileOpenDialog,
-    IFileOpenDialog, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+    FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST,
+    FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SHCreateItemFromParsingName,
+    SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 use windows::core::PCWSTR;
@@ -87,8 +92,14 @@ fn show(pick: &PickRequest, owner: Option<WindowRef>) -> Result<Option<PathBuf>,
     // SAFETY: as above.
     let dialog: IFileOpenDialog =
         unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }?;
-    // SAFETY: as above.
-    unsafe { dialog.SetFileTypes(&filters) }?;
+    // Files or folders; a dialog for folders takes no file types.
+    let what = if pick.folders {
+        FOS_PICKFOLDERS
+    } else {
+        // SAFETY: as above.
+        unsafe { dialog.SetFileTypes(&filters) }?;
+        FOS_FILEMUSTEXIST
+    };
     // SAFETY: as above.
     unsafe { dialog.SetTitle(PCWSTR(title.as_ptr())) }?;
     // SAFETY: as above.
@@ -96,11 +107,7 @@ fn show(pick: &PickRequest, owner: Option<WindowRef>) -> Result<Option<PathBuf>,
     // SAFETY: as above.
     unsafe {
         dialog.SetOptions(
-            options
-                | FOS_FILEMUSTEXIST
-                | FOS_PATHMUSTEXIST
-                | FOS_FORCEFILESYSTEM
-                | FOS_DONTADDTORECENT,
+            options | what | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT,
         )
     }?;
     if let Some(folder) = &pick.folder {
@@ -153,7 +160,7 @@ pub fn pick(
         pick: pick.clone(),
     })
     .map_err(PlatformError::Encode)?;
-    let mut child = Command::new(std::env::current_exe()?)
+    let mut child = Command::new(crate::paths::own_exe()?)
         .arg(PICK_ARG)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -204,6 +211,7 @@ mod tests {
         let request = Request {
             owner: Some(WindowRef::from_raw(0x1234)),
             pick: PickRequest {
+                folders: false,
                 title: "背景".into(),
                 filter_name: "Images".into(),
                 patterns: "*.png;*.jpg".into(),

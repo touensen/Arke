@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Typing in the path bar: starting and ending the edit, going to what was typed (or running it
 //! as a command in the folder), and which text box has the keyboard.
 
@@ -80,7 +84,7 @@ impl Explorer {
         let text = self
             .display_path()
             .filter(|_| !self.path_bar.on_home())
-            .map_or_default(|p| p.display().to_string());
+            .map_or_default(arke_core::path::shown_text);
         self.path_bar.editing = true;
         self.path_bar.begin_edit(text, cx);
         let focus = self.path_bar.input.read(cx).focus_handle(cx);
@@ -158,6 +162,26 @@ impl Explorer {
         if self.path_bar.on_home() && text.trim().is_empty() {
             return;
         }
+        // A shell that can't reach SMB shares says so, instead of trying a path that can't be
+        // there (#1791).
+        if arke_core::net::is_smb_address(&text) && !self.services.shell.connects_smb() {
+            self.error = Some(t!("net.smb_unsupported").into_owned());
+            cx.notify();
+            return;
+        }
+        // Where shares are folders the system mounts (Linux), the address opens in its share's
+        // folder, or asks to sign in, which mounts it (#2214).
+        if arke_core::net::is_smb_address(&text) && self.services.shell.mounts_smb() {
+            if let Some(folder) = self.services.shell.smb_folder(&text) {
+                self.navigate(folder, arke_core::NavKind::New, cx);
+            } else if let Some(share) = arke_core::net::smb_unc(&text) {
+                cx.emit(super::ExplorerEvent::NetLogin(PathBuf::from(share)));
+            } else {
+                self.error = Some(t!("net.need_folder").into_owned());
+                cx.notify();
+            }
+            return;
+        }
         if let Some(page) = self.typed_web_page(&text, cx) {
             crate::workspace::update_page::open_url(&page, cx);
             return;
@@ -174,6 +198,22 @@ impl Explorer {
             }
             return;
         }
+        // A password in a typed address (`ftp://user:password@host`, as File Explorer takes it,
+        // #1169) signs in to that server this session and goes no further: the location is the
+        // address without it.
+        let text = match arke_core::remote::split_password(&text) {
+            Some((address, password)) => {
+                if let Some(url) = arke_core::remote::RemoteUrl::parse_input(&address) {
+                    self.services.remotes.use_typed_password(&url, password);
+                }
+                // Nor does it stay in the box, or in its Undo.
+                self.path_bar
+                    .input
+                    .update(cx, |input, cx| input.set_text(address.clone(), cx));
+                address
+            }
+            None => text,
+        };
         let expanded = self.services.shell.expand_env(&text);
         // `shell:...` and `::{CLSID}`: Explorer's places Arke can't list (#504).
         if let Some(arg) = namespace_argument(&expanded) {
@@ -183,7 +223,12 @@ impl Explorer {
         let base = self
             .display_path()
             .map_or_else(|| PathBuf::from("C:\\"), Path::to_path_buf);
-        if let Some(target) = arke_core::path::resolve_input(&base, &expanded) {
+        if let Some(mut target) = arke_core::path::resolve_input(&base, &expanded) {
+            // `C:\docs\pack.zip\` asks for the archive as a folder, whatever opens the file: the
+            // separator says so on the way there (`path::ends_with_separator`).
+            if super::enter::typed_as_folder(&expanded, &target) {
+                target.push("");
+            }
             // A relative path that starts with no name in this folder may be a Control Panel page
             // typed as Explorer shows it (`Control Panel\Network and Internet`): the shell says,
             // off the UI thread, and Explorer opens it (#504). Typing a name that is here, or
@@ -217,13 +262,13 @@ impl Explorer {
     /// Whether `typed` (what the path bar held, variables expanded) is a relative path that starts
     /// with no name in this folder, so only the shell can tell whether it is one of its own places.
     /// Cheap: no shell or disk access. Not on Home or in a pinned tab, where a path goes through
-    /// other routes, and never for a remote location.
+    /// other routes, and never for a remote location or one in an archive.
     fn may_be_namespace_path(&self, typed: &str, target: &Path) -> bool {
         let typed = arke_core::path::unquote(typed);
         let rooted = typed.starts_with(['\\', '/', '.']) || typed.contains(':');
         if rooted
             || self.path_bar.on_home()
-            || arke_core::remote::is_remote(target)
+            || arke_core::site::off_disk(target)
             || arke_core::net::server_of(target).is_some()
             || self.locked_elsewhere(target)
         {

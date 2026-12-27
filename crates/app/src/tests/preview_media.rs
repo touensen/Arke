@@ -1,7 +1,11 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for the preview and thumbnail additions of 0.8: PDF first pages as thumbnails, SVG
 //! and plain `.gz` previews, and the draggable boundary between the preview and its details.
 
-use gpui::{Modifiers, MouseButton, point, px};
+use gpui::{Modifiers, MouseButton, Pixels, point, px};
 
 use super::*;
 use crate::explorer::PreviewBody;
@@ -238,6 +242,55 @@ fn the_preview_frame_hugs_a_wide_picture(cx: &mut TestAppContext) {
         "no taller than the picture: {dragged:?}"
     );
     assert!(saved_split(cx).is_some(), "the dragged share is saved");
+}
+
+/// #2559: a picture smaller than the pane is drawn at its own size, a pixel of it on each of the
+/// screen's, in the middle of the frame; a larger one is still fitted to the pane.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_small_picture_is_not_blown_up_in_the_pane(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\art", vec![file("big.png", 120), file("icon.png", 120)]);
+    fs.set_content(Path::new(r"C:\art\big.png"), png_bytes(900, 900));
+    fs.set_content(Path::new(r"C:\art\icon.png"), png_bytes(64, 48));
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\art");
+    wait_until(cx, &view, "load", loaded(r"C:\art"));
+    open_pane(&view, cx, (1200., 900.));
+    let drawn = |cx: &mut VisualTestContext| {
+        settle(cx, "the picture is drawn", |cx| {
+            cx.debug_bounds("preview-picture").is_some()
+        });
+        // The frame's height is known once it was laid out.
+        for _ in 0..2 {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
+        (
+            cx.debug_bounds("preview-picture").expect("picture"),
+            cx.debug_bounds("preview-frame").expect("frame"),
+        )
+    };
+    let near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.);
+
+    cx.simulate_keystrokes("down");
+    wait_until_app(cx, &view, "big", |v, cx| {
+        image_size(v, cx) == Some((900, 900))
+    });
+    let (picture, frame) = drawn(cx);
+    assert!(near(picture.size.height, frame.size.height), "{picture:?}");
+
+    cx.simulate_keystrokes("down");
+    wait_until_app(cx, &view, "icon", |v, cx| {
+        image_size(v, cx) == Some((64, 48))
+    });
+    let (picture, frame) = drawn(cx);
+    let scale = cx.update(|window, _| window.scale_factor());
+    assert!(near(picture.size.width, px(64. / scale)), "{picture:?}");
+    assert!(near(picture.size.height, px(48. / scale)), "{picture:?}");
+    assert!(
+        near(picture.center().x, frame.center().x) && near(picture.center().y, frame.center().y),
+        "{picture:?} in {frame:?}"
+    );
 }
 
 /// A gzip file with one stored (uncompressed) deflate block: valid, and built by hand so the

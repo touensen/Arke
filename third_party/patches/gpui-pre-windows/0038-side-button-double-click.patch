@@ -1,0 +1,30 @@
+Arke: a quick second press of a mouse side button (`WM_XBUTTONDBLCLK`) is a press like the first, not left to `DefWindowProc`, which also made it a `WM_APPCOMMAND` and stepped twice.
+
+diff --git a/src/events.rs b/src/events.rs
+index 4672c04a5eb74882a6b9e4f9d4c250cb9c81be98..9a2a9fbdc5ae35552a7838f9bb1023103a685389 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -156,7 +156,10 @@ impl WindowsWindowInner {
+             WM_LBUTTONDOWN => self.handle_mouse_down_msg(handle, MouseButton::Left, lparam),
+             WM_RBUTTONDOWN => self.handle_mouse_down_msg(handle, MouseButton::Right, lparam),
+             WM_MBUTTONDOWN => self.handle_mouse_down_msg(handle, MouseButton::Middle, lparam),
+-            WM_XBUTTONDOWN => {
++            // Arke: the second press of a quick pair arrives as a double click, which is a second
++            // single press here (as for the other buttons; GPUI counts clicks itself). Left to
++            // `DefWindowProc` it became a `WM_APPCOMMAND` as well, and one press stepped twice.
++            WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => {
+                 self.handle_xbutton_msg(handle, wparam, lparam, Self::handle_mouse_down_msg)
+             }
+             WM_LBUTTONUP => self.handle_mouse_up_msg(handle, MouseButton::Left, lparam),
+diff --git a/src/ui_activity.rs b/src/ui_activity.rs
+index 50f07e6969a603b5c734c64e57a5dbcb08292282..e47e5b5a931e5182af71b15a8eb0489e76933a1a 100644
+--- a/src/ui_activity.rs
++++ b/src/ui_activity.rs
+@@ -149,6 +149,7 @@ pub fn message_name(message: u32) -> Option<&'static str> {
+         WM_MBUTTONUP => "WM_MBUTTONUP",
+         WM_XBUTTONDOWN => "WM_XBUTTONDOWN",
+         WM_XBUTTONUP => "WM_XBUTTONUP",
++        WM_XBUTTONDBLCLK => "WM_XBUTTONDBLCLK",
+         WM_CAPTURECHANGED => "WM_CAPTURECHANGED",
+         WM_MOUSEWHEEL => "WM_MOUSEWHEEL",
+         WM_MOUSEHWHEEL => "WM_MOUSEHWHEEL",

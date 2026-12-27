@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Removing Arke from this PC: Settings > About > "Remove Arke from this PC", or
 //! `arke --uninstall [--keep-settings] [--quiet] [--dry-run]` for package managers and scripts.
 //!
@@ -117,7 +121,7 @@ impl Machine {
                 .filter(|p| p.is_absolute())
         };
         let sandbox = std::env::var_os(SANDBOX_ENV).is_some();
-        let exe = std::env::current_exe().ok()?;
+        let exe = crate::paths::own_exe().ok()?;
         let appdata = env("APPDATA");
         // A shortcut that is missing or starts this exe is this copy's to remove.
         let ours = |link: PathBuf| {
@@ -688,7 +692,7 @@ fn wait_for_exit(pid: u32) {
 }
 
 /// A message box from this windowless process. Returns whether the user chose Yes (or OK).
-fn message_box(text: &str, ask: bool, warning: bool) -> bool {
+pub(crate) fn message_box(text: &str, ask: bool, warning: bool) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
         IDOK, IDYES, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND,
         MB_YESNO, MessageBoxW,
@@ -783,7 +787,7 @@ pub(crate) fn start_from_app(keep_settings: bool) -> std::io::Result<()> {
     if cfg!(test) {
         return Err(std::io::Error::other("tests never remove Arke"));
     }
-    let exe = std::env::current_exe()?;
+    let exe = crate::paths::own_exe()?;
     if crate::update::installed_by_setup()
         && let Some(dir) = exe.parent()
     {

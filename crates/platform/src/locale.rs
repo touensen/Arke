@@ -1,56 +1,23 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Which of Arke's languages a system locale stands for: the same rules on every system, fed the
-//! locale names each system reports.
+//! locale names each system reports. Which names stand for which language is in `arke_lang`.
 
-/// The locale of Arke's for a system locale name (`zh-HK`, `de-AT`, `pt_PT`): Traditional
-/// Chinese ones (TW, HK, MO, Hant) map to zh-TW, other Chinese ones (CN, SG, Hans, plain zh) to
-/// zh-CN, Japanese, German, Spanish and Portuguese ones to ja, de, es and pt-BR, Russian, French,
-/// Korean and Thai ones to ru, fr, ko and th, everything else to English.
-pub(crate) fn locale_for(system: &str) -> &'static str {
-    let lower = system.to_ascii_lowercase();
-    // Traditional first: "zh-Hant-CN" style names would otherwise look Simplified.
-    if lower.starts_with("zh-tw")
-        || lower.starts_with("zh-hk")
-        || lower.starts_with("zh-mo")
-        || lower.contains("hant")
-    {
-        "zh-TW"
-    } else if lower == "zh" || lower.starts_with("zh-") || lower.starts_with("zh_") {
-        // zh-CN, zh-SG, zh-Hans-*, and plain zh default to Simplified.
-        "zh-CN"
-    } else if is_language(&lower, "ja") {
-        "ja"
-    } else if is_language(&lower, "de") {
-        "de"
-    } else if is_language(&lower, "es") {
-        "es"
-    } else if is_language(&lower, "pt") {
-        // Portugal's Portuguese reads Brazilian text far better than English.
-        "pt-BR"
-    } else if is_language(&lower, "ru") {
-        "ru"
-    } else if is_language(&lower, "fr") {
-        // fr-CA, fr-BE, fr-CH and the other regions read the same French.
-        "fr"
-    } else if is_language(&lower, "ko") {
-        "ko"
-    } else if is_language(&lower, "th") {
-        "th"
-    } else {
-        "en"
-    }
-}
-
-/// Whether the lower-case locale name is `code` itself or one of its regions (`de`, `de-AT`).
-pub(crate) fn is_language(lower: &str, code: &str) -> bool {
-    lower
-        .strip_prefix(code)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', '_']))
-}
-
-/// [`locale_for`], but `None` for a language Arke has no locale for (it would read as English).
+/// The locale of Arke's for a system locale name (`zh-HK`, `de-AT`, `pt_PT`), or `None` for a
+/// language Arke has no texts in. The rules (Traditional Chinese for TW, HK, MO and Hant,
+/// Simplified for the other Chinese ones, Portugal's Portuguese as Brazilian) are the entries of
+/// [`arke_lang::LANGS`].
 pub(crate) fn display_locale_for(name: &str) -> Option<&'static str> {
-    let locale = locale_for(name);
-    (locale != "en" || is_language(&name.to_ascii_lowercase(), "en")).then_some(locale)
+    arke_lang::for_system(name).map(|lang| lang.code)
+}
+
+/// [`display_locale_for`], with English for a language Arke has no texts in, as the systems'
+/// `system_locale` has it.
+#[cfg(test)]
+fn locale_for(system: &str) -> &'static str {
+    display_locale_for(system).unwrap_or(arke_lang::FALLBACK)
 }
 
 /// Locale text is laid out in for UI language `ui` on a system whose user locale is `system`
@@ -63,16 +30,13 @@ pub(crate) fn display_locale_for(name: &str) -> Option<&'static str> {
 /// a Hong Kong system). Other UI languages keep the system's: the file names on it are most
 /// likely written in its language.
 pub fn text_locale(ui: &str, system: &str) -> Option<&'static str> {
-    let lower = system.to_ascii_lowercase();
-    let (own, same) = match ui {
-        "zh-TW" => ("zh-TW", locale_for(system) == "zh-TW"),
-        // A bare `zh` names no script, so it doesn't count as Simplified here.
-        "zh-CN" => ("zh-CN", locale_for(system) == "zh-CN" && lower != "zh"),
-        "ja" => ("ja-JP", is_language(&lower, "ja")),
-        "ko" => ("ko-KR", is_language(&lower, "ko")),
-        _ => return None,
-    };
-    (!same).then_some(own)
+    let lang = arke_lang::find(ui)?;
+    let own = lang.text_locale?;
+    // The system's own locale is of this language, with a region or script it keeps. A bare
+    // language says no script where the entry says so (`zh`).
+    let has_region = system.contains(['-', '_']);
+    let same = arke_lang::for_system(system) == Some(lang) && (own.bare_counts || has_region);
+    (!same).then_some(own.tag)
 }
 
 #[cfg(test)]
@@ -84,7 +48,12 @@ mod tests {
         assert_eq!(display_locale_for("en-US"), Some("en"));
         assert_eq!(display_locale_for("zh-TW"), Some("zh-TW"));
         assert_eq!(display_locale_for("fr-FR"), Some("fr"));
-        assert_eq!(display_locale_for("it-IT"), None);
+        assert_eq!(display_locale_for("vi-VN"), Some("vi"));
+        assert_eq!(display_locale_for("it-IT"), Some("it"));
+        assert_eq!(display_locale_for("it-CH"), Some("it"));
+        assert_eq!(display_locale_for("pl-PL"), Some("pl"));
+        assert_eq!(display_locale_for("uk-UA"), Some("uk"));
+        assert_eq!(display_locale_for("nl-NL"), None);
     }
 
     /// A CJK UI language lays text out in its own locale, unless the system's is already of that
@@ -122,6 +91,22 @@ mod tests {
             for system in ["en-US", "zh-TW", "zh-CN", "ja-JP", "ko-KR"] {
                 assert_eq!(text_locale(ui, system), None, "{ui} on {system}");
             }
+        }
+    }
+
+    /// Every entry of the list works through the three functions: its code is its own locale,
+    /// and its text locale is the entry's, for a system that isn't of its language.
+    #[test]
+    fn every_language_of_the_list_is_mapped() {
+        for lang in arke_lang::LANGS {
+            assert_eq!(locale_for(lang.code), lang.code);
+            assert_eq!(display_locale_for(lang.code), Some(lang.code));
+            assert_eq!(
+                text_locale(lang.code, "xx-XX"),
+                lang.text_locale.map(|own| own.tag),
+                "{}",
+                lang.code
+            );
         }
     }
 

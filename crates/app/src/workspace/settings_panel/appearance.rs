@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Settings › Appearance: the theme (three tiles and the dark style under them), the accent's
 //! swatches, the window background (material and tint in one card) and the background image,
 //! then the font, the interface's size and the list's density. The page's own state is the
@@ -15,18 +19,16 @@ use gpui::{
 use rust_i18n::t;
 
 use super::rows::{
-    OptionFont, Ui, card, choice, choice_with, expander, row, row_over, set, sub_row, sub_row_with,
-    text_button,
+    OptionFont, Ui, card, choice, choice_with, expander, readable, row, row_over, set, sub_row,
+    sub_row_with, text_button,
 };
-use super::tiles::{
-    Held, THEME_TILE, mode_tiles, pick, radio_group, swatch, swatch_ring, swatch_size,
-};
+use super::tiles::{Held, THEME_TILE, mode_tiles, pick, radio_group, swatch, swatch_size};
 use super::{Browse, Page, SettingsEvent, SettingsPanel};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::keynav::KeyStop as _;
 use crate::settings::{
-    Accent, DarkShade, Density, Material, Settings, SettingsStore, ThemeMode, Tint,
+    Accent, DarkShade, Density, FileIcons, Material, Settings, SettingsStore, ThemeMode, Tint,
 };
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
@@ -62,25 +64,54 @@ pub(super) fn theme(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement 
     )
 }
 
-/// The dark themes: near-black, and the gray of Arke 0.4.
-pub(super) fn dark_style_options() -> [(DarkShade, Cow<'static, str>); 2] {
+/// The dark themes: near-black, the gray of Arke 0.4, and pure black.
+pub(super) fn dark_style_options() -> [(DarkShade, Cow<'static, str>); 3] {
     [
         (DarkShade::Black, t!("settings.theme_dark")),
         (DarkShade::Gray, t!("settings.theme_gray")),
+        (DarkShade::Pure, t!("settings.theme_pure_black")),
     ]
 }
 
 /// Which dark theme Dark and System use. It can be picked with Light too (for System later), and
-/// then says when it applies.
+/// then says when it applies; pure black says what it leaves out.
 pub(super) fn dark_style(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let note = if p.s.theme == ThemeMode::Light {
+        Some(t!("settings.dark_style_note"))
+    } else {
+        (p.s.dark_shade == DarkShade::Pure).then(|| t!("settings.pure_black_note"))
+    };
     sub_row_with(
         t!("settings.dark_style"),
-        (p.s.theme == ThemeMode::Light).then(|| t!("settings.dark_style_note")),
+        note,
         choice(
             "dark-style",
             &dark_style_options(),
             p.s.dark_shade,
             |st, v| st.dark_shade = v,
+            p.ui,
+        ),
+    )
+}
+
+pub(super) fn file_icons_options() -> [(FileIcons, Cow<'static, str>); 2] {
+    [
+        (FileIcons::Arke, Cow::Borrowed("Arke")),
+        (FileIcons::System, t!("settings.file_icons_system")),
+    ]
+}
+
+/// Whose icons files, folders and drives have (#500).
+pub(super) fn file_icons(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Folder,
+        t!("settings.file_icons"),
+        Some(t!("settings.file_icons_desc")),
+        choice(
+            "file-icons",
+            &file_icons_options(),
+            p.s.file_icons,
+            |st, v| st.file_icons = v,
             p.ui,
         ),
     )
@@ -196,6 +227,70 @@ pub(super) fn font(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     font_card(p.s, &p.panel.fonts, p.ui)
 }
 
+/// The weights ordinary text can have in the chosen font (#1408): the font's own, up to the
+/// weight of emphasized text.
+fn text_weights(p: &Page<'_>) -> Vec<(u16, Cow<'static, str>)> {
+    p.panel
+        .font_weights
+        .1
+        .iter()
+        .filter(|(weight, _)| *weight <= theme::TEXT_WEIGHT_MAX)
+        .map(|(weight, name)| {
+            let name = if name.is_empty() {
+                weight.to_string()
+            } else {
+                name.clone()
+            };
+            (*weight, Cow::Owned(name))
+        })
+        .collect()
+}
+
+/// Whether the font leaves a choice of weight.
+pub(super) fn has_text_weights(p: &Page<'_>) -> bool {
+    text_weights(p).len() > 1
+}
+
+pub(super) fn font_weight(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let options = text_weights(p);
+    // A weight the font doesn't have is drawn in its nearest one.
+    let drawn = options
+        .iter()
+        .map(|(weight, _)| *weight)
+        .min_by_key(|weight| weight.abs_diff(p.s.font_weight))
+        .unwrap_or(p.s.font_weight);
+    sub_row(
+        t!("settings.font_weight"),
+        choice(
+            "font-weight",
+            &options,
+            drawn,
+            |st, v| st.font_weight = v,
+            p.ui,
+        ),
+    )
+}
+
+/// The text's size alone (#329, #1413): the system's, or one chosen here.
+pub(super) fn text_size(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let system = t!(
+        "settings.text_size_system",
+        percent = theme::system_text_size_pct()
+    );
+    let mut options = vec![(None, system)];
+    options.extend(theme::TEXT_SIZES.map(|pct| (Some(pct), Cow::Owned(format!("{pct}%")))));
+    sub_row(
+        t!("settings.text_size"),
+        choice(
+            "text-size",
+            &options,
+            p.s.text_size,
+            |st, v| st.text_size = v,
+            p.ui,
+        ),
+    )
+}
+
 /// The interface's size; the list's density is a line under it (#230).
 pub(super) fn ui_scale(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     card(
@@ -250,10 +345,6 @@ const BACKDROP_THUMB_PX: u32 = 320;
 fn slider_w() -> gpui::Pixels {
     crate::theme::scaled_px(240.)
 }
-
-/// Hue strip step in degrees and number of steps.
-const HUE_STEP: f32 = 10.;
-const HUE_STEPS: usize = 36;
 
 /// Accent color for the hex input; defaults to Arke orange.
 pub(super) fn accent_color(accent: Accent) -> u32 {
@@ -377,13 +468,8 @@ fn accent_body(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
 /// is a color of the user's own.
 fn custom_swatch(open: bool, picked: bool, cx: &mut Context<SettingsPanel>) -> AnyElement {
     let label = t!("settings.custom").into_owned();
-    // Hues, as the strip it opens.
-    let hues = gpui::linear_gradient(
-        135.,
-        gpui::linear_color_stop(theme::accent_preview(theme::accent_from_hue(30.)), 0.),
-        gpui::linear_color_stop(theme::accent_preview(theme::accent_from_hue(270.)), 1.),
-    );
-    let dot = div()
+    let hues = crate::components::hues(theme::accent_preview);
+    let dot = crate::components::swatch_dot(swatch_size(), hues)
         .id(CUSTOM)
         .debug_selector(|| CUSTOM.to_owned())
         .a11y(gpui::Role::Button, label.clone())
@@ -391,16 +477,9 @@ fn custom_swatch(open: bool, picked: bool, cx: &mut Context<SettingsPanel>) -> A
             this.toggle_card(CUSTOM, cx);
         })
         .key_stop()
-        .size(swatch_size())
-        .flex_none()
-        .rounded(theme::R_FULL)
-        .border_1()
-        .border_color(theme::line_strong())
-        .bg(hues)
-        .cursor_pointer()
         .tooltip(crate::workspace::tooltip(label))
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_card(CUSTOM, cx)));
-    swatch_ring(picked, dot.into_any_element()).into_any_element()
+    crate::components::swatch_ring(picked, dot.into_any_element()).into_any_element()
 }
 
 /// The custom accent: the hue strip and the `#RRGGBB` code.
@@ -408,7 +487,7 @@ fn custom_editor(input: &Entity<TextInput>, window: &Window, cx: &App) -> AnyEle
     // A short code beside the strip: a field at a small button's height and text size.
     let code = crate::components::field(input, window, cx)
         .debug_selector(|| "accent-code".to_owned())
-        .w(crate::theme::scaled_px(96.))
+        .w(crate::theme::width_for_text(96.))
         .h(theme::h_ctl_sm())
         .text_size(theme::fs_12());
     div()
@@ -482,6 +561,8 @@ fn font_card(s: &Settings, fonts: &std::rc::Rc<Vec<SharedString>>, ui: &Ui) -> A
             move |ix: usize, cx| {
                 let fonts = Rc::clone(&fonts);
                 set(cx, move |st| {
+                    // The weight was chosen among the other font's.
+                    st.font_weight = Settings::default().font_weight;
                     if ix == 0 {
                         st.font.clear();
                     } else if let Some(name) = fonts.get(ix - 1) {
@@ -527,7 +608,7 @@ fn background_summary(s: &Settings, page: &SettingsPanel) -> AnyElement {
         }))
         .child(
             div()
-                .max_w(crate::theme::scaled_px(220.))
+                .max_w(crate::theme::width_for_text(220.))
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
@@ -641,7 +722,7 @@ fn background_body(
                     div()
                         .text_size(theme::fs_12())
                         .text_color(theme::text_subtle())
-                        .child(t!("settings.background_hint").into_owned()),
+                        .child(readable(t!("settings.background_hint").into_owned())),
                 ),
         );
     let opacity = s.background_opacity.min(100);
@@ -734,7 +815,7 @@ fn background_body(
                         .child(opacity_slider(opacity, Rc::clone(&page.slider_drag)))
                         .child(
                             div()
-                                .w(crate::theme::scaled_px(40.))
+                                .w(crate::theme::width_for_text(40.))
                                 .text_color(theme::text_muted())
                                 .child(format!("{opacity}%")),
                         ),
@@ -833,20 +914,10 @@ fn accent_name(name: &str) -> Cow<'static, str> {
 
 /// Hue strip: 36 cells, click to pick that hue.
 fn hue_strip() -> impl IntoElement {
-    div()
-        .flex()
-        .rounded(theme::R_FULL)
-        .overflow_hidden()
-        .children((0..HUE_STEPS).map(|ix| {
-            let color = theme::accent_from_hue(ix as f32 * HUE_STEP);
-            div()
-                .id(("accent-hue", ix))
-                .w(crate::theme::scaled_px(8.))
-                .h(crate::theme::scaled_px(16.))
-                .bg(theme::accent_preview(color))
-                .cursor_pointer()
-                .on_click(move |_, _, cx| set(cx, |s| s.accent = Accent::Color(color)))
-        }))
+    crate::components::hue_strip("accent-hue", theme::accent_preview, |color, _, cx| {
+        set(cx, |s| s.accent = Accent::Color(color));
+    })
+    .w(theme::scaled_px(288.))
 }
 
 impl SettingsPanel {

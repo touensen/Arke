@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The frames text boxes sit in: a form's field and a search box.
 //!
 //! These return the styled `div`: the caller puts the [`TextInput`] (and a search box's icon and

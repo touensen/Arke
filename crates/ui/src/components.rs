@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Reusable controls drawn the way Arke draws them everywhere: buttons, icon buttons, links,
 //! toggles, switches, checkboxes, cards, menu rows, a dropdown's list, dialogs and their buttons,
 //! the segmented control, keycaps and the frames of text boxes.
@@ -22,26 +26,30 @@ pub mod dialog;
 pub mod dialog_buttons;
 pub mod dropdown;
 pub mod field;
+pub mod hue_strip;
 pub mod icon_button;
 pub mod keycap;
 pub mod link;
 pub mod menu_row;
 pub mod segmented;
+pub mod swatch;
 pub mod switch;
 pub mod toggle;
 
 pub use button::{Button, ButtonSize, ButtonVariant, uac_shield};
 pub use card::Card;
-pub use checkbox::{CheckState, Checkbox};
+pub use checkbox::{CheckState, Checkbox, check_box};
 pub use dialog::{Dialog, DialogWidth, SnapToDefault, error_line, set_snap_to_default};
 pub use dialog_buttons::DialogButtons;
-pub use dropdown::{Dropdown, DropdownOption, dropdown_divider};
+pub use dropdown::{Dropdown, DropdownOption, dropdown_button, dropdown_divider};
 pub use field::{field, field_frame, search_field, search_frame};
+pub use hue_strip::hue_strip;
 pub use icon_button::{IconButton, IconButtonSize};
 pub use keycap::Keycap;
 pub use link::Link;
 pub use menu_row::MenuRow;
 pub use segmented::{Segmented, segment, segment_radius};
+pub use swatch::{SWATCH_RING, hues, swatch_dot, swatch_ring};
 pub use switch::Switch;
 pub use toggle::Toggle;
 

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The background service on Linux: what changed on the local disks, kept from boot on, so Arke's
 //! whole-computer index takes in changes made while Arke was closed, as with Windows' USN journal.
 //!

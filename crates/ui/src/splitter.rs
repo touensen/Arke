@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The dividers that are dragged to size things: the sidebar's edge, the line between its places
 //! and its tabs, the split view's gutter, the Details column dividers, the column view's divider,
 //! and the preview pane's edge and the boundary inside it.

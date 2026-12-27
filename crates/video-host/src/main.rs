@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! `arke-video-host`: Arke's video host on Linux, a program of its own next to `arke`.
 //!
 //! - With no arguments, it plays the videos Arke's Quick Look asks for with GStreamer (#37),

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Text search inside files (`content:` in the search box, see [`crate::index_query`]).
 //!
 //! - Only text-like files are read: known binary types are skipped by extension, and the first

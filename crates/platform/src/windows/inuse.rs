@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Which programs have a file or folder open, so a failed delete can say "open in Word (PID 1234)"
 //! instead of "access denied", like PowerToys File Locksmith.
 //!

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! A file's type as a MIME type (`image/png`), as the freedesktop shared-mime-info database
 //! names it: from its name (`globs2`); when the name says nothing or not enough (no rule,
 //! several equal ones, "bytes"), from its first bytes by the content rules (`magic`), else

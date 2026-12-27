@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Files on the clipboard with delayed rendering.
 //!
 //! Copy and cut used to build a shell data object, which parses every path
@@ -13,6 +17,15 @@
 //! For paths on a network share, where parsing can take seconds, the ID list is made ahead of time,
 //! right after the files are on the clipboard, so another program's paste doesn't wait for it. Never
 //! before: until then a paste would get what was copied earlier.
+//!
+//! Other programs wait on this thread (#1888): one that takes the clipboard (a copy anywhere, a
+//! Remote Desktop connection passing on what was copied in the session) can't go on until the old
+//! owner was told (`WM_DESTROYCLIPBOARD`, sent and waited for), and one that pastes waits for its
+//! render. So the thread stays out of EcoQoS, which the process is in while it waits in the
+//! background; it answers such messages between the paths while it makes an ID list
+//! ([`answer_sent_messages`]); and it never holds the clipboard open while it makes one. Once
+//! Arke's last window closes, what was promised is made and put there ([`render_all_soon`]), so
+//! the clipboard no longer depends on a process in the background.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -20,6 +33,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use parking_lot::Mutex;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::{
     EmptyClipboard, GetClipboardOwner, GetClipboardSequenceNumber, RegisterClipboardFormatW,
@@ -28,9 +42,10 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::CF_HDROP;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG,
-    PostMessageW, RegisterClassW, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
-    WM_DESTROYCLIPBOARD, WM_RENDERALLFORMATS, WM_RENDERFORMAT, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG, PM_NOREMOVE,
+    PM_QS_SENDMESSAGE, PeekMessageW, PostMessageW, RegisterClassW, TranslateMessage,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_DESTROYCLIPBOARD, WM_RENDERALLFORMATS,
+    WM_RENDERFORMAT, WNDCLASSW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -122,10 +137,10 @@ impl Payload {
         self.ids_given |= format == Format::IdList;
     }
 
-    /// What makes the ID list ahead of time: the builder and the paths; `None` when it isn't to be,
-    /// or was made.
-    fn ids_to_make(&self) -> Option<(IdListBuilder, Vec<PathBuf>)> {
-        (self.ids_ahead && matches!(self.ids, Ids::NotMade))
+    /// What makes the ID list ahead of time: the builder and the paths; `None` when it isn't to be
+    /// (only a server's files' are, unless `all`), or was made.
+    fn ids_to_make(&self, all: bool) -> Option<(IdListBuilder, Vec<PathBuf>)> {
+        ((self.ids_ahead || all) && matches!(self.ids, Ids::NotMade))
             .then(|| (Rc::clone(&self.build_ids), self.paths.clone()))
     }
 
@@ -202,6 +217,92 @@ fn format_id(format: Format) -> u32 {
 /// same shape as [`super::drag::drag_data_object`] gives a drag. `None` as soon as `go_on` says no,
 /// or if a path can't be parsed.
 fn ids_for_paths(paths: &[PathBuf], go_on: &dyn Fn() -> bool) -> Option<Vec<u8>> {
+    if let Some(folder) = super::drag::common_parent(paths) {
+        match ids_in_folder(folder, paths, go_on) {
+            Some(bytes) => return Some(bytes),
+            None if !go_on() => return None,
+            // A name the folder can't parse: each whole path, as before.
+            None => {}
+        }
+    }
+    ids_by_whole_paths(paths, go_on)
+}
+
+/// [`ids_for_paths`] for items that share `folder`: the folder parsed once, then each item by its
+/// name in it. Parsing each whole path asks about every folder on the way again, for every item
+/// (20,000 files in one folder took 35 s so on a PC with real-time antivirus). The same IDs: the
+/// folder's, and each item's one-level ID in it. `None` if told to stop or a name can't be parsed.
+fn ids_in_folder(
+    folder: &std::path::Path,
+    paths: &[PathBuf],
+    go_on: &dyn Fn() -> bool,
+) -> Option<Vec<u8>> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+    use windows::Win32::UI::Shell::{
+        ILGetSize, IShellFolder, SHGetDesktopFolder, SHParseDisplayName,
+    };
+    use windows::core::HSTRING;
+    /// An ID list the shell allocated, freed on drop.
+    struct Id(*mut ITEMIDLIST);
+    impl Drop for Id {
+        fn drop(&mut self) {
+            // SAFETY: allocated with CoTaskMemAlloc by the shell (SHParseDisplayName,
+            // ParseDisplayName); freed once.
+            unsafe { CoTaskMemFree(Some(self.0.cast_const().cast())) };
+        }
+    }
+    impl Id {
+        fn bytes(&self) -> Vec<u8> {
+            // SAFETY: a valid, zero-terminated list, alive while its bytes are copied.
+            let size = unsafe { ILGetSize(Some(self.0.cast_const())) } as usize;
+            // SAFETY: ILGetSize gave the list's length with the terminator.
+            unsafe { std::slice::from_raw_parts(self.0.cast::<u8>(), size) }.to_vec()
+        }
+    }
+    let mut id = std::ptr::null_mut();
+    // SAFETY: the name is NUL-terminated; id is an out variable, owned right after on success.
+    unsafe {
+        SHParseDisplayName(
+            &HSTRING::from(folder.as_os_str()),
+            None,
+            &raw mut id,
+            0,
+            None,
+        )
+    }
+    .ok()?;
+    let folder_id = Id(id);
+    // SAFETY: no arguments; COM is up on the owner thread.
+    let desktop = unsafe { SHGetDesktopFolder() }.ok()?;
+    // SAFETY: the desktop folder binds any absolute ID list; folder_id lives through the call.
+    let shell_folder: IShellFolder =
+        unsafe { desktop.BindToObject(folder_id.0.cast_const(), None) }.ok()?;
+    let mut items = Vec::with_capacity(paths.len());
+    for path in paths {
+        if !go_on() {
+            return None;
+        }
+        let mut child = std::ptr::null_mut();
+        // SAFETY: the name is NUL-terminated; child is a valid out pointer, owned right after.
+        unsafe {
+            shell_folder.ParseDisplayName(
+                HWND::default(),
+                None,
+                &HSTRING::from(path.file_name()?),
+                None,
+                &raw mut child,
+                std::ptr::null_mut(),
+            )
+        }
+        .ok()?;
+        items.push(Id(child).bytes());
+    }
+    Some(cida_bytes(&folder_id.bytes(), &items))
+}
+
+/// [`ids_for_paths`] by parsing each whole path.
+fn ids_by_whole_paths(paths: &[PathBuf], go_on: &dyn Fn() -> bool) -> Option<Vec<u8>> {
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{
@@ -306,6 +407,23 @@ impl Owner {
 
 static OWNER: OnceLock<Option<Owner>> = OnceLock::new();
 
+/// The files the owner window put on the clipboard, until another program replaces them.
+static GIVEN: Mutex<Option<ClipboardFiles>> = Mutex::new(None);
+
+/// The files Arke put on the clipboard, while its owner window still owns it: what Arke's own paste
+/// takes without opening the clipboard. A program that asks for a promised format holds the
+/// clipboard open until it is rendered (the ID list of 20,000 files took 35 s on a PC with
+/// real-time antivirus), and a paste that tried to open it meanwhile failed as busy. `None` once
+/// another program put something there: emptying the clipboard made it the owner.
+pub(super) fn own_files() -> Option<ClipboardFiles> {
+    let owner = OWNER.get()?.as_ref()?;
+    // SAFETY: only asks which window owns the clipboard; it isn't opened.
+    if unsafe { GetClipboardOwner() }.ok()? != owner.window() {
+        return None;
+    }
+    GIVEN.lock().clone()
+}
+
 fn owner() -> Option<&'static Owner> {
     OWNER
         .get_or_init(|| {
@@ -334,6 +452,9 @@ fn current() -> Option<Rc<RefCell<Payload>>> {
 
 /// The owner thread: COM, the window, and messages until the process ends.
 fn owner_main(ready: &flume::Sender<Option<Owner>>) {
+    // Other programs wait for its answers, also while Arke waits in the background (#1888). It
+    // sleeps until they ask, so this costs nothing meanwhile.
+    crate::windows::opt_out_of_ecoqos("clipboard owner");
     let Ok(_com) = Com::init() else {
         let _ = ready.send(None);
         return;
@@ -407,6 +528,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_DESTROYCLIPBOARD => {
             STATE.with(|s| *s.borrow_mut() = None);
+            *GIVEN.lock() = None;
             LRESULT(0)
         }
         WM_APP => {
@@ -438,25 +560,52 @@ fn drain(hwnd: HWND) {
                 let _ = reply.send(());
             }
             Ok(Request::Run(job)) => job(),
-            Err(_) if make_ids_ahead(&|| queue.is_empty()) => {}
+            Err(_) if make_ids_ahead(false, &|| queue.is_empty()) => {}
             Err(_) => break,
         }
     }
     DRAINING.set(false);
 }
 
-/// Makes the ID list of the files on the clipboard if it is to be made ahead of time, while `go_on`
-/// says so. `false` when there was nothing to make.
-fn make_ids_ahead(go_on: &dyn Fn() -> bool) -> bool {
+/// Answers the messages other threads and programs sent this thread and wait for, without taking
+/// any message that was posted. Called between the paths while an ID list is made, which takes
+/// seconds for many files or a server's: meanwhile a program that takes the clipboard waits for
+/// `WM_DESTROYCLIPBOARD`, and one that pastes for `WM_RENDERFORMAT` (#1888).
+fn answer_sent_messages() {
+    let mut msg = MSG::default();
+    // Its result says whether a posted message is waiting, which is left for the message loop.
+    // SAFETY: msg is a valid out buffer; with PM_NOREMOVE nothing is taken from the queue, and
+    // PM_QS_SENDMESSAGE handles only the messages sent to this thread's windows.
+    let _ = unsafe { PeekMessageW(&raw mut msg, None, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE) };
+}
+
+/// Whether `payload` is still what the clipboard holds and its ID list isn't made yet: a message
+/// answered while it was being made may have replaced it (another program took the clipboard) or
+/// made the list itself (a paste asked for it).
+fn still_to_make(payload: &Rc<RefCell<Payload>>) -> bool {
+    current().is_some_and(|now| Rc::ptr_eq(&now, payload))
+        && payload
+            .try_borrow()
+            .is_ok_and(|p| matches!(p.ids, Ids::NotMade))
+}
+
+/// Makes the ID list of the files on the clipboard if it is to be made ahead of time (or `all`:
+/// whatever the files), while `go_on` says so. Sent messages are answered between the paths. `false`
+/// when there was nothing to make.
+fn make_ids_ahead(all: bool, go_on: &dyn Fn() -> bool) -> bool {
     let Some(payload) = current() else {
         return false;
     };
-    let Some((build, paths)) = payload.borrow().ids_to_make() else {
+    let Some((build, paths)) = payload.borrow().ids_to_make(all) else {
         return false;
     };
+    let wanted = || {
+        answer_sent_messages();
+        go_on() && still_to_make(&payload)
+    };
     // The payload isn't borrowed meanwhile: a program may ask for the list from in here.
-    let ids = build(&paths, go_on);
-    if ids.is_some() || go_on() {
+    let ids = build(&paths, &wanted);
+    if still_to_make(&payload) && (ids.is_some() || go_on()) {
         payload.borrow_mut().ids = Ids::Made(ids);
     }
     true
@@ -512,6 +661,12 @@ fn set_on_owner(hwnd: HWND, paths: Vec<PathBuf>, cut: bool) -> Result<u32, Platf
         return Err(PlatformError::ClipboardEmpty);
     }
     let ahead = paths.iter().any(|p| crate::windows::is_network_path(p));
+    // Known again only once they are on the clipboard.
+    *GIVEN.lock() = None;
+    let given = ClipboardFiles {
+        paths: paths.clone(),
+        cut,
+    };
     let payload = Payload::new(paths, cut, ahead, Rc::new(ids_for_paths));
     let immediate = payload.immediate();
     let shared = Rc::new(RefCell::new(payload));
@@ -533,6 +688,7 @@ fn set_on_owner(hwnd: HWND, paths: Vec<PathBuf>, cut: bool) -> Result<u32, Platf
         STATE.with(|s| *s.borrow_mut() = None);
     }
     result?;
+    *GIVEN.lock() = Some(given);
     // SAFETY: only reads the sequence number.
     Ok(unsafe { GetClipboardSequenceNumber() })
 }
@@ -562,17 +718,27 @@ fn on_render_format(cf: u32) {
     }
 }
 
-/// Renders the promised formats nobody asked for, while this window still owns the clipboard
-/// (`WM_RENDERALLFORMATS`, or before exit).
+/// Renders the promised formats nobody asked for and puts them on the clipboard, while this window
+/// still owns it (`WM_RENDERALLFORMATS`, before exit, or once Arke waits in the background).
+///
+/// They are made first, with the clipboard closed: the ID list of thousands of files takes
+/// seconds, and every other program that opens the clipboard meanwhile would fail or wait (#1888).
+/// It is opened only to put what was made.
 fn render_pending(hwnd: HWND) {
+    make_ids_ahead(true, &|| true);
     let Some(payload) = current() else {
         return;
     };
     let Ok(mut payload) = payload.try_borrow_mut() else {
         return;
     };
-    let pending = payload.pending();
-    if pending.is_empty() {
+    // Made above, so this is quick.
+    let rendered: Vec<(Format, Vec<u8>)> = payload
+        .pending()
+        .into_iter()
+        .filter_map(|format| payload.render(format).map(|bytes| (format, bytes)))
+        .collect();
+    if rendered.is_empty() {
         return;
     }
     let Ok(_clipboard) = OpenedClipboard::open(Some(hwnd)) else {
@@ -582,15 +748,13 @@ fn render_pending(hwnd: HWND) {
     if unsafe { GetClipboardOwner() }.ok() != Some(hwnd) {
         return;
     }
-    for format in pending {
-        if let Some(bytes) = payload.render(format) {
-            // Rendering before the owner goes away has no caller to report to; the format is
-            // just missing from the clipboard afterwards.
-            match put(format, &bytes) {
-                Ok(()) => payload.given(format),
-                Err(err) => {
-                    log::warn!("clipboard: rendering {format:?} ahead of time failed: {err}");
-                }
+    for (format, bytes) in rendered {
+        // Rendering before the owner goes away has no caller to report to; the format is just
+        // missing from the clipboard afterwards.
+        match put(format, &bytes) {
+            Ok(()) => payload.given(format),
+            Err(err) => {
+                log::warn!("clipboard: rendering {format:?} ahead of time failed: {err}");
             }
         }
     }
@@ -646,6 +810,19 @@ pub(super) fn render_all_now() {
     if owner.send(Request::RenderAll { reply }).is_ok() {
         let _ = answer.recv_timeout(Duration::from_secs(5));
     }
+}
+
+/// Once Arke's last window closed: renders what no program asked for yet, on the owner thread,
+/// without waiting for it. Then a program reading the clipboard while Arke waits in the background
+/// gets every format from the clipboard itself (#1888). Does nothing if Arke never put files on
+/// the clipboard; any thread.
+pub(super) fn render_all_soon() {
+    let Some(Some(owner)) = OWNER.get() else {
+        return;
+    };
+    // Nobody waits for the answer.
+    let (reply, _) = flume::bounded(1);
+    let _ = owner.send(Request::RenderAll { reply });
 }
 
 #[cfg(test)]
@@ -741,15 +918,15 @@ mod tests {
         };
         let (payload, calls) = counted(true, true);
         let payload = own(payload);
-        assert!(make_ids_ahead(&|| false), "look at the queue again");
+        assert!(make_ids_ahead(false, &|| false), "look at the queue again");
         assert!(matches!(payload.borrow().ids, Ids::NotMade));
-        assert!(make_ids_ahead(&|| true));
+        assert!(make_ids_ahead(false, &|| true));
         assert_eq!(
             payload.borrow().pending(),
             [Format::IdList],
             "made, but not on the clipboard"
         );
-        assert!(!make_ids_ahead(&|| true), "nothing is left to make");
+        assert!(!make_ids_ahead(false, &|| true), "nothing is left to make");
         assert_eq!(
             payload.borrow_mut().render(Format::IdList),
             Some(vec![1, 2, 3])
@@ -757,12 +934,86 @@ mod tests {
         assert_eq!(calls.get(), 2, "the one asked for was ready");
 
         let (payload, calls) = counted(false, true);
-        own(payload);
+        let payload = own(payload);
         assert!(
-            !make_ids_ahead(&|| true),
+            !make_ids_ahead(false, &|| true),
             "local files wait to be asked for"
         );
         assert_eq!(calls.get(), 0);
+        // #1888: once Arke waits in the background, they are made too.
+        assert!(make_ids_ahead(true, &|| true));
+        assert_eq!(calls.get(), 1);
+        assert!(matches!(payload.borrow().ids, Ids::Made(Some(_))));
+    }
+
+    /// #1888: while the ID list is made, a program that takes the clipboard (it sends the owner
+    /// `WM_DESTROYCLIPBOARD` and waits) is answered at once, and the list for the files it
+    /// replaced is given up.
+    #[test]
+    fn making_ids_answers_a_program_that_takes_the_clipboard() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Instant;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DestroyWindow, SMTO_NORMAL, SendMessageTimeoutW,
+        };
+
+        let hwnd = create_window().unwrap();
+        let started = Arc::new(AtomicBool::new(false));
+        // Parses "forever", asking whether to go on as the real builder does before each path.
+        let first_asked = Arc::clone(&started);
+        let build: IdListBuilder = Rc::new(move |_, go_on| {
+            first_asked.store(true, Ordering::Release);
+            let until = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < until {
+                if !go_on() {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Some(vec![1])
+        });
+        let payload = Rc::new(RefCell::new(Payload::new(paths(), false, true, build)));
+        STATE.with(|s| *s.borrow_mut() = Some(Rc::clone(&payload)));
+
+        let window = hwnd.0.expose_provenance();
+        let taker = std::thread::spawn(move || {
+            while !started.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let sent = Instant::now();
+            // With a time limit, so a thread that doesn't answer fails the test instead of
+            // hanging it (the test thread joins this one).
+            // SAFETY: the window lives until this thread is joined below; no result is asked.
+            let answered = unsafe {
+                SendMessageTimeoutW(
+                    HWND(std::ptr::with_exposed_provenance_mut(window)),
+                    WM_DESTROYCLIPBOARD,
+                    WPARAM(0),
+                    LPARAM(0),
+                    SMTO_NORMAL,
+                    3000,
+                    None,
+                )
+            };
+            (answered.0 != 0, sent.elapsed())
+        });
+        let began = Instant::now();
+        assert!(make_ids_ahead(false, &|| true));
+        let (answered, waited) = taker.join().unwrap();
+        assert!(answered, "the message was answered");
+        assert!(
+            waited < Duration::from_secs(2),
+            "answered at once: {waited:?}"
+        );
+        assert!(began.elapsed() < Duration::from_secs(8), "given up");
+        assert!(
+            current().is_none(),
+            "the files are no longer on the clipboard"
+        );
+        assert!(matches!(payload.borrow().ids, Ids::NotMade));
+        // SAFETY: the window was created on this thread above.
+        unsafe { DestroyWindow(hwnd) }.unwrap();
     }
 
     #[test]
@@ -845,5 +1096,88 @@ mod tests {
         assert!((word(12) as usize) < bytes.len());
         assert_eq!(ids_for_paths(&[], &|| true), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The paths the items of a CIDA stand for: the folder's ID joined with each item's.
+    fn paths_in(cida: &[u8]) -> Vec<PathBuf> {
+        use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+        use windows::Win32::UI::Shell::{GPFIDL_DEFAULT, ILCombine, ILFree, SHGetPathFromIDListEx};
+        let word = |at: usize| u32::from_le_bytes(cida[at..at + 4].try_into().unwrap()) as usize;
+        // ITEMIDLIST is byte-aligned: a list can start anywhere in the bytes.
+        let id = |ix: usize| cida[word(4 + 4 * ix)..].as_ptr().cast::<ITEMIDLIST>();
+        (1..=word(0))
+            .map(|ix| {
+                // SAFETY: both are whole, zero-terminated lists inside `cida`; the result is a new
+                // list, freed below.
+                let full = unsafe { ILCombine(Some(id(0)), Some(id(ix))) };
+                let mut buf = vec![0u16; 32_768];
+                // SAFETY: full is a valid absolute list; buf is writable for its whole length.
+                let got = unsafe { SHGetPathFromIDListEx(full, &mut buf, GPFIDL_DEFAULT) };
+                // SAFETY: allocated by ILCombine above, freed once.
+                unsafe { ILFree(Some(full.cast_const())) };
+                assert!(got.as_bool(), "item {ix} has a path");
+                let len = buf.iter().position(|&c| c == 0).unwrap();
+                PathBuf::from(String::from_utf16_lossy(&buf[..len]))
+            })
+            .collect()
+    }
+
+    /// Items of one folder get their IDs by name in it: the folder and the items they stand for
+    /// are those of each whole path parsed (the bytes may differ: the shell may reach the folder
+    /// another way, through the user's folder say).
+    #[test]
+    fn ids_by_name_in_the_folder_are_those_of_the_whole_paths() {
+        let tmp = crate::windows::long_tempdir("arke-lazy-ids-");
+        let names = ["a.txt", "b 報告.txt", "sub"];
+        let paths: Vec<PathBuf> = names.iter().map(|n| tmp.path().join(n)).collect();
+        std::fs::write(&paths[0], "a").unwrap();
+        std::fs::write(&paths[1], "b").unwrap();
+        std::fs::create_dir(&paths[2]).unwrap();
+        let _com = Com::init().unwrap();
+        let by_name = ids_in_folder(tmp.path(), &paths, &|| true).unwrap();
+        let whole = ids_by_whole_paths(&paths, &|| true).unwrap();
+        assert_eq!(paths_in(&by_name), paths);
+        assert_eq!(paths_in(&whole), paths);
+        assert_eq!(
+            ids_in_folder(tmp.path(), &paths, &|| false),
+            None,
+            "stops when told to"
+        );
+        let missing = vec![tmp.path().join("not there.txt")];
+        assert_eq!(ids_in_folder(tmp.path(), &missing, &|| true), None);
+    }
+
+    /// Arke's own paste reads the files it put on the clipboard without opening it: a program
+    /// asking for the promised ID list holds the clipboard open until it is rendered, and with
+    /// 20,000 files a paste meanwhile failed as busy (12-18). Once something else is put there,
+    /// the clipboard is read again.
+    #[test]
+    #[ignore = "uses the system clipboard: run by hand"]
+    fn own_files_are_read_while_another_program_holds_the_clipboard() {
+        let files = ClipboardFiles {
+            paths: paths(),
+            cut: true,
+        };
+        let seq = set(&files).unwrap();
+        let (opened_tx, opened) = flume::bounded(1);
+        let (done, done_rx) = flume::bounded::<()>(1);
+        let holder = std::thread::spawn(move || {
+            let held = OpenedClipboard::open(None).unwrap();
+            opened_tx.send(()).unwrap();
+            let _ = done_rx.recv_timeout(Duration::from_secs(10));
+            drop(held);
+        });
+        opened.recv().unwrap();
+        let started = std::time::Instant::now();
+        let (read, read_seq) = super::super::clipboard_files().unwrap().unwrap();
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "it didn't wait for the clipboard"
+        );
+        assert_eq!((read, read_seq), (files, seq));
+        done.send(()).unwrap();
+        holder.join().unwrap();
+        super::super::set_clipboard_text("other").unwrap();
+        assert_eq!(own_files(), None);
     }
 }

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The cards (General, Times, Attributes, where the space goes) and the rows and controls
 //! they are built from.
 
@@ -313,6 +317,12 @@ impl Properties {
                 rows.push(problem_text("props-app-error", e));
             }
         }
+        if let Some(row) = self.sharing_row(cx) {
+            rows.push(row);
+            if let Some(e) = self.share_error.as_ref() {
+                rows.push(problem_text("props-share-error", e));
+            }
+        }
         if let Some(target) = self.loaded.as_ref().and_then(|l| l.target.clone()) {
             rows.push(Self::target_row(
                 "props-target",
@@ -411,7 +421,8 @@ impl Properties {
     }
 
     fn opens_with_row(&self, cx: &mut Context<Self>) -> Option<CardRow> {
-        self.single().filter(|r| !r.entry.is_dir_like())?;
+        self.single()
+            .filter(|r| !r.entry.is_dir_like() && !self.is_archived())?;
         let app = self
             .loaded
             .as_ref()
@@ -435,10 +446,41 @@ impl Properties {
                         .text_color(theme::text())
                         .child(app),
                 )
+                // Only where the system has a chooser to change the default app with.
+                .children(self.services.shell.sets_default_app().then(|| {
+                    button(
+                        "props-change-app",
+                        t!("props.change"),
+                        cx.listener(|this, _: &ClickEvent, window, _| {
+                            this.change_default_app(window);
+                        }),
+                    )
+                }))
+                .into_any_element(),
+            ROW_H + 4.,
+        ))
+    }
+
+    /// A folder of this computer's: whether it is shared on the network, and Windows' window for
+    /// choosing with whom (#2141).
+    fn sharing_row(&self, cx: &mut Context<Self>) -> Option<CardRow> {
+        let shared = self.loaded.as_ref().and_then(|l| l.shared)?;
+        let text = if shared {
+            t!("props.shared")
+        } else {
+            t!("props.not_shared")
+        };
+        Some(field(
+            t!("props.network_sharing").into_owned(),
+            div()
+                .flex()
+                .items_center()
+                .gap(theme::s_8())
+                .child(text_value("props-shared", text.into_owned()))
                 .child(button(
-                    "props-change-app",
-                    t!("props.change"),
-                    cx.listener(|this, _: &ClickEvent, window, _| this.change_default_app(window)),
+                    "props-share",
+                    t!("props.share"),
+                    cx.listener(|this, _: &ClickEvent, window, _| this.share_on_network(window)),
                 ))
                 .into_any_element(),
             ROW_H + 4.,
@@ -646,8 +688,22 @@ impl Properties {
             );
         }
         let lines = view.categories.len().div_ceil(2).max(1) as f32;
+        // The bar and its legend are one stop for the keyboard, read as the whole split: a screen
+        // reader user can't see the bar, and nothing in it was reachable (#1843).
+        let categories = view.categories.clone();
         let mut rows = vec![CardRow {
             element: div()
+                .id("props-space-split")
+                .a11y_lazy(gpui::Role::ListItem, move || {
+                    let parts: Vec<String> = categories
+                        .iter()
+                        .map(|(category, bytes)| {
+                            format!("{} {}", category_name(*category), format_size(*bytes))
+                        })
+                        .collect();
+                    format!("{}: {}", t!("props.space"), parts.join(", "))
+                })
+                .key_stop()
                 .px(theme::s_16())
                 .py(theme::s_12())
                 .flex()
@@ -659,9 +715,14 @@ impl Properties {
             height: 40. + lines * 20.,
         }];
         let biggest = view.largest.first().map_or(1, |(_, b)| (*b).max(1)) as f32;
-        for (name, bytes) in &view.largest {
+        for (ix, (name, bytes)) in view.largest.iter().enumerate() {
+            // Each folder is a stop of its own, read as "name, size".
+            let spoken = format!("{name}, {}", format_size(*bytes));
             rows.push(CardRow {
                 element: div()
+                    .id(("props-space-folder", ix))
+                    .a11y(gpui::Role::ListItem, spoken)
+                    .key_stop()
                     .px(theme::s_16())
                     .py(theme::s_8())
                     .flex()

@@ -2,10 +2,10 @@ Arke's changes to src/virtual_drop.rs. (First export: one patch per file. Regrou
 
 diff --git a/src/virtual_drop.rs b/src/virtual_drop.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b125348f8aa90eeb255f14bb91e5b771e866cfb
+index 0000000000000000000000000000000000000000..897b48561ae69e77919c469e87d831e789255f7a
 --- /dev/null
 +++ b/src/virtual_drop.rs
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,241 @@
 +//! Arke: drops of virtual files.
 +//!
 +//! Some sources don't list files on disk (`CF_HDROP`). They describe each item with
@@ -21,6 +21,10 @@ index 0000000000000000000000000000000000000000..3b125348f8aa90eeb255f14bb91e5b77
 +//! target of the folder in the shell, which runs the folder's drag-and-drop handlers as File
 +//! Explorer does. Such a drop lists the marker [`SHELL_DROP_ROOT`], and its data object can be
 +//! taken the same way, to hand on to that drop target.
++//!
++//! A source that only makes the files it lists once the drop has returned (a browser downloads
++//! what a web page drags out then, [`makes_files_later`]) is dropped as virtual files too: the app
++//! asks it for them in the background.
 +//!
 +//! When a drag offers none of these, its formats are logged, so a report says what the source
 +//! offered.
@@ -39,9 +43,11 @@ index 0000000000000000000000000000000000000000..3b125348f8aa90eeb255f14bb91e5b77
 +                CoTaskMemFree, DATADIR_GET, DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL,
 +            },
 +            DataExchange::{GetClipboardFormatNameW, RegisterClipboardFormatW},
++            Ole::CF_HDROP,
 +        },
++        UI::Shell::IDataObjectAsyncCapability,
 +    },
-+    core::w,
++    core::{BOOL, Interface as _, w},
 +};
 +
 +/// The one path a drop of virtual files lists.
@@ -113,6 +119,26 @@ index 0000000000000000000000000000000000000000..3b125348f8aa90eeb255f14bb91e5b77
 +        // SAFETY: `query` lives for the call.
 +        format != 0 && unsafe { data.QueryGetData(&query) } == S_OK
 +    })
++}
++
++/// Whether `data` lists files (`CF_HDROP`) that it only hands over to a drop that told it it
++/// finishes later (`IDataObjectAsyncCapability`), once the drop has returned: a browser downloads
++/// what a web page drags out then. Only asked of a drag that handed over no files.
++pub(crate) fn makes_files_later(data: &IDataObject) -> bool {
++    let Ok(capability) = data.cast::<IDataObjectAsyncCapability>() else {
++        return false;
++    };
++    // SAFETY: plain call on a live interface.
++    let finishes_later = unsafe { capability.GetAsyncMode() }.is_ok_and(BOOL::as_bool);
++    let query = FORMATETC {
++        cfFormat: CF_HDROP.0,
++        ptd: std::ptr::null_mut(),
++        dwAspect: DVASPECT_CONTENT.0,
++        lindex: -1,
++        tymed: TYMED_HGLOBAL.0 as u32,
++    };
++    // SAFETY: `query` lives for the call.
++    finishes_later && unsafe { data.QueryGetData(&query) } == S_OK
 +}
 +
 +/// The formats `data` offers, by name, at most 64 (for a log line).

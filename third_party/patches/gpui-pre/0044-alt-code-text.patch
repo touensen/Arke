@@ -1,0 +1,103 @@
+Arke (#2719): a window knows whether the text it is given was made by an Alt code (`Window::text_is_alt_code`), and tests can send such text.
+
+diff --git a/src/app/test_context.rs b/src/app/test_context.rs
+index 8412515de4a17555fc2551429f1e106cbc4156b9..f4c1b38df5cb7c299c38231fe11a38367e2cf233 100644
+--- a/src/app/test_context.rs
++++ b/src/app/test_context.rs
+@@ -970,6 +970,19 @@ impl VisualTestContext {
+         self.cx
+             .test_window(self.window)
+             .set_key_down_repeated(repeated);
++        self.hand_over_text(text);
++    }
++
++    /// Arke: text made by letting go of Alt after keys of the number pad arrives, as Alt+0233
++    /// makes it on Windows. Runs until parked.
++    pub fn simulate_alt_code_text(&mut self, text: &str) {
++        let window = self.cx.test_window(self.window);
++        window.set_text_is_alt_code(true);
++        self.hand_over_text(text);
++        window.set_text_is_alt_code(false);
++    }
++
++    fn hand_over_text(&mut self, text: &str) {
+         let window = self.window;
+         self.cx
+             .update_window(window, |_, window, cx| {
+diff --git a/src/platform.rs b/src/platform.rs
+index cab215ea944ac096881305a1b61cb753868999e4..0b695e499b70d4cb491af89e18aa6571fcead3a7 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -1509,6 +1509,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn last_key_down_repeated(&self) -> bool {
+         false
+     }
++    /// Arke: whether text handed over now was made by letting go of Alt after keys of the number
++    /// pad (Alt+0233 on Windows).
++    fn text_is_alt_code(&self) -> bool {
++        false
++    }
+     fn start_window_move(&self) {}
+     fn can_start_external_drag(&self) -> bool {
+         false
+diff --git a/src/platform/test/window.rs b/src/platform/test/window.rs
+index aa920ac2b9a4e70c3444f7437864b4a10ea47bfc..1f89369df32e59f9ecbfe25e1cb7e5e498af6fee 100644
+--- a/src/platform/test/window.rs
++++ b/src/platform/test/window.rs
+@@ -68,6 +68,7 @@ pub(crate) struct TestWindowState {
+     start_external_drag_result: bool,
+     window_moves: usize,
+     key_down_repeated: bool,
++    text_is_alt_code: bool,
+     a11y: Option<A11yCallbacks>,
+ }
+ 
+@@ -153,6 +154,7 @@ impl TestWindow {
+             start_external_drag_result: false,
+             window_moves: 0,
+             key_down_repeated: false,
++            text_is_alt_code: false,
+             a11y: None,
+         })))
+     }
+@@ -410,6 +412,11 @@ impl TestWindow {
+         self.0.lock().key_down_repeated = repeated;
+     }
+ 
++    /// Arke: what [`Window::text_is_alt_code`] answers from now on.
++    pub fn set_text_is_alt_code(&self, alt_code: bool) {
++        self.0.lock().text_is_alt_code = alt_code;
++    }
++
+     /// How many times the window asked the platform to start moving it ([`Window::start_window_move`]).
+     pub fn window_moves(&self) -> usize {
+         self.0.lock().window_moves
+@@ -776,6 +783,10 @@ impl PlatformWindow for TestWindow {
+         self.0.lock().key_down_repeated
+     }
+ 
++    fn text_is_alt_code(&self) -> bool {
++        self.0.lock().text_is_alt_code
++    }
++
+     fn can_start_external_drag(&self) -> bool {
+         true
+     }
+diff --git a/src/window.rs b/src/window.rs
+index 8a0cb18e266816273d4f4c0706903c3d5ca22e21..cf60404ad451a0bb92eec1731a97c7333c13a240 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3956,6 +3956,13 @@ impl Window {
+         self.platform_window.last_key_down_repeated()
+     }
+ 
++    /// Arke: whether the text being handed over (`InputHandler::replace_text_in_range`) was made by
++    /// letting go of Alt after keys of the number pad (Alt+0233 on Windows). A program that sends
++    /// Alt+Left as the pad's key makes such a character too, without anyone typing one.
++    pub fn text_is_alt_code(&self) -> bool {
++        self.platform_window.text_is_alt_code()
++    }
++
+     /// The current state of the keyboard's capslock
+     pub fn capslock(&self) -> Capslock {
+         self.capslock

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Access keys: the letter that picks a row of a menu, how a row and an icon button show it,
 //! and what a typed letter comes to.
 
@@ -7,11 +11,10 @@ use rust_i18n::t;
 use super::{MenuCommand, MenuEntry};
 use crate::shell::Access;
 
-/// Whether `locale` writes the key after the text, as `(C)`, not under a letter of it.
+/// Whether `locale` writes the key after the text, as `(C)`, not under a letter of it: the
+/// `keys` of its entry in `arke_lang` (`zh-HK` is Chinese, as the setting's `ARKE_LANG` may say).
 pub(super) fn writes_key_after(locale: &str) -> bool {
-    ["zh", "ja", "ko", "th"]
-        .iter()
-        .any(|prefix| locale.starts_with(prefix))
+    arke_lang::for_locale(locale).is_some_and(arke_lang::Lang::keys_after_text)
 }
 
 /// The access key for `letter` in `label`: its first occurrence there, compared without case and
@@ -234,13 +237,15 @@ mod access_tests {
     use super::super::{MenuItem, action, decorate, item};
     use super::*;
 
-    const LOCALES: [&str; 11] = [
-        "en", "zh-TW", "zh-CN", "de", "es", "pt-BR", "ja", "ru", "fr", "ko", "th",
-    ];
-
     /// No key for these: every letter of their words was taken by something they share a menu
     /// with.
-    const NO_KEY: [(&str, &str); 7] = [
+    const NO_KEY: [(&str, &str); 18] = [
+        ("en", "tags"),
+        ("de", "tags"),
+        ("ru", "tags"),
+        ("vi", "tags"),
+        ("it", "tags"),
+        ("uk", "tags"),
         ("fr", "fav_file_remove"),
         ("es", "copy_rel"),
         ("es", "link"),
@@ -248,70 +253,75 @@ mod access_tests {
         ("es", "free"),
         ("es", "compare"),
         ("pt-BR", "compare"),
+        ("pl", "sync"),
+        ("pt-BR", "move_group"),
+        ("fr", "move_group"),
+        ("it", "move_group"),
+        ("vi", "move_group"),
     ];
 
     /// The own items each menu can show at once, by their `access.*` key. An item that never shows
     /// with another (a folder's "Add to favorites" and "Remove from favorites") is in its own
     /// copy of the menu. "Open with <app>", the pane items and the PC search ones have no key.
-    const BUTTONS: &[&str] = &["new_folder", "cut", "copy", "rename", "delete"];
+    const BUTTONS: &[&str] = &["cut", "copy", "rename", "delete"];
 
     const MENUS: &[(&str, &str)] = &[
         (
             "folder",
-            "open open_tab new search_folder fav_add terminal compress move_new new_window shelf \
-         copy_path reveal props more new_folder cut copy rename delete copy_rel link keep \
+            "open open_tab new search_folder fav_add terminal compress move_new new_window tags \
+         shelf copy_path reveal props more new_folder cut copy rename delete copy_rel link keep \
          free",
         ),
         (
             "folder_rm",
             "open open_tab new search_folder fav_remove terminal compress move_new new_window \
-         shelf copy_path reveal props more new_folder cut copy rename delete copy_rel link \
+         tags shelf copy_path reveal props more new_folder cut copy rename delete copy_rel link \
          keep free",
         ),
         (
             "file_archive",
-            "open compress move_new choose_app fav_file_add shelf copy_path reveal props more cut \
+            "open compress move_new choose_app fav_file_add tags shelf copy_path reveal props more cut \
          copy rename delete extract_to extract_here copy_rel link keep free",
         ),
         (
             "file_archive_rm",
-            "open compress move_new choose_app fav_file_remove shelf copy_path reveal props more \
+            "open compress move_new choose_app fav_file_remove tags shelf copy_path reveal props more \
          cut copy rename delete extract_to extract_here copy_rel link keep free",
         ),
         (
             "files_archives",
-            "open compress move_new shelf copy_path reveal props more cut copy rename delete \
+            "open compress move_new tags shelf copy_path reveal props more cut copy rename delete \
          extract_each extract_here copy_rel keep free",
         ),
         (
             "file_image",
-            "open compress move_new choose_app fav_file_add shelf copy_path reveal props more cut \
+            "open compress move_new choose_app fav_file_add tags shelf copy_path reveal props more cut \
          copy rename delete set_bg copy_rel link keep free",
         ),
         (
             "file_image_rm",
-            "open compress move_new choose_app fav_file_remove shelf copy_path reveal props more \
+            "open compress move_new choose_app fav_file_remove tags shelf copy_path reveal props more \
          cut copy rename delete set_bg copy_rel link keep free",
         ),
         (
             "file_json",
-            "open compress move_new choose_app fav_file_add shelf copy_path reveal props more cut \
+            "open compress move_new choose_app fav_file_add tags shelf copy_path reveal props more cut \
          copy rename delete import copy_rel link keep free",
         ),
         (
             "file_lnk",
-            "open compress move_new choose_app fav_file_add shelf copy_path reveal props more cut \
+            "open compress move_new choose_app fav_file_add tags shelf copy_path reveal props more cut \
          copy rename delete file_location copy_rel link keep free",
         ),
         (
             "background",
             "new paste redo_op view sort_by refresh copy_path open_explorer terminal fav_add \
-         props more undo",
+         props more undo paste_shortcut",
         ),
         (
             "background_rm",
             "new paste redo_op view sort_by refresh copy_path open_explorer terminal fav_remove \
-         props more undo",
+         props more undo paste_shortcut",
         ),
         (
             "view_sub",
@@ -330,6 +340,9 @@ mod access_tests {
         ),
         ("drop", "drop_move drop_copy drop_shortcut drop_cancel"),
         ("header", "fit_col fit_cols reset_cols"),
+        // The status row's, with tags on and off.
+        ("status", "tags_off"),
+        ("status_off", "tags_on"),
         (
             "background_op",
             "new paste redo_op view sort_by refresh copy_path open_explorer terminal fav_add \
@@ -349,8 +362,8 @@ mod access_tests {
         ),
         (
             "side_folder_rm",
-            "open_tab fav_remove move_list move_tiles rename disconnect eject format cleanup \
-         search_net forget secure terminal open_explorer copy_path props",
+            "open_tab fav_remove move_list move_tiles move_group rename change_icon reset_icon disconnect \
+         eject format cleanup search_net forget secure terminal open_explorer copy_path props",
         ),
         (
             "side_subfolder",
@@ -359,8 +372,8 @@ mod access_tests {
         ),
         (
             "side_subfolder_rm",
-            "open_tab fav_remove move_list move_tiles rename terminal open_explorer copy_item \
-         copy_path props",
+            "open_tab fav_remove move_list move_tiles move_group rename change_icon reset_icon terminal \
+         open_explorer copy_item copy_path props",
         ),
         // A folder of the tree, with the list's icon buttons.
         (
@@ -375,7 +388,8 @@ mod access_tests {
         ),
         (
             "side_file_rm",
-            "open file_location fav_file_remove rename copy_item copy_path props more",
+            "open file_location fav_file_remove move_group rename change_icon reset_icon copy_item copy_path \
+         props more",
         ),
         (
             "side_tab",
@@ -386,6 +400,27 @@ mod access_tests {
             "side_tab_rm",
             "pin_tab rename_tab dup_tab fav_remove close_tab close_others close_right \
          close_dups close_all reopen_tab unsplit close_side save_ws",
+        ),
+        // With the window in two sides, and with one folder shown.
+        (
+            "side_tab_sides",
+            "pin_tab rename_tab dup_tab fav_add close_tab close_others close_right close_dups \
+         close_all reopen_tab tab_side tab_copy_side unsplit save_ws",
+        ),
+        (
+            "side_tab_sides_rm",
+            "pin_tab rename_tab dup_tab fav_remove close_tab close_others close_right \
+         close_dups close_all reopen_tab tab_side tab_copy_side unsplit save_ws",
+        ),
+        (
+            "side_tab_beside",
+            "pin_tab rename_tab dup_tab fav_add close_tab close_others close_right close_dups \
+         close_all reopen_tab tab_beside tab_copy_side save_ws",
+        ),
+        (
+            "side_tab_beside_rm",
+            "pin_tab rename_tab dup_tab fav_remove close_tab close_others close_right \
+         close_dups close_all reopen_tab tab_beside tab_copy_side save_ws",
         ),
         (
             "side_window",
@@ -409,11 +444,12 @@ mod access_tests {
          new_window=menu.open_new_window link=menu.go_to_link_target \
          file_location=menu.open_file_location choose_app=menu.open_with_menu \
          choose_other=menu.choose_another_app \
-         shelf=menu.add_to_shelf copy_path=menu.copy_path copy_rel=menu.copy_relative_path \
+         tags=tag.list tags_off=tag.turn_off tags_on=tag.turn_on shelf=menu.add_to_shelf copy_path=menu.copy_path copy_rel=menu.copy_relative_path \
          reveal=menu.reveal_in_explorer props=menu.properties more=menu.more_options \
          keep=menu.keep_on_device free=menu.free_up_space cut=menu.cut copy=menu.copy \
          copy_item=menu.copy \
-         rename=menu.rename delete=menu.delete paste=menu.paste undo=menu.undo \
+         rename=menu.rename delete=menu.delete paste=menu.paste \
+         paste_shortcut=menu.paste_shortcut undo=menu.undo \
          undo_op=menu.undo_op redo_op=menu.redo_op refresh=menu.refresh \
          open_explorer=menu.open_in_explorer view=menu.view view_details=menu.view_details \
          view_list=view.list view_icons=view.icons view_columns=settings.view_columns \
@@ -426,6 +462,8 @@ mod access_tests {
          drop_move=dnd.menu_move drop_copy=dnd.menu_copy drop_shortcut=dnd.menu_shortcut \
          drop_cancel=dnd.menu_cancel sync=compare.sync_tip compare=compare.compare_tip \
          move_list=sidebar.move_to_list move_tiles=sidebar.move_to_tiles \
+         move_group=sidebar.move_to_group \
+         change_icon=sidebar.change_icon reset_icon=sidebar.reset_icon \
          disconnect=sidebar.disconnect_drive eject=sidebar.eject format=menu.format_drive \
          cleanup=menu.disk_cleanup search_net=sidebar.search_network \
          forget=sidebar.forget_share secure=sidebar.require_secure pin_tab=sidebar.pin_tab \
@@ -434,7 +472,8 @@ mod access_tests {
          close_right=sidebar.close_tabs_right close_dups=sidebar.close_duplicate_tabs \
          rename_tab=menu.rename \
          reopen_tab=sidebar.reopen_closed_tab unsplit=sidebar.unsplit \
-         close_side=sidebar.close_side save_ws=workspaces.save_tabs \
+         close_side=sidebar.close_side tab_side=sidebar.tab_side \
+         tab_beside=sidebar.tab_beside tab_copy_side=sidebar.tab_copy_side save_ws=workspaces.save_tabs \
          win_min=window.minimize win_max=window.maximize \
          win_restore=window.restore win_close=window.close settings=settings.menu \
          restore=recycle.restore open_from=recycle.open_from purge=recycle.purge";
@@ -487,8 +526,12 @@ mod access_tests {
 
     /// On Linux, "Show in File Manager" in the languages where a row of the file menus has every
     /// letter of it: File Explorer's X, after the text (`access.reveal_linux`).
-    const LINUX_AFTER_THE_TEXT: [(&str, &str); 3] =
-        [("en", "reveal"), ("de", "reveal"), ("fr", "reveal")];
+    const LINUX_AFTER_THE_TEXT: [(&str, &str); 4] = [
+        ("en", "reveal"),
+        ("de", "reveal"),
+        ("fr", "reveal"),
+        ("it", "reveal"),
+    ];
 
     #[test]
     fn no_two_items_of_a_menu_share_an_access_key() {
@@ -497,7 +540,7 @@ mod access_tests {
             .map(|(menu, names)| ((*menu).to_owned(), (*names).to_owned()))
             .chain(more_menus())
             .collect();
-        for locale in LOCALES {
+        for locale in arke_lang::codes() {
             for (menu, names) in &menus {
                 let mut seen: Vec<(char, &str)> = Vec::new();
                 for name in names.split_whitespace() {
@@ -536,12 +579,16 @@ mod access_tests {
     ];
 
     /// A letter that is not in its label would fall back to `(K)` after the text, which is right
-    /// but not what our own languages are meant to do: every Western letter is in its word.
+    /// but not what our own languages are meant to do: every language whose keys are `InWord`
+    /// (the Western ones, and Russian: Cyrillic letters of its words, not Latin ones after the
+    /// text) has its letter in its word. Chinese, Japanese, Korean and Thai write it after.
     #[test]
-    fn every_letter_of_a_western_language_is_in_its_label() {
-        // Russian is one too: its keys are Cyrillic letters of its words, not Latin ones after
-        // the text. Korean and Thai are written after the text, as Japanese is.
-        for locale in ["en", "de", "es", "pt-BR", "ru", "fr"] {
+    fn every_letter_of_a_language_with_keys_in_its_words_is_in_its_label() {
+        for lang in arke_lang::LANGS
+            .iter()
+            .filter(|lang| !lang.keys_after_text())
+        {
+            let locale = lang.code;
             for pair in LABELS.split_whitespace() {
                 let (name, label_key) = pair.split_once('=').expect("name=key");
                 let Some(letter) = letter(locale, name) else {
@@ -584,6 +631,8 @@ mod access_tests {
             ("new_shortcut", 'S'),
             ("more", 'I'),
         ];
+        // Not every language: these are the ones compared with File Explorer's menu; the letters
+        // of the others were chosen by hand to fit their words.
         for locale in ["en", "zh-TW", "zh-CN"] {
             for (name, letter_wanted) in want {
                 // On Linux the row naming the desktop's file manager takes a letter of that
@@ -601,8 +650,12 @@ mod access_tests {
     }
 
     #[test]
-    fn chinese_japanese_korean_and_thai_write_the_key_after_the_text() {
-        for locale in ["zh-TW", "zh-CN", "ja", "ko", "th"] {
+    fn a_language_with_keys_after_its_text_writes_every_key_there() {
+        for lang in arke_lang::LANGS
+            .iter()
+            .filter(|lang| lang.keys_after_text())
+        {
+            let locale = lang.code;
             for pair in LABELS.split_whitespace() {
                 let (name, label_key) = pair.split_once('=').expect("name=key");
                 let label_key = label_of(name, label_key);

@@ -286,7 +286,7 @@ index 040c4e9ccfd5f3330d702fb000259d81866ab1aa..69729c230f6515bb2a777b6cf7c32378
      fn left_presses_in_the_client_area_wait_for_the_release() {
          assert_eq!(
 diff --git a/src/window.rs b/src/window.rs
-index f7256ce2ba0f26d602f4ca93b74e6c1ddc510d2e..2e4c13f6149dedde441280460376acb0d22d1b5b 100644
+index 4875f6837551f0ad907b94685102738b0e58764c..65cb0fe4ede2b0e183a89a6948e5c3522cd10980 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -470,7 +470,7 @@ pub(crate) struct Callbacks {

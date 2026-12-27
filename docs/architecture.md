@@ -9,9 +9,11 @@ it that way. [CONTRIBUTING.md](../CONTRIBUTING.md) has the ground rules for the 
 | Crate | What it holds | Depends on |
 | --- | --- | --- |
 | `arke-formats` | File formats Arke reads: Office Open XML, Markdown, EXIF, text encodings, highlighting, design files' thumbnails | nothing of Arke |
+| `arke-channel` | The channels threads talk over, under the name `flume`: that crate's, compiled once instead of for each type of message | nothing of Arke |
+| `arke-lang` | The one list of Arke's languages: each one's own name, the system locales it stands for, how its menus put access keys, its plural forms (app, platform and xtask) | nothing of Arke |
 | `arke-notes` | The changeset format and the changelogs (app and xtask) | nothing of Arke |
 | `arke-core` | The directory model, sorting, filtering, the index, archives, `wide()` | formats |
-| `arke-remote` | SFTP, WebDAV and phones behind the `Fs` trait | core |
+| `arke-remote` | SFTP, WebDAV, FTP and phones behind the `Fs` trait | core |
 | `arke-ui` | The design system and GPUI widgets: theme, icons, motion, text input, popups | core |
 | `arke-platform` | What the app asks of the operating system, behind neutral types | core, remote |
 | `arke-indexd` | The optional search service (Windows: the NTFS MFT and USN journal; Linux: fanotify and a journal of its own) | core |
@@ -66,6 +68,23 @@ area or a caption button with `caption_area`, which on Windows answers the syste
 elsewhere moves, maximizes and closes the window from the mouse events; `resize_frame` gives a
 window with client-side decorations edges to resize it by.
 
+## Where a path is
+
+A `PathBuf` in Arke is a path on this PC's file system, the address of a folder on a server or a
+phone (`sftp://me@host/docs`), or a place in an archive (`archive://C:/docs/pack.zip!/photos`,
+`arke_core::archive_path`). Only the first kind means anything to the system. Code that reads a
+path itself, takes it apart, or hands it to Windows, another program, the search index or the
+integration API asks `arke_core::site` first:
+
+- `off_disk(path)`: it isn't on the file system. Cheap enough for every row.
+- `site_of(path)`: which kind it is, to handle each; a `match` on it leaves none out.
+- `arke_core::remote::is_remote(path)`: it is on a server. Only where that is the question, such as
+  signing in: its "no" doesn't mean the disk.
+
+`RoutingFs` (arke-remote) sends what is read to the disk, the server or the archive code, and
+`RemoteShell` (the app) lets only paths on the disk through to the system. People see a place in an
+archive as a path through the archive file (`arke_core::path::shown`).
+
 ## Shared helpers
 
 Use these instead of writing another copy:
@@ -113,12 +132,13 @@ it can't be used; the others take `wash` under the pointer and `wash_strong` whi
   disallowed in favor of `parking_lot`.
 - **Source checks** (`crates/app/src/tests/source_checks.rs`): shared app code names neither the
   `windows` crate nor `platform::windows`; no `#[path]`; no other copy of `wide()`; nothing starts
-  PowerShell but "Open in Terminal"; UI text comes from the locales; colors and sizes come from
-  the theme; controls come from the components (a function named like a control draws one, or
+  PowerShell but "Open in Terminal"; what asks whether a path is on a server is listed with its
+  reason, and `RemoteShell` asks where each path is; UI text comes from the locales; colors and
+  sizes come from the theme; controls come from the components (a function named like a control draws one, or
   is on the list of those that stay local, with its reason); no source names one particular
   third-party program.
-- **CI:** the portable crates (`arke-core`, `arke-formats`, `arke-notes`, `arke-remote`,
-  `arke-platform`, and `arke-ui` with GPUI's Linux platform) and the app are also checked on
+- **CI:** the portable crates (`arke-channel`, `arke-core`, `arke-formats`, `arke-lang`,
+  `arke-notes`, `arke-remote`, `arke-platform`, and `arke-ui` with GPUI's Linux platform) and the app are also checked on
   Linux, so Windows-only code can't slip into shared code unnoticed. The app builds there on the
   platform layer's stand-ins (`platform/unported.rs`), which answer "unsupported"; its build
   script stops on other systems unless `ARKE_UNPORTED=1` is set.

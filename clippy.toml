@@ -6,3 +6,9 @@ disallowed-types = [
     { path = "std::sync::RwLock", reason = "use parking_lot::RwLock (no poisoning)" },
     { path = "std::sync::Condvar", reason = "use parking_lot::Condvar (no poisoning)" },
 ]
+
+# Each crate that calls these gets its own copy of every picture decoder in the exe
+disallowed-methods = [
+    { path = "image::load_from_memory", reason = "use arke_core::thumbs::load_any_image (one copy of the decoders)" },
+    { path = "image::load_from_memory_with_format", reason = "use arke_core::thumbs::load_image (one copy of the decoders)" },
+]

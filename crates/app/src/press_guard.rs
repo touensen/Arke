@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Presses whose release went to another window.
 //!
 //! GPUI arms a press on mouse down (a click on release, or a drag once the mouse moves 2 px) and
@@ -25,6 +29,20 @@ use gpui::{
 };
 
 pub(crate) use arke_ui::press::is_double_click;
+
+/// A command's handler that leaves out the repeats of a held key: for one that opens something,
+/// which a key held down (or stuck, or repeated by a remote desktop) would open again and again
+/// (#2700). The repeat goes nowhere else either. Run from a menu or a button there is no key
+/// press, so nothing is a repeat.
+pub(crate) fn once<A: ?Sized>(
+    handler: impl Fn(&A, &mut Window, &mut App) + 'static,
+) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+    move |action, window, cx| {
+        if !window.key_event_is_held() {
+            handler(action, window, cx);
+        }
+    }
+}
 
 /// Buttons a window saw pressed and not yet released.
 #[derive(Clone, Default)]

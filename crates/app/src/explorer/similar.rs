@@ -1,13 +1,20 @@
-//! "Similar results" in search results (#396).
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
+//! "Similar results" in search results (#396) and in the folder's own filtered list (#1364).
 //!
-//! Subfolder and "This PC" searches list the names that have the text as typed. Names that only
-//! have its letters in order (fuzzy matches) wait behind one closed row after them, without a
-//! count, and aren't looked for until it is opened: the usual search costs nothing more. When
-//! nothing matches as typed, the similar names are listed right away under a note saying so. A
-//! query starting with `'` asks for exact matches only and gets no such row.
+//! A search lists the names that have the text as typed, in every scope. Names that only have its
+//! letters in order (fuzzy matches) wait behind one closed row after them, without a count, and
+//! aren't looked for until it is opened: the usual search costs nothing more. When nothing matches
+//! as typed, the similar names are listed right away under a note saying so. A query starting with
+//! `'` asks for exact matches only and gets no such row.
 //!
 //! - The hits keep the exact ones first and the similar ones last
-//!   ([`arke_core::SearchResults::similar`]), in any sort order.
+//!   ([`arke_core::SearchResults::similar`], `Filtered` for the folder's list), in any sort order.
+//! - "This folder" keeps its view. In Details, the column view and the icons the row is between the
+//!   items as it is between hits (after the groups, when grouped). The List view and the photo wall
+//!   have no rows to put it between: it stays under the list.
 //! - The row is a list row, not a hit: the menus, opening and the count in the status bar only see
 //!   hits (so similar results left closed aren't counted). Rows and hits are converted for drawing
 //!   and scrolling only, as with group headers (`explorer/groups.rs`).
@@ -15,16 +22,18 @@
 //!   and Down go through it, Enter and Space open or close it, and the cursor stays on it, so Down
 //!   then goes to the first similar hit. Closed, it is the last stop.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use arke_core::index_query::{self as iq, NameMatch};
 use arke_core::{SearchHit, SearchSort};
 use gpui::{
-    AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, ScrollStrategy, SharedString,
-    Window, div, prelude::*, px, svg,
+    AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, ScrollStrategy,
+    SharedString, Window, div, prelude::*, px, svg,
 };
 use rust_i18n::t;
 
+use super::groups::Groups;
 use super::{Explorer, Step};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -39,6 +48,28 @@ pub(crate) enum SimilarRow {
     Open,
     /// Nothing matched as typed: a note above the similar hits.
     Only,
+}
+
+impl SimilarRow {
+    /// The extra row of `listed` hits, the last `similar` of them similar ones, with the hit it
+    /// comes before; `None` when there is none. `opened`: the similar ones were asked for;
+    /// `possible`: the query can have any.
+    pub(super) fn of(
+        listed: usize,
+        similar: usize,
+        opened: bool,
+        possible: impl FnOnce() -> bool,
+    ) -> Option<(usize, Self)> {
+        let exact = listed.saturating_sub(similar);
+        if exact == 0 {
+            return (similar > 0).then_some((0, Self::Only));
+        }
+        if !possible() {
+            return None;
+        }
+        let open = opened || similar > 0;
+        Some((exact, if open { Self::Open } else { Self::Closed }))
+    }
 }
 
 /// `hits` in `sort` order, with the last `similar` of them (the similar matches) kept after the
@@ -162,49 +193,128 @@ impl Explorer {
         true
     }
 
-    /// The extra row of the results on screen, with its list row; `None` when there is none.
+    /// The extra row of the results on screen, with the hit (in the folder's own list, the item)
+    /// it comes before; `None` when there is none.
     pub(crate) fn similar_row(&self) -> Option<(usize, SimilarRow)> {
-        let results = self.search.results.as_ref().filter(|_| self.search.mode)?;
-        let exact = results.hits.len().saturating_sub(results.similar);
-        if exact == 0 {
-            return (results.similar > 0).then_some((0, SimilarRow::Only));
+        if !self.search.mode {
+            return self.filter_similar_row();
         }
-        if !self.query_has_similar() {
-            return None;
-        }
-        let open = self.similar_opened() || results.similar > 0;
-        Some((
-            exact,
-            if open {
-                SimilarRow::Open
-            } else {
-                SimilarRow::Closed
-            },
-        ))
+        let results = self.search.results.as_ref()?;
+        let opened = self.similar_opened();
+        SimilarRow::of(results.hits.len(), results.similar, opened, || {
+            self.query_has_similar()
+        })
     }
 
     /// Whether the keyboard cursor is on "Similar results" (and the row is there to be on).
     pub(crate) fn similar_focused(&self) -> bool {
         self.similar.focus
+            && (self.search.mode || self.cursor.is_none())
             && matches!(
                 self.similar_row(),
                 Some((_, SimilarRow::Closed | SimilarRow::Open))
             )
     }
 
-    /// Puts the keyboard cursor on "Similar results": no hit is under it then.
-    fn focus_similar_row(&mut self, at: usize, cx: &mut Context<Self>) {
-        self.search.cursor = None;
+    /// Puts the keyboard cursor on "Similar results": no hit is under it then. In the folder's
+    /// list, what was selected goes as `landing` says.
+    fn focus_similar_row(&mut self, landing: Landing, cx: &mut Context<Self>) {
         self.similar.focus = true;
-        self.search
-            .scroll
-            .scroll_to_item(at, ScrollStrategy::Nearest);
+        if self.search.mode {
+            self.search.cursor = None;
+            let at = self.similar_row().map_or(0, |(at, _)| at);
+            self.search
+                .scroll
+                .scroll_to_item(at, ScrollStrategy::Nearest);
+        } else {
+            self.cursor = None;
+            match landing {
+                Landing::Select => {
+                    self.selection.clear();
+                    self.selection.set_cursor_name(None);
+                }
+                // The anchor stays, so Shift goes on past the row.
+                Landing::Extend | Landing::Cursor => self.selection.leave_cursor(),
+            }
+            if let Some(row) = self.similar_list_row() {
+                self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+            }
+        }
         cx.notify();
     }
 
-    /// A cursor key in search results that have "Similar results" to stop on: moves by list
-    /// rows, the row included. Returns `false` (nothing done) without such a row, so the key
-    /// moves by hits as before.
+    /// The row stays under the folder's list, whose items run on past where it would be: in the
+    /// List view's columns and on the photo wall.
+    fn similar_is_apart(&self) -> bool {
+        self.flow_active() || self.photos_active()
+    }
+
+    /// Where the row is in the folder's list, in the rows (or the icons' slots) it scrolls by;
+    /// `None` where it isn't in it.
+    fn similar_list_row(&self) -> Option<usize> {
+        let (at, _) = self.similar_row()?;
+        if self.similar_is_apart() {
+            None
+        } else if self.grid_active() {
+            self.grid_groups()?.similar_slot()
+        } else {
+            Some(self.lead_rows(at))
+        }
+    }
+
+    /// A cursor key in the folder's filtered list (see [`Self::search_move_by`]): the keys go
+    /// where the view takes them, and stop on the row on the way past it.
+    fn filter_move_by(
+        &mut self,
+        step: Step,
+        landing: Landing,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // Quick Look covers the list: from item to item.
+        if self.quick_look.open {
+            return false;
+        }
+        let Some((at, kind @ (SimilarRow::Closed | SimilarRow::Open))) = self.similar_row() else {
+            return false;
+        };
+        let len = self.list_len();
+        // Under the list, it is past the last item.
+        let at = if self.similar_is_apart() { len } else { at };
+        if self.similar_focused() {
+            let to = match step {
+                Step::First => Some(0),
+                Step::Prev | Step::Left | Step::PageUp => at.checked_sub(1),
+                Step::Next | Step::Right | Step::PageDown => (at < len).then_some(at),
+                Step::Last => (at < len).then(|| len - 1),
+            };
+            let back = matches!(step, Step::Prev | Step::Left | Step::PageUp);
+            let Some(ix) = to.and_then(|ix| self.skip_collapsed(ix, !back)) else {
+                return true;
+            };
+            self.land_on(ix, landing, cx);
+            return true;
+        }
+        let Some(cursor) = self.cursor else {
+            return false;
+        };
+        let to = self.target(step, window);
+        let stops = match step {
+            Step::Next | Step::Right => cursor < at && (to >= at || to == cursor),
+            Step::PageDown => cursor < at && at == len && (to >= at || to == cursor),
+            Step::Last => kind == SimilarRow::Closed,
+            Step::Prev | Step::Left => cursor >= at && to < at,
+            Step::PageUp | Step::First => false,
+        };
+        if stops {
+            self.focus_similar_row(landing, cx);
+        }
+        stops
+    }
+
+    /// A cursor key in a list that has "Similar results" to stop on: moves by list rows, the row
+    /// included. Returns `false` (nothing done) without such a row, or where the folder's own
+    /// list has no stop on the way, so the key moves by items as before.
     pub(super) fn search_move(
         &mut self,
         step: Step,
@@ -241,7 +351,10 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.search.mode || matches!(step, Step::Left | Step::Right) {
+        if !self.search.mode {
+            return self.filter_move_by(step, landing, window, cx);
+        }
+        if matches!(step, Step::Left | Step::Right) {
             return false;
         }
         let Some((at, SimilarRow::Closed | SimilarRow::Open)) = self.similar_row() else {
@@ -263,14 +376,19 @@ impl Explorer {
             Step::Last | Step::Left | Step::Right => last,
         };
         match hit_at_row(to, Some(at)) {
-            None => self.focus_similar_row(at, cx),
-            Some(ix) => match landing {
-                Landing::Extend => self.extend_index(ix, cx),
-                Landing::Select => self.select_index(ix, cx),
-                Landing::Cursor => self.move_cursor_to(ix, cx),
-            },
+            None => self.focus_similar_row(landing, cx),
+            Some(ix) => self.land_on(ix, landing, cx),
         }
         true
+    }
+
+    /// A cursor key goes to hit `ix`.
+    fn land_on(&mut self, ix: usize, landing: Landing, cx: &mut Context<Self>) {
+        match landing {
+            Landing::Extend => self.extend_index(ix, cx),
+            Landing::Select => self.select_index(ix, cx),
+            Landing::Cursor => self.move_cursor_to(ix, cx),
+        }
     }
 
     /// Rows in the results list: the hits and the extra row.
@@ -295,23 +413,42 @@ impl Explorer {
                 self.similar.open = Some(self.query.clone());
                 if self.search.global {
                     self.run_global(cx);
-                } else if self.search.root.is_some() {
-                    self.search.service.set_parsed(self.search_query());
+                } else {
+                    self.match_names_again(cx);
                 }
             }
             Some((_, SimilarRow::Open)) => {
                 self.similar.open = None;
-                self.drop_similar_hits();
+                if self.search.mode {
+                    self.drop_similar_hits();
+                } else {
+                    self.filter.drop_similar();
+                }
                 if self.search.global {
-                    // A query in flight would bring them back.
-                    self.pc_query.cancel();
-                } else if self.search.root.is_some() {
-                    self.search.service.set_parsed(self.search_query());
+                    self.pc_similar_closed(cx);
+                } else {
+                    self.match_names_again(cx);
                 }
             }
             Some((_, SimilarRow::Only)) | None => return,
         }
         cx.notify();
+    }
+
+    /// Similar names were opened or closed: asks the subfolder search, or the filter of the
+    /// folder's list, for the names wanted now. What the filter has already is kept.
+    fn match_names_again(&mut self, cx: &mut Context<Self>) {
+        if self.search.mode {
+            if self.searches_tags() {
+                self.search_tagged(super::search_select::Fresh::Changed, cx);
+            } else if self.search.root.is_some() {
+                self.search.service.set_parsed(self.search_query());
+            }
+            return;
+        }
+        self.ensure_filtered(cx);
+        self.drop_filtered_out();
+        self.resolve_cursor();
     }
 
     /// Takes the similar hits off the results on screen (closing them needs no search).
@@ -341,23 +478,94 @@ impl Explorer {
         self.sync_search_pick();
     }
 
+    /// Rows `range` of the folder's filtered list with the extra row (`kind`) among them, before
+    /// item `at`: the items before it, in their `groups` when grouped, then the row and the
+    /// similar items.
+    pub(super) fn render_rows_around_similar(
+        &mut self,
+        (at, kind): (usize, SimilarRow),
+        groups: Option<&Groups>,
+        range: Range<usize>,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let lead = groups.map_or(at, |g| g.rows.len());
+        let mut out = Vec::with_capacity(range.len());
+        if range.start < lead {
+            let rows = range.start..range.end.min(lead);
+            if let Some(groups) = groups {
+                out.extend(self.render_grouped_rows(groups, rows, focused, cx));
+            } else {
+                out.extend(self.render_rows(rows, focused, cx));
+            }
+        }
+        if range.contains(&lead) {
+            out.push(self.similar_row_element(lead, kind, None, focused, cx));
+        }
+        if range.end > lead + 1 {
+            // The row takes a place the items don't count.
+            let item = |row: usize| row - lead - 1 + at;
+            let items = item(range.start.max(lead + 1))..item(range.end);
+            out.extend(self.render_rows(items, focused, cx));
+        }
+        out
+    }
+
+    /// `list`, a view without rows of items, with the extra row under it.
+    pub(super) fn with_similar_below(
+        &self,
+        list: AnyElement,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some((at, kind)) = self.similar_row() else {
+            return list;
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .child(list)
+            .child(
+                div()
+                    .flex_none()
+                    .px(theme::list_inset())
+                    .child(self.similar_row_element(at, kind, None, focused, cx)),
+            )
+            .into_any_element()
+    }
+
+    /// How much of the list's height [`Self::with_similar_below`] takes.
+    pub(super) fn similar_below_height(&self) -> Pixels {
+        if self.similar_is_apart() && self.similar_row().is_some() {
+            self.row_height()
+        } else {
+            Pixels::ZERO
+        }
+    }
+
     /// The extra row at list row `row`: "Similar results" with a chevron, opened and closed by a
-    /// click, or the note that nothing matched as typed.
+    /// click, or the note that nothing matched as typed. As high as a row, or `height` (a slot of
+    /// the icons).
     pub(super) fn similar_row_element(
         &self,
         row: usize,
         kind: SimilarRow,
+        height: Option<Pixels>,
         focused: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let shell = div()
             .id(("similar-row", row))
+            .debug_selector(|| "similar-row".to_owned())
             // As wide as the hit rows: Details rows end with their last column.
             .map(|d| match self.measured.cols {
                 Some(c) => d.w(c.row).flex_none(),
                 None => d.w_full(),
             })
-            .h(self.row_height())
+            .h(height.unwrap_or_else(|| self.row_height()))
             .px(theme::s_12())
             .flex()
             .items_center()
@@ -431,7 +639,7 @@ impl Explorer {
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 window.focus(&this.list_focus, cx);
                 // The cursor goes there, as on a clicked hit.
-                this.focus_similar_row(row, cx);
+                this.focus_similar_row(Landing::Select, cx);
                 this.toggle_similar(cx);
             }))
             .into_any_element()

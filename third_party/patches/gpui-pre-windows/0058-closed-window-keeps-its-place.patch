@@ -1,0 +1,126 @@
+Arke (#1754): a window asked for its bounds after Windows destroyed it (closed from its title bar, then told it is no longer active) answers with its last placement, not an empty rectangle.
+
+diff --git a/src/window.rs b/src/window.rs
+index b5919969c553810f19384dd25d48a41814565cbb..4384d46278987285daa5153cf59960d35e459193 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -117,6 +117,8 @@ pub struct WindowsWindowState {
+     /// Arke: the window's placement when it went fullscreen, put back when it leaves.
+     fullscreen_placement: Cell<Option<WINDOWPLACEMENT>>,
+     initial_placement: Cell<Option<WindowOpenStatus>>,
++    /// Arke: the placement `calculate_window_bounds` goes by.
++    last_placement: LastPlacement,
+     /// Arke: how a window opened to be shown is shown, once its accessibility adapter exists
+     /// (`show_pending`).
+     pending_show: Cell<Option<WINDOWPLACEMENT>>,
+@@ -252,6 +254,7 @@ impl WindowsWindowState {
+             fullscreen: Cell::new(fullscreen),
+             fullscreen_placement: Cell::new(None),
+             initial_placement: Cell::new(initial_placement),
++            last_placement: LastPlacement::default(),
+             pending_show: Cell::new(None),
+             hwnd,
+             invalidate_devices,
+@@ -280,20 +283,7 @@ impl WindowsWindowState {
+ 
+     // Calculate the bounds used for saving and whether the window is maximized.
+     fn calculate_window_bounds(&self) -> (Bounds<Pixels>, bool) {
+-        let placement = unsafe {
+-            let mut placement = WINDOWPLACEMENT {
+-                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+-                ..Default::default()
+-            };
+-            // A window being destroyed has no placement any more: only a live one is worth an
+-            // error in the log (Arke: these filled the log on every close).
+-            if GetWindowPlacement(self.hwnd, &mut placement).is_err()
+-                && IsWindow(Some(self.hwnd)).as_bool()
+-            {
+-                log::error!("failed to get window placement");
+-            }
+-            placement
+-        };
++        let placement = self.last_placement.read(self.hwnd);
+         (
+             calculate_client_rect(
+                 placement.rcNormalPosition,
+@@ -2659,6 +2649,29 @@ fn set_non_rude_hwnd(hwnd: HWND, non_rude: bool) {
+     }
+ }
+ 
++/// Arke (#1754): a window's placement as it was last read. A window closed from its title bar is
++/// already destroyed when the app hears that it is no longer the active one, and that asks for its
++/// bounds. Upstream answered with an empty rectangle at the top left of the screen, and an app
++/// that saves `window_bounds` as it changes opened its next window there.
++#[derive(Default)]
++struct LastPlacement(Cell<WINDOWPLACEMENT>);
++
++impl LastPlacement {
++    fn read(&self, hwnd: HWND) -> WINDOWPLACEMENT {
++        let mut placement = WINDOWPLACEMENT {
++            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
++            ..Default::default()
++        };
++        if unsafe { GetWindowPlacement(hwnd, &mut placement) }.is_ok() {
++            self.0.set(placement);
++        } else if unsafe { IsWindow(Some(hwnd)) }.as_bool() {
++            // A destroyed window has no placement: only a live one is worth an error in the log.
++            log::error!("failed to get window placement");
++        }
++        self.0.get()
++    }
++}
++
+ /// Arke: whether a window placed so is maximized, or is minimized and was maximized before.
+ /// Upstream took a minimized one for a window at its restored bounds, so an app that saves
+ /// `window_bounds` as it changes lost the maximized state on minimizing.
+@@ -2671,7 +2684,7 @@ fn comes_back_maximized(placement: &WINDOWPLACEMENT) -> bool {
+ #[cfg(test)]
+ mod tests {
+     use super::{
+-        CaptionClicks, CaptionPress, ClickState, DoubleClickRule, SurfaceRelease,
++        CaptionClicks, CaptionPress, ClickState, DoubleClickRule, LastPlacement, SurfaceRelease,
+         comes_back_maximized,
+     };
+     use gpui::{DevicePixels, MouseButton, point};
+@@ -2700,6 +2713,41 @@ mod tests {
+         assert!(!placed(SW_SHOWNORMAL, WPF_RESTORETOMAXIMIZED));
+     }
+ 
++    // Arke (#1754): asked for its bounds once it is gone, a window says where it was.
++    #[test]
++    fn a_destroyed_window_keeps_its_last_placement() -> windows::core::Result<()> {
++        use windows::Win32::UI::WindowsAndMessaging::{
++            CreateWindowExW, DestroyWindow, MoveWindow, WINDOW_EX_STYLE, WS_OVERLAPPED,
++        };
++        let hwnd = unsafe {
++            CreateWindowExW(
++                WINDOW_EX_STYLE(0),
++                windows::core::w!("STATIC"),
++                None,
++                WS_OVERLAPPED,
++                10,
++                20,
++                300,
++                200,
++                None,
++                None,
++                None,
++                None,
++            )
++        }?;
++        let last = LastPlacement::default();
++        let at_first = last.read(hwnd).rcNormalPosition;
++        unsafe { MoveWindow(hwnd, 60, 80, 500, 400, false) }?;
++        let moved = last.read(hwnd).rcNormalPosition;
++        assert_ne!(moved, at_first, "a live window is asked each time");
++        let size = (moved.right - moved.left, moved.bottom - moved.top);
++        assert_eq!(size, (500, 400));
++
++        unsafe { DestroyWindow(hwnd) }?;
++        assert_eq!(last.read(hwnd).rcNormalPosition, moved);
++        Ok(())
++    }
++
+     // Arke: a minimized window gives its swap chain back once, and only its restore after that
+     // makes it again (`release_minimized_surface`, `handle_size_msg`).
+     #[test]

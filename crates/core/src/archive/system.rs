@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Formats read by Windows' own libarchive: RAR and the xz / bzip2 / zstd tars.
 //!
 //! Two ways in, best first:
@@ -10,7 +14,10 @@
 //! Either way the entries go through the same checks as zip and tar (safe paths, no overwrite,
 //! links skipped).
 
-use super::{ArchiveError, ArchiveKind, ArchiveListing, ExtractOptions, ExtractSummary};
+use super::contents::Each;
+use super::{
+    ArchiveError, ArchiveKind, ArchiveListing, ExtractOptions, ExtractSummary, Places, Watch,
+};
 use std::path::Path;
 
 /// Lists an archive with Windows' libarchive.
@@ -36,24 +43,59 @@ pub(super) fn list(
     })
 }
 
-/// Extracts an archive with Windows' libarchive.
+/// Goes through the entries of an archive with Windows' libarchive.
+pub(super) fn scan(
+    kind: ArchiveKind,
+    path: &Path,
+    watch: Watch<'_>,
+    decode_legacy: &dyn Fn(&[u8]) -> String,
+    each: Each<'_>,
+) -> Result<(), ArchiveError> {
+    #[cfg(windows)]
+    {
+        if let Some(api) = super::libarchive::api() {
+            return super::libarchive::scan(api, kind, path, watch, decode_legacy, each);
+        }
+        if let Some(tar) = super::bsdtar::tar_exe() {
+            return super::bsdtar::scan(&tar, kind, path, watch, decode_legacy, each);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (path, watch, decode_legacy, each);
+    Err(ArchiveError::SystemReaderMissing {
+        format: kind.label(),
+    })
+}
+
+/// The size of every file of the set at `path`; `None` when it is the one file.
+pub(super) fn size(kind: ArchiveKind, path: &Path) -> Option<u64> {
+    #[cfg(windows)]
+    if kind == ArchiveKind::Rar {
+        return Some(super::libarchive::size(kind, path));
+    }
+    #[cfg(not(windows))]
+    let _ = (kind, path);
+    None
+}
+
+/// Takes entries out of an archive with Windows' libarchive.
 pub(super) fn extract(
     kind: ArchiveKind,
     archive: &Path,
-    dest: &Path,
+    places: &Places<'_>,
     opts: &ExtractOptions<'_>,
 ) -> Result<ExtractSummary, ArchiveError> {
     #[cfg(windows)]
     {
         if let Some(api) = super::libarchive::api() {
-            return super::libarchive::extract(api, kind, archive, dest, opts);
+            return super::libarchive::extract(api, kind, archive, places, opts);
         }
         if let Some(tar) = super::bsdtar::tar_exe() {
-            return super::bsdtar::extract(&tar, kind, archive, dest, opts);
+            return super::bsdtar::extract(&tar, kind, archive, places, opts);
         }
     }
     #[cfg(not(windows))]
-    let _ = (archive, dest, opts);
+    let _ = (archive, places, opts);
     Err(ArchiveError::SystemReaderMissing {
         format: kind.label(),
     })

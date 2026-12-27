@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! A dialog over the window: the veil that keeps the rest from being used, and the panel with its
 //! title, message, content and buttons.
 

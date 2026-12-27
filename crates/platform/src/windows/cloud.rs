@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Per-item cloud sync state from the Cloud Files API (OneDrive, Dropbox, iCloud and any other
 //! provider built on it).
 //!
@@ -197,7 +201,7 @@ pub fn verify(dir: &Path, plain: Vec<Arc<str>>) -> (Vec<Arc<str>>, Vec<Arc<str>>
 /// | 3 | always kept here | so is the folder |
 /// | 4 | waiting to upload, or uploading | new, not uploaded yet |
 /// | 6 | downloading | (1 meanwhile) |
-/// | 9 | left out of the sync (`.tmp`, `~$` names) | |
+/// | 9 | left out of the sync (`.tmp`, `~$` names) | left out of the sync (Synology Drive, #2834) |
 /// | 10 | | holds something uploading |
 ///
 /// A value not listed, or a failed read, changes nothing (#619).
@@ -206,6 +210,7 @@ const fn provider_sync(state: u32, folder: bool) -> Option<CloudSync> {
         // A file says by its attributes that it is online-only.
         (1, true) => Some(CloudSync::OnlineOnly),
         (4, _) | (6, false) | (10, true) => Some(CloudSync::Syncing),
+        (9, _) => Some(CloudSync::Excluded),
         _ => None,
     }
 }
@@ -297,14 +302,16 @@ mod tests {
     /// online-only; what the attributes tell already, and anything unknown, changes nothing.
     #[test]
     fn only_the_measured_provider_states_count() {
-        use CloudSync::{OnlineOnly, Syncing};
+        use CloudSync::{Excluded, OnlineOnly, Syncing};
         assert_eq!(provider_sync(1, true), Some(OnlineOnly));
         assert_eq!(provider_sync(4, false), Some(Syncing));
         assert_eq!(provider_sync(4, true), Some(Syncing));
         assert_eq!(provider_sync(6, false), Some(Syncing));
         assert_eq!(provider_sync(10, true), Some(Syncing));
         assert_eq!(provider_sync(10, false), None, "a file isn't a folder");
-        for other in [0, 2, 3, 5, 9, 11, u32::MAX] {
+        assert_eq!(provider_sync(9, false), Some(Excluded));
+        assert_eq!(provider_sync(9, true), Some(Excluded));
+        for other in [0, 2, 3, 5, 11, u32::MAX] {
             assert_eq!(provider_sync(other, false), None, "{other}");
             assert_eq!(provider_sync(other, true), None, "{other}");
         }

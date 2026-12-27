@@ -34,7 +34,7 @@ GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
 | **安裝版** | [arke-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe) | [arke-arm64-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64-setup.exe) |
 | **免安裝版** | [arke.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke.exe) | [arke-arm64.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64.exe) |
 
-不確定選哪個？大多數電腦是 x64。
+不確定選哪個？大多數電腦是 x64。需要 Windows 10 1809、Windows Server 2019 或更新的版本。
 
 [所有版本](https://github.com/Koimsurai/Arke/releases) · [Scoop](#安裝) · [Linux 預覽版](#linux-預覽版)
 
@@ -45,9 +45,9 @@ GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
 
 <table align="center">
   <tr>
-    <td align="center" width="25%"><h3>0.2 秒</h3>兩萬個檔案進資源回收筒<br><sub>檔案總管：47 秒</sub></td>
-    <td align="center" width="25%"><h3>0.7 秒</h3>打開十萬個檔案的資料夾<br><sub>檔案總管：2–3 秒</sub></td>
-    <td align="center" width="25%"><h3>10 秒</h3>建好 400 萬個檔案的索引<br><sub>Everything：21 秒</sub></td>
+    <td align="center" width="25%"><h3>22 秒</h3>複製 2 萬個小檔案<br><sub>檔案總管：3 分半</sub></td>
+    <td align="center" width="25%"><h3>0.2 秒</h3>2 萬個檔案的資料夾進資源回收筒<br><sub>檔案總管：22 秒</sub></td>
+    <td align="center" width="25%"><h3>3 秒</h3>在整個 C 槽找到一個檔案<br><sub>檔案總管：90 秒後仍沒有結果</sub></td>
     <td align="center" width="25%"><h3>0</h3>沒有遙測、帳號<br>和廣告<br><sub>免費、開源</sub></td>
   </tr>
 </table>
@@ -55,6 +55,7 @@ GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
 ## 為什麼用 Arke
 
 - **不會卡住。** 列目錄、排序、縮圖、搜尋和檔案操作全都在背景執行。離線的網路位置、十萬個檔案的資料夾，都不會讓你捲動、打字或切分頁時停住。
+- **處理檔案也很快。** 複製時會同時處理好幾個檔案，整個資料夾不管有多少檔案，都一次丟進資源回收筒。
 - **什麼都找得到，而且馬上。** Arke 替本機磁碟維護一份檔名索引，打開時就是最新的。
 - **同時開很多資料夾也順手。** 分頁放在直式側邊欄，可以存成工作區；兩個窗格能同步瀏覽，或比對兩邊的內容。
 - **不亂動你的系統。** 你沒要求就不會更動 Windows（[會動到什麼、怎麼還原](docs/system-changes.md)，英文）。其他程式的右鍵選單擴充在另一個行程執行，有問題也不會讓
@@ -91,23 +92,33 @@ GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
 
 ## 效能
 
-<p align="center"><img src=".github/assets/responsive.gif" alt="Arke 開啟十萬個檔案的資料夾，立刻捲動、重新排序、篩選；接著打開離線的伺服器，一秒內就告知，同時照常瀏覽（真實速度）"></p>
+<p align="center"><img src=".github/assets/responsive.gif" alt="Arke 面對十萬個檔案的資料夾：列出檔案的同時捲動、反向排序、打開搜尋；接著回報離線的伺服器，同時照常瀏覽（真實速度）"></p>
 
-<table>
-  <tr>
-    <td width="50%" valign="top"><img src=".github/assets/search-compare.gif" alt="在檔案總管、Files、Arke 搜尋整個 C 槽裡的一個檔案（3 倍速，計時器是真實秒數）"><br>在檔案總管、Files 和 Arke 找 C 槽裡的一個檔案</td>
-    <td width="50%" valign="top"><img src=".github/assets/delete-compare.gif" alt="把同一個 2 萬個檔案（2.48 GB）的資料夾丟進資源回收筒：Arke 0.2 秒，檔案總管 47.3 秒，最後再從資源回收筒還原（5 倍速，計時器是真實秒數）"><br>用 Arke 和檔案總管把兩萬個檔案丟進資源回收筒</td>
-  </tr>
-</table>
+在同一台電腦、同樣的檔案上並排比較，從按下按鍵開始計時（計時器是真實秒數）：
 
-| | Arke | 對照 |
+<p align="center"><img src=".github/assets/copy-compare.gif" alt="把一個有 20,011 個檔案（154 MB）的資料夾複製到另一個資料夾：Arke 22.2 秒，檔案總管 208.1 秒（8 倍速，計時器是真實秒數）"><br><sub>複製 20,011 個檔案（154 MB）到另一個資料夾 · 8 倍速</sub></p>
+
+<p align="center"><img src=".github/assets/delete-compare.gif" alt="把一個有 20,011 個檔案的資料夾丟進資源回收筒：Arke 0.2 秒，檔案總管 22.0 秒（2 倍速，計時器是真實秒數）"><br><sub>把那個資料夾丟進資源回收筒 · 2 倍速</sub></p>
+
+<p align="center"><img src=".github/assets/search-compare.gif" alt="在 Windows Search 沒有建立索引的位置，搜尋整個 C 槽裡的 mintty.exe：Arke 3.4 秒找到，檔案總管 90 秒後仍沒有結果（6 倍速，計時器是真實秒數）"><br><sub>在整個 C 槽找一個檔案 · 6 倍速</sub></p>
+
+| | Arke 0.14 | 對照 |
 | --- | --- | --- |
-| 從零建好全碟索引（約 400 萬個檔案） | 約 10 秒，建完後約佔 130 MB 記憶體 | Everything 1.4.1：21 秒，約 400 MB |
-| 在整個 C 槽找一個檔案 | 邊打字邊出結果 | Files 4.3：約 26 秒 · 檔案總管：30 秒後仍沒有結果* |
-| 開一個有 10 萬個檔案的資料夾 | 約 0.7 秒，128 MB | File Pilot 0.8.5：1.0–1.4 秒，563 MB · 檔案總管：2–3 秒 |
-| 把 2 萬個檔案（2.48 GB）丟進資源回收筒 | 0.2 秒 | 檔案總管：47.3 秒 |
+| 複製 20,011 個檔案（154 MB）到另一個資料夾 | 22.2 秒 | 檔案總管：208.1 秒 |
+| 把有 20,011 個檔案的資料夾丟進資源回收筒 | 0.2 秒 | 檔案總管：22.0 秒 |
+| 永久刪除有 20,011 個檔案的資料夾（Shift+Delete） | 9.1 秒 | 檔案總管：35.3 秒 |
+| 把 20,000 個檔案移到同一個磁碟的另一個資料夾 | 33.6 秒 | 檔案總管：82.1 秒 |
+| 從 ZIP 解壓縮 10,019 個檔案 | 7.7 秒 | 檔案總管：120.2 秒 |
+| 複製 2,050 個小檔案到網路共用資料夾‡ | 21.8 秒 | 檔案總管：85.5 秒 |
+| 複製 1 GB 的文字記錄檔到網路共用資料夾‡ | 15.8 秒 | 檔案總管：46.0 秒 |
+| 在整個 C 槽找一個檔案\* | 3.4 秒 | 檔案總管：90 秒後仍沒有結果 |
+| 開一個有 100 萬個檔案的資料夾† | 2.5 秒，319 MB | File Pilot 0.8.5：3.1 秒，667 MB · 檔案總管：5.7 秒 |
+| 從零建好 ReFS 磁碟的索引（130 萬個項目） | 10.2 秒 | Everything 1.4.1：118 秒 |
 
-\* 檔案放在 Windows Search 沒有建立索引的位置；在有索引的資料夾裡，檔案總管會快很多。
+以上都在同一台安裝了公司管理防毒軟體的電腦上量測，防毒軟體會拖慢每個程式。只有 Microsoft Defender 時差距較小：[另一台電腦的數據](docs/benchmarks.md#with-microsoft-defender-alone)（英文）。<br>
+\* 檔案放在 Windows Search 沒有建立索引的位置；在有索引的資料夾裡，檔案總管會快很多。<br>
+† 每次啟動時，防毒軟體檢查期間 Arke 的視窗要 2 到 4 秒才會出現。從視窗出現到完整列出：Arke 0.3 秒，File Pilot 2.7 秒，檔案總管 5.3 秒。<br>
+‡ 筆電透過 Wi-Fi（約 20 MB/s）連到 Windows 共用資料夾。Arke 會同時複製好幾個檔案，並要求 SMB 壓縮，對文字檔幫助最大；已經壓縮過的檔案進步較少。<br>
 [量測方式](docs/benchmarks.md)（英文）
 
 ## 安裝
@@ -191,7 +202,7 @@ Linux 已經有[預覽版](#linux-預覽版)。macOS 版會晚一點：第一輪
 
 ## 意見回饋
 
-**設定 › 關於與更新 › 回報問題** 會填好版本、主要設定和最近的記錄，帳戶、電腦、伺服器和檔案名稱都會先遮掉。另外也會附上 Arke 的安裝方式（資料夾名稱遮掉）和記憶體用量、Windows 安全性列出的防毒軟體與是否開啟、防毒的檔案系統篩選器，以及每個磁碟的類型、檔案系統、是否為 Dev Drive、BitLocker 是否鎖定和剩餘空間（標籤遮掉）。送出前會先看到完整內容。如果 Arke 打不開，記錄檔在 `%LOCALAPPDATA%\Arke\arke.log`。想法和翻譯用詞的指正也歡迎開
+**設定 › 關於與更新 › 回報問題** 會填好版本、主要設定和最近的記錄，帳戶、電腦、伺服器和檔案名稱都會先遮掉。另外也會附上 Arke 的安裝方式（資料夾名稱遮掉）和記憶體用量、Windows 安全性列出的防毒軟體與是否開啟、防毒的檔案系統篩選器，以及每個磁碟的類型、檔案系統、是否為 Dev Drive、BitLocker 是否鎖定和剩餘空間（標籤遮掉）。送出前會先看到完整內容。如果 Arke 打不開，記錄檔在 `%LOCALAPPDATA%\Arke\arke.log`（Linux 上是 `~/.local/state/arke/arke.log`）。想法和翻譯用詞的指正也歡迎開
 [issue](https://github.com/Koimsurai/Arke/issues)。
 
 ## 支持 Arke
@@ -252,5 +263,8 @@ Arke 是播客 [Windows Weekly 第 1013 集](https://twit.tv/shows/windows-weekl
 
 [AGPL-3.0](LICENSE)。第三方授權聲明見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，相依套件的授權條款見
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
+
+你可以 fork 並修改 Arke。公開發佈修改版時，請保留版權聲明、註明是修改版，並換上自己的名稱和標誌：見
+[NOTICE](NOTICE) 和 [TRADEMARK.md](TRADEMARK.md)。
 
 Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

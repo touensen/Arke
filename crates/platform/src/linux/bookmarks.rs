@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The folders the user bookmarked in their file manager: GTK's bookmarks file
 //! (`$XDG_CONFIG_HOME/gtk-3.0/bookmarks`, the sidebar of GNOME Files, Nemo, Caja and Thunar; the
 //! old `~/.gtk-bookmarks` when there is none). Read only, as Windows' Quick Access is.

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The name conflict dialog: one per copy or move, listing every item whose name is taken where
 //! it goes (nested ones by their path), with both sides' size and modified date and the newer one
 //! marked, and a choice per item (Keep both, Replace, Skip) plus buttons that set them all. The
@@ -24,7 +28,6 @@ use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 
-use arke_core::filetype::FileKind;
 use arke_core::format::{format_count, format_size};
 use gpui::{
     App, ClickEvent, Context, FocusHandle, KeyBinding, KeyDownEvent, KeyUpEvent, ScrollStrategy,
@@ -37,6 +40,7 @@ use super::Explorer;
 use super::conflicts::{Ask, Choice, Conflict, Side};
 use crate::a11y::A11yExt as _;
 use crate::components::{Button, DialogButtons};
+use crate::folder_icon::folder_icon;
 use crate::keynav::KeyStop as _;
 use crate::scrollbar::ScrollbarDrag;
 use crate::shell::FileOp;
@@ -91,7 +95,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
 fn row_h() -> gpui::Pixels {
     // The name and two detail lines, with room above and below so that a row's last line
     // doesn't read as the first of the next.
-    theme::scaled_px(76.)
+    theme::height_for_text(76., 3., 12.)
 }
 
 /// A button of the dialog, as the keyboard presses it.
@@ -178,10 +182,7 @@ impl Asks {
 fn question(ask: &Ask) -> (String, String) {
     let scan = &ask.scan;
     let dest = match &scan.op {
-        FileOp::Copy { dest, .. } | FileOp::Move { dest, .. } => dest.file_name().map_or_else(
-            || dest.display().to_string(),
-            |n| n.to_string_lossy().into_owned(),
-        ),
+        FileOp::Copy { dest, .. } | FileOp::Move { dest, .. } => arke_core::path::shown_name(dest),
         _ => String::new(),
     };
     let mut body = match scan.conflicts.as_slice() {
@@ -621,7 +622,7 @@ impl Explorer {
                 this.choose_all(Choice::Skip, window, cx);
             }))
             // Wider than a form: each row has its name, both sides' details and its choices.
-            .w(theme::scaled_px(640.))
+            .w(theme::width_for_text(640.))
             .max_w(viewport.width - margin * 2.)
             .max_h(viewport.height - margin * 2.)
             .child(
@@ -774,7 +775,8 @@ impl Explorer {
                         this.conflict_cursor(|_, _| ix, cx);
                     }))
                     .child(if conflict.incoming.is_dir {
-                        super::kind_icon(FileKind::Folder, theme::icon_lg())
+                        folder_icon(&self.media, conflict.source.as_path(), theme::icon_lg())
+                            .into_any_element()
                     } else {
                         super::path_icon(std::path::Path::new(&*conflict.rel), theme::icon_lg())
                     })

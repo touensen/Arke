@@ -1,18 +1,20 @@
-//! GPUI tests for the welcome page (`workspace/welcome.rs`, `onboarding.rs`): the first run's
-//! first tab with the recommended values picked, Get started writing them at once and turning
-//! the tab into Home, leaving it changing nothing, each preset setting exactly its settings, the
-//! look applying as it is picked, folder handling and Quick access pins held until Get started,
-//! the keyboard, opening it again from the command palette and Settings, and the What's new
-//! entry after an update.
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
 
-use std::time::{Duration, Instant};
+//! GPUI tests for the welcome page (`workspace/welcome.rs`, `onboarding.rs`): the first run's
+//! first tab, its four steps by keyboard and mouse, Get started writing what was picked at once
+//! and turning the tab into Home, leaving it changing nothing, each preset setting exactly its
+//! settings, the look applying as it is picked, folder handling held until Get started, narrow
+//! windows, opening it again from the command palette and Settings, and the What's new entry
+//! after an update.
 
 use gpui::Modifiers;
 
 use super::*;
 use crate::build_info::Channel;
 use crate::onboarding::Source;
-use crate::settings::{Density, Settings, SettingsStore, TabLayout, ThemeMode};
+use crate::settings::{DarkShade, FileIcons, Settings, SettingsStore, TabLayout, ThemeMode};
 
 fn start(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     start_with(cx, Arc::new(FakeShell::default()))
@@ -25,8 +27,8 @@ fn start_with(
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\o");
-    // Room for the whole page with its sections unfolded, so nothing in it scrolls.
-    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
+    // Room for every step with its picture beside it, so nothing in it scrolls.
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(1000.)));
     cx.run_until_parked();
     (ws, cx)
 }
@@ -61,15 +63,10 @@ fn press(cx: &mut VisualTestContext, key: &'static str) {
     super::dialog_keys::release(cx, key);
 }
 
-/// The settings without what the window itself records as it goes (its tabs, place and
-/// recent folders), which nothing on the page sets.
+/// The settings, which hold nothing the window records as it goes (its tabs, place and recent
+/// folders are kept apart, `session_state.rs`): only what the page sets.
 fn chosen(cx: &mut VisualTestContext) -> Settings {
-    let mut s = settings(cx);
-    s.session = crate::settings::Session::default();
-    s.session_windows.clear();
-    s.window = None;
-    s.recent.clear();
-    s
+    settings(cx)
 }
 
 /// `before` as Get started leaves it when nothing else was picked: the page is done, and the
@@ -108,21 +105,25 @@ fn button(label: &str) -> Option<(String, String)> {
     Some(("Button".to_owned(), label.to_owned()))
 }
 
-fn wait_for(cx: &mut VisualTestContext, what: &str, done: impl Fn(&mut VisualTestContext) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        if done(cx) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+/// The step shown, by the page's heading (the sidebar's sections have theirs too).
+fn heading(cx: &mut VisualTestContext) -> String {
+    let steps = [
+        t!("onboarding.welcome"),
+        t!("onboarding.look_title"),
+        t!("onboarding.connect_title"),
+        t!("welcome.step_know"),
+    ];
+    screen::connect(cx);
+    screen::Screen::read(cx)
+        .with_role("Heading")
+        .map(|n| n.label().to_owned())
+        .find(|label| steps.iter().any(|step| step == label))
+        .expect("the step has a heading")
 }
 
 /// On a first run (and only then) the window's first and only tab is the welcome page, the
-/// keyboard on Get started; Enter writes the recommended values and turns that same tab into
-/// Home, with a note on where the page is found again.
+/// keyboard on Next; Enter goes through the four steps, and at the end turns that same tab into
+/// Home, with a note on where the page is found again. Nothing was picked, so nothing changes.
 #[gpui::test]
 fn a_first_run_starts_on_the_welcome_page_and_enter_gets_started(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
@@ -135,13 +136,18 @@ fn a_first_run_starts_on_the_welcome_page_and_enter_gets_started(cx: &mut TestAp
         vec![t!("onboarding.welcome").into_owned()],
         "one tab"
     );
-    let get_started = t!("welcome.start");
-    assert_eq!(
-        focused(cx),
-        button(&get_started),
-        "the keyboard starts on Get started"
-    );
-    assert_eq!(chosen(cx), before, "nothing changes by opening it");
+    for title in [
+        t!("onboarding.welcome"),
+        t!("onboarding.look_title"),
+        t!("onboarding.connect_title"),
+    ] {
+        assert_eq!(heading(cx), title);
+        assert_eq!(focused(cx), button(&t!("welcome.next")), "{title}");
+        press(cx, "enter");
+    }
+    assert_eq!(heading(cx), t!("welcome.step_know"));
+    assert_eq!(focused(cx), button(&t!("welcome.start")), "the last step");
+    assert_eq!(chosen(cx), before, "nothing changes by going through it");
 
     press(cx, "enter");
     assert!(!shown(cx));
@@ -181,45 +187,21 @@ fn a_first_run_on_a_folder_keeps_the_folder(cx: &mut TestAppContext) {
         .concat(),
         "in a tab beside the folder"
     );
-    press(cx, "enter");
+    click(cx, "welcome-skip");
     assert!(!shown(cx));
     assert_eq!(tab_names(cx), folder_tab, "the folder is still there");
 }
 
-/// The recommended values change nothing outside Arke: folders stay with File Explorer, no
-/// Start menu shortcut and no start at sign-in unless ticked; Quick access pins are all ticked.
+/// Start right away, from any step, is Get started: nothing outside Arke is ticked unless the
+/// user ticks it, so folders stay with File Explorer, with no Start menu shortcut and no start at
+/// sign-in.
 #[gpui::test]
-fn the_recommended_values_leave_windows_alone(cx: &mut TestAppContext) {
-    let a = PathBuf::from(r"C:\w\a");
-    let b = PathBuf::from(r"C:\w\b");
-    let shell = Arc::new(FakeShell::default());
-    *shell.quick_access.lock() = Some(vec![a.clone(), b.clone()]);
-    let (_ws, cx) = start_with(cx, shell);
-    // Arranged favorites that already know these pins, so the background sync adds nothing.
-    change(cx, |s| {
-        s.favorites = Some(Vec::new());
-        s.quick_access_seen = Some(vec![a.clone(), b.clone()]);
-    });
+fn starting_right_away_leaves_windows_alone(cx: &mut TestAppContext) {
+    let (_ws, cx) = start(cx);
     first_run(cx);
-    click(cx, "welcome-customize");
-    wait_for(cx, "the pins", |cx| {
-        cx.debug_bounds("welcome-pin-1").is_some()
-    });
-    // Every choice is read with its section's name.
+    click(cx, "welcome-name-2");
     screen::connect(cx);
     let screen = screen::Screen::read(cx);
-    let cells = screen.labels("Group");
-    for title in [
-        t!("welcome.sum_source"),
-        t!("welcome.sum_look"),
-        t!("welcome.sum_connect"),
-        t!(crate::onboarding::SUM_PINS),
-    ] {
-        assert!(
-            cells.iter().any(|c| c.starts_with(&format!("{title}: "))),
-            "{title} in {cells:?}"
-        );
-    }
     let takeover = screen
         .with_role("RadioButton")
         .find(|n| n.label() == t!(crate::onboarding::KEEP_TITLE))
@@ -229,15 +211,34 @@ fn the_recommended_values_leave_windows_alone(cx: &mut TestAppContext) {
         Some("True"),
         "File Explorer keeps folders"
     );
-    click(cx, "welcome-start");
+    click(cx, "welcome-skip");
+    assert!(!shown(cx));
     let s = settings(cx);
+    assert!(s.onboarding_done);
     assert!(!s.open_folders_in_arke && !s.win_e_opens_arke);
     assert!(!s.start_menu && !s.autostart);
-    assert_eq!(
-        s.favorites,
-        Some(vec![a, b]),
-        "every pin, ticked from the start"
-    );
+}
+
+/// The page opens before the window's places are read on a first run: Get started leaves the
+/// default tiles as the favorites, all of them, whatever Windows has pinned.
+#[gpui::test]
+fn get_started_keeps_the_default_favorites(cx: &mut TestAppContext) {
+    let desktop = PathBuf::from(r"C:\home\Desktop");
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().push(Place {
+        label: "Music".into(),
+        path: PathBuf::from(r"C:\home\Music"),
+        kind: PlaceKind::Folder(KnownFolder::Music),
+    });
+    *shell.quick_access.lock() = Some(vec![desktop]);
+    let (ws, cx) = start_with(cx, shell);
+    cx.update(|_, cx| {
+        let view = ws.read(cx).active_view().clone();
+        view.update(cx, |view, _| view.set_places(Arc::default()));
+    });
+    first_run(cx);
+    click(cx, "welcome-skip");
+    assert_eq!(settings(cx).favorites, None, "the default tiles stay");
 }
 
 /// Esc leaves the page changing nothing: the tab shows its folder, and the page isn't offered
@@ -256,43 +257,110 @@ fn leaving_it_changes_nothing(cx: &mut TestAppContext) {
     assert_eq!(chosen(cx), done(before), "nothing else changes");
 }
 
-/// Tab goes down the page from Get started: Customize, then the sections it unfolds; Shift+Tab
-/// comes back up.
+/// Tab goes through a step's controls and around: from Next to the step names, the choices (one
+/// stop, on the one picked, moved with the arrow keys) and Start right away.
 #[gpui::test]
-fn tab_goes_down_the_page(cx: &mut TestAppContext) {
+fn tab_goes_through_the_step(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
     first_run(cx);
-    let get_started = t!("welcome.start");
-    let customize = t!("welcome.customize");
-    assert_eq!(focused(cx), button(&get_started));
-    cx.simulate_keystrokes("tab");
-    assert_eq!(focused(cx), button(&customize));
-    assert!(cx.debug_bounds("welcome-source-0").is_none(), "folded");
-    press(cx, "enter");
-    assert!(cx.debug_bounds("welcome-source-0").is_some(), "unfolded");
-    cx.simulate_keystrokes("tab");
-    let (_, at) = focused(cx).expect("something has the keyboard");
-    // The tiles are one stop, on the picked one: "Arke as it is" (no preset) on a first run.
+    let next = button(&t!("welcome.next"));
+    assert_eq!(focused(cx), next);
+    let mut stops = Vec::new();
+    for _ in 0..20 {
+        cx.simulate_keystrokes("tab");
+        let at = focused(cx);
+        if at == next {
+            break;
+        }
+        stops.push(at.expect("something has the keyboard").1);
+    }
+    let arke = t!("welcome.source_arke").into_owned();
+    assert_eq!(stops.iter().filter(|s| **s == arke).count(), 1, "{stops:?}");
+    for name in [t!("welcome.skip"), t!("welcome.sum_look")] {
+        assert!(stops.contains(&name.into_owned()), "{stops:?}");
+    }
     assert!(
-        at == t!("onboarding.source_title")
-            || at == Source::Explorer.label()
-            || at == t!("welcome.source_arke"),
-        "the first section's choices come next: {at:?}"
+        !stops.contains(&Source::Explorer.label().into_owned()),
+        "a group is one stop: {stops:?}"
     );
-    cx.simulate_keystrokes("shift-tab");
-    assert_eq!(focused(cx), button(&customize));
-    cx.simulate_keystrokes("shift-tab");
-    assert_eq!(focused(cx), button(&get_started));
+
+    // To the choices, and down them.
+    while focused(cx).is_none_or(|(_, name)| name != arke) {
+        cx.simulate_keystrokes("shift-tab");
+    }
+    cx.simulate_keystrokes("down");
+    assert_eq!(
+        focused(cx).map(|(_, name)| name),
+        Some(Source::Explorer.label().into_owned())
+    );
+    let before = chosen(cx);
+    click(cx, "welcome-skip");
+    assert_ne!(chosen(cx), done(before), "the preset picked is set");
+    assert_eq!(settings(cx).tab_layout, TabLayout::Horizontal);
 }
 
-/// A summary cell unfolds the sections.
+/// The names in the bottom row go to their step; Back from the last one goes to the one before.
 #[gpui::test]
-fn a_summary_cell_unfolds_its_section(cx: &mut TestAppContext) {
+fn the_step_names_and_back_turn_the_page(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
     first_run(cx);
-    assert!(cx.debug_bounds("welcome-density-0").is_none());
-    click(cx, "welcome-summary-1");
-    assert!(cx.debug_bounds("welcome-density-0").is_some());
+    assert!(cx.debug_bounds("welcome-back").is_none(), "names do it");
+    click(cx, "welcome-name-3");
+    assert_eq!(heading(cx), t!("welcome.step_know"));
+    assert!(cx.debug_bounds("welcome-skip").is_none(), "Get started is");
+    click(cx, "welcome-back");
+    assert_eq!(heading(cx), t!("onboarding.connect_title"));
+    click(cx, "welcome-name-0");
+    assert_eq!(heading(cx), t!("onboarding.welcome"));
+    assert!(shown(cx));
+}
+
+/// The last step's topics are one Tab stop: the arrow keys choose, and the one chosen says how.
+#[gpui::test]
+fn the_topics_are_chosen_with_the_arrow_keys(cx: &mut TestAppContext) {
+    let (_ws, cx) = start(cx);
+    first_run(cx);
+    click(cx, "welcome-name-3");
+    click(cx, "welcome-topic-0");
+    assert_eq!(
+        focused(cx),
+        Some(("Tab".to_owned(), t!("welcome.know_search").into_owned()))
+    );
+    cx.simulate_keystrokes("down down");
+    cx.run_until_parked();
+    assert_eq!(
+        focused(cx),
+        Some(("Tab".to_owned(), t!("op.tags").into_owned()))
+    );
+    cx.simulate_keystrokes("up up up");
+    cx.run_until_parked();
+    assert_eq!(
+        focused(cx),
+        Some(("Tab".to_owned(), t!("welcome.know_menu").into_owned())),
+        "around"
+    );
+}
+
+/// In a narrow window the step names have no room: Back is there from the second step on, and the
+/// picture is under the choices.
+#[gpui::test]
+fn a_narrow_window_has_back_instead_of_the_names(cx: &mut TestAppContext) {
+    let (_ws, cx) = start(cx);
+    first_run(cx);
+    let beside = cx.debug_bounds("welcome-stage").expect("the picture");
+    let choice = cx.debug_bounds("welcome-source-0").expect("the choices");
+    assert!(beside.left() > choice.right());
+    cx.simulate_resize(gpui::size(gpui::px(760.), gpui::px(1600.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("welcome-name-0").is_none());
+    assert!(cx.debug_bounds("welcome-back").is_none(), "the first step");
+    let under = cx.debug_bounds("welcome-stage").expect("the picture");
+    let last = cx.debug_bounds("welcome-source-4").expect("the choices");
+    assert!(under.top() > last.bottom());
+    press(cx, "enter");
+    assert_eq!(heading(cx), t!("onboarding.look_title"));
+    click(cx, "welcome-back");
+    assert_eq!(heading(cx), t!("onboarding.welcome"));
 }
 
 /// Opened again, no program is picked: Get started changes nothing. Picking one changes
@@ -300,30 +368,23 @@ fn a_summary_cell_unfolds_its_section(cx: &mut TestAppContext) {
 #[gpui::test]
 fn each_preset_applies_exactly_its_settings_on_get_started(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
-    let tiles = [
-        ("welcome-source-0", Some(Source::Explorer)),
-        ("welcome-source-1", Some(Source::Commander)),
-        ("welcome-source-2", Some(Source::Opus)),
-        ("welcome-source-3", Some(Source::Finder)),
-        ("welcome-source-4", None),
+    let choices = [
+        ("welcome-source-0", None),
+        ("welcome-source-1", Some(Source::Explorer)),
+        ("welcome-source-2", Some(Source::Commander)),
+        ("welcome-source-3", Some(Source::Opus)),
+        ("welcome-source-4", Some(Source::Finder)),
     ];
-    for (tile, source) in tiles {
+    for (choice, source) in choices {
         // Back to the defaults for each program.
         change(cx, |s| *s = Settings::default());
         cx.dispatch_action(crate::workspace::OpenSetupGuide);
         cx.run_until_parked();
         assert!(shown(cx), "{source:?}");
         let before = chosen(cx);
-        click(cx, "welcome-customize");
-        click(cx, tile);
+        click(cx, choice);
         assert_eq!(chosen(cx), before, "{source:?}: nothing until Get started");
-        if let Some(source) = source {
-            assert!(
-                source.changes(&before).is_empty() || cx.debug_bounds("welcome-changes").is_some(),
-                "{source:?}: what it changes is listed"
-            );
-        }
-        click(cx, "welcome-start");
+        click(cx, "welcome-skip");
         assert!(!welcome_tab(cx), "{source:?}: its tab closed");
         let mut expected = done(before);
         if let Some(source) = source {
@@ -333,25 +394,58 @@ fn each_preset_applies_exactly_its_settings_on_get_started(cx: &mut TestAppConte
     }
 }
 
+/// The first choice is Arke's own way while everything the presets set is as it comes, and the
+/// user's settings once something of it was changed.
+#[gpui::test]
+fn the_first_choice_names_what_it_keeps(cx: &mut TestAppContext) {
+    let (_ws, cx) = start(cx);
+    for (full_dates, name) in [
+        (false, t!("welcome.source_arke")),
+        (true, t!("welcome.source_now")),
+    ] {
+        change(cx, |s| s.full_dates = full_dates);
+        cx.dispatch_action(crate::workspace::OpenSetupGuide);
+        cx.run_until_parked();
+        screen::connect(cx);
+        let screen = screen::Screen::read(cx);
+        let first = screen
+            .with_role("RadioButton")
+            .next()
+            .expect("the choices are read");
+        assert_eq!(first.label(), name);
+        assert_eq!(first.toggled(), Some("True"));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+}
+
 /// The look applies as it is picked, as in Settings; a tab position picked here wins over the
 /// preset's (File Explorer's tabs on top).
 #[gpui::test]
 fn the_look_applies_as_it_is_picked(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
     first_run(cx);
-    click(cx, "welcome-customize");
-    click(cx, "welcome-source-0");
-    click(cx, "welcome-density-0");
-    assert_eq!(settings(cx).density, Density::Compact);
-    click(cx, "theme-1");
-    assert_eq!(settings(cx).theme, ThemeMode::Dark);
+    click(cx, "welcome-source-1");
+    click(cx, "welcome-next");
+    for (tile, mode, shade) in [
+        ("welcome-theme-4", ThemeMode::Dark, DarkShade::Pure),
+        ("welcome-theme-3", ThemeMode::Dark, DarkShade::Gray),
+        ("welcome-theme-2", ThemeMode::Dark, DarkShade::Black),
+        ("welcome-theme-1", ThemeMode::Light, DarkShade::Black),
+        ("welcome-theme-0", ThemeMode::System, DarkShade::Black),
+    ] {
+        click(cx, tile);
+        let s = settings(cx);
+        assert_eq!((s.theme, s.dark_shade), (mode, shade), "{tile}");
+    }
+    click(cx, "welcome-icons-1");
+    assert_eq!(settings(cx).file_icons, FileIcons::System);
     assert_eq!(settings(cx).tab_layout, TabLayout::Vertical);
     click(cx, "welcome-tabs-0");
-    click(cx, "welcome-start");
+    click(cx, "welcome-skip");
     let s = settings(cx);
     assert_eq!(s.tab_layout, TabLayout::Vertical, "picked here");
     assert!(s.full_dates, "the rest of File Explorer's preset");
-    assert_eq!(s.density, Density::Compact);
 }
 
 /// Folder handling, the Start menu shortcut and starting with Windows are only written by Get
@@ -360,7 +454,7 @@ fn the_look_applies_as_it_is_picked(cx: &mut TestAppContext) {
 fn folder_handling_waits_for_get_started(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
     first_run(cx);
-    click(cx, "welcome-customize");
+    click(cx, "welcome-name-2");
     let before = chosen(cx);
     // The most it offers: with Win+E on Windows, folders alone elsewhere.
     if cfg!(windows) {
@@ -371,14 +465,12 @@ fn folder_handling_waits_for_get_started(cx: &mut TestAppContext) {
     }
     click(cx, "welcome-autostart");
     click(cx, "welcome-start-menu");
+    click(cx, "welcome-next");
     assert_eq!(chosen(cx), before, "nothing until Get started");
     assert!(!before.open_folders_in_arke && !before.win_e_opens_arke);
-    assert!(
-        cx.debug_bounds("welcome-will").is_some(),
-        "what it will change is listed"
-    );
 
-    click(cx, "welcome-start-bottom");
+    click(cx, "welcome-next");
+    assert!(!shown(cx));
     let s = settings(cx);
     assert!(s.open_folders_in_arke && s.keep_running);
     assert_eq!(s.win_e_opens_arke, cfg!(windows));
@@ -391,62 +483,23 @@ fn folder_handling_waits_for_get_started(cx: &mut TestAppContext) {
 fn keep_running_can_only_go_off_without_taking_over(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
     first_run(cx);
-    click(cx, "welcome-customize");
+    click(cx, "welcome-name-2");
     click(cx, "welcome-takeover-1");
     click(cx, "welcome-keep-running");
     click(cx, "welcome-takeover-0");
     click(cx, "welcome-keep-running");
-    click(cx, "welcome-start");
+    click(cx, "welcome-skip");
     let s = settings(cx);
     assert!(!s.open_folders_in_arke && !s.win_e_opens_arke && !s.keep_running);
     assert!(!s.start_menu && s.start_menu_offered);
 }
 
-/// A pin unticked isn't added.
-#[gpui::test]
-fn an_unticked_pin_is_left_out(cx: &mut TestAppContext) {
-    let a = PathBuf::from(r"C:\w\a");
-    let b = PathBuf::from(r"C:\w\b");
-    let shell = Arc::new(FakeShell::default());
-    *shell.quick_access.lock() = Some(vec![a.clone(), b.clone()]);
-    let (_ws, cx) = start_with(cx, shell);
-    change(cx, |s| {
-        s.favorites = Some(Vec::new());
-        s.quick_access_seen = Some(vec![a.clone(), b.clone()]);
-    });
-    first_run(cx);
-    click(cx, "welcome-customize");
-    wait_for(cx, "the pins", |cx| {
-        cx.debug_bounds("welcome-pin-1").is_some()
-    });
-    assert!(settings(cx).favorites == Some(Vec::new()), "nothing yet");
-    click(cx, "welcome-pin-1");
-    click(cx, "welcome-start");
-    let s = settings(cx);
-    assert_eq!(s.favorites, Some(vec![a]));
-    assert!(!s.pinned.contains(&b));
-    assert!(s.onboarding_done);
-}
-
-/// Pins already in the favorites aren't offered again.
-#[gpui::test]
-fn favorites_already_pinned_are_not_offered(cx: &mut TestAppContext) {
-    let a = PathBuf::from(r"C:\w\a");
-    let shell = Arc::new(FakeShell::default());
-    *shell.quick_access.lock() = Some(vec![a.clone()]);
-    let (_ws, cx) = start_with(cx, shell);
-    change(cx, |s| {
-        s.favorites = Some(vec![a.clone()]);
-        s.quick_access_seen = Some(vec![a.clone()]);
-    });
-    first_run(cx);
-    click(cx, "welcome-customize");
-    wait_for(cx, "the read", |cx| {
-        cx.debug_bounds("welcome-pins-none").is_some()
-    });
-    assert!(cx.debug_bounds("welcome-pin-0").is_none());
-    click(cx, "welcome-start");
-    assert_eq!(settings(cx).favorites, Some(vec![a]), "unchanged");
+/// Every topic of the last step has its clip, in both themes.
+#[test]
+fn every_topic_has_its_clip() {
+    for name in ["search", "split", "tags", "workspaces", "shelf", "menu"] {
+        assert!(crate::whats_new::tour_clip(name).is_some(), "{name}");
+    }
 }
 
 /// Ctrl+Shift+P › Welcome page opens it again, in a tab of its own; Esc closes that tab.
@@ -471,7 +524,7 @@ fn opens_again_from_the_palette(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(shown(cx));
     assert_eq!(tab_names(cx).len(), 2, "a tab of its own");
-    assert_eq!(focused(cx), button(&t!("welcome.start")));
+    assert_eq!(focused(cx), button(&t!("welcome.next")));
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(!shown(cx));
@@ -496,7 +549,7 @@ fn opens_again_from_settings_about(cx: &mut TestAppContext) {
     assert!(shown(cx));
     assert!(welcome_tab(cx));
     let before = chosen(cx);
-    click(cx, "welcome-start");
+    click(cx, "welcome-skip");
     assert!(!welcome_tab(cx));
     assert_eq!(chosen(cx), before, "nothing was picked");
     assert_eq!(shown_page(cx), Some(t!("settings.title").into_owned()));

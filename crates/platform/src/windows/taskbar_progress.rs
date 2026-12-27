@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The progress bar on a window's taskbar button (`ITaskbarList3`), for file operations under way
 //! (#895).
 //!
@@ -45,7 +49,7 @@ fn start() -> Option<flume::Sender<Request>> {
 }
 
 fn run(requests: &flume::Receiver<Request>) {
-    let Ok(_com) = Com::init() else {
+    let Ok(_com) = Com::init_waiting() else {
         log::warn!("taskbar progress: COM isn't available");
         return;
     };

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The favorite tiles' grid: how many tiles share a row, a tile and the shell it is dragged
 //! in, the "Add to favorites" slot, and keeping whole rows of tiles in view.
 
@@ -12,14 +16,16 @@ use gpui::{
 use rust_i18n::t;
 
 use super::pin_drag::start_pin_drag;
-use super::{DraggedPin, FileDropTarget as _, Sidebar, TileLook, here_layer, here_look};
+use super::tree::row_look;
+use super::{DraggedPin, FileDropTarget as _, Sidebar, TileLook};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::explorer::drop_policy::Role;
 use crate::explorer::{DraggedFiles, TakesDrops as _};
 use crate::settings::PinSlot;
 use crate::theme;
 use crate::workspace::pindrop::{self, PinArea, PinDrops as _};
-use crate::workspace::sidebar_keys::NavRow;
+use crate::workspace::sidebar_keys::{Movable, NavRow, Part};
 use crate::workspace::{DraggedTab, Workspace};
 
 /// Where the places' top edge goes so it doesn't cut a row of favorite tiles in half, all in the
@@ -58,7 +64,7 @@ pub(in crate::workspace) const TILE_LIFT: f32 = 1.1;
 
 /// A favorite tile's height: the large ones (three a row) are taller.
 pub(super) fn tile_height(large: bool) -> Pixels {
-    theme::scaled_px(if large { 56. } else { 48. })
+    theme::height_for_text(if large { 56. } else { 48. }, 1., 12.)
 }
 
 /// A favorite tile's icon size: the large ones have the larger icon.
@@ -134,9 +140,11 @@ impl Sidebar {
         if !self.snap_tiles.replace(false) {
             return;
         }
-        // The tiles and This PC in different lists (one moved below the tabs): nothing to line up.
-        let (tiles_below, this_pc_below) = self.placed_below.get();
-        if tiles_below != this_pc_below {
+        // The tiles and that row in different lists (one moved below the tabs): nothing to line up.
+        let Some((part, here)) = self.here_row.get() else {
+            return;
+        };
+        if self.tiles_below.get() != (part == Part::Below) {
             return;
         }
         let scroll = self.tiles_scroll();
@@ -144,9 +152,7 @@ impl Sidebar {
         // `scrolling`.
         let (Some(tiles), Some(here)) = (
             scroll.bounds_for_item(self.tiles_item.get()),
-            self.here_row
-                .get()
-                .and_then(|ix| scroll.bounds_for_item(ix)),
+            scroll.bounds_for_item(here),
         ) else {
             return;
         };
@@ -189,16 +195,19 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let large = layout.large();
+        let folder = (path, Role::Favorite);
+        let drops = Workspace::favorite_drop_place(folder, true, ix, self.workspace.clone());
+        // Under a drag it takes the icon grows, in the room it always has.
+        let room = tile_icon_size(large);
+        let size = self.swollen(drops.name(), room, cx);
+        let landing = crate::explorer::landing(drops.name(), cx);
         // The folder's own icon from its desktop.ini (#274) in its own colors, else the place's.
         let glyph = match custom {
-            Some(image) => gpui::img(image)
-                .size(tile_icon_size(large))
-                .flex_none()
-                .object_fit(gpui::ObjectFit::Contain)
-                .into_any_element(),
-            None => crate::assets::tinted(
+            Some(image) => crate::explorer::file_icon(image, size),
+            None => crate::assets::place_visual(
+                path,
                 icon,
-                tile_icon_size(large),
+                size,
                 if here {
                     theme::signal()
                 } else {
@@ -263,22 +272,34 @@ impl Sidebar {
             .rounded(theme::r_8())
             .cursor_pointer()
             .text_size(theme::fs_12())
+            .relative()
+            // No frame, and no fill at rest: a frame says "a group" (`groups.rs`). Only the current
+            // place and the one under the pointer are filled.
             .when(here, |d| {
-                // Drawn by the tile once its highlight has travelled here (#605).
+                // The current place is marked as in the list and the tree, by the tile once its
+                // highlight has travelled here (#605).
                 let glide = &self.places_glide;
-                d.relative()
-                    .when(!glide.moving(), |d| d.child(here_layer()))
-                    .child(glide.mark(here_look()))
+                d.when(!glide.moving(), |d| d.bg(theme::selection()))
+                    .child(glide.mark(row_look()))
                     .text_color(theme::text())
             })
-            // No background by default (six gray tiles look heavy), only on hover. The current location gets the paper surface.
             .when(!here, |d| {
                 d.text_color(theme::text_muted())
                     .hover(|s| s.bg(theme::wash_strong()).text_color(theme::text()))
             })
-            .child(glyph)
+            .child(
+                div()
+                    .relative()
+                    .size(room)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(glyph)
+                    .children(landing),
+            )
             .child(name)
-            .with_file_drop(Workspace::favorite_drop_place(path, true, ix, self.workspace.clone()), cx)
+            .with_file_drop(drops, cx)
             // Drag to reorder (live, see `tile_drag_shell`) or onto the list below.
             .on_drag(dragged, move |dragged, grab, _, cx| {
                 start_pin_drag(&workspace, dragged, grab, cx)
@@ -340,7 +361,7 @@ impl Sidebar {
                     move |this, cx| this.favorite_menu(&path, cx)
                 })),
                 // Shift+Alt with the arrows moves it among the tiles (#836).
-                pin: Some((row_menu, crate::settings::PinSlot::Tile(ix))),
+                pin: Some(Movable::Favorite(row_menu, PinSlot::Tile(ix))),
                 section: None,
             },
             self.workspace.clone(),
@@ -602,7 +623,7 @@ const TILE_NAME_MIN: f32 = 56.;
 /// whole path. (Up to 0.8 such a favorite was drawn as a row instead, #174, which looked like the
 /// list but wasn't.)
 fn split_tiles(list: Pixels, count: usize) -> TileLayout {
-    let min = theme::scaled_px(TILE_NAME_MIN);
+    let min = theme::width_for_text(TILE_NAME_MIN);
     let per_row = match [4, 3]
         .into_iter()
         .find(|&n| tile_text_width(list, n) >= min)

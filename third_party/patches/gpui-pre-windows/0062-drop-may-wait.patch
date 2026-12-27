@@ -1,0 +1,243 @@
+Changes not in any patch yet: move each into the patch it belongs to (third_party/README.md).
+
+diff --git a/src/drop_effect.rs b/src/drop_effect.rs
+index e579c544feb65cfc52dd11c0f9dad28aef694143..2ea32b5642e73f79e3ecb1218213b19b525f0334 100644
+--- a/src/drop_effect.rs
++++ b/src/drop_effect.rs
+@@ -15,6 +15,13 @@
+ //! the modifiers: the app asks for it while the drag and the drop are dispatched, to open its
+ //! menu on the drop as File Explorer does (#667). The button is up by the time of the drop, so
+ //! the drop goes by what the drag reported while it moved.
++//!
++//! An archive manager lists the places its files will have while the drag is under way, and only
++//! extracts them when asked again on the drop, answering once it is done. Asked on this thread,
++//! every window of the app stood still until then (#2596). So the app can say with
++//! [`set_drop_may_wait`] that a drop where the cursor is can do without the files at first; if
++//! they aren't there yet, the drop hands it the data object to ask in the background
++//! (`virtual_drop.rs`).
+ 
+ use std::cell::Cell;
+ 
+@@ -59,6 +66,7 @@ thread_local! {
+     static ANSWER: Cell<Answer> = const { Cell::new(Answer::Unanswered) };
+     static ALLOWED: Cell<DROPEFFECT> = const { Cell::new(ALL) };
+     static RIGHT_BUTTON: Cell<bool> = const { Cell::new(false) };
++    static MAY_WAIT: Cell<bool> = const { Cell::new(false) };
+ }
+ 
+ /// Says what dropping where the cursor is would do (`None`: nothing), while a drag from another
+@@ -68,6 +76,17 @@ pub fn set_drop_effect(effect: Option<DropEffect>) {
+     ANSWER.with(|answer| answer.set(effect.map_or(Answer::Nothing, Answer::Effect)));
+ }
+ 
++/// Says, as [`set_drop_effect`] does, whether a drop where the cursor is can start before the
++/// files are there (see the module docs). Not unless said.
++pub fn set_drop_may_wait(may: bool) {
++    MAY_WAIT.with(|cell| cell.set(may));
++}
++
++/// What [`set_drop_may_wait`] said on the last move.
++pub(crate) fn drop_may_wait() -> bool {
++    MAY_WAIT.with(Cell::get)
++}
++
+ /// Whether the source of the drag under way allows `effect` (a browser only lets its files be
+ /// copied). True when no drag from another program is under way.
+ pub fn drop_allows(effect: DropEffect) -> bool {
+@@ -102,6 +121,7 @@ pub(crate) fn drag_modifiers(keys: MODIFIERKEYS_FLAGS) -> Modifiers {
+ pub(crate) fn ask(allowed: DROPEFFECT, dispatch: impl FnOnce()) -> DROPEFFECT {
+     ALLOWED.with(|cell| cell.set(allowed));
+     ANSWER.with(|answer| answer.set(Answer::Unanswered));
++    set_drop_may_wait(false);
+     dispatch();
+     let answer = ANSWER.with(|answer| answer.replace(Answer::Unanswered));
+     shown(answer, allowed)
+@@ -119,6 +139,7 @@ pub(crate) fn drag_ended() {
+     ALLOWED.with(|cell| cell.set(ALL));
+     RIGHT_BUTTON.with(|right| right.set(false));
+     ANSWER.with(|answer| answer.set(Answer::Unanswered));
++    set_drop_may_wait(false);
+ }
+ 
+ /// The effect to show for `answer`. One the source doesn't allow becomes the first it allows
+@@ -168,6 +189,17 @@ mod tests {
+         assert!(!dragged_with_right_button(), "the left button");
+     }
+ 
++    #[test]
++    fn a_drop_may_wait_only_where_the_last_move_said_so() {
++        ask(ALL, || set_drop_may_wait(true));
++        assert!(drop_may_wait(), "known until the drop");
++        ask(ALL, || {});
++        assert!(!drop_may_wait(), "nothing said on this move");
++        ask(ALL, || set_drop_may_wait(true));
++        dropping(ALL, || {});
++        assert!(!drop_may_wait(), "forgotten after the drop");
++    }
++
+     #[test]
+     fn the_answer_is_shown_when_the_source_allows_it() {
+         let copy_only = DROPEFFECT_COPY;
+diff --git a/src/gpui_windows.rs b/src/gpui_windows.rs
+index 1e3b44e99cf795e2738dd91fb57b93a17aff221e..fe6d7483ca023d44781d4b41aee169cf4862dccb 100644
+--- a/src/gpui_windows.rs
++++ b/src/gpui_windows.rs
+@@ -61,11 +61,13 @@ pub use platform::{on_user_presence, prepare_gpu, release_gpu_when_idle};
+ // Arke: a minimized window's swap chain given back when memory is short (see `window.rs`).
+ pub use window::release_minimized_surface;
+ // Arke: the keys and the effect of drags from other programs (see `drop_effect.rs`).
+-pub use drop_effect::{DropEffect, drop_allows, dragged_with_right_button, set_drop_effect};
++pub use drop_effect::{
++    DropEffect, drop_allows, dragged_with_right_button, set_drop_effect, set_drop_may_wait,
++};
+ // Arke: drops of virtual files (see `virtual_drop.rs`).
+ pub use virtual_drop::{
+-    SHELL_DROP_ROOT, VIRTUAL_DROP_ROOT, drop_paths, is_shell_drop, is_virtual_drop,
+-    take_dropped_data_object,
++    SHELL_DROP_ROOT, VIRTUAL_DROP_ROOT, before_drop_returns, drop_paths, is_shell_drop,
++    is_virtual_drop, take_dropped_data_object,
+ };
+ // Arke: menus in popup windows (see `WindowKind::AnchoredPopup` in `window.rs`).
+ pub use window::{set_popup_hit_area, set_popup_mouse_passthrough};
+@@ -73,6 +75,7 @@ pub use window::{set_popup_hit_area, set_popup_mouse_passthrough};
+ pub use window::{ModalDragGuard, begin_modal_drag};
+ // Arke: for a task that handles messages itself while it waits.
+ pub use dispatcher::run_tasks_in_nested_loop;
++pub use platform::handle_message;
+ // Arke: the integration API's `WM_COPYDATA` channel and window classes (see `window.rs`), and
+ // the app's cleanup as a window is destroyed.
+ pub use window::{COPYDATA_ID, set_copydata_handler, set_destroy_handler};
+diff --git a/src/platform.rs b/src/platform.rs
+index 6820f26e9838587dfddc447942672f9bcc03fbdf..781527a9768886be7067dd74da6bd0d8422c3e36 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -2463,6 +2463,24 @@ pub fn release_gpu_when_idle() {
+     GpuWanted::post_release_check();
+ }
+ 
++thread_local! {
++    /// Arke: the platform whose thread this is, for [`handle_message`].
++    static HERE: RefCell<Weak<WindowsPlatformInner>> = const { RefCell::new(Weak::new()) };
++}
++
++/// Arke: handles `msg` as the app's own loop does, for a loop the app runs while it waits for
++/// something: a key press goes to its window before any window procedure, which ignores it.
++pub fn handle_message(msg: &MSG) {
++    let platform = HERE.with(|here| here.borrow().upgrade());
++    if !platform.is_some_and(|platform| platform.translate_accelerator(msg)) {
++        // SAFETY: `msg` was taken from this thread's queue.
++        unsafe {
++            _ = TranslateMessage(msg);
++            DispatchMessageW(msg);
++        }
++    }
++}
++
+ type PresenceCallback = std::sync::Arc<dyn Fn(Option<&'static str>) + Send + Sync>;
+ 
+ static PRESENCE_CALLBACK: parking_lot::Mutex<Option<PresenceCallback>> =
+@@ -2589,6 +2607,7 @@ unsafe extern "system" fn window_procedure(
+         return match WindowsPlatformInner::new(creation_context) {
+             Ok(inner) => {
+                 let weak = Box::new(Rc::downgrade(&inner));
++                HERE.with(|here| *here.borrow_mut() = Rc::downgrade(&inner));
+                 unsafe { set_window_long(hwnd, GWLP_USERDATA, Box::into_raw(weak) as isize) };
+                 creation_context.inner = Some(Ok(inner));
+                 unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+diff --git a/src/virtual_drop.rs b/src/virtual_drop.rs
+index 0a3cad0158fa433c2c246909815ecb7647f210c9..12bdc0550508427afa1bdcdc63495ef88aac9def 100644
+--- a/src/virtual_drop.rs
++++ b/src/virtual_drop.rs
+@@ -18,6 +18,12 @@
+ //! what a web page drags out then, [`makes_files_later`]) is dropped as virtual files too: the app
+ //! asks it for them in the background.
+ //!
++//! A source that makes its files as the drop asks for them, before it returns (an archive manager
++//! extracts them then), and a drop that can wait for them (`drop_effect.rs`): the drop lists the
++//! places they will have, and its data object can be taken the same way, to ask on another thread.
++//! The source deletes the files once the drop returns, so the app waits for them, handling
++//! messages, in [`before_drop_returns`].
++//!
+ //! When a drag offers none of these, its formats are logged, so a report says what the source
+ //! offered.
+ 
+@@ -48,6 +54,8 @@ pub const VIRTUAL_DROP_ROOT: &str = r"\\?\virtual-drop";
+ thread_local! {
+     /// The data object of the virtual drop being dispatched.
+     static DROPPED: RefCell<Option<IDataObject>> = const { RefCell::new(None) };
++    /// What [`before_drop_returns`] was given while a drop was dispatched.
++    static WAIT: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+ }
+ 
+ /// The one path a drop for the shell's drop target lists (see the module docs).
+@@ -70,6 +78,18 @@ pub fn take_dropped_data_object() -> Option<IDataObject> {
+     DROPPED.with(|dropped| dropped.borrow_mut().take())
+ }
+ 
++/// Runs `wait` once the drop being dispatched was handled, before it returns to its source. The
++/// app isn't borrowed then, so `wait` can handle messages (`handle_message`) until what the drop
++/// needs of its source is there.
++pub fn before_drop_returns(wait: impl FnOnce() + 'static) {
++    WAIT.with(|cell| *cell.borrow_mut() = Some(Box::new(wait)));
++}
++
++/// The wait the drop just dispatched asked for.
++pub(crate) fn take_wait() -> Option<Box<dyn FnOnce()>> {
++    WAIT.with(|cell| cell.borrow_mut().take())
++}
++
+ /// What a drop of `data` lists: its files on disk, else the marker of virtual files, else `None`.
+ pub fn drop_paths(data: &IDataObject) -> Option<Vec<PathBuf>> {
+     // SAFETY: `data` is a live data object; the helper only queries and reads it.
+diff --git a/src/window.rs b/src/window.rs
+index 874f96bad174866fcfd12e442c78bc158a76c053..450218e91db470f6d1b05094afb546bd19ec798e 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1786,7 +1786,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+         pt: &POINTL,
+         pdweffect: *mut DROPEFFECT,
+     ) -> windows::core::Result<()> {
+-        let _busy = crate::ui_activity::event(&crate::ui_activity::DROP);
++        let busy = crate::ui_activity::event(&crate::ui_activity::DROP);
+         let idata_obj = pdataobj.ok()?;
+         let mut cursor_position = POINT { x: pt.x, y: pt.y };
+         // Arke: what the source allows, for the app to keep to (`drop_effect.rs`).
+@@ -1815,7 +1815,12 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+         // when asked after the button is released, and deletes that folder once the drop
+         // returns. When the list changed, the drag is entered again with it, so the drop sees
+         // the real files (and can take them before this returns).
+-        if let Some(paths) = unsafe { dropped_paths(idata_obj) }
++        // Arke: unless they aren't there yet and the drop can wait for them, asking in the
++        // background (`drop_effect.rs`, #2596).
++        let waits = crate::drop_effect::drop_may_wait()
++            && self.1.borrow().iter().any(|path| !path.exists());
++        if !waits
++            && let Some(paths) = unsafe { dropped_paths(idata_obj) }
+             && *self.1.borrow() != paths
+         {
+             *self.1.borrow_mut() = paths.clone();
+@@ -1832,15 +1837,22 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+         let input = PlatformInput::FileDrop(FileDropEvent::Submit { position });
+         crate::drop_effect::dropping(allowed, || {
+             let paths = self.1.borrow().clone();
+-            if crate::virtual_drop::is_virtual_drop(&paths)
++            if waits
++                || crate::virtual_drop::is_virtual_drop(&paths)
+                 || crate::virtual_drop::is_shell_drop(&paths)
+             {
+-                // Virtual files, or a drop for the shell: the drop handler takes the data object.
++                // Virtual files, files to wait for, or a drop for the shell: the drop handler
++                // takes the data object.
+                 crate::virtual_drop::offered_while(idata_obj, || self.handle_drag_drop(input));
+             } else {
+                 self.handle_drag_drop(input);
+             }
+         });
++        // Arke: messages are handled during the wait, each marked as busy on its own.
++        drop(busy);
++        if let Some(wait) = crate::virtual_drop::take_wait() {
++            wait();
++        }
+ 
+         Ok(())
+     }

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The desktop's settings, through the XDG desktop portal's Settings interface: GNOME's and KDE's
 //! portals both answer it, each under the names of its own settings.
 
@@ -53,6 +57,59 @@ fn fontconfig_family(family: &str) -> Option<String> {
     let found = String::from_utf8(output.stdout).ok()?;
     let found = found.trim();
     (output.status.success() && !found.is_empty()).then(|| found.to_owned())
+}
+
+/// The upright weights `family` has, lightest first, each with the font's own name for it
+/// (`fc-list`). A variable font lists its named ones. Empty without fontconfig's tools. Not for
+/// the UI thread.
+pub fn font_weights(family: &str) -> Vec<(u16, String)> {
+    let pattern = format!("{}:slant=0", fontconfig_pattern(family));
+    let output = std::process::Command::new("fc-list")
+        .args(["-f", "%{weight}\t%{style[0]}\n", "--", &pattern])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    output.map_or_default(|output| parse_weights(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// `fc-list`'s lines: a weight on fontconfig's scale, a tab and the style. A variable font's
+/// whole range ("[0 210]") is no weight of its own and left out.
+fn parse_weights(listed: &str) -> Vec<(u16, String)> {
+    let mut found: Vec<(u16, String)> = Vec::new();
+    for line in listed.lines() {
+        let Some((weight, style)) = line.split_once('\t') else {
+            continue;
+        };
+        let Some(weight) = weight.trim().parse().ok().and_then(css_weight) else {
+            continue;
+        };
+        if found.iter().all(|(have, _)| *have != weight) {
+            found.push((weight, style.trim().to_owned()));
+        }
+    }
+    found.sort_by_key(|(weight, _)| *weight);
+    found
+}
+
+/// Fontconfig's named weight as the usual 100 to 900.
+fn css_weight(weight: f32) -> Option<u16> {
+    const NAMED: [(f32, u16); 11] = [
+        (0., 100),
+        (40., 200),
+        (50., 300),
+        (55., 350),
+        (75., 380),
+        (80., 400),
+        (100., 500),
+        (180., 600),
+        (200., 700),
+        (205., 800),
+        (210., 900),
+    ];
+    NAMED
+        .into_iter()
+        .find(|(named, _)| (named - weight).abs() < 0.5)
+        .map(|(_, css)| css)
 }
 
 /// `family` as a fontconfig pattern: its `-`, `:`, `,` and `\` escaped, which would otherwise
@@ -168,7 +225,21 @@ fn qt_family(font: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{fontconfig_pattern, pango_family, qt_family};
+    use super::{fontconfig_pattern, pango_family, parse_weights, qt_family};
+
+    #[test]
+    fn listed_weights_are_the_usual_numbers() {
+        let listed = "200\tBold\n80\tRegular\n[0 210]\tRegular\n80\tCondensed\n180\tSemiBold\n";
+        assert_eq!(
+            parse_weights(listed),
+            [
+                (400, "Regular".to_owned()),
+                (600, "SemiBold".to_owned()),
+                (700, "Bold".to_owned())
+            ]
+        );
+        assert!(parse_weights("").is_empty());
+    }
 
     #[test]
     fn family_names_are_escaped_for_fontconfig() {

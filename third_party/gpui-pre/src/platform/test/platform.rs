@@ -52,6 +52,8 @@ pub(crate) struct TestPlatform {
     idle_sleep_prevention_delay: Cell<Duration>,
     idle_sleep_prevention_fails: Cell<bool>,
     drag_threshold: Cell<Size<Pixels>>,
+    /// Arke: the size the next window takes as it is shown.
+    pub(crate) size_when_shown: Cell<Option<Size<Pixels>>>,
     headless_renderer_factory:
         Option<Box<dyn Fn() -> anyhow::Result<Option<Box<dyn PlatformHeadlessRenderer>>>>>,
     weak: Weak<Self>,
@@ -260,6 +262,7 @@ impl TestPlatform {
             idle_sleep_prevention_delay: Cell::new(Duration::ZERO),
             idle_sleep_prevention_fails: Cell::new(false),
             drag_threshold: Cell::new(size(px(2.), px(2.))),
+            size_when_shown: Cell::new(None),
             weak: weak.clone(),
             opened_url: Default::default(),
             system_notifications: Default::default(),

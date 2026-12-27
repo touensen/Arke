@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Recycle Bin contents.
 //!
 //! Read straight from the bins' `$I` records: each holds the item's original path, deletion time
@@ -95,25 +99,78 @@ pub fn list() -> Result<Vec<RecycledItem>, crate::error::PlatformError> {
 }
 
 /// Lists the Recycle Bin across all drives, handing `found` the items a few at a time as they are
-/// read; `found` returns `false` to stop there. Call from a background thread.
+/// read; `found` returns `false` to stop there. Returns how many records couldn't be read. Call
+/// from a background thread.
 pub fn list_each(
     found: &mut dyn FnMut(Vec<RecycledItem>) -> bool,
-) -> Result<(), crate::error::PlatformError> {
+) -> Result<usize, crate::error::PlatformError> {
     let Some(sid) = crate::windows::fast_recycle::user_sid() else {
         log::warn!("recycle bin: the user's SID is unknown, listing through the shell");
-        return shell_list(found);
+        return shell_list(found).map(|()| 0);
     };
+    let mut unreadable = 0;
     for root in bin_drives() {
         let bin = root.join("$Recycle.Bin");
         // NTFS keeps a folder per user; exFAT and FAT drives keep the items in the bin itself
         // (#330).
         let mine = bin.join(&sid);
         let dir = if mine.is_dir() { mine } else { bin };
-        if !list_bin(&dir, found) {
+        if !list_bin(&dir, &mut unreadable, found) {
             break;
         }
     }
-    Ok(())
+    Ok(unreadable)
+}
+
+/// The folders to watch to hear of every change to the Recycle Bin, one per drive whose bin
+/// Windows shows, asked again each time the bin is listed: the user's bin folder
+/// (`X:\$Recycle.Bin\<SID>`, or the bin itself on FAT) once it exists, else the bin folder, else the
+/// drive's root, where the bin folder shows up with the first delete on that drive. The folders
+/// are hidden system folders: the watch hears them all the same. Call from a background thread.
+pub fn watch_dirs() -> Vec<PathBuf> {
+    let sid = crate::windows::fast_recycle::user_sid();
+    bin_drives()
+        .into_iter()
+        .map(|root| {
+            let bin = root.join("$Recycle.Bin");
+            if let Some(mine) = sid.as_ref().map(|sid| bin.join(sid))
+                && mine.is_dir()
+            {
+                mine
+            } else if bin.is_dir() {
+                bin
+            } else {
+                root
+            }
+        })
+        .collect()
+}
+
+/// Whether the Recycle Bin has an item on any drive. Call from a background thread.
+pub fn holds_any() -> bool {
+    watch_dirs().iter().any(|dir| holds_item(dir))
+}
+
+/// Whether the bin folder `dir` has an item: a `$I` record with its `$R` item, as [`list_bin`]
+/// lists. Reads the folder only up to the first. A drive's root, which stands for a bin that isn't
+/// there yet, has none.
+fn holds_item(dir: &Path) -> bool {
+    if dir.parent().is_none() {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix("$I"))
+            .is_some_and(|tag| {
+                std::fs::symlink_metadata(arke_core::path::verbatim(&dir.join(format!("$R{tag}"))))
+                    .is_ok()
+            })
+    })
 }
 
 /// The roots of the drives whose bins Windows shows: local fixed drives, but not `subst` ones
@@ -142,8 +199,13 @@ fn bin_drives() -> Vec<PathBuf> {
 ///
 /// One directory listing gives every `$I` record and whether each `$R` item is a folder; then
 /// each record is read (a few hundred bytes). A record without its `$R` item (half written or
-/// half deleted) is left out, as Windows leaves it out.
-pub(crate) fn list_bin(dir: &Path, found: &mut dyn FnMut(Vec<RecycledItem>) -> bool) -> bool {
+/// half deleted) is left out, as Windows leaves it out. One that has its item but can't be read is
+/// added to `unreadable`.
+pub(crate) fn list_bin(
+    dir: &Path,
+    unreadable: &mut usize,
+    found: &mut dyn FnMut(Vec<RecycledItem>) -> bool,
+) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return true;
     };
@@ -163,7 +225,7 @@ pub(crate) fn list_bin(dir: &Path, found: &mut dyn FnMut(Vec<RecycledItem>) -> b
         }
     }
     let mut batch = Vec::with_capacity(CHUNK.min(records.len()));
-    let mut unreadable = 0usize;
+    let mut bad = 0usize;
     for record in &records {
         let tag = &record[2..];
         let Some(&is_dir) = data.get(tag) else {
@@ -171,12 +233,16 @@ pub(crate) fn list_bin(dir: &Path, found: &mut dyn FnMut(Vec<RecycledItem>) -> b
         };
         // `\\?\`, so a name with a trailing period or space is found too.
         let read = std::fs::read(arke_core::path::verbatim(&dir.join(record)));
+        // Gone since the folder was listed (restored or emptied meanwhile): no longer in the bin.
+        if matches!(&read, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+            continue;
+        }
         let now = dir.join(format!("$R{tag}")).to_string_lossy().into_owned();
         let Some(item) = read
             .ok()
             .and_then(|bytes| item_from_record(&bytes, now, is_dir))
         else {
-            unreadable += 1;
+            bad += 1;
             continue;
         };
         batch.push(item);
@@ -184,11 +250,9 @@ pub(crate) fn list_bin(dir: &Path, found: &mut dyn FnMut(Vec<RecycledItem>) -> b
             return false;
         }
     }
-    if unreadable > 0 {
-        log::warn!(
-            "recycle bin: {unreadable} of {} records unreadable",
-            records.len()
-        );
+    if bad > 0 {
+        *unreadable += bad;
+        log::warn!("recycle bin: {bad} of {} records unreadable", records.len());
     }
     batch.is_empty() || found(batch)
 }
@@ -487,10 +551,12 @@ mod tests {
         std::fs::write(dir.join("$RNORECORD.txt"), "x").unwrap();
 
         let mut batches = Vec::new();
-        assert!(list_bin(dir, &mut |items| {
+        let mut unreadable = 0;
+        assert!(list_bin(dir, &mut unreadable, &mut |items| {
             batches.push(items);
             true
         }));
+        assert_eq!(unreadable, 0, "an orphan record is not an unreadable one");
         assert!(batches.iter().all(|b| !b.is_empty() && b.len() <= CHUNK));
         let mut items: Vec<RecycledItem> = batches.into_iter().flatten().collect();
         items.sort_by_key(|item| item.size);
@@ -507,20 +573,42 @@ mod tests {
             assert_eq!(Path::new(&item.now), now);
         }
 
+        assert!(holds_item(dir));
+        let odd = crate::windows::long_tempdir("arke-test-binodd-");
+        for name in ["$IORPHAN.txt", "$RNORECORD.txt"] {
+            assert!(!holds_item(odd.path()), "what isn't listed doesn't count");
+            std::fs::copy(dir.join(name), odd.path().join(name)).unwrap();
+        }
+        assert!(!holds_item(odd.path()));
+        assert!(!holds_item(&dir.join("missing")));
+
         // Asked to stop after the first batch: no more come.
         let mut calls = 0;
-        assert!(!list_bin(dir, &mut |_| {
+        assert!(!list_bin(dir, &mut unreadable, &mut |_| {
             calls += 1;
             false
         }));
         assert_eq!(calls, 1);
         // A folder that isn't there has nothing to list.
         let mut listed = 0;
-        assert!(list_bin(&dir.join("missing"), &mut |items| {
+        assert!(list_bin(
+            &dir.join("missing"),
+            &mut unreadable,
+            &mut |items| {
+                listed += items.len();
+                true
+            }
+        ));
+        assert_eq!(listed, 0);
+
+        // A record cut short, with its item there, is counted.
+        std::fs::write(odd.path().join("$ISHORT.txt"), [2, 0, 0]).unwrap();
+        std::fs::write(odd.path().join("$RSHORT.txt"), "x").unwrap();
+        assert!(list_bin(odd.path(), &mut unreadable, &mut |items| {
             listed += items.len();
             true
         }));
-        assert_eq!(listed, 0);
+        assert_eq!((listed, unreadable), (0, 1));
     }
 
     #[test]

@@ -1,7 +1,11 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Where a window opens and how big: the default and remembered sizes, and a saved window's
 //! place on the screens there are now.
 
-use gpui::{App, Bounds, WindowBounds, px, size};
+use gpui::{App, Bounds, Window, WindowBounds, px, size};
 
 use crate::{explorer, platform, settings};
 
@@ -25,6 +29,38 @@ pub(crate) fn main_display(cx: &App) -> Option<std::rc::Rc<dyn gpui::PlatformDis
             area(a).total_cmp(&area(b))
         })
     })
+}
+
+/// The smallest window, at 100%. Microsoft asks for a width of at most 500 so a window fits the
+/// snap layouts (#480); the sidebar is a column of icons then (`theme::squeezes_sidebar`).
+const MIN_WINDOW: (f32, f32) = (500., 480.);
+
+/// The smallest window at the interface's scale.
+fn min_size() -> gpui::Size<gpui::Pixels> {
+    size(
+        crate::theme::scaled_px(MIN_WINDOW.0),
+        crate::theme::scaled_px(MIN_WINDOW.1),
+    )
+}
+
+/// Gives `window` the smallest size of the interface's scale: it opened before the settings were
+/// read, or the scale was changed since.
+pub(crate) fn follow_scale(window: &mut Window, cx: &App) {
+    let display = window.display(cx).map(|d| d.id());
+    let min = min_window_size(display, cx);
+    window.set_min_size(min);
+}
+
+/// [`min_size`] for a window on the screen `display` (the main one with `None`): never more than
+/// the screen has, or its edges would be out of reach (#2497).
+pub(crate) fn min_window_size(
+    display: Option<gpui::DisplayId>,
+    cx: &App,
+) -> gpui::Size<gpui::Pixels> {
+    let screen = display
+        .and_then(|id| cx.find_display(id))
+        .or_else(|| main_display(cx));
+    screen.map_or_else(min_size, |d| min_size().min(&d.visible_bounds().size))
 }
 
 /// New window size: 75% of the usable screen (so large screens don't get a tiny window), clamped to
@@ -57,11 +93,9 @@ fn remembered_size(
     place: settings::WindowPlace,
     usable: gpui::Size<gpui::Pixels>,
 ) -> gpui::Size<gpui::Pixels> {
-    let fit = |want: f32, lo: f32, room: gpui::Pixels| px(want.max(lo)).min(room);
-    size(
-        fit(place.width, 720., usable.width),
-        fit(place.height, 480., usable.height),
-    )
+    size(px(place.width), px(place.height))
+        .max(&min_size())
+        .min(&usable)
 }
 
 /// Where a window opened while another one exists goes, as File Explorer does it: on the screen of
@@ -251,7 +285,7 @@ fn place_on_screens(
 ) -> Option<Restored> {
     let bounds = Bounds::new(
         gpui::point(px(place.x), px(place.y)),
-        size(px(place.width.max(720.)), px(place.height.max(480.))),
+        size(px(place.width), px(place.height)).max(&min_size()),
     );
     let shown = |screen: &Bounds<gpui::Pixels>| {
         let overlap = screen.intersect(&bounds);
@@ -404,7 +438,7 @@ mod tests {
         };
         assert_eq!(
             place_on_screens(small, &screens, Some(main)).map(|r| r.bounds),
-            Some(WindowBounds::Windowed(screen(10., 10., 720., 480.)))
+            Some(WindowBounds::Windowed(screen(10., 10., 500., 480.)))
         );
     }
 
@@ -594,12 +628,12 @@ mod tests {
         };
         assert_eq!(
             remembered_size(tiny.clone(), usable),
-            size(px(720.), px(480.))
+            size(px(500.), px(480.))
         );
         // A screen smaller than the minimum wins over the minimum.
         assert_eq!(
-            remembered_size(tiny, size(px(640.), px(400.))),
-            size(px(640.), px(400.))
+            remembered_size(tiny, size(px(440.), px(400.))),
+            size(px(440.), px(400.))
         );
     }
 }

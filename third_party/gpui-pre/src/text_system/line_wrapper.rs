@@ -511,6 +511,25 @@ impl LineWrapper {
 
                     line += 1;
                     truncate_ix = last_wrap_ix;
+
+                    if line == max_lines - 1 {
+                        // The text carried onto the last line (from the wrap point up to and
+                        // including this char) is never visited by the last-line branch
+                        // below, so find the furthest cut in it where the affix still fits.
+                        // Otherwise a carried run that fits is dropped and the line is empty.
+                        let carried_end = ix + c.len_utf8();
+                        let mut carried_width = px(0.);
+                        for carried in text[last_wrap_ix..carried_end].chars() {
+                            carried_width += self.width_for_char(carried);
+                        }
+                        let mut w = width - carried_width;
+                        for (cix, carried) in text[last_wrap_ix..carried_end].char_indices() {
+                            w += self.width_for_char(carried);
+                            if w + affix_width <= wrap_width {
+                                truncate_ix = last_wrap_ix + cix + carried.len_utf8();
+                            }
+                        }
+                    }
                 }
             } else {
                 // On the last line: track the furthest point where the affix
@@ -1912,6 +1931,29 @@ mod tests {
             "Text that fits exactly should not be modified: '{}'",
             result
         );
+    }
+
+    #[test]
+    fn test_multiline_truncation_keeps_fitting_text_carried_onto_last_line() {
+        let mut wrapper = build_wrapper();
+        let cell = wrapper.width_for_char('a');
+
+        // Line one breaks after "a ", which carries the next run of "A"s onto the last line.
+        // The last line must keep the part of that run that fits before the ellipsis, not
+        // cut back to the wrap point and leave the line empty.
+        let text = "a AAAAAAAA";
+        let wrap_width = cell * 6.25;
+        let runs = generate_test_runs(&[text.len()]);
+        let (result, _) = wrapper.truncate_wrapped_line(
+            text.into(),
+            wrap_width,
+            2,
+            "\u{2026}",
+            &runs,
+            TruncateFrom::End,
+        );
+
+        assert_eq!(result.as_ref(), "a AAAAA\u{2026}");
     }
 
     #[test]

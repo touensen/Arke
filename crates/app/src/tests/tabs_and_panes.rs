@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests: tabs, split panes and the palette.
 
 use super::*;
@@ -330,8 +334,11 @@ fn a_folder_deleted_by_another_program_is_left(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\t\a\b", 1);
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::default(), r"C:\t\a\b");
     wait_until(cx, &view, "load", loaded(r"C:\t\a\b"));
+    // The watch opens on a thread of its own: without it nobody hears of the change.
+    let shown = Path::new(r"C:\t\a\b");
+    wait_until(cx, &view, "the watch", |_| fs.watcher_count(shown) == 1);
     fs.remove_dir(Path::new(r"C:\t\a"));
-    fs.emit(Path::new(r"C:\t\a\b"), &arke_core::fs::WatchEvent::Rescan);
+    fs.emit(shown, &arke_core::fs::WatchEvent::Rescan);
     wait_until(cx, &view, "up to C:\\t", loaded(r"C:\t"));
 }
 

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Interface scale and the resizable sidebar.
 
 use super::*;
@@ -23,6 +27,45 @@ fn interface_scale_multiplies_themed_sizes() {
     assert_eq!(theme::scale_pct(), 150);
     theme::set_scale(1);
     assert_eq!(theme::scale_pct(), 80);
+}
+
+/// The text size changes the text and the room it needs: rows and columns grow by what the text
+/// does, icons and gaps stay, and smaller text takes no room away. It follows the system's until
+/// one is chosen.
+#[test]
+fn text_size_grows_the_text_and_its_boxes() {
+    let icon = theme::icon();
+    let gap = theme::s_12();
+    let (row, column) = (theme::h_row(), theme::col_modified());
+    let tile = crate::explorer::IconSize::default().tile();
+    assert!(theme::set_system_text_size(150), "follows the system");
+    assert_eq!(theme::fs_14(), px(21.));
+    assert_eq!(theme::icon(), icon);
+    assert_eq!(theme::s_12(), gap);
+    let room = |height: gpui::Pixels, size: gpui::Pixels| height - size;
+    assert!(
+        room(theme::h_row(), theme::fs_14()) >= room(row, px(14.)),
+        "the row keeps its room above and below: {:?}",
+        theme::h_row()
+    );
+    assert_eq!(theme::col_modified(), column * 1.5);
+    let grown = crate::explorer::IconSize::default().tile();
+    assert_eq!(
+        (grown.image, grown.icon, grown.w),
+        (tile.image, tile.icon, tile.w)
+    );
+    assert!(grown.h > tile.h, "two lines of the name fit: {:?}", grown.h);
+
+    assert!(theme::set_text_size(Some(90)), "one of its own");
+    assert_eq!(theme::fs_20(), px(18.));
+    assert_eq!(theme::h_row(), row, "no less room than usual");
+    assert_eq!(theme::col_modified(), column);
+    assert!(
+        !theme::set_system_text_size(200),
+        "the system's no longer counts"
+    );
+    assert!(theme::set_text_size(None));
+    assert_eq!(theme::text_size_pct(), 200);
 }
 
 /// The scale and the dragged sidebar width are saved, and old files without them

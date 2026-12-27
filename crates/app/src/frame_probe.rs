@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Frame timing log, for checking that transitions stay smooth in release builds.
 //!
 //! `ARKE_FRAME_LOG=<file>` writes one line per drawn frame: milliseconds since startup, the

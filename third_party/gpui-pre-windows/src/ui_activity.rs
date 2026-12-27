@@ -1,13 +1,16 @@
 //! Arke: what the UI thread is busy with, for the app to notice when it stops answering.
 //!
 //! The UI thread marks each piece of work as it starts it (a window message, a key press
-//! translated in the message loop, a foreground task, OLE calling a window's drop target) and
+//! translated in the message loop, a foreground task, OLE calling a window's drop target, a step
+//! of closing a window) and
 //! marks itself idle as the work returns; [`ui_activity`] reads the mark from any other thread.
-//! Arke polls it from a background thread and logs work that kept the thread for longer than half
-//! a second (`crates/app/src/ui_stall.rs`).
+//! Arke reads it from a background thread and logs work that kept the thread for longer than half
+//! a second (`crates/app/src/ui_stall.rs`); while the UI thread idles that thread sleeps in
+//! [`wait_for_busy`] instead of polling.
 //!
-//! A mark is a few atomic stores and a read of the system's tick count (no lock, no
-//! read-modify-write, no allocation, no system call), so it costs nothing measurable per message. The tick count
+//! A mark is a few atomic stores, a load of one flag and a read of the system's tick count (no
+//! lock, no read-modify-write, no allocation; a system call only for the first piece of work after
+//! the reader began to wait), so it costs nothing measurable per message. The tick count
 //! (`GetTickCount64`, about 16 ms steps) is precise enough for stretches counted in hundreds of
 //! milliseconds.
 //!
@@ -19,16 +22,20 @@
 
 use std::panic::Location;
 use std::ptr;
-use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering, fence};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering, fence};
+use std::time::Duration;
 
 use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::System::Threading::{
+    FlushProcessWriteBuffers, INFINITE, WaitOnAddress, WakeByAddressSingle,
+};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::{
     WM_GPUI_CLOSE_ONE_WINDOW, WM_GPUI_CURSOR_STYLE_CHANGED, WM_GPUI_DISPLAYS_CHANGED,
     WM_GPUI_DOCK_MENU_ACTION, WM_GPUI_FORCE_UPDATE_WINDOW, WM_GPUI_GPU_DEVICE_LOST,
-    WM_GPUI_KEYBOARD_LAYOUT_CHANGED, WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
+    WM_GPUI_KEYBOARD_LAYOUT_CHANGED, WM_GPUI_RELEASE_GPU, WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
 };
 
 /// `STATE` while the UI thread is changing the mark; never a real state.
@@ -42,6 +49,10 @@ static STATE: AtomicU64 = AtomicU64::new(0);
 /// [`decode`]); left as it was while idle.
 static WORK: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 
+/// Set while the reading thread waits in [`wait_for_busy`] for the UI thread to become busy; the
+/// UI thread then wakes it as it marks itself busy.
+static READER_PARKED: AtomicBool = AtomicBool::new(false);
+
 /// A piece of work on the UI thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UiWork {
@@ -51,7 +62,7 @@ pub enum UiWork {
     /// A foreground task, by where it was spawned.
     Task(&'static Location<'static>),
     /// Something else Windows calls the UI thread for, such as OLE asking a window's drop target
-    /// about a drag from another program.
+    /// about a drag from another program, or a step of closing a window.
     Event(&'static str),
 }
 
@@ -61,6 +72,17 @@ pub(crate) static DRAG_ENTER: &str = "OLE DragEnter";
 pub(crate) static DRAG_OVER: &str = "OLE DragOver";
 pub(crate) static DRAG_LEAVE: &str = "OLE DragLeave";
 pub(crate) static DROP: &str = "OLE Drop";
+
+/// The steps of closing a window (`close_steps.rs`), for [`event`]: each is its own work, so the
+/// stall log names the one that never returns (#1409).
+pub(crate) static CLOSE_DROP_TARGET: &str = "window close: drop target";
+pub(crate) static CLOSE_OWNER: &str = "window close: owner enabled again";
+pub(crate) static CLOSE_HANDLERS: &str = "window close: the app's close handlers";
+pub(crate) static CLOSE_ACCESSIBILITY: &str = "window close: accessibility";
+pub(crate) static CLOSE_DIRECT_MANIPULATION: &str = "window close: Direct Manipulation";
+pub(crate) static CLOSE_RENDERER: &str = "window close: renderer";
+pub(crate) static CLOSE_DESTROY_WINDOW: &str = "window close: DestroyWindow";
+pub(crate) static CLOSE_REST: &str = "window close: the rest of its state";
 
 /// The UI thread's mark as read at one moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +115,47 @@ pub fn ui_activity() -> Option<UiActivity> {
         since_ms: first >> 1,
         work: if busy { decode(work) } else { None },
     })
+}
+
+/// Blocks the calling thread until the UI thread is busy, or `timeout` has passed (without one,
+/// as long as it takes); returns at once when it is busy now. For the thread that reads the mark
+/// ([`ui_activity`]): while the UI thread idles, that thread needn't wake at all.
+///
+/// The UI thread pays for this only while a reader waits: a load of one flag per piece of work, and
+/// a wake-up call to the system for the first piece of work after the reader began to wait. The
+/// reader pays for the ordering instead: `READER_PARKED` is published, and
+/// `FlushProcessWriteBuffers` makes every processor's pending stores (the UI thread's mark, were
+/// it just written) visible, before the mark is read once more. So either the reader sees the UI
+/// thread busy and doesn't wait, or the UI thread sees the flag and wakes it; the mark's writes
+/// need no fence of their own for this.
+pub fn wait_for_busy(timeout: Option<Duration>) {
+    let busy = |state: u64| state == CHANGING || state & 1 == 1;
+    let seen = STATE.load(Ordering::Acquire);
+    if busy(seen) {
+        return;
+    }
+    READER_PARKED.store(true, Ordering::SeqCst);
+    // SAFETY: takes no arguments.
+    unsafe { FlushProcessWriteBuffers() };
+    if STATE.load(Ordering::SeqCst) == seen {
+        // The mark is compared with `seen` by the system, atomically with going to sleep, so a
+        // change after the check above wakes the wait at once or doesn't let it begin.
+        // `None` would mean no wait at all for this binding; forever is `INFINITE`.
+        let milliseconds = timeout.map_or(INFINITE, |timeout| {
+            u32::try_from(timeout.as_millis()).unwrap_or(INFINITE - 1)
+        });
+        // SAFETY: both pointers are to eight bytes that stay valid for the call (`STATE` is a
+        // static, `seen` is a local), and the size says so.
+        let _ = unsafe {
+            WaitOnAddress(
+                ptr::from_ref(&STATE).cast(),
+                ptr::from_ref(&seen).cast(),
+                size_of::<u64>(),
+                Some(milliseconds),
+            )
+        };
+    }
+    READER_PARKED.store(false, Ordering::Relaxed);
 }
 
 /// The name of window message `message` as Windows' headers spell it (GPUI's own messages by
@@ -149,6 +212,7 @@ pub fn message_name(message: u32) -> Option<&'static str> {
         WM_MBUTTONUP => "WM_MBUTTONUP",
         WM_XBUTTONDOWN => "WM_XBUTTONDOWN",
         WM_XBUTTONUP => "WM_XBUTTONUP",
+        WM_XBUTTONDBLCLK => "WM_XBUTTONDBLCLK",
         WM_CAPTURECHANGED => "WM_CAPTURECHANGED",
         WM_MOUSEWHEEL => "WM_MOUSEWHEEL",
         WM_MOUSEHWHEEL => "WM_MOUSEHWHEEL",
@@ -174,6 +238,7 @@ pub fn message_name(message: u32) -> Option<&'static str> {
         WM_GETOBJECT => "WM_GETOBJECT",
         WM_COPYDATA => "WM_COPYDATA",
         WM_POWERBROADCAST => "WM_POWERBROADCAST",
+        WM_WTSSESSION_CHANGE => "WM_WTSSESSION_CHANGE",
         WM_QUERYENDSESSION => "WM_QUERYENDSESSION",
         WM_ENDSESSION => "WM_ENDSESSION",
         WM_GPUI_CURSOR_STYLE_CHANGED => "GPUI cursor change",
@@ -184,6 +249,7 @@ pub fn message_name(message: u32) -> Option<&'static str> {
         WM_GPUI_KEYBOARD_LAYOUT_CHANGED => "GPUI keyboard layout change",
         WM_GPUI_GPU_DEVICE_LOST => "GPUI GPU device lost",
         WM_GPUI_DISPLAYS_CHANGED => "GPUI displays change",
+        WM_GPUI_RELEASE_GPU => "GPUI GPU release check",
         _ => return None,
     })
 }
@@ -240,6 +306,12 @@ fn begin(work: *mut ()) -> Busy {
     fence(Ordering::Release);
     WORK.store(work, Ordering::Relaxed);
     STATE.store((tick_ms() << 1) | 1, Ordering::Release);
+    // A reader waiting for the UI thread to become busy (`wait_for_busy`) is woken; the flag is
+    // only set while one waits, so this is a load of one flag the rest of the time.
+    if READER_PARKED.load(Ordering::Relaxed) {
+        // SAFETY: the address is only compared and used to find the waiters; `STATE` is a static.
+        unsafe { WakeByAddressSingle(ptr::from_ref(&STATE).cast()) };
+    }
     Busy(())
 }
 

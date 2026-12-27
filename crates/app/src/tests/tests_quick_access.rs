@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for the Quick Access sync (`quick_access.rs`, #45): the background read, the
 //! favorites it adds to, and the pause between reads.
 
@@ -110,4 +114,20 @@ fn reads_are_not_repeated_within_the_pause(cx: &mut TestAppContext) {
     std::thread::sleep(Duration::from_millis(200));
     cx.run_until_parked();
     assert!(!current(cx).is_pinned(&p("b"), &[]), "too soon");
+}
+
+/// A command of Windows' menu may have pinned a folder: the pins are read again at once, not
+/// only when the window is activated (#1735).
+#[gpui::test]
+fn a_command_of_the_windows_menu_reads_again_at_once(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    *shell.quick_access.lock() = Some(vec![p("a")]);
+    refresh(cx, &shell);
+    settle(cx, |st| st.quick_access_seen.is_some());
+
+    *shell.quick_access.lock() = Some(vec![p("a"), p("b")]);
+    cx.executor().allow_parking();
+    let dynamic: Arc<dyn Shell> = Arc::<FakeShell>::clone(&shell);
+    cx.update(|cx| crate::quick_access::refresh_after_command(&dynamic, places(), cx));
+    settle(cx, |st| st.is_pinned(&p("b"), &[]));
 }

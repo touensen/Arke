@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! WebDAV client (RFC 4918 subset): PROPFIND depth 1 for listing, GET, PUT, MKCOL, MOVE and
 //! DELETE. HTTP itself goes through a [`Transport`] (WinHTTP in Arke, so Windows' certificate
 //! store and proxy settings apply).
@@ -180,11 +184,40 @@ pub fn parse_multistatus(xml: &str) -> RemoteResult<Vec<DavItem>> {
     Ok(items)
 }
 
+/// Which of `items` (a depth 1 listing of the folder `own`) is the folder itself.
+///
+/// The server names it in its own paths, which are `own` unless something in front of it changes
+/// the base path: a reverse proxy that serves `/files/dav` for the server's `/dav` answers with
+/// hrefs of one or the other. So when none is `own` exactly, the folder is the shallowest one
+/// whose path ends like `own` or that `own` ends like (the folder itself is always above what is
+/// in it). Left in, it showed up as an item inside itself, named like the folder.
+fn folder_itself(own: &str, items: &[DavItem]) -> Vec<usize> {
+    let exact: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.path == own)
+        .map(|(at, _)| at)
+        .collect();
+    if !exact.is_empty() || own == "/" {
+        return exact;
+    }
+    items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| {
+            item.is_dir
+                && item.path != "/"
+                && (own.ends_with(item.path.as_str()) || item.path.ends_with(own))
+        })
+        .min_by_key(|(_, item)| item.path.matches('/').count())
+        .map_or_else(Vec::new, |(at, _)| vec![at])
+}
+
 const PROPFIND_BODY: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>"#;
 
-/// Whether `host` is this computer (Basic auth over http is allowed there).
-fn is_loopback(host: &str) -> bool {
+/// Whether `host` is this computer (a password sent unencrypted is allowed there).
+pub(crate) fn is_loopback(host: &str) -> bool {
     host == "localhost"
         || host
             .parse::<std::net::IpAddr>()
@@ -269,15 +302,20 @@ impl DavClient {
         )])
     }
 
-    /// Maps a status code to an error (`Ok` for 2xx).
-    fn status(&self, status: u16) -> RemoteResult<()> {
+    /// Maps a status code to an error (`Ok` for 2xx). "Already exists" is what only a request that
+    /// makes something new answers it with: `MKCOL` on a name that is taken gets 405, and `MOVE`
+    /// without `Overwrite` gets 412. Any other request answered 405 was refused as a kind of
+    /// request, as a proxy in front of the server does when it lets only some methods through;
+    /// that is not a name in use.
+    fn status(&self, method: &str, status: u16) -> RemoteResult<()> {
         match status {
             200..=299 => Ok(()),
             401 if self.url.user.is_some() => Err(RemoteError::LoginFailed),
             401 => Err(RemoteError::NeedsLogin),
             403 => Err(RemoteError::Denied),
             404 | 410 => Err(RemoteError::NotFound),
-            405 | 412 => Err(RemoteError::Exists),
+            405 if method == "MKCOL" => Err(RemoteError::Exists),
+            412 if method == "MOVE" => Err(RemoteError::Exists),
             507 => Err(RemoteError::Server("insufficient storage".into())),
             other => Err(RemoteError::Server(format!("HTTP {other}"))),
         }
@@ -322,18 +360,19 @@ impl DavClient {
             &mut body,
             &mut |_| true,
         )?;
-        self.status(status)?;
+        self.status("PROPFIND", status)?;
         parse_multistatus(&String::from_utf8_lossy(&body))
     }
 
     /// Lists a folder (PROPFIND depth 1), without the folder itself.
     pub fn list(&self, path: &str) -> RemoteResult<Vec<Entry>> {
-        let own = href_path(path);
-        Ok(self
-            .propfind(path, "1")?
+        let items = self.propfind(path, "1")?;
+        let itself = folder_itself(&href_path(path), &items);
+        Ok(items
             .iter()
-            .filter(|item| item.path != own)
-            .map(DavItem::to_entry)
+            .enumerate()
+            .filter(|(at, _)| !itself.contains(at))
+            .map(|(_, item)| item.to_entry())
             .collect())
     }
 
@@ -363,7 +402,7 @@ impl DavClient {
             &mut |_| true,
         );
         match status {
-            Ok(status) => self.status(status)?,
+            Ok(status) => self.status("GET", status)?,
             // The limit stopped the transfer: that's the head we wanted.
             Err(RemoteError::Local(e)) if e.kind() == io::ErrorKind::WriteZero => {}
             Err(e) => return Err(e),
@@ -380,7 +419,7 @@ impl DavClient {
         progress: Progress<'_>,
     ) -> RemoteResult<()> {
         let status = self.send("GET", path, false, Vec::new(), Body::Empty, out, progress)?;
-        self.status(status)
+        self.status("GET", status)
     }
 
     /// Uploads `len` bytes from `reader`, replacing an existing file.
@@ -400,7 +439,7 @@ impl DavClient {
             &mut io::sink(),
             progress,
         )?;
-        self.status(status)
+        self.status("PUT", status)
     }
 
     /// Creates a folder.
@@ -414,7 +453,7 @@ impl DavClient {
             &mut io::sink(),
             &mut |_| true,
         )?;
-        self.status(status)
+        self.status("MKCOL", status)
     }
 
     /// Moves or renames; never overwrites.
@@ -429,7 +468,7 @@ impl DavClient {
             &mut io::sink(),
             &mut |_| true,
         )?;
-        self.status(status)
+        self.status("MOVE", status)
     }
 
     /// Deletes a file, or a folder with everything in it.
@@ -443,7 +482,7 @@ impl DavClient {
             &mut io::sink(),
             &mut |_| true,
         )?;
-        self.status(status)
+        self.status("DELETE", status)
     }
 }
 
@@ -451,6 +490,7 @@ impl DavClient {
 mod tests {
     use super::*;
     use parking_lot::Mutex;
+    use std::fmt::Write as _;
     use std::sync::Arc;
 
     const NEXTCLOUD: &str = r#"<?xml version="1.0"?>
@@ -687,5 +727,77 @@ mod tests {
             dav.rename("/a/x", "/a/y", false),
             Err(RemoteError::Exists)
         ));
+    }
+
+    /// A multistatus whose responses are for the given hrefs, all folders.
+    fn folders(hrefs: &[&str]) -> String {
+        let responses = hrefs.iter().fold(String::new(), |mut out, href| {
+            let _ = write!(
+                out,
+                "<d:response><d:href>{href}</d:href><d:propstat><d:prop><d:resourcetype>\
+                 <d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status>\
+                 </d:propstat></d:response>"
+            );
+            out
+        });
+        format!(r#"<d:multistatus xmlns:d="DAV:">{responses}</d:multistatus>"#)
+    }
+
+    fn names_in(path: &str, xml: &str) -> Vec<String> {
+        let t = script(vec![(207, xml.as_bytes())]);
+        let url = RemoteUrl::from_path(std::path::Path::new("http://u@h/")).unwrap();
+        let dav = DavClient::new(&url, None, t as Arc<dyn Transport>, true);
+        let entries = dav.list(path).unwrap();
+        entries.iter().map(|e| e.name.to_string()).collect()
+    }
+
+    /// Behind a reverse proxy the server names the folder by its own base path (`/dav`), not the
+    /// one the proxy was asked for (`/files/dav`), or the other way round: the folder is still not
+    /// an item of itself.
+    #[test]
+    fn a_listing_leaves_out_the_folder_under_another_base_path() {
+        let same = folders(&["/files/dav/", "/files/dav/a/", "/files/dav/b/"]);
+        assert_eq!(names_in("/files/dav", &same), ["a", "b"]);
+        let stripped = folders(&["/dav/", "/dav/a/", "/dav/b/"]);
+        assert_eq!(names_in("/files/dav", &stripped), ["a", "b"]);
+        let prefixed = folders(&["/x/files/dav/", "/x/files/dav/a/"]);
+        assert_eq!(names_in("/files/dav", &prefixed), ["a"]);
+        // A folder with an item of its own name inside keeps that item, in either spelling.
+        let twin = folders(&["/dav/a/", "/dav/a/a/"]);
+        assert_eq!(names_in("/dav/a", &twin), ["a"]);
+        let twin = folders(&["/x/a/", "/x/a/a/"]);
+        assert_eq!(names_in("/a", &twin), ["a"]);
+    }
+
+    /// 405 on a listing is a server that doesn't take the request, not a name in use; on `MKCOL`
+    /// it is the name in use.
+    #[test]
+    fn only_requests_that_create_something_answer_405_with_exists() {
+        let t = script(vec![(405, b""), (405, b""), (405, b"")]);
+        let url = RemoteUrl::from_path(std::path::Path::new("http://nas/")).unwrap();
+        let dav = DavClient::new(&url, None, t as Arc<dyn Transport>, false);
+        assert!(matches!(dav.stat("/dav"), Err(RemoteError::Server(_))));
+        assert!(matches!(dav.list("/dav"), Err(RemoteError::Server(_))));
+        assert!(matches!(dav.mkdir("/dav/a"), Err(RemoteError::Exists)));
+    }
+
+    /// How long the answer for a folder of 10,000 files takes to read. Run in release.
+    #[test]
+    #[ignore = "benchmark; run manually"]
+    #[expect(clippy::print_stdout, reason = "the result")]
+    fn list_speed() {
+        let (head, rest) = NEXTCLOUD.split_at(NEXTCLOUD.find(" <d:response>").unwrap());
+        let (items, tail) = rest.split_at(rest.find("</d:multistatus>").unwrap());
+        let xml = format!("{head}{}{tail}", items.repeat(10_000));
+        let count = parse_multistatus(&xml).unwrap().len();
+        let mut took: Vec<_> = (0..31)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                assert_eq!(parse_multistatus(&xml).unwrap().len(), count);
+                started.elapsed()
+            })
+            .collect();
+        took.sort();
+        println!("{count} items: median {:?}, best {:?}", took[15], took[0]);
     }
 }

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Settings › Search › Drives: the box that finds a folder to leave out of the whole-PC search.
 //!
 //! The index knows every folder by name, so part of the name is enough: no file dialog, no path
@@ -8,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use arke_core::index_service::IndexService;
+use arke_core::index_service::IndexSet;
 use gpui::{
     AnyElement, App, Context, Entity, Focusable as _, Subscription, Task, Window, div, prelude::*,
 };
@@ -26,7 +30,7 @@ const MAX_FOUND: usize = 6;
 const ASKED: usize = 60;
 
 pub(super) struct ExcludeBox {
-    input: Entity<TextInput>,
+    pub(super) input: Entity<TextInput>,
     /// The folders found for what is typed, best first; `None` before an answer.
     found: Option<Vec<PathBuf>>,
     /// The lookup under way; typing on replaces it.
@@ -82,7 +86,7 @@ pub(super) fn exclude(st: &mut Settings, folder: &Path) {
 fn find(
     typed: &str,
     fs: &dyn arke_core::Fs,
-    index: Option<&IndexService>,
+    index: Option<&IndexSet>,
     settings: &Settings,
 ) -> Vec<PathBuf> {
     let path = Path::new(typed);

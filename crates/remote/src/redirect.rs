@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Where a WebDAV request goes when the server redirects it, for every platform's transport.
 //!
 //! A redirect within the same server (scheme, host and port) is followed with the request as it
@@ -97,6 +101,45 @@ pub fn redirect_target(from: &str, location: &str) -> Option<(String, bool)> {
     Some((target, same))
 }
 
+/// `from` with a `/` added to its path, when `location` is that same address with the slash and
+/// nothing else changed but how the server spells itself: a server answers a folder asked for
+/// without the slash this way, and one behind a reverse proxy names itself with the scheme and port
+/// it sees (`http://host/folder/` for a request that came over https). The answer is `from`'s own
+/// server, so the request goes back where it already went and the sign-in stays with it; the
+/// scheme and port of `location` are not taken. A different host, or any other change of the path,
+/// is not this and goes through [`redirect_target`].
+fn slash_added(from: &str, location: &str) -> Option<String> {
+    let origin = split_url(from)?;
+    let location = location.trim();
+    let target_path = if location.starts_with("https://") || location.starts_with("http://") {
+        let next = split_url(location)?;
+        if !next.host.eq_ignore_ascii_case(origin.host) {
+            return None;
+        }
+        next.path
+    } else if location.starts_with('/') && !location.starts_with("//") {
+        Cow::Borrowed(location.split_once('#').map_or(location, |(path, _)| path))
+    } else {
+        return None;
+    };
+    let (own_path, own_query) = match origin.path.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (&*origin.path, None),
+    };
+    let (new_path, new_query) = match target_path.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (&*target_path, None),
+    };
+    if own_path.ends_with('/') || new_query != own_query || new_path != format!("{own_path}/") {
+        return None;
+    }
+    let from = from.split_once('#').map_or(from, |(url, _)| url);
+    Some(match from.split_once('?') {
+        Some((url, query)) => format!("{url}/?{query}"),
+        None => format!("{from}/"),
+    })
+}
+
 /// The server of an http(s) URL as the user's allowances name it: `https://host:port`, the host
 /// in lowercase and the port always written, no user and no path.
 #[must_use]
@@ -158,6 +201,11 @@ pub fn next_hop(
 ) -> Hop {
     if !replayable || !matches!(status, 301 | 302 | 303 | 307 | 308) {
         return Hop::Stop;
+    }
+    if matches!(status, 301 | 308)
+        && let Some(url) = location.and_then(|l| slash_added(from, l))
+    {
+        return Hop::Follow { url, sign_in: true };
     }
     let Some((url, same)) = location.and_then(|l| redirect_target(from, l)) else {
         return Hop::Stop;
@@ -223,6 +271,103 @@ mod tests {
             next_hop(302, Some("http://cdn.example.net/f"), from, true, none),
             Hop::Stop,
             "never down to http"
+        );
+    }
+
+    /// A folder asked for without its slash is answered with the slash (#2094), also by a server
+    /// behind a proxy that names itself over http: the request goes back to its own server, signed
+    /// in, whatever the method. Any other change of address is not that.
+    #[test]
+    fn a_redirect_that_only_adds_a_slash_stays_on_the_server() {
+        let from = "https://nas.example.com/dav/folder";
+        let none: &[String] = &[];
+        let slashed = Hop::Follow {
+            url: "https://nas.example.com/dav/folder/".into(),
+            sign_in: true,
+        };
+        for location in [
+            "http://nas.example.com/dav/folder/",
+            "https://NAS.example.com:443/dav/folder/",
+            "/dav/folder/",
+        ] {
+            for status in [301, 308] {
+                assert_eq!(
+                    next_hop(status, Some(location), from, true, none),
+                    slashed,
+                    "{status} {location}"
+                );
+            }
+        }
+        assert_eq!(
+            next_hop(
+                301,
+                Some("http://nas.example.com/dav/folder/?a=1"),
+                "https://nas.example.com/dav/folder?a=1",
+                true,
+                none
+            ),
+            Hop::Follow {
+                url: "https://nas.example.com/dav/folder/?a=1".into(),
+                sign_in: true
+            }
+        );
+        // Another host is a redirect to another server, not a slash.
+        assert_eq!(
+            next_hop(
+                301,
+                Some("http://evil.example.net/dav/folder/"),
+                from,
+                true,
+                none
+            ),
+            Hop::Stop,
+            "http is never followed from https"
+        );
+        assert_eq!(
+            next_hop(
+                301,
+                Some("https://evil.example.net/dav/folder/"),
+                from,
+                true,
+                none
+            ),
+            Hop::Ask("https://evil.example.net:443".into())
+        );
+        // Another path, or a slash that was there already, is not this.
+        assert_eq!(
+            next_hop(
+                301,
+                Some("http://nas.example.com/dav/other/"),
+                from,
+                true,
+                none
+            ),
+            Hop::Stop
+        );
+        assert_eq!(
+            next_hop(
+                301,
+                Some("http://nas.example.com/dav/folder/"),
+                "https://nas.example.com/dav/folder/",
+                true,
+                none
+            ),
+            Hop::Stop
+        );
+        // Only a permanent redirect, and only a request that can be sent again.
+        assert_eq!(
+            next_hop(
+                302,
+                Some("http://nas.example.com/dav/folder/"),
+                from,
+                true,
+                none
+            ),
+            Hop::Stop
+        );
+        assert_eq!(
+            next_hop(301, Some("/dav/folder/"), from, false, none),
+            Hop::Stop
         );
     }
 

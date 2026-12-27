@@ -20,6 +20,7 @@ path = "src/main.rs"
 
 [dependencies]
 arke-core.workspace = true
+arke-lang.workspace = true
 arke-notes.workspace = true
 arke-platform.workspace = true
 arke-remote.workspace = true
@@ -40,6 +41,8 @@ minisign-verify.workspace = true
 # HWND of the GPUI window, so shell dialogs are owned by it
 raw-window-handle = "0.6"
 image.workspace = true
+# The small pictures kept as workspaces' icons, in their JSON file (`workspace_icon.rs`)
+base64.workspace = true
 parking_lot.workspace = true
 percent-encoding.workspace = true
 thiserror.workspace = true
@@ -98,6 +101,10 @@ features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ]
+
+[features]
+# A made-up phone for screenshots and recordings (`demo_phone.rs`); never in a release build.
+demo-devices = ["arke-remote/test-support"]
 
 [build-dependencies]
 embed-resource = "3"

@@ -1,4 +1,4 @@
-# Comments on the issues a release fixes (the "(#N)" in its notes) once the release workflow has
+# Comments on the issues a release fixes (its notes name them) once the release workflow has
 # published, or by hand for an existing tag; a stable release also closes them. See
 # .github/release-notice.sh.
 name: release notice
@@ -35,8 +35,11 @@ jobs:
       TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
       DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
     steps:
+      # The tag's own script, which knows how its notes name the issues: this workflow runs from
+      # main, and an RC is tagged on a branch that may be ahead of it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.TAG }}
           persist-credentials: false
       - name: comment on the fixed issues
         run: bash .github/release-notice.sh ${DRY_RUN:+"$DRY_RUN"}

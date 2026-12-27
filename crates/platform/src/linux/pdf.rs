@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! PDF pages for the preview pane, rendered by poppler's command line tools when they are
 //! installed (`pdfinfo` and `pdftoppm`, in poppler-utils): each in a process of its own, ended
 //! past a time limit, so a damaged file can't stall or crash Arke. Without them there are no pages

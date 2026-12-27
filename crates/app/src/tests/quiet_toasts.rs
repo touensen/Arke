@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for quiet toasts (#266): finished operations say nothing (the operation center
 //! lists them), a progress toast shows only for operations that take a while, and the toasts that
 //! tell the user something they can't see otherwise stay: the Recycle Bin Undo, failures and

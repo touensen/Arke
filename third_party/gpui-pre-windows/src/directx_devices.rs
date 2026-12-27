@@ -125,6 +125,63 @@ impl DirectXDevices {
     }
 }
 
+/// Arke: whether the devices are being made ahead ([`PendingDevices`]), and whether they are there.
+struct Ahead {
+    started: bool,
+    ready: bool,
+    waiting: Vec<Box<dyn FnOnce() + Send>>,
+}
+
+static AHEAD: parking_lot::Mutex<Ahead> = parking_lot::Mutex::new(Ahead {
+    started: false,
+    ready: false,
+    waiting: Vec::new(),
+});
+
+/// Arke: runs `f` once the devices made ahead exist (or couldn't be made): right away when they
+/// already do, or when none are being made ahead (a headless start, a test platform). For work
+/// that overlaps the devices being made and shouldn't be waited for any longer than the first
+/// window waits for them. `f` runs on the thread that makes the devices, so it must be quick.
+/// Returns whether `f` waits for them (`false`: it has run already).
+pub fn when_devices_ready(f: impl FnOnce() + Send + 'static) -> bool {
+    let mut ahead = AHEAD.lock();
+    if ahead.started && !ahead.ready {
+        ahead.waiting.push(Box::new(f));
+        true
+    } else {
+        drop(ahead);
+        f();
+        false
+    }
+}
+
+/// Arke: the devices are being made ahead from now on.
+fn devices_ahead_started() {
+    AHEAD.lock().started = true;
+}
+
+/// Arke: the devices made ahead exist, or won't (failed, not needed). Runs what waited for them.
+fn devices_ahead_ready() {
+    let waiting = {
+        let mut ahead = AHEAD.lock();
+        ahead.ready = true;
+        std::mem::take(&mut ahead.waiting)
+    };
+    for f in waiting {
+        f();
+    }
+}
+
+/// Arke: tells [`when_devices_ready`]'s waiters the devices are settled however the thread making
+/// them ends (a panic included).
+struct ReadyOnDrop;
+
+impl Drop for ReadyOnDrop {
+    fn drop(&mut self) {
+        devices_ahead_ready();
+    }
+}
+
 /// Arke: DirectX devices being made on a thread of their own.
 ///
 /// Making the devices loads the graphics driver, and with the renderer's shaders that took about
@@ -144,10 +201,12 @@ pub(crate) struct PendingDevices {
 impl PendingDevices {
     pub(crate) fn start() -> Self {
         let started = Instant::now();
+        devices_ahead_started();
         let (sender, receiver) = mpsc::sync_channel(1);
         let spawned = std::thread::Builder::new()
             .name("DirectXDevices".to_owned())
             .spawn(move || {
+                let _settled = ReadyOnDrop;
                 let devices = match DirectXDevices::new() {
                     Ok(devices) => devices,
                     Err(error) => {
@@ -168,6 +227,8 @@ impl PendingDevices {
                     // Not needed after all (the platform started headless).
                     return;
                 }
+                // The devices are there; the shaders below are the first window's to wait for.
+                devices_ahead_ready();
                 let shaders_started = Instant::now();
                 if ShaderCache::fill(&mut cached, &device)
                     .context("Making the renderer's shaders ahead")
@@ -183,6 +244,7 @@ impl PendingDevices {
         if let Err(error) = spawned {
             // The sender is gone with the closure, so `wait` makes the devices itself.
             log::warn!("can't make the DirectX devices on another thread: {error}");
+            devices_ahead_ready();
         }
         Self { receiver, started }
     }
@@ -244,6 +306,15 @@ fn get_adapter(
     ID3D11DeviceContext,
     D3D_FEATURE_LEVEL,
 )> {
+    // Arke: a development aid, not a setting (see `third_party/README.md`): with
+    // `ARKE_RENDER_WARP` set, the device is made on the software adapter, to measure what a
+    // graphics driver costs in memory, threads and handles and what drawing without it costs.
+    if std::env::var_os("ARKE_RENDER_WARP").is_some() {
+        match warp_adapter(dxgi_factory, debug_layer_available) {
+            Ok(found) => return Ok(found),
+            Err(error) => log::warn!("ARKE_RENDER_WARP is set but WARP can't be used: {error:#}"),
+        }
+    }
     for adapter_index in 0.. {
         let adapter: IDXGIAdapter1 = unsafe { dxgi_factory.EnumAdapters(adapter_index)?.cast()? };
         if let Ok(desc) = unsafe { adapter.GetDesc1() } {
@@ -269,6 +340,30 @@ fn get_adapter(
     }
 
     unreachable!()
+}
+
+/// Arke: the device on WARP, Windows' software renderer (`ARKE_RENDER_WARP`).
+fn warp_adapter(
+    dxgi_factory: &IDXGIFactory6,
+    debug_layer_available: bool,
+) -> Result<(
+    IDXGIAdapter1,
+    ID3D11Device,
+    ID3D11DeviceContext,
+    D3D_FEATURE_LEVEL,
+)> {
+    let adapter: IDXGIAdapter1 =
+        unsafe { dxgi_factory.EnumWarpAdapter() }.context("Getting the WARP adapter")?;
+    log::info!("Using WARP (ARKE_RENDER_WARP is set)");
+    let mut context: Option<ID3D11DeviceContext> = None;
+    let mut feature_level = D3D_FEATURE_LEVEL::default();
+    let device = get_device(
+        &adapter,
+        Some(&mut context),
+        Some(&mut feature_level),
+        debug_layer_available,
+    )?;
+    Ok((adapter, device, context.unwrap(), feature_level))
 }
 
 #[inline]

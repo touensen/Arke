@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Drawing the window: the title bar, the item at the top with its quick actions, the cards
 //! in one or two columns, and the footer.
 
@@ -12,7 +16,7 @@ use super::cards::button;
 use super::window::window_title;
 use super::{
     CONTEXT, EST_ACTIONS, EST_FOOTER, EST_GAP, EST_LINE, EST_NAME, EST_TITLE, HERO_H, NextControl,
-    PrevControl, Properties, is_drive_root, sc,
+    PrevControl, Properties, Row, is_drive_root, sc,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -133,7 +137,7 @@ impl Properties {
             .border_color(theme::line())
             .when(picture, |d| d.shadow(theme::elev_1()))
             .child(inner);
-        let editable = single.is_some_and(|r| !is_drive_root(&r.path));
+        let editable = single.is_some_and(|r| !is_drive_root(&r.path)) && !self.is_archived();
         let title: AnyElement = if editable {
             div()
                 .id("props-name")
@@ -231,7 +235,9 @@ impl Properties {
         self.loaded.as_ref()?;
         let single = self.single();
         let mut row = div().flex().flex_wrap().gap(theme::s_8());
-        if let Some(item) = single {
+        // A file in an archive is opened from the list, which unpacks it first.
+        let packed = |item: &&Row| !item.entry.is_dir_like() && self.is_archived();
+        if let Some(item) = single.filter(|item| !packed(item)) {
             row = row.child(action(
                 "props-act-open",
                 Icon::Open,
@@ -368,8 +374,8 @@ impl Properties {
                     .justify_between()
                     // Windows' own Properties dialog; other systems have no dialog of their own
                     // to hand over to (the desktop's file manager may be Arke), so the space stays
-                    // and Close keeps its corner.
-                    .child(if cfg!(windows) {
+                    // and Close keeps its corner. Nor has Windows one for what is in an archive.
+                    .child(if cfg!(windows) && !self.is_archived() {
                         button(
                             "props-native",
                             t!("props.windows_properties"),
@@ -417,8 +423,9 @@ impl Render for Properties {
             estimate += hero_h + EST_GAP;
             let general = self.general_card(cx);
             let time = self.time_card();
-            // A drive has no attributes to set here.
-            let security = (!self.is_drive()).then(|| self.security_card(cx));
+            // A drive has no attributes to set here, nor has anything in an archive.
+            let settable = !self.is_drive() && !self.is_archived();
+            let security = settable.then(|| self.security_card(cx));
             let space = self.space_card();
             // Where the attributes and the space card go: in two columns, wherever the sides end
             // up closest in height, so the shorter one doesn't leave a blank below it.

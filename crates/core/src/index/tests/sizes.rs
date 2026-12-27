@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Tests of folder sizes summed from the index.
 
 use std::sync::atomic::Ordering;
@@ -56,10 +60,15 @@ fn walked(fs: &FakeFs, path: &str) -> u64 {
 }
 
 /// Index sums plus walking what it reports unindexed: same as walking everything.
-fn from_index(index: &Index, fs: &FakeFs, dir: &str, overlay: &Overlay) -> Vec<(String, u64, u64)> {
+fn from_index(
+    index: &Index,
+    fs: &FakeFs,
+    dir: &str,
+    delta: Option<&Delta>,
+) -> Vec<(String, u64, u64)> {
     let cancel = AtomicBool::new(false);
     let mut out: Vec<(String, u64, u64)> = index
-        .child_dir_sizes(Path::new(dir), overlay, &cancel)
+        .child_dir_sizes(Path::new(dir), delta, &cancel)
         .unwrap()
         .into_iter()
         .map(|c| {
@@ -93,7 +102,7 @@ fn usage_from_the_index_matches_a_walk() {
     let cancel = AtomicBool::new(false);
     let cluster = 4096;
     let (direct, children) = index
-        .usage_below(Path::new(r"C:\w"), &Overlay::default(), cluster, &cancel)
+        .usage_below(Path::new(r"C:\w"), None, cluster, &cancel)
         .unwrap();
     let mut total = direct;
     let mut sizes: Vec<(String, u64)> = Vec::new();
@@ -165,12 +174,14 @@ fn usage_from_the_index_counts_files_changed_since_the_build() {
         size,
         modified: 0,
     };
-    let mut overlay = Overlay::default();
-    overlay.record(PathBuf::from(r"C:\w\download.iso"), Some(seen(2_000)));
-    overlay.record(PathBuf::from(r"C:\w\top.txt"), Some(seen(50)));
+    let changes: Changes = vec![
+        (PathBuf::from(r"C:\w\download.iso"), Some(seen(2_000))),
+        (PathBuf::from(r"C:\w\top.txt"), Some(seen(50))),
+    ];
+    let (index, delta) = with_changes(index, &changes);
     let cancel = AtomicBool::new(false);
     let (direct, _) = index
-        .usage_below(Path::new(r"C:\w"), &overlay, 4096, &cancel)
+        .usage_below(Path::new(r"C:\w"), Some(&delta), 4096, &cancel)
         .unwrap();
     assert_eq!(direct.files, 2, "top.txt once, plus the download");
     assert_eq!(direct.bytes, 2_050);
@@ -239,7 +250,7 @@ fn listed_skipping(fs: &FakeFs) -> Index {
         &BuildRules {
             skip_build_dirs: true,
             excluded: vec![PathBuf::from(r"C:\w\vm")],
-            max_items: None,
+            ..BuildRules::default()
         },
         &list,
     )
@@ -247,10 +258,14 @@ fn listed_skipping(fs: &FakeFs) -> Index {
 
 /// A count from the index (what the walk counts of each child added: the folders it has no
 /// contents for walked, its skipped folders' totals) and the folders walked.
-fn counted(index: &Index, fs: &FakeFs, overlay: &Overlay) -> (crate::dirsize::Usage, Vec<String>) {
+fn counted(
+    index: &Index,
+    fs: &FakeFs,
+    delta: Option<&Delta>,
+) -> (crate::dirsize::Usage, Vec<String>) {
     let cancel = AtomicBool::new(false);
     let (mut total, children) = index
-        .usage_below(Path::new(r"C:\w"), overlay, SKIPPED_CLUSTER, &cancel)
+        .usage_below(Path::new(r"C:\w"), delta, SKIPPED_CLUSTER, &cancel)
         .unwrap();
     let mut walked = Vec::new();
     for child in children {
@@ -296,7 +311,7 @@ fn skipped_folders_are_counted_from_the_listing() {
         .usage
     };
     let want_walked = [r"C:\w\app\sys", r"C:\w\app\target"];
-    let (total, walked) = counted(&index, &fs, &Overlay::default());
+    let (total, walked) = counted(&index, &fs, None);
     assert_eq!(total, walk(&fs), "totals, categories, on disk, folders");
     assert_eq!(walked, want_walked);
     let mut skipped: Vec<String> = index
@@ -319,7 +334,7 @@ fn skipped_folders_are_counted_from_the_listing() {
     let mapped = Index::open(&path).unwrap();
     for again in [&copied, &mapped] {
         assert_eq!(
-            counted(again, &fs, &Overlay::default()),
+            counted(again, &fs, None),
             (total, want_walked.map(String::from).to_vec())
         );
     }
@@ -328,8 +343,7 @@ fn skipped_folders_are_counted_from_the_listing() {
 
     // A file added after the build, folded in: the totals stay with their folders.
     fs.add_file(Path::new(r"C:\w\docs"), "new.pdf", 70);
-    let mut overlay = Overlay::default();
-    overlay.record(
+    let changes: Changes = vec![(
         PathBuf::from(r"C:\w\docs\new.pdf"),
         Some(Seen {
             is_dir: false,
@@ -339,12 +353,13 @@ fn skipped_folders_are_counted_from_the_listing() {
             size: 70,
             modified: 0,
         }),
-    );
+    )];
+    let (index, delta) = with_changes(index, &changes);
     let merged = index
-        .merged(&overlay, &BuildRules::default(), &cancel)
+        .merged(Some(&delta), None, &BuildRules::default(), &cancel)
         .unwrap()
         .index;
-    let (total, walked) = counted(&merged, &fs, &Overlay::default());
+    let (total, walked) = counted(&merged, &fs, None);
     assert_eq!(total, walk(&fs));
     assert_eq!(walked, want_walked);
 
@@ -359,12 +374,12 @@ fn skipped_folders_are_counted_from_the_listing() {
         &BuildRules {
             skip_build_dirs: true,
             excluded: vec![PathBuf::from(r"C:\w\vm")],
-            max_items: None,
+            ..BuildRules::default()
         },
         &|_, _| Err(io::ErrorKind::Unsupported.into()),
     );
     assert!(walked_index.skipped_ids.is_empty());
-    let (total, walked) = counted(&walked_index, &fs, &Overlay::default());
+    let (total, walked) = counted(&walked_index, &fs, None);
     assert_eq!(total, walk(&fs));
     assert_eq!(
         walked,
@@ -390,8 +405,8 @@ fn folder_sizes_from_the_index_match_a_walk() {
         &|| {},
         true,
     );
-    let none = Overlay::default();
-    let sizes = from_index(&index, &fs, r"C:\w", &none);
+    let none: Option<&Delta> = None;
+    let sizes = from_index(&index, &fs, r"C:\w", none);
     assert_eq!(
         sizes,
         [
@@ -405,34 +420,34 @@ fn folder_sizes_from_the_index_match_a_walk() {
         assert_eq!(*bytes, walked(&fs, &format!(r"C:\w\{name}")), "{name}");
     }
     // Any letter case finds the folder; folders the index has no contents for don't resolve.
-    assert_eq!(from_index(&index, &fs, r"c:\W\APP", &none).len(), 4);
+    assert_eq!(from_index(&index, &fs, r"c:\W\APP", none).len(), 4);
     let cancel = AtomicBool::new(false);
     assert!(
         index
-            .child_dir_sizes(Path::new(r"C:\w\app\node_modules"), &none, &cancel)
+            .child_dir_sizes(Path::new(r"C:\w\app\node_modules"), none, &cancel)
             .is_none()
     );
     assert!(
         index
-            .child_dir_sizes(Path::new(r"C:\w\jdocs"), &none, &cancel)
+            .child_dir_sizes(Path::new(r"C:\w\jdocs"), none, &cancel)
             .is_none()
     );
     assert!(
         index
-            .child_dir_sizes(Path::new(r"C:\other"), &none, &cancel)
+            .child_dir_sizes(Path::new(r"C:\other"), none, &cancel)
             .is_none()
     );
     cancel.store(true, Ordering::Relaxed);
     assert!(
         index
-            .child_dir_sizes(Path::new(r"C:\w"), &none, &cancel)
+            .child_dir_sizes(Path::new(r"C:\w"), none, &cancel)
             .is_none()
     );
 }
 
 #[test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn folder_sizes_follow_the_overlay() {
+fn folder_sizes_follow_the_delta() {
     let fs = size_tree();
     let index = Index::build(
         fs.as_ref(),
@@ -453,20 +468,20 @@ fn folder_sizes_follow_the_overlay() {
             modified: 0,
         })
     };
-    let mut overlay = Overlay::default();
     // Modified, deleted, a deleted folder, new files in an old and in a new folder, and a
-    // change inside a folder that is walked anyway (must not count twice).
-    overlay.record(PathBuf::from(r"C:\w\app\src\main.rs"), file(150));
-    overlay.record(PathBuf::from(r"C:\w\app\src\lib.rs"), None);
-    overlay.record(PathBuf::from(r"C:\w\docs\old"), None);
-    overlay.record(PathBuf::from(r"C:\w\docs\new.pdf"), file(1));
-    overlay.record(PathBuf::from(r"C:\w\fresh\a.txt"), file(2));
-    overlay.record(PathBuf::from(r"C:\w\app\sys\s2.bin"), file(1000));
-    overlay.record(PathBuf::from(r"C:\w\top2.txt"), file(1000));
-    let sub = overlay.under(Path::new(r"C:\w"));
-    assert_eq!(sub.len(), overlay.len());
+    // change inside a folder that is walked anyway (not recorded: it can't count twice).
+    let changes: Changes = vec![
+        (PathBuf::from(r"C:\w\app\src\main.rs"), file(150)),
+        (PathBuf::from(r"C:\w\app\src\lib.rs"), None),
+        (PathBuf::from(r"C:\w\docs\old"), None),
+        (PathBuf::from(r"C:\w\docs\new.pdf"), file(1)),
+        (PathBuf::from(r"C:\w\fresh\a.txt"), file(2)),
+        (PathBuf::from(r"C:\w\app\sys\s2.bin"), file(1000)),
+        (PathBuf::from(r"C:\w\top2.txt"), file(1000)),
+    ];
+    let (index, delta) = with_changes(index, &changes);
     assert_eq!(
-        from_index(&index, &fs, r"C:\w", &sub),
+        from_index(&index, &fs, r"C:\w", Some(&delta)),
         [
             ("$Recycle.Bin".to_string(), 9, 1),
             ("app".to_string(), 4317 + 50 - 200, 5),
@@ -479,10 +494,9 @@ fn folder_sizes_follow_the_overlay() {
         index
             .child_dir_sizes(
                 Path::new(r"C:\w\docs\old"),
-                &overlay,
+                Some(&delta),
                 &AtomicBool::new(false)
             )
             .is_none()
     );
-    assert!(overlay.under(Path::new(r"C:\w\docs")).len() < overlay.len());
 }

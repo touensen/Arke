@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Screen reader support: roles, names and states for the accessibility tree.
 //!
 //! GPUI builds an AccessKit tree (UI Automation on Windows) from elements that have both an `id`
@@ -21,8 +25,8 @@ use std::rc::Rc;
 
 use gpui::accesskit::{Action, Live, Node, SortDirection};
 use gpui::{
-    App, IntoElement, Role, SharedString, StatefulInteractiveElement, Styled as _, Toggled, Window,
-    canvas,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    Role, SharedString, StatefulInteractiveElement, Styled as _, Toggled, Window, canvas, div,
 };
 
 thread_local! {
@@ -94,6 +98,60 @@ pub fn end_label_scope() -> impl IntoElement {
         |_, (), _, _| {},
     )
     .absolute()
+}
+
+/// `row` holding what `fill` puts in it, read as one whole: its title and second line anywhere on
+/// it ([`row_words`], as the element `id`; without one they aren't text of their own), and the
+/// control in it named after them ([`described_scope`]). The words must be plain text in the row.
+pub fn read_row(
+    row: Div,
+    id: Option<SharedString>,
+    title: &SharedString,
+    desc: Option<SharedString>,
+    fill: impl FnOnce(Div) -> Div,
+) -> Div {
+    let row = row.relative();
+    if !active() {
+        return fill(row);
+    }
+    let words = id.map(|id| row_words(id, title, desc.as_deref()));
+    fill(
+        row.children(words)
+            .child(described_scope(title.clone(), desc)),
+    )
+    .child(end_label_scope())
+}
+
+/// A row's title and second line as one text a screen reader reaches, as large as the row (which
+/// is `relative`) and, put in first, under everything else in it: read with the pointer anywhere
+/// on the row but on its control, and moving by text (#2190).
+pub fn row_words(id: impl Into<ElementId>, title: &str, desc: Option<&str>) -> AnyElement {
+    let spoken = match desc {
+        Some(desc) => format!("{title}\n{desc}"),
+        None => title.to_owned(),
+    };
+    div()
+        .id(id)
+        .absolute()
+        .inset_0()
+        .a11y_text_only(move || spoken)
+        .into_any_element()
+}
+
+/// `text` as a screen reader reaches it, with the pointer on it or moving by text: for what no
+/// control's name says (a heading, a state, a note). Plain text while none is attached.
+pub fn readable(id: impl Into<ElementId>, text: impl Into<SharedString>) -> AnyElement {
+    let text = text.into();
+    if !active() {
+        return text.into_any_element();
+    }
+    let spoken = text.clone();
+    div()
+        .id(id)
+        // Value only: a name would be the control's name twice (the switch, the dropdown).
+        .a11y_text_only(move || spoken.to_string())
+        .child(text)
+        .into_any_element()
 }
 
 /// The current [`label_scope`] label, if any (read while prepainting).
@@ -184,6 +242,19 @@ pub trait A11yExt: StatefulInteractiveElement + Sized {
         // AccessKit reads a label's text from its value, not its name.
         let text = text();
         self.a11y(Role::Label, text.clone())
+            .a11y_node(move |node| node.set_value(text))
+    }
+
+    /// Text a screen reader reaches that is only the text: a label node with the text as its value
+    /// and no name, so it never shares a name with a control that the same words name (a settings
+    /// row's title and its switch). Only while a client is attached.
+    #[must_use]
+    fn a11y_text_only(self, text: impl FnOnce() -> String) -> Self {
+        if !active() {
+            return self;
+        }
+        let text = text();
+        self.role(Role::Label)
             .a11y_node(move |node| node.set_value(text))
     }
 

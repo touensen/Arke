@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for "Compress" (#409): the archive of several items is named after their folder,
 //! and a finished archive is selected and renamed unless the user went elsewhere.
 //!

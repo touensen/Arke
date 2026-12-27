@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The resident Arke's socket (`instance.rs` has the protocol, `arke_platform::linux::instance`
 //! the socket): the first Arke serves it on a thread; later launches connect, send one request
 //! with the activation token they were started with, and read the reply. Call for call as the

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The stall log: a line in Arke's log whenever the UI thread is busy for more than half a second
 //! at once, saying with what (a window message, a key press, a foreground task by where it was
 //! spawned) and for how long. Arke promises a UI that never freezes; a report's log then shows
@@ -5,12 +9,17 @@
 //!
 //! The UI thread marks what it is doing as it goes, in GPUI's message loop (on Windows,
 //! `third_party/gpui-pre-windows/src/ui_activity.rs`): a few atomic stores and a read of the
-//! tick count per message, nothing more. A background thread reads the mark ([`crate::platform::sys::ui_activity`]) four times a
-//! second, and forty times a second once one piece of work has gone on for a quarter of a
-//! second, so the end of a long one is timed to within [`FAST_POLL`]. [`StallWatch`] turns what
-//! it reads into lines:
+//! tick count per message, nothing more. A background thread reads the mark
+//! ([`crate::platform::sys::ui_activity`]) while the UI thread is active: four times a second,
+//! and forty times a second once one piece of work has gone on for a quarter of a second, so the
+//! end of a long one is timed to within [`FAST_POLL`]. Once the UI thread has been idle for a
+//! whole slow read, the watcher stops reading and sleeps until the UI thread becomes busy again
+//! (a window with nothing happening, or no window at all, wakes it never). [`StallWatch`] turns
+//! what it reads into lines:
 //!
-//! - Work that kept the thread more than [`STALL_MS`] is logged as it ends, with its length.
+//! - Work that kept the thread more than [`STALL_MS`] is logged as it ends, with its length and
+//!   how much of that the thread was on a CPU for, so a stall of the thread computing can be told
+//!   from one of it waiting (for a lock, the disk, another process).
 //! - Work still going after [`STILL_BUSY_MS`] is logged then too, once, in case it never ends.
 //! - The same work stalling again within [`REPEAT_WINDOW_MS`] of a logged stall isn't logged
 //!   again: the repeats are counted, and one line gives their number and the longest as the
@@ -80,6 +89,18 @@ pub(crate) struct UiSample {
     pub(crate) since_ms: u64,
     /// What the UI thread is busy with; `None` while it waits for messages.
     pub(crate) busy: Option<UiWork>,
+    /// The CPU time the UI thread has used in all (ms), when the platform says.
+    pub(crate) cpu_ms: Option<u64>,
+}
+
+/// When the watcher reads the mark next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Next {
+    /// After this long.
+    Poll(Duration),
+    /// When the UI thread becomes busy, or after the timeout (a line is due then); no reading
+    /// until then.
+    Park(Option<Duration>),
 }
 
 /// One piece of work seen busy.
@@ -87,6 +108,10 @@ pub(crate) struct UiSample {
 struct Stretch {
     since: u64,
     work: UiWork,
+    /// When the watcher first read it, and the UI thread's CPU time then (the watcher can only
+    /// tell the CPU time from there on).
+    first_seen: u64,
+    cpu_first: Option<u64>,
     /// "Still busy" was logged for it.
     still_logged: bool,
     /// The watcher may have slept through part of it: never logged.
@@ -112,6 +137,21 @@ pub(crate) struct StallWatch {
     current: Option<Stretch>,
     recent: Vec<Repeats>,
     last_read: Option<u64>,
+    /// When the UI thread became idle, as of the last read; `None` while it was busy.
+    idle_since: Option<u64>,
+}
+
+/// What a stall line says of the CPU: `; on CPU for 40 ms of its last 940 ms`, empty when the
+/// platform doesn't say or nothing was watched yet.
+fn cpu_note(stretch: &Stretch, now: u64, cpu_now: Option<u64>) -> String {
+    let span = now.saturating_sub(stretch.first_seen);
+    match (stretch.cpu_first, cpu_now) {
+        (Some(first), Some(now_cpu)) if span > 0 => format!(
+            "; on CPU for {} ms of its last {span} ms",
+            now_cpu.saturating_sub(first)
+        ),
+        _ => String::new(),
+    }
 }
 
 impl StallWatch {
@@ -119,6 +159,7 @@ impl StallWatch {
     pub(crate) fn observe(&mut self, sample: UiSample) -> Vec<String> {
         let mut lines = Vec::new();
         let now = sample.now_ms;
+        self.idle_since = sample.busy.is_none().then_some(sample.since_ms);
         let gap = self
             .last_read
             .replace(now)
@@ -137,11 +178,13 @@ impl StallWatch {
             if let Some(ended) = self.current.take() {
                 // It ended when the mark changed: the next work, or the idle mark, began then.
                 let end = sample.since_ms.clamp(ended.since, now.max(ended.since));
-                self.finish(ended, end, &mut lines);
+                self.finish(ended, end, sample, &mut lines);
             }
             self.current = sample.busy.map(|work| Stretch {
                 since: sample.since_ms,
                 work,
+                first_seen: now,
+                cpu_first: sample.cpu_ms,
                 still_logged: false,
                 // It may have begun before the watcher slept.
                 doubtful: gap,
@@ -152,8 +195,9 @@ impl StallWatch {
             let age = now.saturating_sub(current.since);
             if !current.doubtful && !current.still_logged && age >= STILL_BUSY_MS {
                 lines.push(format!(
-                    "UI thread still busy after {age} ms: {}",
-                    current.work
+                    "UI thread still busy after {age} ms: {}{}",
+                    current.work,
+                    cpu_note(current, now, sample.cpu_ms)
                 ));
                 current.still_logged = true;
             }
@@ -161,17 +205,42 @@ impl StallWatch {
         lines
     }
 
-    /// How long to wait before the next read, after the one at `now_ms`.
-    pub(crate) fn next_read(&self, now_ms: u64) -> Duration {
-        let could_stall = self.current.as_ref().is_some_and(|current| {
-            !current.doubtful && now_ms.saturating_sub(current.since) >= FAST_AFTER_MS
-        });
-        if could_stall { FAST_POLL } else { SLOW_POLL }
+    /// When to read next, after the read at `now_ms`.
+    pub(crate) fn next_read(&self, now_ms: u64) -> Next {
+        if let Some(current) = &self.current {
+            let could_stall =
+                !current.doubtful && now_ms.saturating_sub(current.since) >= FAST_AFTER_MS;
+            return Next::Poll(if could_stall { FAST_POLL } else { SLOW_POLL });
+        }
+        // Idle for a whole slow read: nothing that began since could have run past `STALL_MS`
+        // unseen, and a piece of work that begins now wakes the watcher. Idle for less, the thread
+        // is in the middle of a burst of small work: reading goes on, so each message of the burst
+        // doesn't wake the watcher.
+        let idle_a_while = self
+            .idle_since
+            .is_some_and(|since| now_ms.saturating_sub(since) >= SLOW_POLL.as_millis() as u64);
+        if !idle_a_while {
+            return Next::Poll(SLOW_POLL);
+        }
+        // A window that counted repeats ends with a line, at its time.
+        let line_due = self
+            .recent
+            .iter()
+            .filter(|repeats| repeats.count > 0)
+            .map(|repeats| repeats.until.saturating_sub(now_ms))
+            .min();
+        Next::Park(line_due.map(Duration::from_millis))
     }
 
-    /// A piece of work ended at `end`: logged if it was a stall, or counted if the same work
-    /// stalled less than [`REPEAT_WINDOW_MS`] before.
-    fn finish(&mut self, ended: Stretch, end: u64, lines: &mut Vec<String>) {
+    /// The watcher was parked and woke: a gap since the last read says nothing about whether it
+    /// slept through work, since the UI thread was idle when it parked.
+    pub(crate) fn resume(&mut self) {
+        self.last_read = None;
+    }
+
+    /// A piece of work ended at `end`, as the read `seen` shows: logged if it was a stall, or
+    /// counted if the same work stalled less than [`REPEAT_WINDOW_MS`] before.
+    fn finish(&mut self, ended: Stretch, end: u64, seen: UiSample, lines: &mut Vec<String>) {
         let length = end - ended.since;
         if ended.doubtful || (length <= STALL_MS && !ended.still_logged) {
             return;
@@ -181,7 +250,11 @@ impl StallWatch {
             repeats.count += 1;
             repeats.longest = repeats.longest.max(length);
         } else {
-            lines.push(format!("UI thread busy for {length} ms: {}", ended.work));
+            lines.push(format!(
+                "UI thread busy for {length} ms: {}{}",
+                ended.work,
+                cpu_note(&ended, seen.now_ms, seen.cpu_ms)
+            ));
             self.recent.push(Repeats {
                 work: ended.work,
                 until: end + REPEAT_WINDOW_MS,
@@ -219,20 +292,37 @@ impl StallWatch {
 /// runs: the mark can't be changing then, so no read means a platform that keeps no mark, and no
 /// thread is started.
 pub(crate) fn start() {
+    crate::platform::sys::note_ui_thread();
     if crate::platform::sys::ui_activity().is_none() {
         return;
     }
     crate::platform::spawn_thread("ui-stall-log", || {
+        // The counts the first doubling is measured from, read off the UI thread.
+        let _ = crate::resource_growth::check();
         let mut watch = StallWatch::default();
-        let mut wait = SLOW_POLL;
+        // Nothing to read while the UI thread idles: this returns at once if it is busy already.
+        let mut next = Next::Park(None);
         loop {
-            std::thread::sleep(wait);
-            // `None`: the UI thread was changing the mark right then; read again as planned.
+            match next {
+                Next::Poll(wait) => std::thread::sleep(wait),
+                Next::Park(timeout) => {
+                    crate::platform::sys::wait_ui_busy(timeout);
+                    watch.resume();
+                }
+            }
             if let Some(sample) = crate::platform::sys::ui_activity() {
-                for line in watch.observe(sample) {
+                let lines = watch.observe(sample);
+                for line in &lines {
                     log::warn!("{line}");
                 }
-                wait = watch.next_read(sample.now_ms);
+                if !lines.is_empty() {
+                    // A stall is when a handle or thread count that kept growing is likely to show.
+                    let _ = crate::resource_growth::check();
+                }
+                next = watch.next_read(sample.now_ms);
+            } else if matches!(next, Next::Park(_)) {
+                // The UI thread was changing the mark right then; read again soon.
+                next = Next::Poll(FAST_POLL);
             }
         }
     });
@@ -250,6 +340,15 @@ mod tests {
             now_ms,
             since_ms,
             busy: Some(work),
+            cpu_ms: None,
+        }
+    }
+
+    /// [`busy`], the UI thread having used `cpu_ms` of CPU time in all.
+    fn busy_cpu(now_ms: u64, since_ms: u64, work: UiWork, cpu_ms: u64) -> UiSample {
+        UiSample {
+            cpu_ms: Some(cpu_ms),
+            ..busy(now_ms, since_ms, work)
         }
     }
 
@@ -258,6 +357,7 @@ mod tests {
             now_ms,
             since_ms,
             busy: None,
+            cpu_ms: None,
         }
     }
 
@@ -278,7 +378,8 @@ mod tests {
     }
 
     /// Reads the mark of `timeline` from `from` until `until` as the watcher thread does, when
-    /// `watch` asks for the next read; returns the lines logged, with when.
+    /// `watch` asks for the next read (a parked watcher wakes as the next work begins, or at its
+    /// timeout); returns the lines logged, with when.
     fn run(
         watch: &mut StallWatch,
         timeline: &[(u64, u64, UiWork)],
@@ -294,7 +395,21 @@ mod tests {
                     .into_iter()
                     .map(|l| (t, l)),
             );
-            t += watch.next_read(t).as_millis() as u64;
+            t += match watch.next_read(t) {
+                Next::Poll(wait) => wait.as_millis() as u64,
+                Next::Park(timeout) => {
+                    let begins = timeline
+                        .iter()
+                        .map(|&(start, _, _)| start)
+                        .find(|&start| start > t);
+                    let due = timeout.map(|timeout| t + timeout.as_millis() as u64);
+                    let Some(wake) = begins.into_iter().chain(due).min() else {
+                        break;
+                    };
+                    watch.resume();
+                    wake - t
+                }
+            };
         }
         logged
     }
@@ -438,12 +553,105 @@ mod tests {
     fn reads_speed_up_only_for_work_that_could_become_a_stall() {
         let mut watch = StallWatch::default();
         let _ = watch.observe(idle(1_000, 900));
-        assert_eq!(watch.next_read(1_000), SLOW_POLL);
+        assert_eq!(watch.next_read(1_000), Next::Poll(SLOW_POLL));
         let _ = watch.observe(busy(1_100, 1_050, CLICK));
-        assert_eq!(watch.next_read(1_100), SLOW_POLL, "50 ms in");
+        assert_eq!(watch.next_read(1_100), Next::Poll(SLOW_POLL), "50 ms in");
         let _ = watch.observe(busy(1_350, 1_050, CLICK));
-        assert_eq!(watch.next_read(1_350), FAST_POLL, "300 ms in");
+        assert_eq!(watch.next_read(1_350), Next::Poll(FAST_POLL), "300 ms in");
         let _ = watch.observe(idle(1_375, 1_360));
-        assert_eq!(watch.next_read(1_375), SLOW_POLL);
+        assert_eq!(watch.next_read(1_375), Next::Poll(SLOW_POLL), "idle 15 ms");
+    }
+
+    #[test]
+    fn the_watcher_parks_once_the_thread_has_idled_for_a_whole_slow_read() {
+        let mut watch = StallWatch::default();
+        let _ = watch.observe(idle(2_000, 1_900));
+        assert_eq!(
+            watch.next_read(2_000),
+            Next::Poll(SLOW_POLL),
+            "idle 100 ms: a burst"
+        );
+        let _ = watch.observe(idle(2_250, 1_900));
+        assert_eq!(watch.next_read(2_250), Next::Park(None), "idle 350 ms");
+        // Work ends the parking; a later burst keeps the reads going again.
+        let _ = watch.observe(busy(2_300, 2_290, CLICK));
+        assert_eq!(watch.next_read(2_300), Next::Poll(SLOW_POLL));
+    }
+
+    #[test]
+    fn a_parked_watcher_still_wakes_for_a_line_that_is_due() {
+        let mut watch = StallWatch::default();
+        // A stall at 1,000..1,700 ms, then again at 3,000..3,900 ms (counted, not logged).
+        let timeline = [(1_000, 700, PAINT), (3_000, 900, PAINT)];
+        let _ = run(&mut watch, &timeline, 0, 4_500);
+        let _ = watch.observe(idle(4_500, 3_900));
+        // The window closes 10 s after the first stall ended: the repeat's line is due then.
+        assert_eq!(
+            watch.next_read(4_500),
+            Next::Park(Some(Duration::from_millis(
+                1_700 + REPEAT_WINDOW_MS - 4_500
+            )))
+        );
+    }
+
+    #[test]
+    fn work_after_a_long_park_is_not_taken_for_a_sleep() {
+        let mut watch = StallWatch::default();
+        // Parked for an hour, then a stall: without `resume` the gap would make it doubtful.
+        let _ = watch.observe(idle(1_000, 0));
+        watch.resume();
+        let logged: Vec<String> = [
+            busy(3_601_000, 3_601_000, CLICK),
+            busy(3_601_300, 3_601_000, CLICK),
+            idle(3_601_800, 3_601_700),
+        ]
+        .iter()
+        .flat_map(|s| watch.observe(*s))
+        .collect();
+        assert_eq!(logged, ["UI thread busy for 700 ms: WM_LBUTTONUP"]);
+    }
+
+    #[test]
+    fn a_stall_says_how_much_of_it_the_thread_was_on_a_cpu() {
+        let mut watch = StallWatch::default();
+        let samples = [
+            // First read 250 ms in; the thread had used 5,000 ms of CPU by then.
+            busy_cpu(1_250, 1_000, CLICK, 5_000),
+            busy_cpu(1_500, 1_000, CLICK, 5_010),
+            busy_cpu(1_925, 1_000, CLICK, 5_040),
+            UiSample {
+                cpu_ms: Some(5_040),
+                ..idle(1_950, 1_940)
+            },
+        ];
+        let logged: Vec<String> = samples.iter().flat_map(|s| watch.observe(*s)).collect();
+        // Seen from 1,250 ms to the read that found it over, 1,950 ms: 700 ms, 40 of them on CPU.
+        assert_eq!(
+            logged,
+            ["UI thread busy for 940 ms: WM_LBUTTONUP; on CPU for 40 ms of its last 700 ms"]
+        );
+    }
+
+    #[test]
+    fn a_stall_still_going_says_it_too_and_no_cpu_figure_without_one() {
+        let mut watch = StallWatch::default();
+        let _ = watch.observe(busy_cpu(1_250, 1_000, PAINT, 100));
+        let _ = watch.observe(busy_cpu(2_500, 1_000, PAINT, 110));
+        let lines = watch.observe(busy_cpu(4_000, 1_000, PAINT, 130));
+        assert_eq!(
+            lines,
+            [
+                "UI thread still busy after 3000 ms: WM_PAINT (frame); on CPU for 30 ms of its last 2750 ms"
+            ]
+        );
+        // A platform that doesn't say adds nothing.
+        let mut watch = StallWatch::default();
+        let _ = watch.observe(busy(1_250, 1_000, PAINT));
+        let _ = watch.observe(busy(2_500, 1_000, PAINT));
+        let lines = watch.observe(busy(4_000, 1_000, PAINT));
+        assert_eq!(
+            lines,
+            ["UI thread still busy after 3000 ms: WM_PAINT (frame)"]
+        );
     }
 }

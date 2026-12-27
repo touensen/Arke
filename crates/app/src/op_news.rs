@@ -1,11 +1,17 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What a screen reader is told of long file operations.
 //!
 //! The progress toast changes several times a second, too often to be read out, and a copy that is
 //! done says so nowhere but in the list of operations. So a job that takes a while is read out once
 //! under way, then at every tenth of its work (short ones not at each), and when it is done. The
-//! line is drawn, invisibly, beside the operation center's button (`explorer/op_view.rs`).
+//! end of a copy or move from the shelf is read out however short it was (#2203): its items come
+//! from several folders, so the count is how one knows that all of them arrived. The line is
+//! drawn, invisibly, beside the operation center's button (`explorer/op_view.rs`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use rust_i18n::t;
@@ -25,6 +31,8 @@ const FRESH: Duration = Duration::from_secs(10);
 pub(crate) struct OpNews {
     /// The running jobs read out so far, with the step they were at and when.
     told: HashMap<u64, (u32, Instant)>,
+    /// The running jobs whose end is read out in any case.
+    expected: HashSet<u64>,
     /// How many lines there were; the same text again is a new line.
     turn: usize,
     last: Option<(Instant, String)>,
@@ -48,10 +56,15 @@ impl OpNews {
         }
     }
 
-    /// `job` ended. Reads out that a long one is done; a failure and a delete have a toast that is
-    /// read out, and whoever cancelled knows.
+    /// The end of job `id` is read out in any case.
+    pub(crate) fn expect(&mut self, id: u64) {
+        self.expected.insert(id);
+    }
+
+    /// `job` ended. Reads out that a long one, or one that is waited for, is done; a failure and a
+    /// delete have a toast that is read out, and whoever cancelled knows.
     pub(crate) fn finished(&mut self, job: &Job, now: Instant) {
-        let told = self.told.remove(&job.id).is_some();
+        let told = self.told.remove(&job.id).is_some() | self.expected.remove(&job.id);
         let JobState::Done { took } = job.state else {
             return;
         };

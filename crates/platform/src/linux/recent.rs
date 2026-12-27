@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The recent files list GTK programs, Firefox and the desktop share: `recently-used.xbel` in
 //! `$XDG_DATA_HOME`, an XBEL file with one `<bookmark href="file:///...">` for each file, with
 //! the times it was added, modified and visited.

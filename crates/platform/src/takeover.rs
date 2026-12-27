@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "Open folders in Arke": what the system's file manager would have shown, handed to Arke
 //! (Windows: `windows/takeover.rs` and the app's folder handler).
 
@@ -18,7 +22,8 @@ pub struct OpenRequest {
     /// tab it opens is marked, and a File Explorer window on the same target that comes anyway
     /// (the launcher had handed it over already) shows in that tab while it still shows it.
     pub early: bool,
-    /// From the early path, on the network: nobody looked whether the folder is there. Arke checks
+    /// On the network from the early path, or on a drive only File Explorer sees: nobody looked
+    /// whether the folder is there. Arke checks
     /// it off the UI thread first, answers `false` when it is not a folder it can list (File
     /// Explorer then gets it back), and opens nothing once `reply` is no longer awaited (no answer
     /// in time: File Explorer has it already).

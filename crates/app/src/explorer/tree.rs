@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Inline folder tree in the Details view (setting "Expand folders in the list", off by default).
 //!
 //! - Folders get a chevron in the Name cell; clicking it, or → on the cursor folder, lists the
@@ -104,6 +108,11 @@ impl Tree {
     const fn changed(&mut self) {
         self.revision += 1;
     }
+
+    /// Forgets the flattened list (`fresh.rs`); the next draw flattens it again.
+    pub(super) fn forget_flat(&self) {
+        self.flat.borrow_mut().take();
+    }
 }
 
 impl Explorer {
@@ -118,6 +127,19 @@ impl Explorer {
     /// Changes whenever a folder is expanded, collapsed or relisted.
     pub(super) const fn tree_revision(&self) -> u64 {
         self.tree.revision
+    }
+
+    /// The folders expanded, by row name, with their listings.
+    pub(super) fn expanded_listings(&self) -> impl Iterator<Item = (&Arc<str>, &DirModel)> {
+        self.tree
+            .nodes
+            .iter()
+            .map(|(name, node)| (name, &node.model))
+    }
+
+    /// Whether the row named `name` is expanded.
+    pub(super) fn tree_has(&self, name: &str) -> bool {
+        self.tree.nodes.contains_key(name)
     }
 
     /// The tree is shown with at least one folder expanded.
@@ -336,8 +358,8 @@ impl Explorer {
         let Some(dir) = self.current_path() else {
             return;
         };
-        // Remote URLs in one spelling, as `navigate` does (`Path::join` adds a backslash).
-        let path = arke_core::remote::canonical(dir.join(&*entry.name));
+        // Off the disk in one spelling, as `navigate` does (`Path::join` adds a backslash).
+        let path = arke_core::site::canonical(dir.join(&*entry.name));
         let id = self.tree.next_id;
         self.tree.next_id += 1;
         let tx = self.events_tx.clone();

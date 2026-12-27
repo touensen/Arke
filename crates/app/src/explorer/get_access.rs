@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "Get access permanently" for a folder the user has no permission to open (#1069, #1085).
 //!
 //! File Explorer opens such a folder with "You don't currently have permission to access this
@@ -13,8 +17,8 @@
 //!   the UAC shield. It runs an elevated copy of Arke that changes the permissions
 //!   (`platform/windows/folder_continue.rs`); once done, the folder opens. A "no" at the prompt
 //!   changes nothing, and the button stays.
-//! - Windows' own: the message says Windows doesn't allow opening it, and that File Explorer
-//!   can't either; nothing is offered.
+//! - Windows' own (which File Explorer's Continue can't open either): the message says whose the
+//!   folder is; nothing is offered.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -28,9 +32,9 @@ use crate::shell::{AccessGrant, FolderAccess, ShellError};
 
 impl Explorer {
     /// Asks in the background how the folder at `path`, which just failed to list, stands; the
-    /// answer comes back as [`AppEvent::FolderAccess`]. Nothing for servers and phones.
+    /// answer comes back as [`AppEvent::FolderAccess`]. Nothing for servers, phones and archives.
     pub(super) fn ask_folder_access(&self, path: PathBuf) {
-        if arke_core::remote::is_remote(&path) {
+        if arke_core::site::off_disk(&path) {
             return;
         }
         let shell = Arc::clone(&self.services.shell);

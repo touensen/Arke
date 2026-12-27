@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Moving an item of a list that is reordered by dragging with the keyboard instead (#836), as
 //! Windows 11's Quick Settings and Start pins do: Shift+Alt with an arrow moves it where the arrow
 //! alone would take the keyboard (one place, or a row up or down in a grid), with Home or End to
@@ -6,7 +10,8 @@
 //!
 //! The lists bind these keys in their own key context ([`bind_keys`]) and move the item with the
 //! code their drag saves the order with: Home's favorite cards and the sidebar's favorites
-//! (`move_pin`), and the pinned commands in Settings › Context menu (`menuprefs.rs`).
+//! (`move_pin`), the pinned commands in Settings › Context menu (`menuprefs.rs`), and the details
+//! columns in Settings › Browsing (`settings_panel/sorting.rs`, #2229).
 
 use arke_core::format::format_count;
 use gpui::{App, KeyBinding, actions};
@@ -44,26 +49,66 @@ pub(crate) enum Layout {
 
 /// Binds the keys in `context`, laid out as `layout`.
 pub(crate) fn bind_keys(cx: &mut App, context: &'static str, layout: Layout) {
+    bind_with(cx, context, layout, &SHIFT_ALT);
+}
+
+/// The same moves with Alt alone (#2013), for an item that has the keyboard to itself and whose
+/// own key context is deeper than the page's Alt keys (Go up, Back): the rows of Settings ›
+/// Context menu's order and the details columns in Settings (#2229).
+pub(crate) fn bind_alt_keys(cx: &mut App, context: &'static str, layout: Layout) {
+    bind_with(cx, context, layout, &ALT);
+}
+
+/// The chords of one set of moving keys.
+struct Chords {
+    home: &'static str,
+    end: &'static str,
+    up: &'static str,
+    down: &'static str,
+    left: &'static str,
+    right: &'static str,
+}
+
+const SHIFT_ALT: Chords = Chords {
+    home: "alt-shift-home",
+    end: "alt-shift-end",
+    up: "alt-shift-up",
+    down: "alt-shift-down",
+    left: "alt-shift-left",
+    right: "alt-shift-right",
+};
+
+const ALT: Chords = Chords {
+    home: "alt-home",
+    end: "alt-end",
+    up: "alt-up",
+    down: "alt-down",
+    left: "alt-left",
+    right: "alt-right",
+};
+
+/// The bindings of [`bind_keys`] with the chords `keys`.
+fn bind_with(cx: &mut App, context: &'static str, layout: Layout, keys: &Chords) {
     let ctx = Some(context);
     cx.bind_keys([
-        KeyBinding::new("alt-shift-home", MoveFirst, ctx),
-        KeyBinding::new("alt-shift-end", MoveLast, ctx),
+        KeyBinding::new(keys.home, MoveFirst, ctx),
+        KeyBinding::new(keys.end, MoveLast, ctx),
     ]);
     if layout == Layout::Grid {
         cx.bind_keys([
-            KeyBinding::new("alt-shift-up", MoveAbove, ctx),
-            KeyBinding::new("alt-shift-down", MoveBelow, ctx),
+            KeyBinding::new(keys.up, MoveAbove, ctx),
+            KeyBinding::new(keys.down, MoveBelow, ctx),
         ]);
     } else {
         cx.bind_keys([
-            KeyBinding::new("alt-shift-up", MoveEarlier, ctx),
-            KeyBinding::new("alt-shift-down", MoveLater, ctx),
+            KeyBinding::new(keys.up, MoveEarlier, ctx),
+            KeyBinding::new(keys.down, MoveLater, ctx),
         ]);
     }
     if layout != Layout::Column {
         cx.bind_keys([
-            KeyBinding::new("alt-shift-left", MoveEarlier, ctx),
-            KeyBinding::new("alt-shift-right", MoveLater, ctx),
+            KeyBinding::new(keys.left, MoveEarlier, ctx),
+            KeyBinding::new(keys.right, MoveLater, ctx),
         ]);
     }
 }

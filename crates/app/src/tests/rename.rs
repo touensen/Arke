@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests: renaming: the inline box, its checks and click to rename.
 
 use super::*;
@@ -67,6 +71,76 @@ fn inline_rename_validates_names(cx: &mut TestAppContext) {
             new_name: "summary.docx".into(),
         }]
     );
+}
+
+/// #2837: with everything selected before any item was gone to, F2 opens the box on the first one
+/// and Enter renames them all.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn everything_selected_first_thing_is_renamed(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let dir_path = Path::new(r"C:\r");
+    fs.insert_dir(
+        dir_path,
+        vec![file("a.jpg", 1), file("b.jpg", 1), file("c.jpg", 1)],
+    );
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\r");
+    wait_until(cx, &view, "load", loaded(r"C:\r"));
+    wait_watcher(&fs, dir_path);
+
+    cx.simulate_keystrokes("ctrl-a");
+    view.update(cx, |v, _| {
+        assert_eq!(v.cursor, None, "no item was gone to");
+        assert_eq!(v.selection.len(), 3);
+    });
+    cx.simulate_keystrokes("f2");
+    view.update(cx, |v, _| {
+        let renaming = v.renaming.as_ref().expect("the box is open");
+        assert_eq!(&*renaming.name, "a.jpg");
+        assert_eq!(renaming.batch.len(), 3);
+    });
+    cx.simulate_input("trip");
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "all renamed", |v| {
+        let mut names = names(v);
+        names.sort();
+        names == ["trip (1).jpg", "trip (2).jpg", "trip (3).jpg"]
+    });
+}
+
+/// #2742: Shift+Delete in the rename box cuts what is selected; with nothing selected it does
+/// nothing. Neither asks to delete the file.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn shift_delete_in_the_rename_box_cuts(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let dir_path = Path::new(r"C:\r");
+    fs.insert_dir(dir_path, vec![file("report.docx", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\r");
+    wait_until(cx, &view, "load", loaded(r"C:\r"));
+    let typed = |cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| {
+            assert_eq!(v.confirm_title(), None, "asks nothing");
+            let rename = v.renaming.as_ref().expect("still renaming");
+            rename.input.read(cx).committed_text()
+        })
+    };
+
+    cx.simulate_keystrokes("home f2 shift-delete");
+    assert_eq!(typed(cx), ".docx", "the stem was selected");
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()))
+            .as_deref(),
+        Some("report")
+    );
+    cx.simulate_keystrokes("shift-delete");
+    assert_eq!(typed(cx), ".docx");
+    cx.simulate_keystrokes("shift-insert");
+    assert_eq!(typed(cx), "report.docx");
+    assert!(shell.ops().is_empty());
 }
 
 /// Tab in the rename box commits and renames the next item, Shift+Tab the previous one, in the
@@ -266,7 +340,7 @@ fn a_new_folder_shows_without_a_change_notice(cx: &mut TestAppContext) {
 
 /// Multi-item rename: items keep their extensions and are sent as one operation. A folder, a
 /// .jpg and a .png can all take the name, so none is numbered, as in File Explorer (#1173); the
-/// numbering itself is `ops::batch_names`'s test.
+/// numbering itself is tested in `ops/batch_names.rs`.
 #[gpui::test]
 fn renaming_several_items_names_them_all(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -301,6 +375,52 @@ fn renaming_several_items_names_them_all(cx: &mut TestAppContext) {
             ],
         }]
     );
+}
+
+/// #2150: several items renamed to a name whose numbers are partly taken pass over those without
+/// a question, as in File Explorer; also a number only a hidden item has, which the list doesn't
+/// show.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn renaming_several_items_passes_over_taken_numbers(cx: &mut TestAppContext) {
+    const HIDDEN: u32 = 2;
+    let fs = FakeFs::new();
+    let dir_path = Path::new(r"C:\n");
+    let hidden = Entry::new("new (2).dat", EntryKind::File, 1, None, HIDDEN);
+    fs.insert_dir(
+        dir_path,
+        vec![
+            file("a.dat", 1),
+            file("b.dat", 1),
+            file("new (1).dat", 1),
+            hidden,
+        ],
+    );
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\n");
+    wait_until(cx, &view, "load", loaded(r"C:\n"));
+    wait_watcher(&fs, dir_path);
+    assert_eq!(
+        view.update(cx, |v, _| names(v)),
+        ["a.dat", "b.dat", "new (1).dat"]
+    );
+    cx.simulate_keystrokes("down shift-down f2 ctrl-a");
+    cx.simulate_input("new.dat");
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "renamed", |v| {
+        selected_names(v) == ["new (3).dat", "new (4).dat"]
+    });
+    assert_eq!(
+        shell.ops(),
+        [FileOp::RenameMany {
+            items: vec![
+                (dir_path.join("a.dat"), "new (3).dat".into()),
+                (dir_path.join("b.dat"), "new (4).dat".into()),
+            ],
+        }]
+    );
+    assert_eq!(view.update(cx, |v, _| v.confirm_title()), None);
 }
 
 /// #89: a slow second click on the name of the only selected item renames it once the
@@ -478,9 +598,10 @@ fn click_to_rename_in_icons_and_column_views(cx: &mut TestAppContext) {
     }
 }
 
-/// #89: search results can't be renamed, so clicking a result's name again doesn't either.
+/// #89 #2295: clicking a selected search result's name again renames it, as in a folder. The first
+/// result, which only counts as selected until one is chosen, is selected by the first click.
 #[gpui::test]
-fn click_to_rename_not_in_search_results(cx: &mut TestAppContext) {
+fn click_to_rename_in_search_results(cx: &mut TestAppContext) {
     use gpui::Modifiers;
     let (view, cx) = click_rename_setup(cx, Arc::default());
     let report = name_at(cx, "name:report.docx");
@@ -492,12 +613,41 @@ fn click_to_rename_not_in_search_results(cx: &mut TestAppContext) {
     cx.simulate_input("report");
     wait_until(cx, &view, "search results", |v| final_hits(v).len() == 1);
     let hit = name_at(cx, "name:report.docx");
+    cx.simulate_click(hit, Modifiers::none());
+    past_double_click_time(cx);
+    assert_eq!(renaming(&view, cx), None, "the click that selects");
+    cx.simulate_click(hit, Modifiers::none());
+    past_double_click_time(cx);
+    assert_eq!(renaming(&view, cx).as_deref(), Some("report.docx"));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(renaming(&view, cx), None);
+    assert!(view.update(cx, |v, _| v.search.mode), "still searching");
+}
+
+/// So does one found in a folder below, which is known by its path from the folder searched
+/// (#2756).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn click_to_rename_a_search_result_of_a_folder_below(cx: &mut TestAppContext) {
+    use gpui::Modifiers;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\r", vec![dir("in"), file("a.txt", 1)]);
+    fs.insert_dir(r"C:\r\in", vec![file("report.docx", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\r");
+    wait_until(cx, &view, "load", loaded(r"C:\r"));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(700.)));
+    cx.dispatch_action(FocusSearch);
+    cx.simulate_input("report");
+    wait_until(cx, &view, "search results", |v| final_hits(v).len() == 1);
+    cx.run_until_parked();
+    let row = cx.debug_bounds("row-0").expect("the result");
+    let hit = gpui::point(row.left() + gpui::px(60.), row.center().y);
     for _ in 0..2 {
+        assert_eq!(renaming(&view, cx), None);
         cx.simulate_click(hit, Modifiers::none());
         past_double_click_time(cx);
     }
-    assert_eq!(renaming(&view, cx), None);
-    assert!(view.update(cx, |v, _| v.search.mode));
+    assert_eq!(renaming(&view, cx).as_deref(), Some(r"in\report.docx"));
 }
 
 /// A name longer than any folder can hold (256 characters pasted into the box, #645) is cut to
@@ -777,7 +927,7 @@ fn a_new_file_is_named_by_its_stem_when_extensions_are_hidden(cx: &mut TestAppCo
 }
 
 /// Files and folders in a folder of the fake file system, read off the UI thread.
-fn listed(fs: &Arc<FakeFs>, dir: &'static str) -> Vec<String> {
+pub(super) fn listed(fs: &Arc<FakeFs>, dir: &'static str) -> Vec<String> {
     use arke_core::Fs as _;
     let fs = Arc::clone(fs);
     std::thread::spawn(move || {
@@ -845,11 +995,19 @@ fn a_folder_still_being_copied_into_is_not_renamed(cx: &mut TestAppContext) {
         names(v) == ["Other", "Photos"]
     });
 
-    let answered = |v: &Explorer| v.renaming.is_none() && v.running.count() == 1;
+    let answered = |v: &Explorer| v.error.is_some() && v.running.count() == 1;
     cx.simulate_keystrokes("end f2");
     cx.simulate_input("Trip");
     cx.simulate_keystrokes("enter");
     wait_until(cx, &view, "the rename is answered", answered);
+    // The name typed isn't lost (#2150); Esc gives the rename up.
+    wait_until(cx, &view, "the box is back", |v| v.renaming.is_some());
+    view.update(cx, |v, cx| {
+        let renaming = v.renaming.as_ref().expect("the box");
+        assert_eq!(renaming.input.read(cx).text(), "Trip");
+    });
+    cx.simulate_keystrokes("escape");
+    assert!(view.update(cx, |v, _| v.renaming.is_none()));
     assert!(
         shell.ops().is_empty(),
         "renamed while the copy still writes into it: {:?}",
@@ -892,4 +1050,75 @@ fn a_folder_still_being_copied_into_is_not_renamed(cx: &mut TestAppContext) {
         v.run_op(op, OpFollowUp::default(), cx);
     });
     wait_until(cx, &view, "renamed", |v| names(v) == ["Trip", "Trip (2)"]);
+}
+
+/// A folder with `names`, where renaming `busy.txt` is refused as a file in use is.
+fn refusing_rename_setup<'a>(
+    cx: &'a mut TestAppContext,
+    names: &[&str],
+) -> (Entity<Explorer>, &'a mut VisualTestContext, Arc<FakeShell>) {
+    let fs = FakeFs::new();
+    let dir_path = Path::new(r"C:\r");
+    let mut entries: Vec<Entry> = names.iter().map(|n| file(n, 1)).collect();
+    entries.push(file("busy.txt", 1));
+    fs.insert_dir(dir_path, entries);
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    shell.fail_delete.lock().push((
+        PathBuf::from(r"C:\r\busy.txt"),
+        FailReason::InUse,
+        Vec::new(),
+    ));
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\r");
+    wait_until(cx, &view, "load", loaded(r"C:\r"));
+    wait_watcher(&fs, dir_path);
+    (view, cx, shell)
+}
+
+/// #2150: a rename the system refuses (a file in use, a name taken) doesn't lose what was typed:
+/// the box comes back on the item with the text, the caret at its end, and the notice says why.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_refused_rename_brings_the_box_back_with_the_typed_name(cx: &mut TestAppContext) {
+    let (view, cx, shell) = refusing_rename_setup(cx, &["a.txt"]);
+    // Sorted by name, `busy.txt` is the last.
+    cx.simulate_keystrokes("end f2");
+    cx.simulate_input("renamed");
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "the box is back", |v| v.renaming.is_some());
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Rename {
+            path: PathBuf::from(r"C:\r\busy.txt"),
+            new_name: "renamed.txt".into(),
+        }]
+    );
+    view.update(cx, |v, cx| {
+        let renaming = v.renaming.as_ref().expect("the box");
+        assert_eq!(renaming.name.as_ref(), "busy.txt");
+        let input = renaming.input.read(cx);
+        assert_eq!(input.text(), "renamed.txt");
+        let end = input.text().len();
+        assert_eq!(input.selection(), end..end, "the caret is at the end");
+        assert!(v.error.is_some(), "the notice says why");
+    });
+}
+
+/// The box doesn't come back over something the user went on to: here another item's rename
+/// (Shift+Tab), which keeps its own box and text, and the notice stays.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_refused_rename_leaves_a_box_the_user_went_on_to(cx: &mut TestAppContext) {
+    let (view, cx, _shell) = refusing_rename_setup(cx, &["a.txt"]);
+    cx.simulate_keystrokes("home f2 tab");
+    cx.simulate_input("renamed");
+    // Commits `busy.txt` (refused) and goes back to `a.txt`.
+    cx.simulate_keystrokes("shift-tab");
+    wait_until(cx, &view, "refused", |v| v.error.is_some());
+    cx.run_until_parked();
+    view.update(cx, |v, cx| {
+        let renaming = v.renaming.as_ref().expect("a box");
+        assert_eq!(renaming.name.as_ref(), "a.txt", "the other rename's box");
+        assert_eq!(renaming.input.read(cx).text(), "a.txt");
+    });
 }

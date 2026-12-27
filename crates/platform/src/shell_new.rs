@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "New" in a folder's menu: the file types programs register for it, read the way File Explorer
 //! and Files read them (#735). Each type is a `ShellNew` key, under its extension
 //! (`HKCR\.txt\ShellNew`) or under the extension's own class

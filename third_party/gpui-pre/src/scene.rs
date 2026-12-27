@@ -1317,6 +1317,31 @@ impl From<PaintedPath> for Primitive {
     }
 }
 
+/// Arke: a frame's paths as the renderers upload them ([`PaintedPath::append_to`]), kept by the
+/// renderer between frames so a frame with paths reuses the last one's allocations instead of
+/// making three new vectors.
+#[derive(Default)]
+pub struct PathBuffers {
+    /// One per path.
+    pub paints: Vec<PathPaint>,
+    /// Every path's curves, one run per path.
+    pub curves: Vec<PathCurve>,
+    /// Every path's tiles, pointing into `paints` and `curves`.
+    pub tiles: Vec<PathTile>,
+}
+
+impl PathBuffers {
+    /// Replaces the contents with `paths`, in order.
+    pub fn fill(&mut self, paths: &[PaintedPath]) {
+        self.paints.clear();
+        self.curves.clear();
+        self.tiles.clear();
+        for path in paths {
+            path.append_to(&mut self.paints, &mut self.curves, &mut self.tiles);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

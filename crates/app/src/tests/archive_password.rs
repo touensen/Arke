@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for extracting a password-protected archive (#346): the dialog it asks with, a
 //! wrong password, cancelling, and the folder and operation center left behind.
 
@@ -20,6 +24,9 @@ fn sandbox_with_secret(tag: &str) -> (PathBuf, tempfile::TempDir) {
     (sandbox, guard)
 }
 
+/// The archive's row: the folder "elsewhere" comes first.
+const ZIP: usize = 1;
+
 fn open<'a>(
     cx: &'a mut TestAppContext,
     sandbox: &Path,
@@ -30,6 +37,7 @@ fn open<'a>(
 ) {
     let fs = FakeFs::new();
     fs.insert_dir(sandbox, vec![file("secret.zip", 300)]);
+    fs.insert_dir(sandbox.join("elsewhere"), Vec::new());
     let dir = sandbox.to_string_lossy().into_owned();
     let (ws, cx) = setup_workspace(cx, fs, &dir);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
@@ -72,6 +80,27 @@ fn enter(ws: &Entity<Workspace>, cx: &mut VisualTestContext, password: &str) {
     cx.simulate_keystrokes("enter");
 }
 
+/// The password is for the extraction that asked for it: it goes where that one was going, also
+/// when the pane shows another folder by the time it is typed.
+#[gpui::test]
+fn a_password_typed_in_another_folder_extracts_where_it_was_asked(cx: &mut TestAppContext) {
+    let (sandbox, _guard) = sandbox_with_secret("elsewhere");
+    let elsewhere = sandbox.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let (ws, view, cx) = open(cx, &sandbox);
+    right_click(&view, cx, Some(ZIP));
+    run_command(&view, cx, MenuCommand::ExtractToFolder);
+    wait_dialog(&ws, &view, cx, true);
+    view.update(cx, |v, cx| {
+        v.navigate(elsewhere.clone(), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "elsewhere", loaded(elsewhere.to_str().unwrap()));
+    enter(&ws, cx, "secret");
+    wait_dialog(&ws, &view, cx, false);
+    assert!(sandbox.join("secret").join("a.txt").is_file());
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+}
+
 /// Whether the dialog says the last password didn't open the archive.
 fn says_wrong(cx: &mut VisualTestContext) -> bool {
     Screen::read(cx)
@@ -84,7 +113,7 @@ fn a_protected_zip_asks_for_its_password(cx: &mut TestAppContext) {
     let (sandbox, _guard) = sandbox_with_secret("asks");
     let (ws, view, cx) = open(cx, &sandbox);
 
-    right_click(&view, cx, Some(0));
+    right_click(&view, cx, Some(ZIP));
     run_command(&view, cx, MenuCommand::ExtractToFolder);
     wait_dialog(&ws, &view, cx, true);
     // Asking isn't an error, and the folder made for it is gone until it has something in it.
@@ -129,7 +158,7 @@ fn cancelling_the_password_extracts_nothing(cx: &mut TestAppContext) {
     let (sandbox, _guard) = sandbox_with_secret("cancel");
     let (ws, view, cx) = open(cx, &sandbox);
 
-    right_click(&view, cx, Some(0));
+    right_click(&view, cx, Some(ZIP));
     run_command(&view, cx, MenuCommand::ExtractHere);
     wait_dialog(&ws, &view, cx, true);
     cx.dispatch_action(crate::archive_password::ArchivePasswordCancel);

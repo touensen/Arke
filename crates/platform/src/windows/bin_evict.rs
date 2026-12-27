@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Making room in a full Recycle Bin the way Windows does (#379): the oldest items are deleted
 //! for good, without asking, until the new one fits.
 //!

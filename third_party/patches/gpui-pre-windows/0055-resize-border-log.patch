@@ -1,0 +1,490 @@
+Arke: extends 0040-resize-borders-in-one-place. Each window logs once what its resize borders are decided from (build, DPI, frame metrics, style, the DWM result, the system's own answers on each side) and whether a press on a border started the system's resize loop, for #1868 on Windows 10 1809; the decision itself goes through ResizeMetrics, frame_resizes_side and frame_answer, unchanged.
+
+diff --git a/src/events.rs b/src/events.rs
+index 9d3541e3f5cddc01d14e3d257c2a33cbb9890179..f20e60c56ba4706afb250c4d94ce11c2aedd195b 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -121,7 +121,13 @@ impl WindowsWindowInner {
+             WM_MOVE => self.handle_move_msg(handle, lparam),
+             WM_SIZE => self.handle_size_msg(handle, wparam, lparam),
+             WM_GETMINMAXINFO => self.handle_get_min_max_info_msg(lparam),
+-            WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => self.handle_size_move_loop(handle),
++            WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => {
++                // Arke (#1868): seen by `handle_resize_press`.
++                if msg == WM_ENTERSIZEMOVE {
++                    self.size_move_entered.set(true);
++                }
++                self.handle_size_move_loop(handle)
++            }
+             WM_EXITSIZEMOVE | WM_EXITMENULOOP => self.handle_size_move_loop_exit(handle),
+             WM_TIMER => self.handle_timer_msg(handle, wparam),
+             WM_NCCALCSIZE => self.handle_calc_client_size(handle, wparam, lparam),
+@@ -134,6 +140,10 @@ impl WindowsWindowInner {
+             WM_MOUSEMOVE => self.handle_mouse_move_msg(handle, lparam, wparam),
+             WM_MOUSELEAVE | WM_NCMOUSELEAVE => self.handle_mouse_leave_msg(handle),
+             WM_NCMOUSEMOVE => self.handle_nc_mouse_move_msg(handle, lparam),
++            // Arke (#1868): a left press on a resize border (see `handle_resize_press`).
++            WM_NCLBUTTONDOWN if is_resize_border(wparam.0 as u32) => {
++                Some(self.handle_resize_press(handle, wparam, lparam))
++            }
+             // Treat double click as a second single click, since we track the double clicks ourselves.
+             // If you don't interact with any elements, this will fall through to the windows default
+             // behavior of toggling whether the window is maximized.
+@@ -1280,7 +1290,12 @@ impl WindowsWindowInner {
+             cyTopHeight: self.top_border_height() as i32,
+             cyBottomHeight: 0,
+         };
+-        unsafe { DwmExtendFrameIntoClientArea(handle, &margins).log_err() };
++        let extended = unsafe { DwmExtendFrameIntoClientArea(handle, &margins) };
++        // Arke (#1868): kept for the resize border's log line (`note_resize_inputs`).
++        self.frame_margins_result.set(Some(
++            extended.as_ref().map_or_else(|err| err.code().0, |_| 0),
++        ));
++        extended.log_err();
+     }
+ 
+     fn handle_activate_msg(self: &Rc<Self>, wparam: WPARAM) -> Option<isize> {
+@@ -1564,26 +1579,22 @@ impl WindowsWindowInner {
+                 y: screen_point.y - window.top,
+             };
+             let size = (window.right - window.left, window.bottom - window.top);
+-            let band = resize_band(handle);
++            let metrics = ResizeMetrics::of(handle);
++            let band = metrics.band();
+             let own = resize_border_at(at, size, frame, band);
+-            if in_client {
+-                if let Some(hit) = own {
+-                    note_resize_band_inside(frame, band);
+-                    return Some(hit as isize);
+-                }
+-            } else {
+-                // The system's answer where it has a resize border, as before, so its bottom
+-                // corners stay as they are; ours where it has none, and at the top, whose frame
+-                // the system no longer has.
+-                let system = unsafe { DefWindowProcW(handle, WM_NCHITTEST, WPARAM(0), lparam) }.0;
+-                return Some(match own {
+-                    Some(hit @ (HTTOP | HTTOPLEFT | HTTOPRIGHT)) => hit as isize,
+-                    Some(hit) if !is_resize_border(system as u32) => {
+-                        note_resize_border_replaced(system, hit);
+-                        hit as isize
+-                    }
+-                    _ => system,
+-                });
++            // Outside the client area the system is asked first (see `frame_answer`).
++            let system = (!in_client)
++                .then(|| unsafe { DefWindowProcW(handle, WM_NCHITTEST, WPARAM(0), lparam) }.0);
++            // What the borders are decided from, once per window: a report from 1809 still showed
++            // only the top resizing, and the answers alone don't tell why.
++            if (system.is_some() || own.is_some()) && !self.resize_inputs_noted.replace(true) {
++                self.note_resize_inputs(handle, window, frame, metrics, own, system);
++            }
++            if let Some(system) = system {
++                return Some(frame_answer(own, system));
++            }
++            if let Some(hit) = own {
++                return Some(hit as isize);
+             }
+         }
+ 
+@@ -1677,6 +1688,103 @@ impl WindowsWindowInner {
+         )
+     }
+ 
++    /// Arke (#1868): logs, once per window, everything its resize borders are decided from: the
++    /// Windows build, the DPIs, the system's sizing frame and padded border, the window's size and
++    /// frame, the band and whether each side is resized by its frame or from inside its edge, the
++    /// window style, whether `DwmExtendFrameIntoClientArea` succeeded, and the system's own
++    /// answer in the middle of each side's frame. Called on the first hit test that lands on the
++    /// frame or a resize border; `own` and `system` are the answers for that point.
++    fn note_resize_inputs(
++        &self,
++        handle: HWND,
++        window: RECT,
++        frame: FrameInsets,
++        metrics: ResizeMetrics,
++        own: Option<u32>,
++        system: Option<isize>,
++    ) {
++        let band = metrics.band();
++        let (width, height) = (window.right - window.left, window.bottom - window.top);
++        let side = |inset: i32| {
++            if frame_resizes_side(inset, band) {
++                "frame"
++            } else {
++                "inside"
++            }
++        };
++        // The system's answer at a point in the middle of a side's frame, if it has one there.
++        let system_at = |inset: i32, x: i32, y: i32| {
++            let lparam = screen_lparam(x, y);
++            (inset > 0)
++                .then(|| unsafe { DefWindowProcW(handle, WM_NCHITTEST, WPARAM(0), lparam) }.0)
++        };
++        let middle_x = window.left + width / 2;
++        let middle_y = window.top + height / 2;
++        let left_x = window.left + frame.left / 2;
++        let right_x = window.right - 1 - frame.right / 2;
++        let bottom_y = window.bottom - 1 - frame.bottom / 2;
++        let system_left = system_at(frame.left, left_x, middle_y);
++        let system_right = system_at(frame.right, right_x, middle_y);
++        let system_bottom = system_at(frame.bottom, middle_x, bottom_y);
++        let style = unsafe { get_window_long(handle, GWL_STYLE) } as u32;
++        let ex_style = unsafe { get_window_long(handle, GWL_EXSTYLE) } as u32;
++        let system_dpi = unsafe { GetDpiForSystem() };
++        log::info!(
++            "resize border: build {}, dpi {} (system {system_dpi}), sizing frame {} + padded border \
++             {} = band {band} px; window {width}x{height}, frame {} {} {} {} px (left top right \
++             bottom), resized by {} {} {} {}; style {style:#010x} ex {ex_style:#010x}, zoomed {}, \
++             frame margins {}; the system answers {} {} {} (left right bottom); here {} by the \
++             system, {} used",
++            windows_build_number(),
++            metrics.dpi,
++            metrics.size_frame,
++            metrics.padded_border,
++            frame.left,
++            frame.top,
++            frame.right,
++            frame.bottom,
++            side(frame.left),
++            side(frame.top),
++            side(frame.right),
++            side(frame.bottom),
++            unsafe { IsZoomed(handle) }.as_bool(),
++            self.frame_margins_result
++                .get()
++                .map_or_else(|| "not set".to_owned(), |hr| format!("{hr:#010x}")),
++            answer_text(system_left),
++            answer_text(system_right),
++            answer_text(system_bottom),
++            answer_text(system),
++            match (system, own) {
++                (Some(system), _) => frame_answer(own, system).to_string(),
++                (None, Some(hit)) => hit.to_string(),
++                (None, None) => "none".to_owned(),
++            },
++        );
++    }
++
++    /// Arke (#1868): a left press on a resize border goes to `DefWindowProc`, which runs the
++    /// system's resize loop and returns once it ends, and not to the app (see
++    /// `handle_nc_mouse_down_msg`). The first press of each window logs whether that loop
++    /// started, so a report tells a border the system won't resize by from one that isn't hit.
++    fn handle_resize_press(&self, handle: HWND, wparam: WPARAM, lparam: LPARAM) -> isize {
++        self.size_move_entered.set(false);
++        let result = unsafe { DefWindowProcW(handle, WM_NCLBUTTONDOWN, wparam, lparam) };
++        if !self.resize_press_noted.replace(true) {
++            let style = unsafe { get_window_long(handle, GWL_STYLE) } as u32;
++            log::info!(
++                "resize border: a press on {} {} the system's resize loop (style {style:#010x})",
++                wparam.0,
++                if self.size_move_entered.get() {
++                    "started"
++                } else {
++                    "did not start"
++                },
++            );
++        }
++        result.0
++    }
++
+     fn handle_nc_mouse_move_msg(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
+         self.start_tracking_mouse(handle, TME_LEAVE | TME_NONCLIENT);
+         self.restore_cursor_after_hide();
+@@ -2669,16 +2777,48 @@ pub(crate) fn resize_band_width(size_frame: i32, padded_border: i32, dpi: u32) -
+     (size_frame.max(0) + padded_border.max(0)).max(floor)
+ }
+ 
+-/// Arke (#1868): [`resize_band_width`] for the window's current DPI.
+-fn resize_band(handle: HWND) -> i32 {
+-    let dpi = unsafe { GetDpiForWindow(handle) };
+-    let (size_frame, padded_border) = unsafe {
+-        (
+-            GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi),
+-            GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi),
+-        )
+-    };
+-    resize_band_width(size_frame, padded_border, dpi)
++/// Arke (#1868): the window's DPI and the system's sizing frame and padded border at that DPI,
++/// which the resize band is made from.
++#[derive(Clone, Copy, Debug)]
++struct ResizeMetrics {
++    dpi: u32,
++    size_frame: i32,
++    padded_border: i32,
++}
++
++impl ResizeMetrics {
++    fn of(handle: HWND) -> Self {
++        let dpi = unsafe { GetDpiForWindow(handle) };
++        let (size_frame, padded_border) = unsafe {
++            (
++                GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi),
++                GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi),
++            )
++        };
++        Self {
++            dpi,
++            size_frame,
++            padded_border,
++        }
++    }
++
++    /// [`resize_band_width`] for these metrics.
++    fn band(self) -> i32 {
++        resize_band_width(self.size_frame, self.padded_border, self.dpi)
++    }
++}
++
++/// Arke (#1868): the `lParam` of a hit test at screen point (`x`, `y`): the coordinates as signed
++/// 16-bit words, x low and y high (`MAKELPARAM`).
++fn screen_lparam(x: i32, y: i32) -> LPARAM {
++    let low = u32::from(x as i16 as u16);
++    let high = u32::from(y as i16 as u16);
++    LPARAM(((high << 16) | low) as i32 as isize)
++}
++
++/// Arke (#1868): a hit-test answer for the log, or `none` when there was none to ask.
++fn answer_text(answer: Option<isize>) -> String {
++    answer.map_or_else(|| "none".to_owned(), |answer| answer.to_string())
+ }
+ 
+ /// Arke (#1868): the window's rectangle on screen, frame included.
+@@ -2719,7 +2859,13 @@ pub(crate) fn resize_border_at(
+     if at.x < 0 || at.y < 0 || at.x >= width || at.y >= height {
+         return None;
+     }
+-    let reach = |inset: i32| if inset * 2 >= band { inset } else { band };
++    let reach = |inset: i32| {
++        if frame_resizes_side(inset, band) {
++            inset
++        } else {
++            band
++        }
++    };
+     let (left, top, right, bottom) = (
+         reach(frame.left),
+         reach(frame.top),
+@@ -2757,31 +2903,23 @@ pub(crate) fn resize_border_at(
+     Some(hit)
+ }
+ 
+-/// Arke (#1868): logs, once per run, that a side other than the top has too thin a frame, so its
+-/// resize border reaches into the client area: what a report from Windows 10 1809 should show.
+-fn note_resize_band_inside(frame: FrameInsets, band: i32) {
+-    static NOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+-    let thin = |inset: i32| inset * 2 < band;
+-    if (thin(frame.left) || thin(frame.right) || thin(frame.bottom))
+-        && !NOTED.swap(true, Ordering::Relaxed)
+-    {
+-        log::info!(
+-            "resize border: window frame {} {} {} {} px (left top right bottom), resized from \
+-             a {band} px band inside its edges",
+-            frame.left,
+-            frame.top,
+-            frame.right,
+-            frame.bottom
+-        );
+-    }
++/// Arke (#1868): whether a side whose frame is `inset` wide is resized by that frame (outside the
++/// client area), rather than by a band `band` wide inside the window's edge: a frame at least half
++/// the band.
++pub(crate) const fn frame_resizes_side(inset: i32, band: i32) -> bool {
++    inset * 2 >= band
+ }
+ 
+-/// Arke (#1868): logs, once per run, that the system had no resize border where its frame is,
+-/// so the window's own answer was used.
+-fn note_resize_border_replaced(system: isize, hit: u32) {
+-    static NOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+-    if !NOTED.swap(true, Ordering::Relaxed) {
+-        log::info!("resize border: the system answered {system} on the window frame, {hit} used");
++/// Arke (#1868): the answer for a point on the frame outside the client area, from the window's
++/// own (`own`, [`resize_border_at`]) and the system's (`system`, `DefWindowProc`). The system's
++/// where it has a resize border, so its corners stay as they are; the window's own at the top,
++/// whose frame the system no longer has, and where the system has no resize border (it answered
++/// `HTBORDER` on Windows 10 1809). Where the window has no resize border of its own, the system's.
++pub(crate) fn frame_answer(own: Option<u32>, system: isize) -> isize {
++    match own {
++        Some(hit @ (HTTOP | HTTOPLEFT | HTTOPRIGHT)) => hit as isize,
++        Some(hit) if !is_resize_border(system as u32) => hit as isize,
++        _ => system,
+     }
+ }
+ 
+@@ -2956,10 +3094,11 @@ fn notify_frame_changed(handle: HWND) {
+ #[cfg(test)]
+ mod tests {
+     use super::{
+-        FrameInsets, button_vk, ime_caret_point, ime_physical_rect, in_client_area,
+-        is_resize_border, lost_release, mouse_activate_answer, paste_keystroke, resize_band_width,
+-        resize_border_at, taken_release,
++        FrameInsets, button_vk, frame_answer, frame_resizes_side, ime_caret_point,
++        ime_physical_rect, in_client_area, is_resize_border, lost_release, mouse_activate_answer,
++        paste_keystroke, resize_band_width, resize_border_at, screen_lparam, taken_release,
+     };
++    use crate::HiLoWord;
+     use gpui::{MouseButton, NavigationDirection, PlatformInput};
+     use windows::Win32::Foundation::{POINT, RECT};
+     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
+@@ -3007,6 +3146,100 @@ mod tests {
+         );
+     }
+ 
++    /// #1868: Windows 10 1809 (LTSC 2019) at 150%, as reported: a 12 px frame left, right and
++    /// below (the client area starts at the window's top), a 12 px band, and the system answering
++    /// `HTBORDER` (18) on the frame. Every side and corner is a resize border.
++    #[test]
++    fn windows_10_1809_at_150_percent_resizes_by_every_edge() {
++        let band = resize_band_width(6, 6, 144);
++        assert_eq!(band, 12);
++        let frame = FrameInsets {
++            left: 12,
++            top: 0,
++            right: 12,
++            bottom: 12,
++        };
++        // A 1707x1027 window at scale 1.5 and its frame.
++        let size = (2560 + 24, 1540 + 12);
++        let hit = |x, y| resize_border_at(at(x, y), size, frame, band);
++        let on_frame = |x, y| frame_answer(hit(x, y), HTBORDER as isize);
++        // Left, right and below: the frame outside the client area.
++        assert_eq!(on_frame(0, 700), HTLEFT as isize);
++        assert_eq!(on_frame(11, 700), HTLEFT as isize);
++        assert_eq!(on_frame(2583, 700), HTRIGHT as isize);
++        assert_eq!(on_frame(2572, 700), HTRIGHT as isize);
++        assert_eq!(on_frame(1200, 1540), HTBOTTOM as isize);
++        assert_eq!(on_frame(1200, 1551), HTBOTTOM as isize);
++        assert_eq!(on_frame(0, 1551), HTBOTTOMLEFT as isize);
++        assert_eq!(on_frame(2583, 1551), HTBOTTOMRIGHT as isize);
++        // The top: a band inside the client area, corners included.
++        assert_eq!(hit(1200, 0), Some(HTTOP));
++        assert_eq!(hit(1200, 11), Some(HTTOP));
++        assert_eq!(hit(1200, 12), None);
++        assert_eq!(hit(5, 5), Some(HTTOPLEFT));
++        assert_eq!(hit(2580, 5), Some(HTTOPRIGHT));
++        // The client area away from the edges is the app's.
++        assert_eq!(hit(1200, 700), None);
++        assert_eq!(hit(12, 700), None);
++    }
++
++    /// #1868: a side is resized by its frame when the frame is at least half the band, and from
++    /// inside its edge when it is thinner.
++    #[test]
++    fn a_side_is_resized_by_a_frame_half_the_band_or_wider() {
++        assert!(frame_resizes_side(12, 12));
++        assert!(frame_resizes_side(6, 12));
++        assert!(!frame_resizes_side(5, 12));
++        assert!(!frame_resizes_side(0, 12));
++        assert!(!frame_resizes_side(0, 8));
++        assert!(frame_resizes_side(4, 8));
++    }
++
++    /// #1868: on the frame the system's resize borders are kept, the window's own replaces an
++    /// answer that isn't one (`HTBORDER` on 1809), and the top is always the window's.
++    #[test]
++    fn the_frame_keeps_the_systems_resize_borders_and_replaces_the_rest() {
++        let border = HTBORDER as isize;
++        assert_eq!(frame_answer(Some(HTBOTTOM), border), HTBOTTOM as isize);
++        assert_eq!(frame_answer(Some(HTLEFT), border), HTLEFT as isize);
++        assert_eq!(
++            frame_answer(Some(HTBOTTOMRIGHT), border),
++            HTBOTTOMRIGHT as isize
++        );
++        // The system's own resize borders stay, its corners included.
++        assert_eq!(
++            frame_answer(Some(HTBOTTOM), HTBOTTOMRIGHT as isize),
++            HTBOTTOMRIGHT as isize
++        );
++        assert_eq!(frame_answer(Some(HTLEFT), HTLEFT as isize), HTLEFT as isize);
++        // The top is the window's, whatever the system says.
++        assert_eq!(
++            frame_answer(Some(HTTOPLEFT), HTLEFT as isize),
++            HTTOPLEFT as isize
++        );
++        assert_eq!(frame_answer(Some(HTTOP), border), HTTOP as isize);
++        // Where the window has no border of its own, the system answers.
++        assert_eq!(frame_answer(None, HTNOWHERE as isize), HTNOWHERE as isize);
++        assert_eq!(frame_answer(None, border), border);
++    }
++
++    /// #1868: the points the system is asked about for the log carry their coordinates the way a
++    /// hit test's `lParam` does, negative ones (a monitor left of the main one) included.
++    #[test]
++    fn a_screen_point_makes_a_hit_test_lparam() {
++        for (x, y) in [
++            (0, 0),
++            (1200, 1551),
++            (-5, 700),
++            (-2560, -40),
++            (32767, -32768),
++        ] {
++            let lparam = screen_lparam(x, y);
++            assert_eq!(i32::from(lparam.signed_loword()), x);
++            assert_eq!(i32::from(lparam.signed_hiword()), y);
++        }
++    }
++
+     /// #1868: the band is the system's sizing frame plus its padded border, and never thinner
+     /// than the default width at that DPI, whatever the metrics say.
+     #[test]
+diff --git a/src/util.rs b/src/util.rs
+index 883075a600c32374e73472d69db59243ed0f4e4d..dfc91264f42a584bec58c41713ee847b9c51c3c3 100644
+--- a/src/util.rs
++++ b/src/util.rs
+@@ -29,12 +29,9 @@ const WINDOWS_11_BUILD_NUMBER: u32 = 22000;
+ /// The two draw the window border differently, which matters for windows that
+ /// hide the system title bar: see [`WindowsWindowInner::top_border_height`].
+ pub(crate) fn is_windows_10() -> bool {
+-    static IS_WINDOWS_10: OnceLock<bool> = OnceLock::new();
+-    *IS_WINDOWS_10.get_or_init(|| {
+-        let mut version = unsafe { std::mem::zeroed() };
+-        let status = unsafe { RtlGetVersion(&mut version) };
+-        status.is_ok() && version.dwBuildNumber < WINDOWS_11_BUILD_NUMBER
+-    })
++    // Arke: from the build read once for the whole crate; 0 is a build that couldn't be read.
++    let build = windows_build_number();
++    build != 0 && build < WINDOWS_11_BUILD_NUMBER
+ }
+ 
+ /// Colour of the border Windows 10 draws around an *inactive* window, in
+@@ -228,7 +225,7 @@ fn dark_mode_attribute(build: u32) -> Option<DWMWINDOWATTRIBUTE> {
+ }
+ 
+ /// Arke: the Windows build number, read once. 0 when it can't be read.
+-fn windows_build_number() -> u32 {
++pub(crate) fn windows_build_number() -> u32 {
+     static BUILD: OnceLock<u32> = OnceLock::new();
+     *BUILD.get_or_init(|| {
+         let mut version = unsafe { std::mem::zeroed() };
+diff --git a/src/window.rs b/src/window.rs
+index ab6db9f18585e05fcb1dca065de8d499b1c02918..de283fe8a317fbaf9050f4776510c07ada221797 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -152,6 +152,16 @@ pub(crate) struct WindowsWindowInner {
+     /// Arke: the part of this popup that takes the mouse, in client pixels; elsewhere it goes to
+     /// the window below (see `set_popup_hit_area`). `None`: all of it.
+     pub(crate) hit_area: Cell<Option<RECT>>,
++    /// Arke (#1868): the inputs of the resize borders were logged (`note_resize_inputs`).
++    pub(crate) resize_inputs_noted: Cell<bool>,
++    /// Arke (#1868): whether a press on a resize border started the resize loop was logged
++    /// (`handle_resize_press`).
++    pub(crate) resize_press_noted: Cell<bool>,
++    /// Arke (#1868): `WM_ENTERSIZEMOVE` arrived since the last press on a resize border.
++    pub(crate) size_move_entered: Cell<bool>,
++    /// Arke (#1868): the result (`HRESULT`, 0 for success) of the last
++    /// `DwmExtendFrameIntoClientArea` (`update_frame_margins`); `None` before any.
++    pub(crate) frame_margins_result: Cell<Option<i32>>,
+ }
+ 
+ impl WindowsWindowState {
+@@ -365,6 +375,10 @@ impl WindowsWindowInner {
+             own_system_menu: context.own_system_menu,
+             mouse_passthrough: Cell::new(false),
+             hit_area: Cell::new(None),
++            resize_inputs_noted: Cell::new(false),
++            resize_press_noted: Cell::new(false),
++            size_move_entered: Cell::new(false),
++            frame_margins_result: Cell::new(None),
+         }))
+     }
+ 

@@ -1,0 +1,229 @@
+Arke: a left press on the frame the app doesn't take goes to DefWindowProc here; when the system's move loop it starts keeps the release, the app is told of a lost release at once, the same one a lost capture gives, so the next press (a sent double-click on the title bar) isn't taken for a release gone elsewhere (#1754).
+
+diff --git a/src/events.rs b/src/events.rs
+index c432e54d54b7f4798a08822d1d1251382e855256..3a9792887569b10cbb5908dafc170eabd0e1b3c6 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -138,13 +138,13 @@ impl WindowsWindowInner {
+             // If you don't interact with any elements, this will fall through to the windows default
+             // behavior of toggling whether the window is maximized.
+             WM_NCLBUTTONDBLCLK | WM_NCLBUTTONDOWN => {
+-                self.handle_nc_mouse_down_msg(handle, MouseButton::Left, wparam, lparam)
++                self.handle_nc_mouse_down_msg(handle, msg, MouseButton::Left, wparam, lparam)
+             }
+             WM_NCRBUTTONDOWN => {
+-                self.handle_nc_mouse_down_msg(handle, MouseButton::Right, wparam, lparam)
++                self.handle_nc_mouse_down_msg(handle, msg, MouseButton::Right, wparam, lparam)
+             }
+             WM_NCMBUTTONDOWN => {
+-                self.handle_nc_mouse_down_msg(handle, MouseButton::Middle, wparam, lparam)
++                self.handle_nc_mouse_down_msg(handle, msg, MouseButton::Middle, wparam, lparam)
+             }
+             WM_NCLBUTTONUP => {
+                 self.handle_nc_mouse_up_msg(handle, MouseButton::Left, wparam, lparam)
+@@ -837,12 +837,7 @@ impl WindowsWindowInner {
+             MouseButton::Navigate(NavigationDirection::Forward),
+         ] {
+             if pressed & button_bit(button) != 0 {
+-                func(PlatformInput::MouseUp(MouseUpEvent {
+-                    button,
+-                    position: point(px(-100_000.), px(-100_000.)),
+-                    modifiers: current_modifiers(),
+-                    click_count: 0,
+-                }));
++                func(lost_release(button));
+             }
+         }
+         self.state.callbacks.input.set(Some(func));
+@@ -1631,6 +1626,7 @@ impl WindowsWindowInner {
+     fn handle_nc_mouse_down_msg(
+         &self,
+         handle: HWND,
++        msg: u32,
+         button: MouseButton,
+         wparam: WPARAM,
+         lparam: LPARAM,
+@@ -1642,7 +1638,10 @@ impl WindowsWindowInner {
+         if button == MouseButton::Left && is_resize_border(wparam.0 as u32) {
+             return None;
+         }
++        // Arke (#1754): whether the app was told about this press (see `release_taken_press`).
++        let mut told = false;
+         if let Some(mut func) = self.state.callbacks.input.take() {
++            told = true;
+             let scale_factor = self.state.scale_factor.get();
+             let mut cursor_point = POINT {
+                 x: lparam.signed_loword().into(),
+@@ -1674,7 +1673,15 @@ impl WindowsWindowInner {
+                 HTMINBUTTON => self.state.nc_button_pressed.set(Some(HTMINBUTTON)),
+                 HTMAXBUTTON => self.state.nc_button_pressed.set(Some(HTMAXBUTTON)),
+                 HTCLOSE => self.state.nc_button_pressed.set(Some(HTCLOSE)),
+-                _ => return None,
++                _ => {
++                    // Arke (#1754): `DefWindowProc` runs here rather than after this returns, so
++                    // what it did with the press can be told to the app.
++                    let answer = unsafe { DefWindowProcW(handle, msg, wparam, lparam) };
++                    if told {
++                        self.release_taken_press(button);
++                    }
++                    return Some(answer.0);
++                }
+             };
+             Some(0)
+         } else {
+@@ -1682,6 +1689,28 @@ impl WindowsWindowInner {
+         }
+     }
+ 
++    /// Arke (#1754): `DefWindowProc` has handled a press of `button` on the frame that the app was
++    /// told about. On the title bar it runs the system's move loop, which ends on the release and
++    /// keeps it: no `WM_NCLBUTTONUP` follows. The app went on holding the press until the pointer
++    /// next moved, and Arke takes a second press of a button it holds for a press whose release
++    /// went elsewhere: it kept the second press of a double click for itself, so `DefWindowProc`
++    /// never saw the `WM_NCLBUTTONDBLCLK` and the window wasn't maximized. A double click made
++    /// by hand got through because the move the system sends after its loop came first; one a
++    /// program sends (`SendInput`) has its second press queued already, ahead of that move. So
++    /// a release the system kept is told to the app now, as for a press another window took
++    /// (`handle_capture_changed_msg`). A press it didn't keep (the button is still down, as after
++    /// the double click itself) gets its own release as before.
++    fn release_taken_press(&self, button: MouseButton) {
++        let Some(release) = taken_release(button, is_virtual_key_pressed(button_vk(button))) else {
++            return;
++        };
++        let Some(mut func) = self.state.callbacks.input.take() else {
++            return;
++        };
++        func(release);
++        self.state.callbacks.input.set(Some(func));
++    }
++
+     fn handle_nc_mouse_up_msg(
+         &self,
+         handle: HWND,
+@@ -2730,6 +2759,38 @@ fn touch_event(id: TouchId, phase: TouchPhase, position: Point<Pixels>) -> Platf
+     })
+ }
+ 
++/// Arke: the release of a press of `button` whose real release this window never got: far
++/// outside the window, so nothing takes it as a click or a drop, and with `click_count` 0 so the
++/// app can tell it from a real one. One for every such press (another window took the capture,
++/// or the system's move loop kept the release).
++fn lost_release(button: MouseButton) -> PlatformInput {
++    PlatformInput::MouseUp(MouseUpEvent {
++        button,
++        position: point(px(-100_000.), px(-100_000.)),
++        modifiers: current_modifiers(),
++        click_count: 0,
++    })
++}
++
++/// Arke (#1754): what to tell the app once `DefWindowProc` has handled a press of `button` on the
++/// frame: if the button is up already (`still_down` false), the system kept its release, and the
++/// press ends with [`lost_release`]. Still down, its release comes as a message of its own.
++fn taken_release(button: MouseButton, still_down: bool) -> Option<PlatformInput> {
++    (!still_down).then(|| lost_release(button))
++}
++
++/// Arke: the virtual key whose state says whether `button` is down, as of the messages this
++/// thread has taken so far (`GetKeyState`).
++const fn button_vk(button: MouseButton) -> VIRTUAL_KEY {
++    match button {
++        MouseButton::Left => VK_LBUTTON,
++        MouseButton::Right => VK_RBUTTON,
++        MouseButton::Middle => VK_MBUTTON,
++        MouseButton::Navigate(NavigationDirection::Back) => VK_XBUTTON1,
++        MouseButton::Navigate(NavigationDirection::Forward) => VK_XBUTTON2,
++    }
++}
++
+ /// One bit per mouse button, for the window state's `pressed_buttons`.
+ const fn button_bit(button: MouseButton) -> u8 {
+     match button {
+@@ -2767,12 +2828,57 @@ fn notify_frame_changed(handle: HWND) {
+ #[cfg(test)]
+ mod tests {
+     use super::{
+-        FrameInsets, ime_caret_point, ime_physical_rect, in_client_area, is_resize_border,
+-        mouse_activate_answer, paste_keystroke, resize_band_width, resize_border_at,
++        FrameInsets, button_vk, ime_caret_point, ime_physical_rect, in_client_area,
++        is_resize_border, lost_release, mouse_activate_answer, paste_keystroke, resize_band_width,
++        resize_border_at, taken_release,
+     };
++    use gpui::{MouseButton, NavigationDirection, PlatformInput};
+     use windows::Win32::Foundation::{POINT, RECT};
++    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
+     use windows::Win32::UI::WindowsAndMessaging::*;
+ 
++    /// #1754: a press on the title bar whose release the system's move loop kept ends with a
++    /// release the app can tell from a real one (no click, outside the window), so the second
++    /// press of a double click isn't taken for a press whose release went elsewhere. One whose
++    /// button is still down (the double click itself, which maximizes at once) waits for its
++    /// own release.
++    #[test]
++    fn a_release_the_system_kept_is_told_as_a_lost_one() {
++        let Some(PlatformInput::MouseUp(up)) = taken_release(MouseButton::Left, false) else {
++            panic!("the release the move loop kept must be told");
++        };
++        assert_eq!(up.button, MouseButton::Left);
++        assert_eq!(up.click_count, 0, "not a click");
++        assert!(
++            up.position.x.as_f32() < -10_000. && up.position.y.as_f32() < -10_000.,
++            "outside the window, so nothing takes it as a click or a drop"
++        );
++        assert!(taken_release(MouseButton::Left, true).is_none());
++        assert!(taken_release(MouseButton::Right, true).is_none());
++        // The same release as for a press another window took.
++        let Some(PlatformInput::MouseUp(taken)) = taken_release(MouseButton::Middle, false) else {
++            panic!("a release");
++        };
++        let PlatformInput::MouseUp(lost) = lost_release(MouseButton::Middle) else {
++            panic!("a release");
++        };
++        assert_eq!(
++            (taken.button, taken.position, taken.click_count),
++            (lost.button, lost.position, lost.click_count)
++        );
++    }
++
++    #[test]
++    fn each_button_is_read_from_its_own_key() {
++        assert_eq!(button_vk(MouseButton::Left), VK_LBUTTON);
++        assert_eq!(button_vk(MouseButton::Right), VK_RBUTTON);
++        assert_eq!(button_vk(MouseButton::Middle), VK_MBUTTON);
++        assert_ne!(
++            button_vk(MouseButton::Navigate(NavigationDirection::Back)),
++            button_vk(MouseButton::Navigate(NavigationDirection::Forward))
++        );
++    }
++
+     /// #1868: the band is the system's sizing frame plus its padded border, and never thinner
+     /// than the default width at that DPI, whatever the metrics say.
+     #[test]
+diff --git a/src/window.rs b/src/window.rs
+index 29d67fafa3ce35d8f07f1bb9b11f4c4bee59ad5c..5624f7f2e6c340cd3daca93eb9c1ea8c5a694c73 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -2592,6 +2592,23 @@ mod tests {
+         );
+     }
+ 
++    // Arke (#1754): a double click a program sends (`SendInput`, as AutoHotkey's `Click 2`) has
++    // both presses at the same point with no time between them, and no move. That is a double
++    // click, then a triple one, as for presses made by hand.
++    #[test]
++    fn a_sent_double_click_with_no_time_between_counts() {
++        let state = ClickState::new();
++        let at = point(DevicePixels(40), DevicePixels(12));
++        // Longer after any earlier press than a double click takes.
++        let interval = state.double_click_interval.get();
++        state.last_click.update(|it| it - interval);
++        assert_eq!(state.update(MouseButton::Left, at), 1);
++        assert_eq!(state.update(MouseButton::Left, at), 2);
++        assert_eq!(state.update(MouseButton::Left, at), 3);
++        // Another button starts again.
++        assert_eq!(state.update(MouseButton::Middle, at), 1);
++    }
++
+     #[test]
+     fn test_double_click_spatial_tolerance() {
+         let state = ClickState::new();

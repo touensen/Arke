@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Disks coming and going: the kernel marks `/proc/self/mountinfo` as having an exceptional
 //! condition (`POLLPRI`, `POLLERR`) whenever the mount table changes, so a thread waits on that
 //! with `poll`, reads the table again and tells what was added or removed. No polling by timer,

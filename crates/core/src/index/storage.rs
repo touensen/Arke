@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! How an index keeps its data: columns owned or mapped from the saved file, and the name pool's
 //! entries (each distinct name once, with its char mask, length and pinyin spellings).
 

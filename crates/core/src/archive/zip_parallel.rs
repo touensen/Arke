@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Zip extraction on several threads. Each thread opens the archive again and takes the next
 //! entry when it is done with one, so a zip of many small files (where creating each file, and the
 //! virus scanner looking at it, costs more than its bytes) is written side by side.
@@ -15,8 +19,8 @@
 
 use super::split::{Reopen, Source};
 use super::{
-    ArchiveError, ExtractOptions, ExtractProgress, ExtractSummary, Written, ZipEntryInfo,
-    ZipOutcome, cancelled, dates, extract_zip_entry,
+    ArchiveError, Dest, ExtractOptions, ExtractProgress, ExtractSummary, Written, ZipEntryInfo,
+    ZipOutcome, cancelled, extract_zip_entry,
 };
 use parking_lot::Mutex;
 use std::collections::HashSet;
@@ -92,7 +96,7 @@ fn short_name_like(name: &str) -> bool {
 
 /// State shared by the threads of one extraction.
 struct Shared {
-    /// The next entry to take.
+    /// The next of the entries to take.
     next: AtomicUsize,
     /// Cancelled, or a thread failed: every thread stops, and its file copy checks this.
     stop: AtomicBool,
@@ -110,7 +114,7 @@ impl Shared {
         &self,
         zip: &mut zip::ZipArchive<R>,
         entries: &[ZipEntryInfo],
-        dest: &Path,
+        dest: Dest<'_>,
         opts: &ExtractOptions<'_>,
         inner: &ExtractOptions<'_>,
     ) {
@@ -135,7 +139,7 @@ impl Shared {
             let Some(info) = entries.get(i) else {
                 break;
             };
-            match extract_zip_entry(zip, i, info, dest, inner, &mut on_bytes) {
+            match extract_zip_entry(zip, info, dest, inner, &mut on_bytes) {
                 Ok(outcome) => {
                     outcome.count(&mut summary);
                     if let Some(folder) = outcome.folder_date(info) {
@@ -174,7 +178,7 @@ pub(super) fn extract(
     mut zip: zip::ZipArchive<BufReader<Source>>,
     reopen: &Reopen<'_>,
     entries: &[ZipEntryInfo],
-    dest: &Path,
+    dest: Dest<'_>,
     opts: &ExtractOptions<'_>,
     progress: ExtractProgress,
     workers: usize,
@@ -225,7 +229,7 @@ pub(super) fn extract(
     if let Some((_, error)) = shared.failed.into_inner() {
         return Err(error);
     }
-    dates::set_folders(dest, &shared.folders.into_inner());
+    dest.set_folder_dates(&shared.folders.into_inner());
     let mut summary = shared.summary.into_inner();
     summary.cancelled = cancelled(opts);
     Ok(summary)

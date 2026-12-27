@@ -1,5 +1,9 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The picture tiles of the theme choice, the accent's round swatches, and the radio group they
-//! sit in; the setup guide draws the same theme tiles (`welcome.rs`).
+//! sit in, which the welcome page's choices sit in too (`welcome/page.rs`).
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -9,6 +13,7 @@ use rust_i18n::t;
 
 use super::rows::set;
 use crate::a11y::A11yExt as _;
+use crate::components::{SWATCH_RING, swatch_dot, swatch_ring};
 use crate::keynav::KeyStop as _;
 use crate::settings::{DarkShade, Settings, ThemeMode};
 use crate::theme;
@@ -19,30 +24,16 @@ pub(in crate::workspace) struct TileLook {
     pub(in crate::workspace) frame: gpui::Rgba,
     pub(in crate::workspace) paper: gpui::Rgba,
     /// Selected row label.
-    pub(in crate::workspace) ink: gpui::Rgba,
+    ink: gpui::Rgba,
     /// Sidebar and secondary lines.
     pub(in crate::workspace) faint: gpui::Rgba,
-    pub(in crate::workspace) accent: gpui::Rgba,
+    accent: gpui::Rgba,
 }
 
 impl TileLook {
-    /// Current theme with these surfaces (`frame`, `paper`) and accent.
-    pub(in crate::workspace) fn current(
-        (frame, paper): (gpui::Rgba, gpui::Rgba),
-        accent: gpui::Rgba,
-    ) -> Self {
-        Self {
-            frame,
-            paper,
-            ink: theme::text_muted(),
-            faint: theme::text_disabled(),
-            accent,
-        }
-    }
-
-    /// The light or dark theme, whatever the current one is.
-    fn mode(dark: bool, gray: bool) -> Self {
-        let look = theme::mode_preview(dark, gray);
+    /// The light theme (`None`) or a dark one, whatever the current one is.
+    pub(in crate::workspace) fn mode(dark: Option<DarkShade>) -> Self {
+        let look = theme::mode_preview(dark.map(crate::workspace::look::dark_style));
         Self {
             frame: look.frame,
             paper: look.paper,
@@ -134,8 +125,8 @@ pub(super) type Apply = Rc<dyn Fn(&mut Settings)>;
 /// Whether a tile group has the focus, and whether by keyboard.
 pub(in crate::workspace) type Held = (bool, bool);
 
-/// What picking a tile does, when it is not a setting of its own (the setup guide's choices,
-/// held until a step is confirmed).
+/// What picking a tile does, when it is not a setting of its own (the welcome page's choices, held
+/// until Get started).
 pub(in crate::workspace) type OnPick = Rc<dyn Fn(&mut App)>;
 
 /// [`Pick`] for a tile setting `apply`, picked or not, in a group `held` as given.
@@ -223,7 +214,7 @@ fn tile(
 
 /// [`tile`] that does `on_pick` when picked; `(claim, ring)`: read as focused, and showing the
 /// keyboard ring (see [`Pick`]).
-pub(in crate::workspace) fn tile_with(
+fn tile_with(
     id: (&'static str, usize),
     label: String,
     selected: bool,
@@ -256,7 +247,7 @@ pub(in crate::workspace) fn tile_with(
         .child(div().h(px(height)).flex().overflow_hidden().child(preview))
         .child(
             div()
-                .h(crate::theme::scaled_px(26.))
+                .h(theme::h_ctl_sm())
                 .px(theme::s_6())
                 .flex()
                 .items_center()
@@ -287,39 +278,15 @@ pub(in crate::workspace) fn tile_with(
         .into_any_element()
 }
 
-/// The theme tiles at `size` (preview width and height), which the setup guide draws smaller:
-/// Light, Dark, Dark gray and System.
-pub(in crate::workspace) fn theme_tiles(
-    s: &Settings,
-    focus: &FocusHandle,
-    held: Held,
-    size: (f32, f32),
-) -> AnyElement {
-    themes(s, focus, held, size, true)
-}
-
-/// Settings › Appearance's theme tiles: Light, Dark and System only. Which dark theme Dark and
-/// System use is a line of its own under them (`appearance::dark_style`), and the tiles show it.
+/// Settings › Appearance's theme tiles: Light, Dark and System. Which dark theme Dark and System
+/// use is a line of its own under them (`appearance::dark_style`), and the tiles show it.
 pub(super) fn mode_tiles(
     s: &Settings,
     focus: &FocusHandle,
     held: Held,
-    size: (f32, f32),
-) -> AnyElement {
-    themes(s, focus, held, size, false)
-}
-
-/// The theme tiles; `shades`: Dark and Dark gray as tiles of their own (the setup guide), else
-/// one Dark tile that leaves the dark style as it is.
-fn themes(
-    s: &Settings,
-    focus: &FocusHandle,
-    held: Held,
     (width, height): (f32, f32),
-    shades: bool,
 ) -> AnyElement {
-    let gray = s.dark_shade == DarkShade::Gray;
-    let window = |dark: bool, gray: bool| mini_window(TileLook::mode(dark, gray), width);
+    let window = |dark: Option<DarkShade>| mini_window(TileLook::mode(dark), width);
     // The dark half shows the right side of the same window, so the two halves line up.
     let half = width / 2.;
     let system = div()
@@ -329,7 +296,7 @@ fn themes(
                 .w(px(half))
                 .h_full()
                 .overflow_hidden()
-                .child(window(false, false)),
+                .child(window(None)),
         )
         .child(
             div()
@@ -343,59 +310,34 @@ fn themes(
                         .top_0()
                         .bottom_0()
                         .left(px(-half))
-                        .child(window(true, gray)),
+                        .child(window(Some(s.dark_shade))),
                 ),
         )
         .into_any_element();
-    // Dark gray is the dark theme with Arke 0.4's gray; System uses whichever dark was picked last.
-    let mut options = vec![(
-        ThemeMode::Light,
-        None,
-        t!("settings.theme_light"),
-        window(false, false).into_any_element(),
-    )];
-    if shades {
-        options.push((
+    let options = [
+        (
+            ThemeMode::Light,
+            t!("settings.theme_light"),
+            window(None).into_any_element(),
+        ),
+        (
             ThemeMode::Dark,
-            Some(DarkShade::Black),
             t!("settings.theme_dark"),
-            window(true, false).into_any_element(),
-        ));
-        options.push((
-            ThemeMode::Dark,
-            Some(DarkShade::Gray),
-            t!("settings.theme_gray"),
-            window(true, true).into_any_element(),
-        ));
-    } else {
-        options.push((
-            ThemeMode::Dark,
-            None,
-            t!("settings.theme_dark"),
-            window(true, gray).into_any_element(),
-        ));
-    }
-    options.push((ThemeMode::System, None, t!("settings.theme_system"), system));
+            window(Some(s.dark_shade)).into_any_element(),
+        ),
+        (ThemeMode::System, t!("settings.theme_system"), system),
+    ];
     let mut picks = Vec::new();
     let mut at = None;
     let tiles = options
         .into_iter()
         .enumerate()
-        .map(|(ix, (mode, shade, label, preview))| {
-            let selected = s.theme == mode && shade.is_none_or(|shade| s.dark_shade == shade);
+        .map(|(ix, (mode, label, preview))| {
+            let selected = s.theme == mode;
             if selected {
                 at = Some(ix);
             }
-            let pick = pick(
-                move |st| {
-                    st.theme = mode;
-                    if let Some(shade) = shade {
-                        st.dark_shade = shade;
-                    }
-                },
-                held,
-                selected,
-            );
+            let pick = pick(move |st| st.theme = mode, held, selected);
             picks.push(Rc::clone(&pick.0));
             tile(
                 ("theme", ix),
@@ -415,25 +357,6 @@ pub(super) fn swatch_size() -> gpui::Pixels {
     theme::scaled_px(26.)
 }
 
-/// The room between a swatch and the ring of the picked one, and that ring's width.
-const SWATCH_RING: f32 = 2.;
-
-/// The ring around a picked swatch, in the text color as the swatch itself is the color: always
-/// there, clear when not `picked`, so nothing moves as the choice does.
-pub(super) fn swatch_ring(picked: bool, dot: AnyElement) -> gpui::Div {
-    div()
-        .flex_none()
-        .p(px(SWATCH_RING))
-        .rounded(theme::R_FULL)
-        .border_2()
-        .border_color(if picked {
-            theme::text()
-        } else {
-            theme::clear()
-        })
-        .child(dot)
-}
-
 /// A round swatch of a color choice (the accent's): `fill` inside a hairline, the picked one
 /// ringed. Its name is its tooltip and what a screen reader reads; while its group has the
 /// keyboard the picked one is read as focused, and by keyboard it shows a second ring outside.
@@ -445,7 +368,7 @@ pub(super) fn swatch(
     (apply, claim, ring): &Pick,
 ) -> AnyElement {
     let apply = Rc::clone(apply);
-    let dot = div()
+    let dot = swatch_dot(swatch_size(), fill)
         .id(id)
         .debug_selector(move || format!("{}-{}", id.0, id.1))
         .a11y_lazy(gpui::Role::RadioButton, || label.clone())
@@ -454,13 +377,6 @@ pub(super) fn swatch(
             *claim,
             gpui::StatefulInteractiveElement::aria_active_descendant,
         )
-        .size(swatch_size())
-        .flex_none()
-        .rounded(theme::R_FULL)
-        .border_1()
-        .border_color(theme::line_strong())
-        .bg(fill)
-        .cursor_pointer()
         .tooltip(crate::workspace::tooltip(label))
         .on_click(move |_, _, cx| {
             let apply = Rc::clone(&apply);

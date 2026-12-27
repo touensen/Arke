@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The user's arrangement of the window's regions (#521, #614, #646, #648, #707): which buttons
 //! of the navigation group and the pane bar show, in what order the pane bar's buttons and the
 //! sidebar's sections come, and where the navigation group goes.
@@ -19,6 +23,8 @@
 //! four buttons (Back, Forward, Refresh, the pen) each go on their own, in any order, to the
 //! sidebar's top row or the start of the panes' bars (`Settings::nav_sidebar_top`,
 //! `Settings::nav_pane_bar`, [`move_nav`]); the sidebar's button beside them only hides (#948).
+//! The Shelf and the Recycle Bin are in the sidebar's bottom row, or in its list where the user
+//! put them ([`foot`], [`move_foot`]).
 //!
 //! The editing itself is here as plain functions on [`Settings`], so the keyboard (Shift+Alt with
 //! the arrows, #836), the right-click menus and the layout editor (`workspace/edit_layout.rs`)
@@ -35,6 +41,7 @@ use crate::key_reorder::KeyMove;
 use crate::settings::{NavPlace, Settings, SidebarSection, TabStripPlace};
 
 pub(crate) mod marks;
+pub(crate) mod places;
 
 gpui::actions!(
     workspace,
@@ -398,11 +405,18 @@ fn stored(region: Region, s: &Settings) -> &[String] {
 /// `stored` as a whole order of `builtin`: its known keys in its order (each once), then each item
 /// it doesn't name right after the one before it in the built-in order.
 fn resolve(builtin: &[Item], stored: &[String]) -> Vec<Item> {
-    let mut order: Vec<Item> = Vec::with_capacity(builtin.len());
-    for key in stored {
-        if let Some(item) = builtin.iter().copied().find(|i| i.key() == key.as_str())
-            && !order.contains(&item)
-        {
+    let named = stored
+        .iter()
+        .filter_map(|key| builtin.iter().copied().find(|i| i.key() == key.as_str()));
+    resolve_by(builtin, named)
+}
+
+/// `named` (each once) with what it leaves out of `builtin` put in, each right after the one
+/// before it there.
+fn resolve_by<T: Copy + PartialEq>(builtin: &[T], named: impl Iterator<Item = T>) -> Vec<T> {
+    let mut order: Vec<T> = Vec::with_capacity(builtin.len());
+    for item in named {
+        if !order.contains(&item) {
             order.push(item);
         }
     }
@@ -455,11 +469,19 @@ fn store(s: &mut Settings, region: Region, order: &[Item]) {
     match region {
         Region::Nav => {}
         Region::Sidebar => {
-            s.sidebar_order = if order == region.items() {
+            let foot = self::foot(s);
+            // Where the ones in the bottom row stand among the sections isn't seen.
+            let seen = |i: &&Item| !foot.contains(i);
+            let built_in = region.items().iter().filter(seen);
+            s.sidebar_order = if order.iter().filter(seen).eq(built_in) {
                 Vec::new()
             } else {
                 keys(order)
             };
+            // Moving a section of the list moves none in or out of the bottom row.
+            if self::foot(s) != foot {
+                s.sidebar_foot = Some(keys(&foot));
+            }
         }
         Region::PaneActions | Region::PaneTools => {
             let (actions, tools) = if region == Region::PaneActions {
@@ -476,6 +498,64 @@ fn store(s: &mut Settings, region: Region, order: &[Item]) {
             };
         }
     }
+}
+
+/// The sections the sidebar's bottom row has room for, in their order there.
+const FOOT: [Item; 2] = [Item::Shelf, Item::RecycleBin];
+
+/// Whether `item` can be in the sidebar's bottom row.
+pub(crate) fn fits_foot(item: Item) -> bool {
+    FOOT.contains(&item)
+}
+
+/// The sections in the sidebar's bottom row, beside Settings and the workspaces, hidden ones too.
+/// Until one is moved ([`move_foot`]): those right under the favorites in the order arranged,
+/// which is where they were before the row had them; one the user had put elsewhere stays there.
+pub(crate) fn foot(s: &Settings) -> Vec<Item> {
+    let here: Vec<Item> = s.sidebar_foot.as_ref().map_or_else(
+        || {
+            (order(Region::Sidebar, s).into_iter())
+                .skip_while(|i| *i != Item::Favorites)
+                .skip(1)
+                .take_while(|i| fits_foot(*i))
+                .collect()
+        },
+        |keys| {
+            FOOT.into_iter()
+                .filter(|i| keys.iter().any(|k| k == i.key()))
+                .collect()
+        },
+    );
+    FOOT.into_iter().filter(|i| here.contains(i)).collect()
+}
+
+/// The sections of the sidebar's list, in the order arranged, hidden ones too: all but the ones in
+/// its bottom row.
+pub(crate) fn sections(s: &Settings) -> Vec<Item> {
+    let foot = foot(s);
+    let mut sections = order(Region::Sidebar, s);
+    sections.retain(|i| !foot.contains(i));
+    sections
+}
+
+/// Puts `item` in the sidebar's bottom row (`true`), or back in its list, in the place it has in
+/// the order there. Returns whether it moved.
+pub(crate) fn move_foot(s: &mut Settings, item: Item, to_foot: bool) -> bool {
+    let mut foot = foot(s);
+    if !fits_foot(item) || foot.contains(&item) == to_foot {
+        return false;
+    }
+    if to_foot {
+        foot.push(item);
+    } else {
+        foot.retain(|i| *i != item);
+    }
+    let foot: Vec<Item> = FOOT.into_iter().filter(|i| foot.contains(i)).collect();
+    s.sidebar_foot = None;
+    if self::foot(s) != foot {
+        s.sidebar_foot = Some(foot.iter().map(|i| i.key().to_owned()).collect());
+    }
+    true
 }
 
 /// Whether `item` was taken off.
@@ -677,6 +757,17 @@ pub(crate) fn moved_text(item: Item, place: usize, count: usize) -> String {
     .into_owned()
 }
 
+/// What screen readers are told once `item` went to the sidebar's bottom row (`to_foot`) or back
+/// into its list.
+pub(crate) fn foot_text(item: Item, to_foot: bool) -> String {
+    let place = if to_foot {
+        t!("layout.region_foot")
+    } else {
+        t!("layout.region_sidebar")
+    };
+    t!("layout.moved", name = item.name(), position = place).into_owned()
+}
+
 /// What screen readers are told once `item` was taken off or put back.
 pub(crate) fn hidden_text(item: Item, hidden: bool) -> String {
     if hidden {
@@ -701,8 +792,10 @@ pub(crate) fn is_builtin(area: Area, s: &Settings) -> bool {
         Area::PaneBar => s.pane_bar_order.is_empty() && s.pane_bar_hidden.is_empty(),
         Area::Sidebar => {
             s.sidebar_order.is_empty()
+                && s.sidebar_foot.is_none()
                 && s.hidden_sections.is_empty()
                 && s.hidden_places.is_empty()
+                && s.place_order.is_empty()
                 && s.recycle_pinned
         }
     }
@@ -720,8 +813,12 @@ pub(crate) struct Saved {
     sections: Vec<SidebarSection>,
     /// The sidebar's Recycle Bin is shown (`Settings::recycle_pinned`), a section since 0.13.
     recycle: bool,
+    /// What was moved in or out of the sidebar's bottom row (`Settings::sidebar_foot`).
+    foot: Option<Vec<String>>,
     /// The sidebar's places taken off one by one (`Settings::hidden_places`).
     places: Vec<std::path::PathBuf>,
+    /// The order of its places (`Settings::place_order`).
+    place_order: Vec<std::path::PathBuf>,
 }
 
 impl Saved {
@@ -739,9 +836,11 @@ impl Saved {
             }
             Area::Sidebar => {
                 s.sidebar_order.clone_from(&self.order);
+                s.sidebar_foot.clone_from(&self.foot);
                 s.hidden_sections.clone_from(&self.sections);
                 s.recycle_pinned = self.recycle;
                 s.hidden_places.clone_from(&self.places);
+                s.place_order.clone_from(&self.place_order);
             }
         }
     }
@@ -759,7 +858,9 @@ pub(crate) fn reset(s: &mut Settings, area: Area) -> Saved {
         hidden: Vec::new(),
         sections: Vec::new(),
         recycle: true,
+        foot: None,
         places: Vec::new(),
+        place_order: Vec::new(),
     }
     .restore(s);
     saved
@@ -790,8 +891,16 @@ fn save(s: &Settings, area: Area) -> Saved {
             Vec::new()
         },
         recycle: s.recycle_pinned,
+        foot: (area == Area::Sidebar)
+            .then(|| s.sidebar_foot.clone())
+            .flatten(),
         places: if area == Area::Sidebar {
             s.hidden_places.clone()
+        } else {
+            Vec::new()
+        },
+        place_order: if area == Area::Sidebar {
+            s.place_order.clone()
         } else {
             Vec::new()
         },
@@ -925,6 +1034,59 @@ mod tests {
         assert_eq!(Item::of_button("row-more"), None);
     }
 
+    /// The Shelf and the Recycle Bin are in the sidebar's bottom row unless the user had put them
+    /// somewhere else; moving another section leaves them where they are.
+    #[test]
+    fn the_shelf_and_the_bin_go_to_the_bottom_row() {
+        let mut s = Settings::default();
+        assert_eq!(foot(&s), [Item::Shelf, Item::RecycleBin]);
+        assert!(!sections(&s).iter().any(|i| fits_foot(*i)));
+        // The favorites moved past This PC: the two stay in the row.
+        let shown = sections(&s);
+        move_among(&mut s, Item::Favorites, &shown, KeyMove::Later).expect("moves");
+        assert_eq!(foot(&s), [Item::Shelf, Item::RecycleBin]);
+        assert_eq!(
+            sections(&s),
+            [
+                Item::Home,
+                Item::ThisPc,
+                Item::Favorites,
+                Item::Network,
+                Item::Tabs
+            ]
+        );
+        // One moved to the list, then back: as before.
+        let before = s.clone();
+        assert!(move_foot(&mut s, Item::Shelf, false));
+        assert!(!move_foot(&mut s, Item::Shelf, false), "it is there");
+        assert_eq!(foot(&s), [Item::RecycleBin]);
+        assert!(sections(&s).contains(&Item::Shelf));
+        assert!(move_foot(&mut s, Item::Shelf, true));
+        assert_eq!(foot(&s), foot(&before));
+        assert!(
+            !move_foot(&mut s, Item::Network, true),
+            "no room for a list"
+        );
+        // Reset, and back.
+        move_foot(&mut s, Item::RecycleBin, false);
+        let moved = reset(&mut s, Area::Sidebar);
+        assert!(is_builtin(Area::Sidebar, &s));
+        assert_eq!(foot(&s), [Item::Shelf, Item::RecycleBin]);
+        moved.restore(&mut s);
+        assert_eq!(foot(&s), [Item::Shelf]);
+        // Arranged before there was a bottom row: the bin the user moved to the end stays there
+        // (#1028), the Shelf still under the favorites goes to the row.
+        let old = Settings {
+            sidebar_order: ["home", "favorites", "shelf", "this_pc", "recycle_bin"]
+                .map(str::to_owned)
+                .to_vec(),
+            ..Settings::default()
+        };
+        assert_eq!(foot(&old), [Item::Shelf]);
+        assert!(sections(&old).contains(&Item::RecycleBin));
+        assert!(!is_builtin(Area::Sidebar, &old));
+    }
+
     /// An empty order is the built-in one; a stored one keeps its known keys in its order, skips
     /// the others, and an item it doesn't name keeps its place after the one before it.
     #[test]
@@ -1056,7 +1218,8 @@ mod tests {
             Some((4, 5))
         );
         assert!(s.pane_bar_order.is_empty(), "{:?}", s.pane_bar_order);
-        // The Shelf moves on its own (#1028).
+        // The Shelf, taken out of the bottom row, moves on its own (#1028).
+        assert!(move_foot(&mut s, Item::Shelf, false));
         assert_eq!(
             move_among(
                 &mut s,

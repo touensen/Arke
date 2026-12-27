@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Linux side of menus in windows of their own (`popup.rs`), under X11: the monitors' work areas,
 //! moving a popup window and showing it, and letting the mouse through one that is fading out or
 //! beside its panel. A popup is an override-redirect window (GPUI's `AnchoredPopup`, patched in

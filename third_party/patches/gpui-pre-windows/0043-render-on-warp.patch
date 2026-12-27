@@ -1,0 +1,53 @@
+Arke: with the environment variable `ARKE_RENDER_WARP` set, the DirectX device is made on WARP, Windows' software renderer, instead of the graphics adapter. A development aid for measuring what the driver costs in memory, threads and handles and what drawing without it costs; not a setting.
+
+diff --git a/src/directx_devices.rs b/src/directx_devices.rs
+index 94e7a8919c7b2690c454d126af6a53a1f0b53ed9..36e5b2041c2968621c9d843310cab0920fee2182 100644
+--- a/src/directx_devices.rs
++++ b/src/directx_devices.rs
+@@ -306,6 +306,15 @@ fn get_adapter(
+     ID3D11DeviceContext,
+     D3D_FEATURE_LEVEL,
+ )> {
++    // Arke: a development aid, not a setting (see `third_party/README.md`): with
++    // `ARKE_RENDER_WARP` set, the device is made on the software adapter, to measure what a
++    // graphics driver costs in memory, threads and handles and what drawing without it costs.
++    if std::env::var_os("ARKE_RENDER_WARP").is_some() {
++        match warp_adapter(dxgi_factory, debug_layer_available) {
++            Ok(found) => return Ok(found),
++            Err(error) => log::warn!("ARKE_RENDER_WARP is set but WARP can't be used: {error:#}"),
++        }
++    }
+     for adapter_index in 0.. {
+         let adapter: IDXGIAdapter1 = unsafe { dxgi_factory.EnumAdapters(adapter_index)?.cast()? };
+         if let Ok(desc) = unsafe { adapter.GetDesc1() } {
+@@ -333,6 +342,30 @@ fn get_adapter(
+     unreachable!()
+ }
+ 
++/// Arke: the device on WARP, Windows' software renderer (`ARKE_RENDER_WARP`).
++fn warp_adapter(
++    dxgi_factory: &IDXGIFactory6,
++    debug_layer_available: bool,
++) -> Result<(
++    IDXGIAdapter1,
++    ID3D11Device,
++    ID3D11DeviceContext,
++    D3D_FEATURE_LEVEL,
++)> {
++    let adapter: IDXGIAdapter1 =
++        unsafe { dxgi_factory.EnumWarpAdapter() }.context("Getting the WARP adapter")?;
++    log::info!("Using WARP (ARKE_RENDER_WARP is set)");
++    let mut context: Option<ID3D11DeviceContext> = None;
++    let mut feature_level = D3D_FEATURE_LEVEL::default();
++    let device = get_device(
++        &adapter,
++        Some(&mut context),
++        Some(&mut feature_level),
++        debug_layer_available,
++    )?;
++    Ok((adapter, device, context.unwrap(), feature_level))
++}
++
+ #[inline]
+ fn get_device(
+     adapter: &IDXGIAdapter1,

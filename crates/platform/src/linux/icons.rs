@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Icons of the desktop's icon theme, found as the freedesktop Icon Theme Specification says: in
 //! the theme the user chose (GNOME's setting, read through the desktop portal; KDE's
 //! `kdeglobals`), then the themes it inherits from, then `hicolor`, then the loose icons of
@@ -452,7 +456,7 @@ pub fn render(path: &Path, px: u32) -> Option<Thumbnail> {
     if svg {
         return render_svg(&bytes, if px == 0 { LARGEST } else { px });
     }
-    let image = image::load_from_memory(&bytes).ok()?.into_rgba8();
+    let image = arke_core::thumbs::load_any_image(&bytes).ok()?.into_rgba8();
     let (width, height) = image.dimensions();
     Some(Thumbnail {
         width,

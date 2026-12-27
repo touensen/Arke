@@ -1,10 +1,41 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Text the system converts: code page bytes to and from Unicode, and indirect strings
 //! (`@file.dll,-123`) read from a module's string table.
 
 use windows::Win32::Globalization::{
-    MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar, WideCharToMultiByte,
+    GetACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar, WideCharToMultiByte,
 };
 use windows::core::PCSTR;
+
+/// The encoding of the system's language, its ANSI code page; `None` when that is UTF-8 or one
+/// that isn't known.
+pub fn ansi_encoding() -> Option<&'static encoding_rs::Encoding> {
+    // SAFETY: takes nothing and only reads the system's setting.
+    encoding_of(unsafe { GetACP() })
+}
+
+fn encoding_of(page: u32) -> Option<&'static encoding_rs::Encoding> {
+    Some(match page {
+        874 => encoding_rs::WINDOWS_874,
+        932 => encoding_rs::SHIFT_JIS,
+        936 => encoding_rs::GBK,
+        949 => encoding_rs::EUC_KR,
+        950 => encoding_rs::BIG5,
+        1250 => encoding_rs::WINDOWS_1250,
+        1251 => encoding_rs::WINDOWS_1251,
+        1252 => encoding_rs::WINDOWS_1252,
+        1253 => encoding_rs::WINDOWS_1253,
+        1254 => encoding_rs::WINDOWS_1254,
+        1255 => encoding_rs::WINDOWS_1255,
+        1256 => encoding_rs::WINDOWS_1256,
+        1257 => encoding_rs::WINDOWS_1257,
+        1258 => encoding_rs::WINDOWS_1258,
+        _ => return None,
+    })
+}
 
 /// `bytes` in code page `page`.
 pub fn decode(bytes: &[u8], page: u32) -> String {

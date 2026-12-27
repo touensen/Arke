@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Build info and Windows resources.
 //!
 //! - Version, channel, commit and update source come from env vars set by `cargo xtask build`;
@@ -84,6 +88,7 @@ fn pack_documents(root: &Path) {
         "CHANGELOG.md",
         "CHANGELOG.zh-TW.md",
         "CHANGELOG.zh-CN.md",
+        "LICENSE",
         "THIRD_PARTY_LICENSES.md",
     ] {
         let path = root.join(name);
@@ -135,67 +140,91 @@ fn pack_interface_texts(manifest: &Path) {
     }
 }
 
-/// The highlights' pictures for What's new, built into the exe: the last released version with
-/// highlights' in `assets/whats_new` (`cargo xtask version` puts them there), and for an RC or
-/// nightly build
-/// also its pending highlights' in `.changeset/media`. `OUT_DIR/whats_new_media.rs` lists them as
-/// `(name, light WebP, dark WebP)` for `whats_new.rs` (`name.webp` and `name-dark.webp`).
-fn whats_new_media(manifest: &Path, channel: &str) {
-    let released = manifest.join("assets/whats_new");
-    // A folder that doesn't exist would rerun the script on every build: then watch its parent.
-    let watched = if released.is_dir() {
-        released.clone()
-    } else {
-        manifest.join("assets")
+/// A folder's pictures by name: the light theme's and the dark one's (`name.webp`,
+/// `name-dark.webp`).
+type Pictures = std::collections::BTreeMap<String, [Option<PathBuf>; 2]>;
+
+/// Adds the pictures in `dir` to `media`, over those of the same name.
+fn read_pictures(dir: &Path, media: &mut Pictures) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
     };
-    println!("cargo:rerun-if-changed={}", watched.display());
-    let mut dirs = vec![released];
-    if matches!(channel, "rc" | "nightly") {
-        // Watched with the changesets (`pending_changesets`).
-        dirs.push(manifest.join("../../.changeset/media"));
-    }
-    let mut media: std::collections::BTreeMap<String, [Option<PathBuf>; 2]> =
-        std::collections::BTreeMap::new();
-    for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+    for path in entries.flatten().map(|e| e.path()) {
+        let Some(stem) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".webp"))
+        else {
             continue;
         };
-        for path in entries.flatten().map(|e| e.path()) {
-            let Some(stem) = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.strip_suffix(".webp"))
-            else {
-                continue;
-            };
-            let (name, slot) = stem.strip_suffix("-dark").map_or((stem, 0), |n| (n, 1));
-            media.entry(name.to_owned()).or_default()[slot] = Some(path.clone());
+        let (name, slot) = stem.strip_suffix("-dark").map_or((stem, 0), |n| (n, 1));
+        media.entry(name.to_owned()).or_default()[slot] = Some(path.clone());
+    }
+}
+
+/// The pictures built into the exe, as `OUT_DIR/pictures.rs` for `whats_new.rs`: `MEDIA`, the
+/// highlights' of What's new, and `TOUR`, the welcome page's in `assets/tour`; both list
+/// `(name, light WebP, dark WebP)`. One that is in both is in the exe once.
+///
+/// The highlights' are the last released version's with highlights in `assets/whats_new`
+/// (`cargo xtask version` puts them there), and for an RC or nightly build also its pending ones'
+/// in `.changeset/media`.
+fn pictures(manifest: &Path, channel: &str) {
+    let (released, tour) = (
+        manifest.join("assets/whats_new"),
+        manifest.join("assets/tour"),
+    );
+    for dir in [&released, &tour] {
+        // A folder that doesn't exist would rerun the script on every build: then watch its
+        // parent.
+        let watched = if dir.is_dir() {
+            dir.clone()
+        } else {
+            manifest.join("assets")
+        };
+        println!("cargo:rerun-if-changed={}", watched.display());
+    }
+    let mut highlights = Pictures::new();
+    read_pictures(&released, &mut highlights);
+    if matches!(channel, "rc" | "nightly") {
+        // Watched with the changesets (`pending_changesets`).
+        read_pictures(&manifest.join("../../.changeset/media"), &mut highlights);
+    }
+    let mut steps = Pictures::new();
+    read_pictures(&tour, &mut steps);
+
+    // Each picture's bytes, and the static that has them.
+    let mut kept: std::collections::HashMap<Vec<u8>, usize> = std::collections::HashMap::new();
+    let mut code = String::new();
+    let mut tables = String::new();
+    for (table, media) in [("MEDIA", highlights), ("TOUR", steps)] {
+        let _ = writeln!(tables, "static {table}: &[BuiltMedia] = &[");
+        for (name, paths) in media {
+            let [light, dark] = paths.map(|path| {
+                let Some(path) = path else {
+                    return "None".to_owned();
+                };
+                let bytes = std::fs::read(&path)
+                    .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+                let (many, size) = (kept.len(), bytes.len());
+                let at = *kept.entry(bytes).or_insert_with(|| {
+                    let path = path.display().to_string();
+                    let _ = writeln!(
+                        code,
+                        "static P{many}: [u8; {size}] = *include_bytes!({path:?});"
+                    );
+                    many
+                });
+                format!("Some(&P{at})")
+            });
+            let _ = writeln!(tables, "    ({name:?}, {light}, {dark}),");
         }
+        tables.push_str("];\n");
     }
-    let bytes = |path: Option<&PathBuf>| {
-        path.map_or_else(
-            || "None".to_owned(),
-            |p| {
-                format!(
-                    "Some(include_bytes!({:?}) as &[u8])",
-                    p.display().to_string()
-                )
-            },
-        )
-    };
-    let mut code = String::from("&[\n");
-    for (name, [light, dark]) in &media {
-        let _ = writeln!(
-            code,
-            "    ({name:?}, {}, {}),",
-            bytes(light.as_ref()),
-            bytes(dark.as_ref())
-        );
-    }
-    code.push_str("]\n");
+    code.push_str(&tables);
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
-    if let Err(e) = std::fs::write(out.join("whats_new_media.rs"), code) {
-        panic!("writing whats_new_media.rs: {e}");
+    if let Err(e) = std::fs::write(out.join("pictures.rs"), code) {
+        panic!("writing pictures.rs: {e}");
     }
 }
 
@@ -329,7 +358,7 @@ fn main() {
     }
 
     pending_changesets(&manifest, &channel);
-    whats_new_media(&manifest, &channel);
+    pictures(&manifest, &channel);
     pack_documents(&manifest.join("../.."));
     pack_interface_texts(&manifest);
     delay_load();

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Settings › General: the language, how Arke starts and stays in the background (`startup.rs`
 //! draws those), and the settings' own data: the backup and "Reset all" (`reset.rs`). The
 //! portable copy's note heads this page and Integration.
@@ -7,29 +11,22 @@ use std::borrow::Cow;
 use gpui::{AnyElement, Context, div, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{card, choice, expander};
+use super::rows::{card, choice, expander, readable};
 use super::{Page, SettingsPanel, backup};
 use crate::assets::Icon;
 use crate::settings::Language;
 use crate::theme;
 
-/// The languages, the system's first. Language names are written in their own language, so every
-/// locale uses the same strings.
-pub(super) fn language_options() -> [(Language, Cow<'static, str>); 12] {
-    [
-        (Language::System, t!("settings.language_system")),
-        (Language::ZhTw, t!("settings.language_zh")),
-        (Language::ZhCn, t!("settings.language_zh_cn")),
-        (Language::En, t!("settings.language_en")),
-        (Language::Ja, t!("settings.language_ja")),
-        (Language::De, t!("settings.language_de")),
-        (Language::Es, t!("settings.language_es")),
-        (Language::PtBr, t!("settings.language_pt_br")),
-        (Language::Ru, t!("settings.language_ru")),
-        (Language::Fr, t!("settings.language_fr")),
-        (Language::Ko, t!("settings.language_ko")),
-        (Language::Th, t!("settings.language_th")),
-    ]
+/// The languages, the system's first, then those of `arke_lang` in its order. Language names are
+/// written in their own language (`Lang::native`), so every locale shows the same ones.
+pub(super) fn language_options() -> Vec<(Language, Cow<'static, str>)> {
+    std::iter::once((Language::System, t!("settings.language_system")))
+        .chain(
+            arke_lang::LANGS
+                .iter()
+                .map(|lang| (Language::Is(lang), Cow::Borrowed(lang.native))),
+        )
+        .collect()
 }
 
 pub(super) fn language(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
@@ -54,7 +51,7 @@ pub(super) fn portable_note(_: &Page<'_>, _: &mut Context<SettingsPanel>) -> Any
         .px(theme::s_4())
         .text_size(theme::fs_12())
         .text_color(theme::text_subtle())
-        .child(t!("settings.portable").to_string())
+        .child(readable(t!("settings.portable").into_owned()))
         .into_any_element()
 }
 

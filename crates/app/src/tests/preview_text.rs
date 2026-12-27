@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for text previews of large files: only the lines on screen are laid out, the rest
 //! of the file is read once it is scrolled to, and the last line can be reached, wrapped or not.
 

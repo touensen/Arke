@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Quick Look's video player (#37). A video Quick Look shows is played in a video host
 //! (`video_host.rs`, through [`crate::shell::Shell::open_video`]); its frames come back as a ring
 //! of shared textures GPUI draws as a surface, letterboxed in black.
@@ -191,15 +195,14 @@ impl Default for Sound {
     }
 }
 
-/// Whether Quick Look plays this item: a local video or audio file with content (an online-only
-/// file isn't downloaded by looking at it, and servers' files aren't Windows').
+/// Whether Quick Look plays this item, if it has it on the disk: a video or audio file with
+/// content (an online-only file isn't downloaded by looking at it).
 fn plays(path: &Path, entry: &Entry) -> bool {
     // A `.ts` recording once its preview has read it (D703).
     matches!(known_kind(path, entry), FileKind::Video | FileKind::Audio)
         && !entry.is_dir_like()
         && !entry.is_cloud_placeholder()
         && entry.size > 0
-        && !arke_core::remote::is_remote(path)
 }
 
 /// `seconds` as the time Quick Look's details show lengths in.
@@ -265,7 +268,7 @@ impl PreviewPane {
             .preview
             .as_ref()
             .filter(|_| self.props.look_open)
-            .filter(|p| plays(&p.path, &p.entry))
+            .filter(|p| plays(&p.path, &p.entry) && self.on_disk(&p.path).is_some())
             .map(|p| p.path.as_path());
         let current = self.previewer.video.as_ref().map(|v| v.path.as_path());
         if wanted != current {
@@ -334,7 +337,8 @@ impl PreviewPane {
             volume: Rc::default(),
             sound_hover: false,
         };
-        let Some(session) = self.services.shell.open_video(&path, max) else {
+        let file = self.on_disk(&path).unwrap_or(&path);
+        let Some(session) = self.services.shell.open_video(file, max) else {
             self.previewer.video = Some(view(Status::Unavailable, None, None, None));
             return;
         };

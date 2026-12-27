@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Renaming a mapped network drive, network place or saved remote location in place, in the
 //! sidebar or on Home. The name is kept in Arke's settings (`place_names.rs`) and nothing in
 //! Windows changes.
@@ -33,13 +37,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let settings = &SettingsStore::global(cx).read(cx).settings;
+        let store = SettingsStore::global(cx).read(cx);
+        let settings = &store.settings;
         // The box is drawn in the sidebar or on Home, so one of them has to show.
-        if settings.sidebar_collapsed && !self.home_open() {
+        if self.sidebar_is_rail() && !self.home_open() {
             return;
         }
         let places = std::sync::Arc::clone(&self.active_view().read(cx).places);
-        let Some(default) = super::sidebar::place_default_name(settings, &places, path) else {
+        let shares = store.state.get().net_places.clone();
+        let Some(default) = super::sidebar::place_default_name(settings, &shares, &places, path)
+        else {
             return;
         };
         let text = settings
@@ -60,11 +67,7 @@ impl Workspace {
         };
         // The tree is drawn in the full sidebar, which is open over the content while it is
         // collapsed: it stays until the name is in.
-        let collapsed = SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .sidebar_collapsed;
-        if collapsed {
+        if self.sidebar_is_rail() {
             self.rename_peek(cx);
         }
         self.open_place_box(path, name.clone(), name, true, window, cx);

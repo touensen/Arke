@@ -1,0 +1,48 @@
+Arke (#480): the smallest size of an open window can be changed (`Window::set_min_size`): WM_GETMINMAXINFO is answered with the size set last.
+
+diff --git a/src/events.rs b/src/events.rs
+index 2483f96238c63ac6529d01ef11737ab19146d820..0a7745a716965de5e65be733d2ae3e0683b11022 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -257,7 +257,7 @@ impl WindowsWindowInner {
+     }
+ 
+     fn handle_get_min_max_info_msg(&self, lparam: LPARAM) -> Option<isize> {
+-        let min_size = self.state.min_size?;
++        let min_size = self.state.min_size.get()?;
+         let scale_factor = self.state.scale_factor.get();
+         let boarder_offset = &self.state.border_offset;
+ 
+diff --git a/src/window.rs b/src/window.rs
+index e59826f77ddf0beb2fc8bdb671709edcbdbd8946..81eb6b96900c444846f63df1e459bc99df4ee07e 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -45,7 +45,7 @@ impl std::ops::Deref for WindowsWindow {
+ pub struct WindowsWindowState {
+     pub origin: Cell<Point<Pixels>>,
+     pub logical_size: Cell<Size<Pixels>>,
+-    pub min_size: Option<Size<Pixels>>,
++    pub min_size: Cell<Option<Size<Pixels>>>,
+     pub fullscreen_restore_bounds: Cell<Bounds<Pixels>>,
+     pub border_offset: WindowBorderOffset,
+     pub appearance: Cell<WindowAppearance>,
+@@ -226,7 +226,7 @@ impl WindowsWindowState {
+             active: Cell::new(false),
+             scale_factor: Cell::new(scale_factor),
+             restore_from_minimized: Cell::new(restore_from_minimized),
+-            min_size,
++            min_size: Cell::new(min_size),
+             callbacks,
+             frame_signal: Arc::new(PlatformFrameSignal::new()),
+             frames: Arc::new(WindowFrames::new(vsync_wake)),
+@@ -1213,6 +1213,10 @@ impl PlatformWindow for WindowsWindow {
+             .ok();
+     }
+ 
++    fn set_min_size(&self, min: Size<Pixels>) {
++        self.state.min_size.set(Some(min));
++    }
++
+     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
+         self.state.background_appearance.set(background_appearance);
+         let hwnd = self.0.hwnd;

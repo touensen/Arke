@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! In-memory file system for tests. It can:
 //! - delay a directory (slow network drive)
 //! - hang a directory until `release` (disconnected SMB share)
@@ -15,21 +19,37 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
 use crate::entry::{Entry, EntryKind};
-use crate::fs::{DirIter, Fs, WatchCallback, WatchEvent, is_ui_thread};
+use crate::fs::{DirIter, Fs, HeldUp, WatchCallback, WatchEvent, is_ui_thread};
 
 #[derive(Default)]
 struct State {
     dirs: HashMap<PathBuf, Vec<Entry>>,
     delays: HashMap<PathBuf, Duration>,
     hung: HashSet<PathBuf>,
+    /// Watching these blocks until [`FakeFs::release`] ([`FakeFs::hang_watch`]).
+    watch_hung: HashSet<PathBuf>,
     crashing: HashSet<PathBuf>,
     failing: HashMap<PathBuf, io::ErrorKind>,
     contents: HashMap<PathBuf, Vec<u8>>,
     links: HashMap<PathBuf, PathBuf>,
     watchers: Vec<(PathBuf, Weak<WatchCallback>)>,
+    /// How often each directory was listed ([`FakeFs::listings_of`]).
+    listings: HashMap<PathBuf, usize>,
+    /// Every path asked for with [`Fs::stat`], in order ([`FakeFs::statted`]).
+    statted: Vec<PathBuf>,
+    /// Every file read ([`Fs::read`], [`Fs::read_head`]), in order ([`FakeFs::read_paths`]).
+    read_paths: Vec<PathBuf>,
     /// Whether names match whatever their case ([`Fs::folds_case`]); yes if unset, as the fake
     /// finds items whatever their case, the way Windows does.
     folds_case: Option<bool>,
+    /// What holds up each path ([`FakeFs::hold_up`]).
+    #[expect(
+        clippy::zero_sized_map_values,
+        reason = "one reason so far; the map takes the next ones as they come"
+    )]
+    held_up: HashMap<PathBuf, HeldUp>,
+    /// The paths the user stopped waiting for ([`Fs::give_up`]), in order.
+    given_up: Vec<PathBuf>,
 }
 
 /// In-memory [`Fs`] with configurable delays, hangs and manual watch events.
@@ -38,6 +58,18 @@ pub struct FakeFs {
     state: Mutex<State>,
     released: Condvar,
     read_dir_calls: AtomicUsize,
+    /// File reads under way now, and the most there were at once ([`FakeFs::most_reads_at_once`]).
+    reading: AtomicUsize,
+    most_reading: AtomicUsize,
+}
+
+/// A file read under way, counted until it is dropped.
+struct Reading<'a>(&'a AtomicUsize);
+
+impl Drop for Reading<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl FakeFs {
@@ -137,9 +169,57 @@ impl FakeFs {
         state.dirs.retain(|dir, _| !dir.starts_with(path));
     }
 
+    /// Moves folder `from` with everything in it to `to` (a rename, or a move on the same drive);
+    /// no watch event.
+    pub fn rename_dir(&self, from: &Path, to: &Path) {
+        let mut state = self.state.lock();
+        let mut entry = None;
+        if let (Some(parent), Some(name)) = (from.parent(), from.file_name())
+            && let Some(list) = state.dirs.get_mut(parent)
+            && let Some(at) = list.iter().position(|e| *e.name == *name.to_string_lossy())
+        {
+            entry = Some(list.remove(at));
+        }
+        let inside: Vec<PathBuf> = state
+            .dirs
+            .keys()
+            .filter(|dir| dir.starts_with(from))
+            .cloned()
+            .collect();
+        for dir in inside {
+            let Some(list) = state.dirs.remove(&dir) else {
+                continue;
+            };
+            let moved = dir
+                .strip_prefix(from)
+                .ok()
+                .filter(|rest| !rest.as_os_str().is_empty())
+                .map_or_else(|| to.to_path_buf(), |rest| to.join(rest));
+            state.dirs.insert(moved, list);
+        }
+        if let (Some(parent), Some(name), Some(entry)) = (to.parent(), to.file_name(), entry) {
+            let name = name.to_string_lossy().into_owned();
+            let list = state.dirs.entry(parent.to_path_buf()).or_default();
+            list.retain(|e| *e.name != *name);
+            list.push(Entry::new(
+                name,
+                entry.kind,
+                entry.size,
+                entry.modified,
+                entry.attributes,
+            ));
+        }
+        drop(state);
+    }
+
     /// Sets file content for `read`. `hang` works on file paths too.
     pub fn set_content(&self, path: impl Into<PathBuf>, bytes: Vec<u8>) {
         self.state.lock().contents.insert(path.into(), bytes);
+    }
+
+    /// Makes `read` of `path` fail until it has content again; it stays listed.
+    pub fn clear_content(&self, path: impl AsRef<Path>) {
+        self.state.lock().contents.remove(path.as_ref());
     }
 
     /// Makes every read of `path` sleep for `delay` first.
@@ -168,21 +248,79 @@ impl FakeFs {
         self.state.lock().failing.remove(path);
     }
 
-    /// Unblocks reads hung on `path` by [`Self::hang`].
+    /// Makes watching `path` block until [`Self::release`], as a drive that doesn't answer (a
+    /// network, cloud or virtual one) holds up opening a watch on it.
+    pub fn hang_watch(&self, path: impl Into<PathBuf>) {
+        self.state.lock().watch_hung.insert(path.into());
+    }
+
+    /// Unblocks reads hung on `path` by [`Self::hang`], and watches by [`Self::hang_watch`].
     pub fn release(&self, path: &Path) {
-        self.state.lock().hung.remove(path);
+        {
+            let mut state = self.state.lock();
+            state.hung.remove(path);
+            state.watch_hung.remove(path);
+        }
         self.released.notify_all();
+    }
+
+    /// Has `path` say what holds it up ([`Fs::held_up`]), or nothing again with `None`.
+    pub fn hold_up(&self, path: impl Into<PathBuf>, why: Option<HeldUp>) {
+        let mut state = self.state.lock();
+        match why {
+            Some(why) => state.held_up.insert(path.into(), why),
+            None => state.held_up.remove(&path.into()),
+        };
+    }
+
+    /// The paths given up on so far ([`Fs::give_up`]), in order.
+    pub fn given_up(&self) -> Vec<PathBuf> {
+        self.state.lock().given_up.clone()
     }
 
     /// Unblocks every hung path.
     pub fn release_all(&self) {
-        self.state.lock().hung.clear();
+        {
+            let mut state = self.state.lock();
+            state.hung.clear();
+            state.watch_hung.clear();
+        }
         self.released.notify_all();
     }
 
     /// Number of `read_dir` calls so far, including ones still blocked.
     pub fn read_dir_calls(&self) -> usize {
         self.read_dir_calls.load(Ordering::SeqCst)
+    }
+
+    /// Number of `read_dir` calls on `path` so far, including ones still blocked.
+    pub fn listings_of(&self, path: &Path) -> usize {
+        self.state.lock().listings.get(path).copied().unwrap_or(0)
+    }
+
+    /// The files read so far ([`Fs::read`] and [`Fs::read_head`]), in order, each when it started
+    /// (a read that hangs is in it).
+    pub fn read_paths(&self) -> Vec<PathBuf> {
+        self.state.lock().read_paths.clone()
+    }
+
+    /// The most file reads that were under way at once, a hung one included.
+    pub fn most_reads_at_once(&self) -> usize {
+        self.most_reading.load(Ordering::SeqCst)
+    }
+
+    /// Counts a file read of `path` as started, until the result is dropped.
+    fn start_read(&self, path: &Path) -> Reading<'_> {
+        self.state.lock().read_paths.push(path.to_path_buf());
+        let now = self.reading.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most_reading.fetch_max(now, Ordering::SeqCst);
+        Reading(&self.reading)
+    }
+
+    /// The paths asked for with [`Fs::stat`] so far, in order: what a test says was never touched
+    /// (a file on a server that is asleep).
+    pub fn statted(&self) -> Vec<PathBuf> {
+        self.state.lock().statted.clone()
     }
 
     /// Sends a change event to watchers of `dir`.
@@ -245,6 +383,15 @@ impl FakeFs {
 }
 
 impl Fs for FakeFs {
+    /// Memory only, as the trait says: the UI thread may ask.
+    fn held_up(&self, path: &Path) -> Option<HeldUp> {
+        self.state.lock().held_up.get(path).copied()
+    }
+
+    fn give_up(&self, path: &Path) {
+        self.state.lock().given_up.push(path.to_path_buf());
+    }
+
     fn read_link(&self, path: &Path) -> io::Result<PathBuf> {
         Self::guard("read_link", path);
         self.block_on(path);
@@ -258,6 +405,7 @@ impl Fs for FakeFs {
 
     fn read(&self, path: &Path, max_len: u64) -> io::Result<Vec<u8>> {
         Self::guard("read", path);
+        let _reading = self.start_read(path);
         self.block_on(path);
         let bytes = self
             .state
@@ -274,6 +422,7 @@ impl Fs for FakeFs {
 
     fn read_head(&self, path: &Path, len: u64) -> io::Result<Vec<u8>> {
         Self::guard("read_head", path);
+        let _reading = self.start_read(path);
         self.block_on(path);
         let mut bytes = self
             .state
@@ -289,6 +438,12 @@ impl Fs for FakeFs {
     fn read_dir(&self, path: &Path) -> io::Result<DirIter> {
         Self::guard("read_dir", path);
         self.read_dir_calls.fetch_add(1, Ordering::SeqCst);
+        *self
+            .state
+            .lock()
+            .listings
+            .entry(path.to_path_buf())
+            .or_default() += 1;
         self.block_on(path);
         self.check_failing(path)?;
         let listed = self.state.lock().dirs.get(path).cloned();
@@ -310,9 +465,10 @@ impl Fs for FakeFs {
             return Err(io::ErrorKind::NotFound.into());
         };
         let name = name.to_string_lossy();
+        let mut state = self.state.lock();
+        state.statted.push(path.to_path_buf());
         // As on NTFS: found in any case, under the name asked for.
-        self.state
-            .lock()
+        state
             .dirs
             .get(dir)
             .and_then(|list| {
@@ -344,6 +500,12 @@ impl Fs for FakeFs {
 
     fn watch(&self, path: &Path, on_event: WatchCallback) -> io::Result<Box<dyn Send>> {
         Self::guard("watch", path);
+        {
+            let mut state = self.state.lock();
+            while state.watch_hung.contains(path) {
+                self.released.wait(&mut state);
+            }
+        }
         self.check_failing(path)?;
         let cb = Arc::new(on_event);
         self.state

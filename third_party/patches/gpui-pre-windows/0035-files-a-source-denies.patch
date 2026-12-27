@@ -1,0 +1,92 @@
+Changes not in any patch yet: move each into the patch it belongs to (third_party/README.md).
+
+diff --git a/src/virtual_drop.rs b/src/virtual_drop.rs
+index 897b48561ae69e77919c469e87d831e789255f7a..0a3cad0158fa433c2c246909815ecb7647f210c9 100644
+--- a/src/virtual_drop.rs
++++ b/src/virtual_drop.rs
+@@ -133,15 +133,23 @@ pub(crate) fn makes_files_later(data: &IDataObject) -> bool {
+     finishes_later && unsafe { data.QueryGetData(&query) } == S_OK
+ }
+ 
+-/// The formats `data` offers, by name, at most 64 (for a log line).
+-fn format_names(data: &IDataObject) -> Vec<String> {
++/// Whether `CF_HDROP` is among the formats `data` lists. Some sources (WinSCP) list it and hand it
++/// over, while `QueryGetData` says they don't have it.
++pub(crate) fn lists_files(data: &IDataObject) -> bool {
++    listed_formats(data)
++        .iter()
++        .any(|&(format, _)| format == CF_HDROP.0)
++}
++
++/// The formats `data` lists and their media, at most 64.
++fn listed_formats(data: &IDataObject) -> Vec<(u16, u32)> {
+     // SAFETY: enumerating is read-only; each FORMATETC's target device is freed as documented.
+     unsafe {
+         let Ok(list) = data.EnumFormatEtc(DATADIR_GET.0 as u32) else {
+             return Vec::new();
+         };
+         let mut formats = Vec::new();
+-        loop {
++        while formats.len() < 64 {
+             let mut one = [FORMATETC::default()];
+             let mut fetched = 0;
+             if list.Next(&mut one, Some(&mut fetched)) != S_OK || fetched == 0 {
+@@ -151,22 +159,30 @@ fn format_names(data: &IDataObject) -> Vec<String> {
+             if !format.ptd.is_null() {
+                 CoTaskMemFree(Some(format.ptd as _));
+             }
+-            let mut name = [0u16; 128];
+-            let len = GetClipboardFormatNameW(u32::from(format.cfFormat), &mut name);
+-            let name = if len > 0 {
+-                String::from_utf16_lossy(&name[..len as usize])
+-            } else {
+-                standard_format_name(format.cfFormat)
+-            };
+-            formats.push(format!("{name} (tymed {})", format.tymed));
+-            if formats.len() >= 64 {
+-                break;
+-            }
++            formats.push((format.cfFormat, format.tymed));
+         }
+         formats
+     }
+ }
+ 
++/// The formats `data` offers, by name, at most 64 (for a log line).
++fn format_names(data: &IDataObject) -> Vec<String> {
++    let name = |format: u16| {
++        let mut name = [0u16; 128];
++        // SAFETY: `name` is valid for the call, which writes at most its length.
++        let len = unsafe { GetClipboardFormatNameW(u32::from(format), &mut name) };
++        if len > 0 {
++            String::from_utf16_lossy(&name[..len as usize])
++        } else {
++            standard_format_name(format)
++        }
++    };
++    listed_formats(data)
++        .into_iter()
++        .map(|(format, tymed)| format!("{} (tymed {tymed})", name(format)))
++        .collect()
++}
++
+ /// The name of a predefined clipboard format, which `GetClipboardFormatNameW` doesn't know.
+ fn standard_format_name(format: u16) -> String {
+     match format {
+diff --git a/src/window.rs b/src/window.rs
+index bb9c1fabd49a737ce472e537881adfe5fbe90066..f040346f9185adb76bf448d507a13eacdfc863fa 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1576,7 +1576,11 @@ unsafe fn listed_paths(idata_obj: &IDataObject) -> Option<SmallVec<[PathBuf; 2]>
+         tymed: TYMED_HGLOBAL.0 as _,
+     };
+     unsafe {
+-        if idata_obj.QueryGetData(&config as _) != S_OK {
++        // Arke: a source can say it has no CF_HDROP here and still list it and hand it over
++        // (WinSCP, #699), so its list of formats is asked before giving up.
++        if idata_obj.QueryGetData(&config as _) != S_OK
++            && !crate::virtual_drop::lists_files(idata_obj)
++        {
+             return None;
+         }
+         // Arke: some sources (WeChat) say they have CF_HDROP while the drag passes over but only

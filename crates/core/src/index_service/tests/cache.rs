@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Tests of the saved index files: using a fresh one, choosing between the two, refusing old ones.
 
 use super::*;
@@ -99,7 +103,6 @@ fn older_and_newer() -> (Index, Index) {
         &|| {},
         false,
     );
-    let mut overlay = Overlay::default();
     let seen = Seen {
         is_dir: false,
         hidden: false,
@@ -108,11 +111,22 @@ fn older_and_newer() -> (Index, Index) {
         size: 1,
         modified: 0,
     };
-    overlay.record(PathBuf::from(r"C:\old\new-report.txt"), Some(seen));
+    let mut older = older;
+    older.index_children();
+    let older = Arc::new(older);
+    let mut delta = Delta::new(Arc::clone(&older));
+    delta.record(Path::new(r"C:\old\new-report.txt"), Some(&seen));
     let newer = older
-        .merged(&overlay, &BuildRules::default(), &AtomicBool::new(false))
+        .merged(
+            Some(&delta),
+            None,
+            &BuildRules::default(),
+            &AtomicBool::new(false),
+        )
         .unwrap()
         .index;
+    drop(delta);
+    let older = Arc::try_unwrap(older).expect("the delta was its only other holder");
     assert!(newer.built_at() > older.built_at());
     (older, newer)
 }

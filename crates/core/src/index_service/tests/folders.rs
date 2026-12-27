@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Tests of what the service answers about a folder: its items and sizes.
 
 use super::*;
@@ -9,7 +13,7 @@ fn items(svc: &IndexService) -> Option<usize> {
         Path::new(r"\\nas\s"),
         false,
         &AtomicBool::new(false),
-        &mut |_, _| {
+        &mut |_| {
             count += 1;
             std::ops::ControlFlow::Continue(())
         },
@@ -448,7 +452,7 @@ fn skipped_build_folders_count_from_the_listing_and_follow_changes() {
         wait("checkpoint with the changes", || {
             svc.checkpoint_is_current()
         });
-        assert!(dir.join("index.checkpoint").exists());
+        assert!(dir.join("index.delta").exists());
     }
     // Closed, the journal wraps: the next start resumes from the checkpoint, which says
     // target changed after the build (its walk wasn't kept).

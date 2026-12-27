@@ -1,17 +1,18 @@
-//! The order of Arke's context menu entries, as dragged in Settings › Context menu (#263).
-//!
-//! Each row of that list has a stable key ([`DEFAULT`]). `Settings::menu_order` holds the keys
-//! in the order they were dragged to, and stays empty while it is the built-in one, so such a
-//! menu is drawn just as it is built. Keys it doesn't know (from a newer version, or edited by
-//! hand) are ignored, and an entry it doesn't mention (one added since) keeps its built-in
-//! place, right after the entry before it there.
-//!
-//! A menu has only some of the entries (a file's, a folder's, the folder background's): they are
-//! sorted by the order, rows without a key of their own staying with the one before them. The
-//! groups between separators stay as built, and an entry moved away from its group joins the one
-//! it was moved into. The places are worked out once when the setting changes, not per menu.
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
 
-use std::cell::RefCell;
+//! The order of Arke's context menu entries as Arke 0.13 and earlier let them be dragged in
+//! Settings › Context menu (#263): read only to make the layout that draws the menus as that
+//! order did (`menu_layout::from_old_order`, settings version 3).
+//!
+//! Each entry had a stable key ([`DEFAULT`]). `Settings::menu_order` holds the keys in the order
+//! they were dragged to, empty for the built-in one. Keys it doesn't know were ignored, and an
+//! entry it doesn't mention kept its built-in place, right after the entry before it there.
+//!
+//! A menu was sorted by the order, rows without a key of their own staying with the one before
+//! them. The groups between separators stayed as built, and an entry moved away from its group
+//! joined the one it was moved into ([`arrange`]).
 
 /// The entries in their built-in order: a folder's menu, top to bottom (the folder
 /// background's "View" with the "New" it comes after there).
@@ -38,9 +39,6 @@ pub(crate) const DEFAULT: [&str; 20] = [
     "more_options",
 ];
 
-/// Entries that can be moved but not turned off.
-pub(crate) const CORE: [&str; 2] = ["open", "new"];
-
 /// `stored` as a whole order: its known keys in its order (each once), then each key it doesn't
 /// mention right after the one before it in the built-in order.
 pub(crate) fn resolve(stored: &[String]) -> Vec<&'static str> {
@@ -65,25 +63,6 @@ pub(crate) fn resolve(stored: &[String]) -> Vec<&'static str> {
     order
 }
 
-/// What to store for `order`: nothing while it is the built-in order.
-pub(crate) fn stored(order: &[&'static str]) -> Vec<String> {
-    if order == DEFAULT.as_slice() {
-        Vec::new()
-    } else {
-        order.iter().map(|k| (*k).to_owned()).collect()
-    }
-}
-
-/// `order` with the entry at `from` moved to `to`.
-pub(crate) fn moved(order: &[&'static str], from: usize, to: usize) -> Vec<&'static str> {
-    let mut order = order.to_vec();
-    if from < order.len() && to < order.len() {
-        let key = order.remove(from);
-        order.insert(to, key);
-    }
-    order
-}
-
 /// Each entry's place in a custom order, by its index in [`DEFAULT`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Ranks([u8; DEFAULT.len()]);
@@ -94,28 +73,8 @@ impl Ranks {
     }
 }
 
-thread_local! {
-    /// The stored order last asked about, and its places.
-    static RANKS: RefCell<(Vec<String>, Option<Ranks>)> = const { RefCell::new((Vec::new(), None)) };
-}
-
-/// The places of `stored`, or `None` for the built-in order (nothing to rearrange). Worked out
-/// again only when `stored` changed since the last call.
-pub(crate) fn ranks(stored: &[String]) -> Option<Ranks> {
-    if stored.is_empty() {
-        return None;
-    }
-    RANKS.with_borrow_mut(|(seen, ranks)| {
-        if seen.as_slice() != stored {
-            seen.clear();
-            seen.extend_from_slice(stored);
-            *ranks = ranks_of(&resolve(stored));
-        }
-        *ranks
-    })
-}
-
-fn ranks_of(order: &[&'static str]) -> Option<Ranks> {
+/// The places of `order`, or `None` for the built-in order (nothing to rearrange).
+pub(crate) fn ranks_of(order: &[&'static str]) -> Option<Ranks> {
     if order == DEFAULT.as_slice() {
         return None;
     }
@@ -131,20 +90,15 @@ fn ranks_of(order: &[&'static str]) -> Option<Ranks> {
 /// What an entry is to the order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Slot {
-    /// One of [`DEFAULT`] (an unknown key counts as [`Slot::Follow`]).
+    /// One of [`DEFAULT`] (one with an unknown key stays right after the entry before it).
     Key(&'static str),
-    /// No key of its own: stays right after the entry before it.
-    Follow,
-    /// Stays at the end (the icon button row).
-    Last,
     Separator,
 }
 
 /// `entries`, as a menu is built, in the order of `ranks`. Rows of the same entry keep their
 /// order. The entries that stay in their built order (the longest run of them) keep their
 /// groups; a moved one joins the group of the entry it lands after (before, at the top), and a
-/// separator from `separator` goes between groups. Separators may end up at an end; hiding
-/// entries tidies them.
+/// separator from `separator` goes between groups. Separators may end up at an end.
 pub(crate) fn arrange<T>(
     entries: Vec<T>,
     ranks: Ranks,
@@ -165,8 +119,6 @@ pub(crate) fn arrange<T>(
                     rank = u16::from(r);
                 }
             }
-            Slot::Follow => {}
-            Slot::Last => rank = u16::MAX,
         }
         placed.push((rank, placed.len(), group, entry));
     }
@@ -221,10 +173,18 @@ fn longest_rising(rows: &[usize]) -> Vec<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT, Slot, arrange, moved, ranks, ranks_of, resolve, stored};
+    use super::{DEFAULT, Slot, arrange, ranks_of, resolve};
 
     fn keys(order: &[&str]) -> Vec<String> {
         order.iter().map(ToString::to_string).collect()
+    }
+
+    /// `DEFAULT` with the entry at `from` moved to `to`, as 0.13 stored it.
+    fn moved(from: usize, to: usize) -> Vec<&'static str> {
+        let mut order = DEFAULT.to_vec();
+        let key = order.remove(from);
+        order.insert(to, key);
+        order
     }
 
     #[test]
@@ -238,135 +198,52 @@ mod tests {
         );
         assert_eq!(order.len(), DEFAULT.len());
         assert_eq!(order.last(), Some(&"reveal"));
-        // An entry added in a later version: right after the one before it, wherever that went.
-        let mut saved_before: Vec<&str> =
-            DEFAULT.iter().copied().filter(|k| *k != "shelf").collect();
-        let open_with = saved_before.iter().position(|k| *k == "open_with").unwrap();
-        let key = saved_before.remove(open_with);
-        saved_before.insert(0, key);
-        let order = resolve(&keys(&saved_before));
-        assert_eq!(&order[..2], ["open_with", "shelf"]);
-        assert_eq!(order.len(), DEFAULT.len());
+        assert_eq!(ranks_of(&DEFAULT), None, "the built-in order");
+        assert!(ranks_of(&moved(18, 0)).is_some());
     }
 
-    #[test]
-    fn only_a_changed_order_is_stored() {
-        assert!(stored(&DEFAULT).is_empty());
-        let order = moved(&DEFAULT, DEFAULT.len() - 2, 0);
-        assert_eq!(order[0], "properties");
-        assert_eq!(stored(&order).len(), DEFAULT.len());
-        // Moved back: nothing to store again.
-        assert!(stored(&moved(&order, 0, DEFAULT.len() - 2)).is_empty());
-        assert_eq!(ranks(&[]), None);
-        assert_eq!(
-            ranks(&keys(&DEFAULT)),
-            None,
-            "the built-in order, spelled out"
-        );
-        assert_eq!(ranks(&keys(&order)), ranks_of(&order));
-        assert!(ranks(&keys(&order)).is_some());
-    }
-
-    /// A row's label and key (`None`: follows the one before, `"-"` a separator, `"[]"` the icon
-    /// row).
-    type Row = (&'static str, Option<&'static str>);
+    /// A row's label and key (`"-"`: a separator).
+    type Row = (&'static str, &'static str);
 
     fn slot(row: &Row) -> Slot {
         match row.1 {
-            Some("-") => Slot::Separator,
-            Some("[]") => Slot::Last,
-            Some(key) => Slot::Key(key),
-            None => Slot::Follow,
+            "-" => Slot::Separator,
+            key => Slot::Key(key),
         }
     }
-
-    fn arranged(rows: &[Row], order: &[&str]) -> Vec<&'static str> {
-        let ranks = ranks_of(&resolve(&keys(order))).expect("a custom order");
-        arrange(rows.to_vec(), ranks, slot, || ("—", Some("-")))
-            .into_iter()
-            .map(|(label, _)| label)
-            .collect()
-    }
-
-    /// A folder's menu, shortened.
-    const FOLDER: [Row; 14] = [
-        ("Open", Some("open")),
-        ("New tab", Some("new_tab")),
-        ("—", Some("-")),
-        ("New", Some("new")),
-        ("Search", Some("search_folder")),
-        ("—", Some("-")),
-        ("Pin", Some("pin")),
-        ("Search network", None),
-        ("Terminal", Some("terminal")),
-        ("—", Some("-")),
-        ("Copy path", Some("copy_path")),
-        ("Properties", Some("properties")),
-        ("—", Some("-")),
-        ("[]", Some("[]")),
-    ];
 
     #[test]
     fn a_moved_entry_joins_the_group_it_lands_in() {
         // Copy path dragged right under Open: it joins Open's group; its own keeps its separator.
-        let order = moved(&DEFAULT, 15, 1);
-        assert_eq!(
-            arranged(&FOLDER, &order),
-            [
-                "Open",
-                "Copy path",
-                "New tab",
-                "—",
-                "New",
-                "Search",
-                "—",
-                "Pin",
-                "Search network",
-                "Terminal",
-                "—",
-                "Properties",
-                "—",
-                "[]"
-            ]
-        );
-        // Pin dragged to the very top: with the row that follows it, into Open's group. The icon
-        // row stays at the end.
-        let order = moved(&DEFAULT, 5, 0);
-        assert_eq!(
-            arranged(&FOLDER, &order),
-            [
-                "Pin",
-                "Search network",
-                "Open",
-                "New tab",
-                "—",
-                "New",
-                "Search",
-                "—",
-                "Terminal",
-                "—",
-                "Copy path",
-                "Properties",
-                "—",
-                "[]"
-            ]
-        );
-    }
-
-    #[test]
-    fn entries_a_menu_lacks_change_nothing() {
-        // The background menu has no Open or New tab: moving them around keeps it as built.
-        let background: [Row; 5] = [
-            ("New", Some("new")),
-            ("Paste", None),
-            ("—", Some("-")),
-            ("View", Some("view")),
-            ("Refresh", Some("view")),
+        let rows: [Row; 9] = [
+            ("Open", "open"),
+            ("New tab", "new_tab"),
+            ("—", "-"),
+            ("New", "new"),
+            ("—", "-"),
+            ("Copy path", "copy_path"),
+            ("Properties", "properties"),
+            ("—", "-"),
+            ("More options", "more_options"),
         ];
-        let order = moved(&DEFAULT, 1, 0);
+        let ranks = ranks_of(&moved(15, 1)).expect("a custom order");
+        let arranged: Vec<&str> = arrange(rows.to_vec(), ranks, slot, || ("—", "-"))
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect();
         assert_eq!(
-            arranged(&background, &order),
-            ["New", "Paste", "—", "View", "Refresh"]
+            arranged,
+            [
+                "Open",
+                "Copy path",
+                "New tab",
+                "—",
+                "New",
+                "—",
+                "Properties",
+                "—",
+                "More options"
+            ]
         );
     }
 }

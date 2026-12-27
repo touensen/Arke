@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! A virtual machine's clipboard as VMware's tools offer it inside the machine (#678), for tests:
 //! `CF_HDROP` lists files in a staging folder that aren't there yet, and they are written there
 //! (slowly, like a transfer from the host) only within the shell's copy, in the `GetData(CF_HDROP)`

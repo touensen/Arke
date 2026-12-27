@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! [`Shell`] on Linux: the freedesktop.org standards (places, mounts, apps, icons, the trash,
 //! file managers' actions), the desktop's clipboard, and Arke's own file operations. What isn't
 //! ported keeps the trait's defaults.
@@ -158,6 +162,27 @@ fn drive_places(all: &[Mount], home: &Path) -> Vec<Place> {
                 path: mount.point.clone(),
                 kind: PlaceKind::Drive { remote, space },
             }
+        })
+        .collect()
+}
+
+/// The shares gvfs has mounted in `gvfs`, as network drives named as Windows' network locations
+/// are (#2214). The mount table has gvfs's one mount for them all.
+fn share_places(gvfs: &Path) -> Vec<Place> {
+    arke_platform::linux::smb::shares(gvfs)
+        .into_iter()
+        .map(|share| Place {
+            label: t!(
+                "net.location_name",
+                share = share.share,
+                server = share.server
+            )
+            .into_owned(),
+            path: share.folder,
+            kind: PlaceKind::Drive {
+                remote: true,
+                space: None,
+            },
         })
         .collect()
 }
@@ -438,6 +463,54 @@ fn shell_entries(
 }
 
 impl Shell for SystemShell {
+    fn font_weights(&self, family: &str, _locale: &str) -> Vec<(u16, String)> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        arke_platform::linux::desktop::font_weights(family)
+    }
+
+    // Shared folders: gvfs mounts them (`gio mount`), as a desktop's "Connect to Server" does
+    // (#1791, #2214).
+    fn connects_smb(&self) -> bool {
+        // Asked as the dialog and the path bar draw: `$PATH` is looked through once.
+        static GIO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *GIO.get_or_init(arke_platform::linux::smb::can_mount)
+    }
+
+    fn mounts_smb(&self) -> bool {
+        self.connects_smb()
+    }
+
+    fn smb_folder(&self, address: &str) -> Option<PathBuf> {
+        let (server, share, below) = arke_core::net::smb_parts(address)?;
+        let root = arke_platform::linux::gvfs_devices::gvfs_root();
+        let mut folder = arke_platform::linux::smb::folder_of(&root, &server, &share)?;
+        folder.extend(below);
+        Some(folder)
+    }
+
+    fn net_connect(&self, request: &crate::shell::NetConnect) -> Result<Option<u32>, ShellError> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        let (server, share, _) = request
+            .share
+            .to_str()
+            .and_then(arke_core::net::smb_parts)
+            .ok_or(ShellError::Unsupported)?;
+        let credentials = request
+            .credentials
+            .as_ref()
+            .map(|(user, password)| (user.as_str(), password.as_str()));
+        let root = arke_platform::linux::gvfs_devices::gvfs_root();
+        arke_platform::linux::smb::mount(&root, &server, &share, credentials)?;
+        // gvfs keeps no password unless the keyring is asked to; nothing to report.
+        Ok(None)
+    }
+
+    fn add_network_location(&self, share: &Path) -> Result<(), ShellError> {
+        // A mounted share is listed under Network by itself.
+        let _ = share;
+        Ok(())
+    }
+
     fn format_time(&self, time: SystemTime) -> String {
         local(time).map_or_default(|t| {
             format!(
@@ -476,6 +549,9 @@ impl Shell for SystemShell {
         let home = arke_platform::paths::home();
         let mut places = folder_places(&home);
         places.extend(drive_places(&mounts::mounts(), &home));
+        places.extend(share_places(
+            &arke_platform::linux::gvfs_devices::gvfs_root(),
+        ));
         places
     }
 
@@ -525,6 +601,11 @@ impl Shell for SystemShell {
         default_entry(path).is_some_and(|e| e.id == arke_platform::linux::DESKTOP_ID)
     }
 
+    /// No app for the type, or one that opens folders too: a file manager.
+    fn opens_as_folder(&self, path: &Path) -> bool {
+        default_entry(path).is_none_or(|e| e.mime_types.iter().any(|t| t == mime::DIRECTORY))
+    }
+
     fn open_many(
         &self,
         paths: &[PathBuf],
@@ -547,7 +628,10 @@ impl Shell for SystemShell {
                 .and_then(|i| entries[i].clone())
         };
         let mut failed = Vec::new();
-        for group in open_groups(paths, |p| entry_at(p).map(|e| e.id)) {
+        // One call per program and folder, as before. (On Windows one program gets the files of
+        // several folders in one call, #1979.)
+        let key = |p: &Path| entry_at(p).map(|e| (p.parent().map(Path::to_path_buf), e.id));
+        for group in open_groups(paths, key) {
             let result = group
                 .first()
                 .and_then(|first| entry_at(first))
@@ -588,12 +672,25 @@ impl Shell for SystemShell {
             .collect()
     }
 
-    fn open_with_type_app(&self, path: &Path, id: &str) -> Result<bool, ShellError> {
+    fn open_with_type_app(
+        &self,
+        path: &Path,
+        id: &str,
+        _sort: Option<arke_core::SortSpec>,
+    ) -> Result<bool, ShellError> {
         let Some(entry) = apps::find(id) else {
             return Ok(false);
         };
         open_with(&entry, &[path.to_path_buf()])?;
         Ok(true)
+    }
+
+    /// The desktop's own app chooser (the portal's, as every program on it gets), which opens the
+    /// file with the pick; closing it opens nothing and is no error.
+    fn choose_app(&self, path: &Path, _owner: Option<WindowRef>) -> Result<(), ShellError> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        arke_platform::linux::open_with_chooser::choose_app(path)?;
+        Ok(())
     }
 
     fn run_with_files(&self, program: &Path, files: &[PathBuf]) -> Result<(), ShellError> {
@@ -637,10 +734,10 @@ impl Shell for SystemShell {
     fn recycle_bin(
         &self,
         found: &mut dyn FnMut(Vec<crate::shell::RecycledItem>) -> bool,
-    ) -> Result<(), ShellError> {
+    ) -> Result<usize, ShellError> {
         debug_assert!(!arke_core::fs::is_ui_thread());
         super::trash::list(found);
-        Ok(())
+        Ok(0)
     }
 
     fn recycle_restore(
@@ -695,6 +792,11 @@ impl Shell for SystemShell {
     /// Through polkit's `pkexec` (`admin.rs`), on this machine's own disks.
     fn can_elevate(&self, paths: &[PathBuf]) -> bool {
         super::admin::can_elevate(paths)
+    }
+
+    /// A folder has one permission for all that is made in it.
+    fn refuses_new(&self, folder: &Path, _files: bool, _folders: bool) -> Option<std::io::Error> {
+        arke_platform::linux::admin::refuses_new(folder)
     }
 
     /// Arke's own program as root, started by `pkexec`, runs it with the same engine
@@ -788,6 +890,14 @@ impl Shell for SystemShell {
         super::icons::type_icon(ext, px)
     }
 
+    fn system_icon(
+        &self,
+        of: &crate::shell::SystemIcon,
+        px: u32,
+    ) -> Option<arke_core::thumbs::Thumbnail> {
+        super::icons::system_icon(of, px)
+    }
+
     fn icon_resource(
         &self,
         path: &Path,
@@ -837,6 +947,27 @@ impl Shell for SystemShell {
     ) -> Result<Option<arke_core::media_info::MediaDetails>, ShellError> {
         debug_assert!(!arke_core::fs::is_ui_thread());
         Ok(arke_platform::linux::ffprobe::media_details(path))
+    }
+
+    fn kept_tags(&self, path: &Path) -> Vec<crate::shell::Mark> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        arke_platform::linux::tag_mark::read(path)
+    }
+
+    fn keep_tags(&self, path: &Path, now: &[crate::shell::Mark], ours: &dyn Fn(&str) -> bool) {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        if let Err(err) = arke_platform::linux::tag_mark::write(path, now, ours) {
+            log::debug!("tags aren't kept with the item itself: {err}");
+        }
+    }
+
+    fn file_id(&self, path: &Path) -> Option<crate::shell::FileId> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        arke_platform::linux::tag_mark::file_id(path)
+    }
+
+    fn locate(&self, id: crate::shell::FileId, last: &Path) -> crate::shell::Whereabouts {
+        arke_platform::linux::tag_mark::locate(id, last)
     }
 
     /// In `arke-video-host`, GStreamer's player in a process of its own (`video_host.rs`), when
@@ -1024,6 +1155,27 @@ impl Shell for SystemShell {
         launch(&line, None, &[])
     }
 
+    /// As [`Self::run_program`], in `dir`; a name is looked up on `PATH`.
+    fn run_command(
+        &self,
+        program: &Path,
+        args: &std::ffi::OsStr,
+        dir: &Path,
+    ) -> Result<(), ShellError> {
+        let name = program.to_string_lossy();
+        let found = apps::find_program(&name).ok_or_else(|| {
+            ShellError::from(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                name.clone().into_owned(),
+            ))
+        })?;
+        let mut line = vec![found.into_os_string()];
+        if !args.is_empty() {
+            line.extend(split_line(&args.to_string_lossy())?);
+        }
+        launch(&line, Some(dir), &[])
+    }
+
     /// Last access time (`statx`) and the space on disk (`stx_blocks`).
     fn file_details(&self, path: &Path) -> crate::shell::FileDetails {
         arke_platform::linux::file_details::details(path)
@@ -1120,6 +1272,7 @@ impl Shell for SystemShell {
     ) -> Result<Option<PathBuf>, ShellError> {
         Ok(arke_platform::linux::file_chooser::pick(
             &arke_platform::linux::file_chooser::Request {
+                folders: request.folders,
                 title: &request.title,
                 filter_name: &request.filter_name,
                 patterns: &request.patterns,

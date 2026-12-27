@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Tells the shell which cloud folder an Arke window shows, the way File Explorer announces every
 //! folder it opens (#319).
 //!
@@ -1418,15 +1422,16 @@ mod com {
         }
         fn Unadvise(&self, cookie: u32) -> Res<()> {
             self.state.note_call("Events.Unadvise");
-            let mut sinks = self.state.sinks.borrow_mut();
-            let before = sinks.len();
-            sinks.retain(|s| s.cookie != cookie);
-            let removed = sinks.len() != before;
-            drop(sinks);
-            if removed {
-                Ok(())
-            } else {
-                Err(CONNECT_E_NOCONNECTION.into())
+            // Let go of outside the borrow: letting go of another program's listener waits for
+            // that program, and COM hands on the calls it makes meanwhile (#2701).
+            let gone = {
+                let mut sinks = self.state.sinks.borrow_mut();
+                let at = sinks.iter().position(|s| s.cookie == cookie);
+                at.map(|at| sinks.remove(at))
+            };
+            match gone {
+                Some(_) => Ok(()),
+                None => Err(CONNECT_E_NOCONNECTION.into()),
             }
         }
         fn EnumConnections(&self) -> Res<IEnumConnections> {
@@ -2132,8 +2137,10 @@ fn announce(hwnd: HWND, visit: FolderVisit, running: &Arc<Running>) -> windows::
             state.journal.borrow().summary()
         );
     }
-    CURRENT.with(|c| *c.borrow_mut() = None);
-    state.sinks.borrow_mut().clear();
+    // Both let go of outside the borrow, as in `Unadvise`.
+    drop(CURRENT.with(|c| c.borrow_mut().take()));
+    let sinks = std::mem::take(&mut *state.sinks.borrow_mut());
+    drop(sinks);
     // A message-only window with no state; if it can't be destroyed it goes with the thread.
     // SAFETY: our own window, on this thread.
     let _ = unsafe { DestroyWindow(messages) };
@@ -2222,7 +2229,9 @@ fn navigate_and_wait(
     }
     // Taken first: nothing publishes the folder again from here on.
     state.published.set(false);
-    drop(state.registration.borrow_mut().take());
+    // Let go of outside the borrow, as in `Unadvise`.
+    let registration = state.registration.borrow_mut().take();
+    drop(registration);
     // SAFETY: undoes the registration made above.
     let revoked = unsafe { windows.Revoke(cookie) };
     // A registration left behind points the shell's window list at a window that is gone.
@@ -2619,12 +2628,9 @@ mod tests {
         );
     }
 
-    /// Each listener is told of the navigation once, with File Explorer's whole sequence and the
-    /// folder's path as the URL, on both event interfaces (a sync client may wait for all of it,
-    /// #319); nobody before the folder is published.
-    #[test]
-    fn listeners_get_explorers_navigation_sequence() {
-        let state = Rc::new(State {
+    /// A visit to `C:\cloud\docs`, not published yet.
+    fn cloud_docs() -> Rc<State> {
+        Rc::new(State {
             hwnd: HWND::default(),
             messages: HWND::default(),
             dir: PathBuf::from(r"C:\cloud\docs"),
@@ -2642,7 +2648,56 @@ mod tests {
             running: Arc::default(),
             relist: Cell::default(),
             journal: RefCell::default(),
-        });
+        })
+    }
+
+    /// #2701: letting go of a listener in another program waits for that program, whose calls
+    /// come in meanwhile: the list of listeners can be read and changed then.
+    #[test]
+    fn a_listener_let_go_of_may_call_back() {
+        // SAFETY: this test thread's apartment, for the browser object below.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let state = cloud_docs();
+        let view: IShellView = com::View {
+            state: Rc::clone(&state),
+        }
+        .into();
+        let browser: IConnectionPointContainer = com::Browser {
+            state: Rc::clone(&state),
+            view,
+        }
+        .into();
+        // SAFETY: a valid interface id and a live object.
+        let point = unsafe { browser.FindConnectionPoint(&Events::New.iid()) }.unwrap();
+        let called = Rc::new(Cell::new(false));
+        let gone = {
+            let (state, called) = (Rc::clone(&state), Rc::clone(&called));
+            Box::new(move || {
+                called.set(state.sinks.try_borrow_mut().is_ok());
+            })
+        };
+        let listener: IDispatch = Recorder {
+            seen: Seen::default(),
+            _gone: Some(recorder::WhenGone(gone)),
+        }
+        .into();
+        // SAFETY: plain calls on live objects.
+        let cookie = unsafe { point.Advise(&listener) }.unwrap();
+        drop(listener);
+        assert!(!called.get(), "held while it listens");
+        // SAFETY: as above.
+        unsafe { point.Unadvise(cookie) }.unwrap();
+        assert!(called.get(), "let go of with the list free");
+        // SAFETY: as above.
+        assert!(unsafe { point.Unadvise(cookie) }.is_err(), "gone already");
+    }
+
+    /// Each listener is told of the navigation once, with File Explorer's whole sequence and the
+    /// folder's path as the URL, on both event interfaces (a sync client may wait for all of it,
+    /// #319); nobody before the folder is published.
+    #[test]
+    fn listeners_get_explorers_navigation_sequence() {
+        let state = cloud_docs();
         let (old, new): (Seen, Seen) = Default::default();
         for (events, seen, cookie) in [(Events::Old, &old, 1), (Events::New, &new, 2)] {
             state.sinks.borrow_mut().push(Sink {
@@ -2650,6 +2705,7 @@ mod tests {
                 events,
                 dispatch: Recorder {
                     seen: Rc::clone(seen),
+                    _gone: None,
                 }
                 .into(),
                 told: false,
@@ -2721,6 +2777,16 @@ mod tests {
         #[implement(IDispatch)]
         pub(super) struct Recorder {
             pub(super) seen: Seen,
+            pub(super) _gone: Option<WhenGone>,
+        }
+
+        /// Runs what it holds when it is dropped.
+        pub(super) struct WhenGone(pub(super) Box<dyn Fn()>);
+
+        impl Drop for WhenGone {
+            fn drop(&mut self) {
+                (self.0)();
+            }
         }
 
         impl IDispatch_Impl for Recorder_Impl {
@@ -3311,6 +3377,7 @@ mod tests {
             list: Rc::clone(&list),
             listener: Recorder {
                 seen: Rc::clone(&seen),
+                _gone: None,
             }
             .into(),
             seen: Rc::clone(&seen),

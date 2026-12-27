@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What the selection adds up to: total size, files and folders, modified range and counts by
 //! type, for the pane row, its tooltip and the preview pane's summary.
 //!
@@ -85,6 +89,13 @@ impl Cached {
 /// `&self`, hence the `RefCell`.
 #[derive(Default)]
 pub(crate) struct TotalsCache(RefCell<Option<Cached>>);
+
+impl TotalsCache {
+    /// Forgets the totals (`fresh.rs`); the next draw adds them up again.
+    pub(super) fn forget(&self) {
+        self.0.borrow_mut().take();
+    }
+}
 
 impl Explorer {
     /// Totals of the selection in the list on screen, so items in expanded tree folders count

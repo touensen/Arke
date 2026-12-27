@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The service itself: the disks it follows, each with its journal and the thread reading its
 //! fanotify group, and what keeps that right as disks come and go and the service stops and
 //! starts.
@@ -197,7 +201,7 @@ impl Service {
         let mounts = self.reread_mounts();
         let mount = mounts.of(root)?.clone();
         if !mount.followable() {
-            log::info!("{} ({}): not followed", root.display(), mount.fstype);
+            log::info!("{} ({}): not followed", root.display(), mount.fs_type);
             return None;
         }
         // Changes made before now are in no journal: a new one.
@@ -207,7 +211,7 @@ impl Service {
                 Some(volume.log.lock().cursor())
             }
             Err(err) => {
-                log::warn!("can't follow {} ({}): {err}", root.display(), mount.fstype);
+                log::warn!("can't follow {} ({}): {err}", root.display(), mount.fs_type);
                 None
             }
         }
@@ -230,7 +234,7 @@ impl Service {
                 fan.mark_file_system(&whole.point)?;
                 (whole.clone(), None)
             }
-            None if mount.fstype == "btrfs" => self.mount_top(mount, &fan)?,
+            None if mount.fs_type == "btrfs" => self.mount_top(mount, &fan)?,
             None => {
                 // A bind mount of a folder: what's outside it can't be opened through it, and
                 // isn't where Arke looks anyway.
@@ -339,10 +343,10 @@ impl Service {
                     let mounts = self.mounts();
                     gathered.add(changes.into_iter().filter_map(|change| {
                         let inner = volume.marked.inner(&change.path)?;
-                        Some(Change {
-                            path: mounts.visible(&volume.marked, &inner, &ours)?,
-                            moved_in: change.moved_in,
-                        })
+                        Some(Change::at(
+                            mounts.visible(&volume.marked, &inner, &ours)?,
+                            change.moved_in,
+                        ))
                     }));
                 } else {
                     log::warn!("{}: too many changes at once, starting anew", volume.key);
@@ -603,10 +607,7 @@ mod tests {
     use super::*;
 
     fn change(path: &str, moved_in: bool) -> Change {
-        Change {
-            path: PathBuf::from(path),
-            moved_in,
-        }
+        Change::at(path, moved_in)
     }
 
     #[test]

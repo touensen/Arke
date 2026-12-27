@@ -1,0 +1,186 @@
+perf(memory): minimized windows give back swap chains when memory is low
+
+On the system's low-memory signal each minimized window shrinks its swap chain to one pixel (depth buffer included) and flushes; restoring it resizes and forces a full first frame. Thumbnails of minimized windows were already dropped by droppable::drop_all.
+
+
+diff --git a/src/directx_renderer.rs b/src/directx_renderer.rs
+index bd9ef54892b250437959a1537f593b5ea51a5080..b0e7783d78fabcee44db1aaea1ba002af20bfe72 100644
+--- a/src/directx_renderer.rs
++++ b/src/directx_renderer.rs
+@@ -803,6 +803,21 @@ impl DirectXRenderer {
+         }
+     }
+ 
++    /// Arke: gives back what the swap chain of a minimized window holds, which draws nothing
++    /// until it is restored: its buffers shrink to one pixel through `resize_buffers` (so they
++    /// are made as every resize makes them), and the depth buffer goes with them. The context is
++    /// flushed so that Direct3D destroys the old buffers now: it does so only on a flush, and a
++    /// minimized window presents nothing that would flush. Restoring the window notes its size
++    /// again (`resize`), and its first frame gives it back to the swap chain. The instance
++    /// buffers and the atlas stay; images in the atlas are let go by the app.
++    pub(crate) fn release_surface(&mut self) -> Result<()> {
++        self.pending_size = None;
++        self.resize_buffers(size(DevicePixels(1), DevicePixels(1)))?;
++        let devices = self.devices.as_ref().context("devices missing")?;
++        unsafe { devices.device_context.Flush() };
++        Ok(())
++    }
++
+     fn resize_buffers(&mut self, new_size: Size<DevicePixels>) -> Result<()> {
+         let width = new_size.width.0.max(1) as u32;
+         let height = new_size.height.0.max(1) as u32;
+diff --git a/src/events.rs b/src/events.rs
+index c0a48ccb54003b9f20ca8f6be7ca7a5020ad532a..c432e54d54b7f4798a08822d1d1251382e855256 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -298,6 +298,13 @@ impl WindowsWindowInner {
+         } else {
+             should_resize_renderer = true;
+         }
++        // Arke: a swap chain given back while the window was minimized (`release_minimized_surface`)
++        // is one pixel: it takes the window's size before the next frame, and that frame is drawn
++        // in full, since the app let go of the images the old one showed meanwhile.
++        if self.state.surface_release.take_on_restore() {
++            should_resize_renderer = true;
++            self.state.force_render_pending.set(true);
++        }
+ 
+         self.handle_size_change(new_size, scale_factor, should_resize_renderer);
+         Some(0)
+diff --git a/src/gpui_windows.rs b/src/gpui_windows.rs
+index 567b2239338e252a0b770204c393bcf0860ee6db..04294caec4ede8423149897aca94f5e2dee81bbe 100644
+--- a/src/gpui_windows.rs
++++ b/src/gpui_windows.rs
+@@ -53,6 +53,8 @@ pub use directx_devices::{adapter_luid, when_devices_ready};
+ // Arke: letting the GPU devices go while no window is needed, and making them again ahead of one
+ // (see `platform.rs`).
+ pub use platform::{prepare_gpu, release_gpu_when_idle};
++// Arke: a minimized window's swap chain given back when memory is short (see `window.rs`).
++pub use window::release_minimized_surface;
+ // Arke: the keys and the effect of drags from other programs (see `drop_effect.rs`).
+ pub use drop_effect::{DropEffect, drop_allows, dragged_with_right_button, set_drop_effect};
+ // Arke: drops of virtual files (see `virtual_drop.rs`).
+diff --git a/src/window.rs b/src/window.rs
+index b5a3378da55e006937f82f4fe86d531474f77af4..29d67fafa3ce35d8f07f1bb9b11f4c4bee59ad5c 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -84,6 +84,9 @@ pub struct WindowsWindowState {
+     /// and when a forced render was requested while another draw was in
+     /// progress and had to be deferred.
+     pub force_render_pending: Cell<bool>,
++    /// Arke: whether the window gave its swap chain back while minimized
++    /// (`release_minimized_surface`).
++    pub(crate) surface_release: SurfaceRelease,
+ 
+     pub click_state: ClickState,
+     pub current_cursor: Cell<Option<HCURSOR>>,
+@@ -224,6 +227,7 @@ impl WindowsWindowState {
+             last_visibility: Cell::new(None),
+             renderer: RefCell::new(renderer),
+             force_render_pending: Cell::new(false),
++            surface_release: SurfaceRelease::default(),
+             click_state,
+             current_cursor: Cell::new(current_cursor),
+             cursor_visible,
+@@ -2138,6 +2142,67 @@ pub fn set_popup_hit_area(hwnd: isize, area: Option<(i32, i32, i32, i32)>) {
+     }
+ }
+ 
++/// Arke: if window `hwnd` (one of this process's GPUI windows) is minimized, gives back what its
++/// swap chain holds: the buffers shrink to one pixel and the depth buffer goes
++/// (`DirectXRenderer::release_surface`). For a 2560x1600 window that is about 50 MB, which on a
++/// GPU that shares system memory is the process's own. Restoring the window gives the swap chain
++/// its size again and draws the first frame in full (`handle_size_msg`), which costs a
++/// `ResizeBuffers` and a frame without cached views: meant for when the system is short of
++/// memory, not for every minimize. Whether the swap chain was given back now (not when the window
++/// isn't minimized, already gave it back, or is drawing). UI thread.
++pub fn release_minimized_surface(hwnd: isize) -> bool {
++    let hwnd = HWND(hwnd as _);
++    let Some(window) = window_from_hwnd(hwnd) else {
++        return false;
++    };
++    let minimized = unsafe { IsIconic(hwnd) }.as_bool();
++    if !window.state.surface_release.may_release(minimized) {
++        return false;
++    }
++    let Ok(mut renderer) = window.state.renderer.try_borrow_mut() else {
++        return false;
++    };
++    if let Err(error) = renderer.release_surface() {
++        // As a failed resize before a frame (`draw`): the devices are made again, at this size.
++        log::error!("Failed to shrink a minimized window's swap chain, invalidating devices: {error}");
++        window
++            .state
++            .invalidate_devices
++            .store(true, std::sync::atomic::Ordering::Release);
++        window.state.frames.wake();
++    }
++    drop(renderer);
++    // Even after a failure: the swap chain may have been resized before it, and the restore then
++    // gives it the window's size either way.
++    window.state.surface_release.released();
++    true
++}
++
++/// Arke: whether a minimized window gave its swap chain back ([`release_minimized_surface`]), so
++/// that restoring it makes the swap chain again at the window's size.
++#[derive(Default)]
++pub(crate) struct SurfaceRelease(Cell<bool>);
++
++impl SurfaceRelease {
++    /// Whether a window that is `minimized` or not may give its swap chain back now: only a
++    /// minimized one, and once until it is restored.
++    fn may_release(&self, minimized: bool) -> bool {
++        minimized && !self.0.get()
++    }
++
++    /// The swap chain was given back.
++    fn released(&self) {
++        self.0.set(true);
++    }
++
++    /// The window is shown at its size again: whether its swap chain was given back meanwhile, so
++    /// it is to take the window's size and the first frame is to be drawn in full. Once per
++    /// release.
++    pub(crate) fn take_on_restore(&self) -> bool {
++        self.0.replace(false)
++    }
++}
++
+ thread_local! {
+     /// Arke: an OLE drag started from inside GPUI's event dispatch is running on this thread.
+     static IN_MODAL_DRAG: Cell<bool> = const { Cell::new(false) };
+@@ -2455,7 +2520,7 @@ fn comes_back_maximized(placement: &WINDOWPLACEMENT) -> bool {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{ClickState, comes_back_maximized};
++    use super::{ClickState, SurfaceRelease, comes_back_maximized};
+     use gpui::{DevicePixels, MouseButton, point};
+     use std::time::Duration;
+     use windows::Win32::UI::WindowsAndMessaging::{
+@@ -2481,6 +2546,24 @@ mod tests {
+         assert!(!placed(SW_SHOWNORMAL, WPF_RESTORETOMAXIMIZED));
+     }
+ 
++    // Arke: a minimized window gives its swap chain back once, and only its restore after that
++    // makes it again (`release_minimized_surface`, `handle_size_msg`).
++    #[test]
++    fn a_minimized_window_gives_its_swap_chain_back_once_until_restored() {
++        let release = SurfaceRelease::default();
++        assert!(!release.may_release(false), "a window on screen keeps it");
++        assert!(!release.take_on_restore(), "a plain restore resizes nothing");
++
++        assert!(release.may_release(true));
++        release.released();
++        assert!(!release.may_release(true), "already given back");
++        assert!(release.take_on_restore(), "the restore makes it again");
++        assert!(!release.take_on_restore(), "once");
++
++        // Minimized again after the restore: it may go again.
++        assert!(release.may_release(true));
++    }
++
+     #[test]
+     fn test_double_click_interval() {
+         let state = ClickState::new();

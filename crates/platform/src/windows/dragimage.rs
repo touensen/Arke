@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Drag image shown under the cursor when dragging to other apps (`IDragSourceHelper`).
 //!
 //! Uses the caller's thumbnail, else the system icon for the file type
@@ -191,11 +195,7 @@ pub fn registered_type_icon(ext: &str, px: u32) -> Option<Thumbnail> {
     if index == blank {
         return None;
     }
-    let mut icon = pick_icon(
-        list_sizes_for(px)
-            .into_iter()
-            .map(|side| list_icon(list_of_size(side), index)),
-    )?;
+    let mut icon = sized_icon(index, px)?;
     if crate::windows::icons::is_link_extension(std::ffi::OsStr::new(ext)) {
         crate::windows::icons::add_link_arrow(&mut icon, px);
     }
@@ -287,28 +287,31 @@ pub fn has_thumbnail_handler(ext: &str) -> bool {
         .any(|iid| shell_extension_registered(ext, iid))
 }
 
-/// Whether the shell extension `iid` (a `ShellEx` key name) is registered for type `ext`.
-fn shell_extension_registered(ext: &str, iid: &str) -> bool {
-    use windows::Win32::UI::Shell::{ASSOCF_NONE, ASSOCSTR_SHELLEXTENSION, AssocQueryStringW};
-    use windows::core::PWSTR;
-    let assoc = wide(format!(".{ext}"));
-    let iid = wide(iid);
-    let mut buffer = [0u16; 80];
-    let mut len = 80u32;
-    // SAFETY: `assoc` and `iid` are NUL-terminated; the buffer holds `len` characters; nothing is
-    // written to the registry.
-    let asked = unsafe {
-        AssocQueryStringW(
-            ASSOCF_NONE,
-            ASSOCSTR_SHELLEXTENSION,
-            PCWSTR(assoc.as_ptr()),
-            PCWSTR(iid.as_ptr()),
-            Some(PWSTR(buffer.as_mut_ptr())),
-            &raw mut len,
-        )
-    };
-    // `len` counts the terminating NUL: more than that is a class id.
-    asked.is_ok() && len > 1
+/// Whether files dropped on a file of type `ext` (no dot) run it with them, as File Explorer does
+/// for a script: something takes drops on the type (`ShellEx\DropHandler`), and the command that
+/// opens it hands arguments on (`%*`). An archive's handler, which would add the files to it,
+/// isn't one of these. Only the registration is read. Background thread.
+pub fn runs_with_dropped_files(ext: &str) -> bool {
+    use windows::Win32::UI::Shell::ASSOCSTR_COMMAND;
+    shell_extension_registered(ext, "DropHandler")
+        && registered(ext, ASSOCSTR_COMMAND, None).is_some_and(|command| command.contains("%*"))
+}
+
+/// Whether the shell extension `name` (a `ShellEx` key name) is registered for type `ext`.
+fn shell_extension_registered(ext: &str, name: &str) -> bool {
+    use windows::Win32::UI::Shell::ASSOCSTR_SHELLEXTENSION;
+    registered(ext, ASSOCSTR_SHELLEXTENSION, Some(name)).is_some()
+}
+
+/// What is registered as `what` (with its `extra`) for files of type `ext`, by the type itself,
+/// its program or its perceived type; `None` for nothing.
+fn registered(
+    ext: &str,
+    what: windows::Win32::UI::Shell::ASSOCSTR,
+    extra: Option<&str>,
+) -> Option<String> {
+    use windows::Win32::UI::Shell::ASSOCF_NONE;
+    super::assoc::associated(&format!(".{ext}"), ASSOCF_NONE, what, extra)
 }
 
 /// Read-only registry access for the type lookups.
@@ -390,7 +393,7 @@ mod registry {
 
 /// Index in the system image list of the icon for `name` with `attributes`, from the name's
 /// extension only (`SHGFI_USEFILEATTRIBUTES`: the file isn't accessed).
-fn icon_index(name: &std::ffi::OsStr, attributes: u32) -> Option<i32> {
+pub(crate) fn icon_index(name: &std::ffi::OsStr, attributes: u32) -> Option<i32> {
     let name = wide(name);
     let mut info = SHFILEINFOW::default();
     // SAFETY: name is NUL-terminated; info is a correctly sized out struct. With
@@ -441,19 +444,28 @@ pub(crate) fn list_sizes_for(px: u32) -> Vec<u32> {
     sizes
 }
 
-/// The first of `icons` (largest list first) whose picture fills at least [`FILLS`] of its
-/// side. A type whose icon exists only at small sizes gets that icon placed in a corner (or the
-/// middle) of the larger lists' bitmaps, and drawn from there at list size it shrinks to a dot,
-/// so those are skipped. When none fills its bitmap, the one with the largest picture, cropped
-/// to it.
+/// The system image list's icon at `index` for one drawn `px` pixels wide ([`list_sizes_for`]).
+pub(crate) fn sized_icon(index: i32, px: u32) -> Option<Thumbnail> {
+    pick_icon(
+        list_sizes_for(px)
+            .into_iter()
+            .map(|side| list_icon(list_of_size(side), index)),
+    )
+}
+
+/// The first of `icons` (largest list first) whose picture fills its bitmap
+/// ([`Thumbnail::fills_canvas`]). A type whose icon exists only at small sizes gets that icon
+/// placed in a corner (or the middle) of the larger lists' bitmaps, and drawn from there at list
+/// size it shrinks to a dot, so those are skipped. When none fills its bitmap, the one with the
+/// largest picture, cropped to it.
 fn pick_icon(icons: impl IntoIterator<Item = Option<Thumbnail>>) -> Option<Thumbnail> {
     let mut best: Option<(u32, Thumbnail)> = None;
     for icon in icons.into_iter().flatten() {
-        let Some((x, y, w, h)) = content_box(&icon) else {
+        let Some((x, y, w, h)) = icon.content_box() else {
             continue;
         };
         let side = w.max(h);
-        if side * 100 >= icon.width.max(icon.height) * FILLS {
+        if icon.fills_canvas() {
             return Some(icon);
         }
         if best.as_ref().is_none_or(|(most, _)| side > *most) {
@@ -461,32 +473,6 @@ fn pick_icon(icons: impl IntoIterator<Item = Option<Thumbnail>>) -> Option<Thumb
         }
     }
     best.map(|(_, icon)| icon)
-}
-
-/// How much of its bitmap's side an icon's picture must cover, in percent, to be used as is.
-const FILLS: u32 = 60;
-
-/// The box (x, y, width, height) around the visible pixels, if any.
-fn content_box(image: &Thumbnail) -> Option<(u32, u32, u32, u32)> {
-    let width = image.width as usize;
-    let mut bounds: Option<(usize, usize, usize, usize)> = None;
-    for (i, p) in image.rgba.as_chunks::<4>().0.iter().enumerate() {
-        if p[3] == 0 {
-            continue;
-        }
-        let (x, y) = (i % width, i / width);
-        bounds = Some(match bounds {
-            None => (x, y, x, y),
-            Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
-        });
-    }
-    let (x0, y0, x1, y1) = bounds?;
-    Some((
-        x0 as u32,
-        y0 as u32,
-        (x1 - x0 + 1) as u32,
-        (y1 - y0 + 1) as u32,
-    ))
 }
 
 /// The part of `image` in the given box.
@@ -788,6 +774,16 @@ mod tests {
     fn fonts_have_a_thumbnail_handler_through_extract_image() {
         assert!(has_thumbnail_handler("ttf"));
         assert!(!has_thumbnail_handler("arke-no-such-type-777"));
+    }
+
+    /// Batch files take the files dropped on them as arguments on every edition; a text file has
+    /// nothing that takes drops, and a zip's handler adds the files to it.
+    #[test]
+    fn scripts_run_with_the_files_dropped_on_them() {
+        assert!(runs_with_dropped_files("bat"));
+        assert!(!runs_with_dropped_files("txt"));
+        assert!(!runs_with_dropped_files("zip"));
+        assert!(!runs_with_dropped_files("arke-no-such-type-1268"));
     }
 
     /// Windows' made-up "EXT File" name (in its own language) is never asked for an extension

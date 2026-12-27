@@ -93,14 +93,44 @@ Arke contains no RAR decoder. RAR, `.tar.xz`, `.tar.bz2` and `.tar.zst` are read
 libarchive that ships with Windows (`System32\archiveint.dll`, or `System32\tar.exe` on older
 versions), loaded or run at run time as part of the operating system.
 
-## Files app (MIT), design reference only
+## Files app (MIT): design reference and translations
 
 The folder handler registration (`Folder\shell\open` / `explore` with an empty `DelegateExecute`, the
 Win+E class) and the stand-in shell window that receives "Show in folder" selections follow the design
 of the Files app's launcher (`Files.App.Launcher`, https://github.com/files-community/Files). Arke
 contains no code from it; the implementation is written from the documented shell interfaces.
 
-Copyright (c) Files Community. Licensed under the MIT License.
+Some interface texts of a language Arke was added in with `cargo xtask i18n add --files` are the
+translations in the Files app's `Strings/<language>/Resources.resw`, taken where Arke's English text
+is word for word the same as theirs; `tools/xtask/i18n/from_files.tsv` lists them (language and
+key), and `cargo xtask i18n report` counts them. The `.resw` files are read from a copy on the
+developer's disk; nothing is downloaded and none of them ships with Arke.
+
+Licensed under the MIT License:
+
+```text
+MIT License
+
+Copyright (c) 2018 - present Files Community
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Zed `project_panel` / `worktree` (GPL-3.0)
 

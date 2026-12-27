@@ -23,9 +23,11 @@ body:
     attributes:
       label: Log / 日志
       description: |
-        Coming from Arke? Press Ctrl+V here for the whole report, or drag the saved file in.
-        从 Arke 过来的话，在这里按 Ctrl+V 贴上完整报告，或把保存的文件拖进来。
+        Coming from Arke? Press Ctrl+V here for the whole report, or drag the saved file in. If Arke won't start, say so here.
+        从 Arke 过来的话，在这里按 Ctrl+V 贴上完整报告，或把保存的文件拖进来。Arke 打不开的话，在这里写明。
       render: text
+    validations:
+      required: true
   - type: input
     id: version
     attributes:

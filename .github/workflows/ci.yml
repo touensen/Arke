@@ -46,7 +46,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          docs='^(README[^/]*\.md|docs/.*\.md|CONTRIBUTING\.md|SECURITY\.md|\.github/assets/.*|\.github/ISSUE_TEMPLATE/.*|\.github/(comment-guard|close-stale|top-requests)(\.test)?\.mjs|\.github/workflows/(comment-guard|close-stale|top-requests)\.yml)$'
+          docs='^(README[^/]*\.md|docs/.*\.md|CONTRIBUTING[^/]*\.md|SECURITY\.md|\.typos\.toml|\.github/assets/.*|\.github/ISSUE_TEMPLATE/.*|\.github/(comment-guard|close-stale|top-requests)(\.test)?\.mjs|\.github/workflows/(comment-guard|close-stale|top-requests|issue-labels)\.yml)$'
           if [ "$EVENT" != pull_request ] || git diff --name-only "$BASE...$HEAD" | grep -qvE "$docs"; then
             echo code=true >> "$GITHUB_OUTPUT"
           else
@@ -157,8 +157,8 @@ jobs:
           libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
       - name: check
         run: >
-          cargo check --locked -p arke-core -p arke-formats -p arke-notes -p arke-remote
-          -p arke-platform -p arke-ui -p arke-video -p arke-video-host
+          cargo check --locked -p arke-channel -p arke-core -p arke-formats -p arke-lang
+          -p arke-notes -p arke-remote -p arke-platform -p arke-ui -p arke-video -p arke-video-host
       # The lint job runs on Windows, where everything behind `#[cfg(not(windows))]` (the Linux
       # port) isn't compiled: clippy runs here too, for that code, the app's included.
       - name: clippy

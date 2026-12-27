@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The one thread (`watch-batch`) that turns the change notifications of every watched folder
 //! into deltas.
 //!

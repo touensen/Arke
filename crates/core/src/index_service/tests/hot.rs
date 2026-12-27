@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Tests of the index status data: changes per folder over the last hour, and each root's
 //! item count and last change (#884).
 
@@ -77,6 +81,42 @@ fn the_table_stays_small_and_keeps_the_busiest() {
     assert_eq!(hot.busiest(50, 5, start), [(busy.to_path_buf(), 100)]);
 }
 
+/// Each drive's busiest folders are listed, however much busier the system drive is.
+#[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn busiest_folders_are_listed_for_every_drive() {
+    let (a, b, x) = (
+        PathBuf::from(r"C:\a"),
+        PathBuf::from(r"C:\b"),
+        PathBuf::from(r"D:\x"),
+    );
+    let fs = FakeFs::new();
+    for dir in [&a, &b, &x] {
+        fs.insert_dir(dir, Vec::new());
+    }
+    let options = IndexOptions {
+        roots: vec![PathBuf::from(r"C:\"), PathBuf::from(r"D:\")],
+        ..opts(None)
+    };
+    let svc = IndexService::start(Arc::clone(&fs) as Arc<dyn Fs>, options, || {});
+    wait("index built", || ready(&svc));
+    let emit = |dir: &Path, count: usize| {
+        let root = dir.ancestors().last().unwrap_or(dir).to_path_buf();
+        for i in 0..count {
+            let name = format!("file{i}.txt");
+            fs.add_file(dir, &name, 1);
+            fs.emit(&root, &WatchEvent::Changed(vec![dir.join(&name)]));
+        }
+    };
+    emit(&a, 6);
+    emit(&b, 4);
+    emit(&x, 1);
+    let total = || svc.hot_folders(0, 10).iter().map(|(_, n)| *n).sum::<u32>();
+    wait("changes counted", || total() == 11);
+    assert_eq!(svc.hot_folders(0, 2), [(a.clone(), 6), (b, 4)]);
+    assert_eq!(svc.hot_folders_per_root(0, 1), [(a, 6), (x, 1)]);
+}
+
 #[test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_service_counts_what_it_records_but_not_excluded_folders() {
@@ -110,7 +150,7 @@ fn the_service_counts_what_it_records_but_not_excluded_folders() {
             );
         }
     };
-    // Fewer than the test build's OVERLAY_MAX (20) in all, or the batch becomes a rebuild.
+    // Fewer than the test build's OVERLAY_MAX (20) in all, or the changes are merged.
     emit(&busy, 12);
     emit(&quiet, 3);
     emit(&skipped, 12);

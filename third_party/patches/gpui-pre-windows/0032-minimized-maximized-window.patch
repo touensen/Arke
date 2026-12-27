@@ -2,7 +2,7 @@ A minimized window that was maximized (third_party/README.md): its `window_bound
 so an app that saves it as it changes opens the window maximized again.
 
 diff --git a/src/window.rs b/src/window.rs
-index 9097d98435668218d728d37f1210a93522cfa11b..6971699e550fc503a4f568f12d88c80e99ecd2de 100644
+index 81d66767cbc8cb9c32b217df30d3b42b7ebebcd3..b77eb0ac866373fb4115fd402e00c164fcf62ed4 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -273,7 +273,7 @@ impl WindowsWindowState {
@@ -14,7 +14,7 @@ index 9097d98435668218d728d37f1210a93522cfa11b..6971699e550fc503a4f568f12d88c80e
          )
      }
  
-@@ -2365,11 +2365,42 @@ fn set_non_rude_hwnd(hwnd: HWND, non_rude: bool) {
+@@ -2371,11 +2371,42 @@ fn set_non_rude_hwnd(hwnd: HWND, non_rude: bool) {
      }
  }
  

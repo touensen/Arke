@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Taskbar jump list: favorite and recent folders that open in Arke, plus a "New window" task.
 //!
 //! Uses `ICustomDestinationList`; Windows stores the list in the Recent folder, no registry
@@ -24,17 +28,14 @@ use windows::core::{Interface, PCWSTR, PWSTR};
 /// Max entries per category; Windows shows only about ten by default anyway.
 const MAX_PER_CATEGORY: usize = 8;
 
-/// Shortcut arguments: the quoted folder path.
+/// Shortcut arguments: the quoted folder path, as Arke writes it for a place in an archive.
 fn args_for(folder: &Path) -> String {
     format!("\"{}\"", folder.display())
 }
 
 /// Display title: folder name, or the full path for drive roots.
 fn title_for(folder: &Path) -> String {
-    folder.file_name().map_or_else(
-        || folder.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    )
+    arke_core::path::shown_name(folder)
 }
 
 /// VT_LPWSTR PROPVARIANT. The string is CoTaskMemAlloc'd and freed by PropVariantClear on drop.
@@ -142,7 +143,7 @@ pub fn update(
     recent: &[PathBuf],
     labels: &Labels<'_>,
 ) -> Result<(), crate::error::PlatformError> {
-    let exe = std::env::current_exe()?;
+    let exe = crate::paths::own_exe()?;
     let _com = crate::windows::fileops::Com::init()?;
     let folder_icon = (r"%SystemRoot%\System32\imageres.dll", 3);
     // Every COM call below runs on this thread, where COM is initialized; all interfaces are
@@ -169,7 +170,7 @@ pub fn update(
             if skip.contains(&args) || exclude.contains(folder) {
                 continue;
             }
-            let tip = folder.display().to_string();
+            let tip = arke_core::path::shown_text(folder);
             // SAFETY: as above.
             let made = unsafe { link(&exe, &args, &title_for(folder), &tip, folder_icon) };
             if let Some(link) = made {
@@ -246,6 +247,14 @@ mod tests {
         );
         assert_eq!(title_for(Path::new(r"C:\Users\me\My Photos")), "My Photos");
         assert_eq!(title_for(Path::new(r"D:\")), r"D:\");
+    }
+
+    /// An archive is started with the path Arke knows it by, and named as its file.
+    #[test]
+    fn the_jump_list_names_archives_as_their_files() {
+        let archive = Path::new("archive://C:/docs/my pack.zip!");
+        assert_eq!(args_for(archive), r#""archive://C:/docs/my pack.zip!""#);
+        assert_eq!(title_for(archive), "my pack.zip");
     }
 
     #[test]

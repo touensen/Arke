@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Ejects removable drives, same as "Safely Remove Hardware" in the taskbar.
 //!
 //! Drive letter -> disk device (matched by `IOCTL_STORAGE_GET_DEVICE_NUMBER` against the
@@ -38,18 +42,20 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
-    DEVICE_SEEK_PENALTY_DESCRIPTOR, FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME,
-    GUID_DEVINTERFACE_CDROM, GUID_DEVINTERFACE_DISK, IOCTL_STORAGE_EJECT_MEDIA,
-    IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_MEDIA_REMOVAL, IOCTL_STORAGE_QUERY_PROPERTY,
-    PREVENT_MEDIA_REMOVAL, PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER,
-    STORAGE_PROPERTY_QUERY, StorageDeviceProperty, StorageDeviceSeekPenaltyProperty,
+    FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME, GUID_DEVINTERFACE_CDROM, GUID_DEVINTERFACE_DISK,
+    IOCTL_STORAGE_EJECT_MEDIA, IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_MEDIA_REMOVAL,
+    IOCTL_STORAGE_QUERY_PROPERTY, PREVENT_MEDIA_REMOVAL, PropertyStandardQuery,
+    STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY,
+    StorageDeviceProperty,
 };
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::UI::Shell::{
-    CMF_NORMAL, CMINVOKECOMMANDINFO, IContextMenu, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC,
-    SHELLEXECUTEINFOW, ShellExecuteExW,
+    CMF_DEFAULTONLY, CMF_NORMAL, CMINVOKECOMMANDINFO, IContextMenu, SEE_MASK_INVOKEIDLIST,
+    SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{CreatePopupMenu, DestroyMenu, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreatePopupMenu, DestroyMenu, GET_MENU_DEFAULT_ITEM_FLAGS, GetMenuDefaultItem, SW_SHOWNORMAL,
+};
 use windows::core::{Owned, PCSTR, PCWSTR};
 
 use crate::error::PlatformError;
@@ -152,7 +158,7 @@ pub(crate) fn bus_type(handle: &Handle) -> Option<STORAGE_BUS_TYPE> {
 }
 
 /// External bus (USB, 1394, SD/MMC). Explorer offers Eject for fixed disks on these too.
-fn is_external_bus(bus: STORAGE_BUS_TYPE) -> bool {
+pub(crate) fn is_external_bus(bus: STORAGE_BUS_TYPE) -> bool {
     [BusTypeUsb, BusType1394, BusTypeSd, BusTypeMmc].contains(&bus)
 }
 
@@ -160,36 +166,6 @@ fn is_external_bus(bus: STORAGE_BUS_TYPE) -> bool {
 /// disk), though a VHD's volume is a fixed drive.
 fn is_virtual_disk_bus(bus: STORAGE_BUS_TYPE) -> bool {
     bus == BusTypeFileBackedVirtual
-}
-
-/// Whether the drive is a spinning disk (reading two places at once makes it seek back and forth).
-/// Unknown counts as not. Needs no admin rights; a query of a few microseconds.
-pub fn seeks(root: &Path) -> bool {
-    let Some(handle) = letter(root).and_then(|c| open(&format!(r"\\.\{c}:"))) else {
-        return false;
-    };
-    let query = STORAGE_PROPERTY_QUERY {
-        PropertyId: StorageDeviceSeekPenaltyProperty,
-        QueryType: PropertyStandardQuery,
-        ..STORAGE_PROPERTY_QUERY::default()
-    };
-    let mut desc = DEVICE_SEEK_PENALTY_DESCRIPTOR::default();
-    let mut returned = 0u32;
-    // SAFETY: input and output buffers are valid for the call with correct sizes; synchronous.
-    let ok = unsafe {
-        DeviceIoControl(
-            *handle.0,
-            IOCTL_STORAGE_QUERY_PROPERTY,
-            Some((&raw const query).cast()),
-            size_of::<STORAGE_PROPERTY_QUERY>() as u32,
-            Some((&raw mut desc).cast()),
-            size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>() as u32,
-            Some(&raw mut returned),
-            None,
-        )
-    }
-    .is_ok();
-    ok && returned as usize >= size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>() && desc.IncursSeekPenalty
 }
 
 /// Whether a fixed drive on `bus` can be ejected: a disk on an external bus or a mounted VHD.
@@ -555,6 +531,22 @@ pub fn eject_with_shell_verb(root: std::path::PathBuf) -> Result<(), PlatformErr
 pub fn run_shell_verb(root: std::path::PathBuf, verb: String) -> Result<(), PlatformError> {
     // The verb goes to the shell as an ANSI string; a NUL in it can't be one.
     let verb = std::ffi::CString::new(verb).map_err(|_nul| PlatformError::Unsupported)?;
+    on_verb_thread(move || invoke_verb(&root, &verb))
+}
+
+/// What a double-click on the disc drive at `root` does in File Explorer, when that isn't opening
+/// it (#2316): the drive's default command, run when it is another than browsing the disc (the
+/// AutoRun program an `autorun.inf` names). `false` when the default is to open the drive, which
+/// the caller then does itself. Under the same host-only rules as [`eject_with_shell_verb`].
+pub fn run_drive_default(root: std::path::PathBuf) -> Result<bool, PlatformError> {
+    on_verb_thread(move || invoke_default_unless_open(&root))
+}
+
+/// Runs `work` on a thread of its own, initialized for OLE and pumping messages afterwards for
+/// whatever the shell started on it, and returns its result.
+fn on_verb_thread<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, PlatformError> + Send + 'static,
+) -> Result<T, PlatformError> {
     let (done, result) = flume::bounded(1);
     std::thread::Builder::new()
         .name("shell-verb".into())
@@ -565,12 +557,51 @@ pub fn run_shell_verb(root: std::path::PathBuf, verb: String) -> Result<(), Plat
                 let _ = done.send(Err(err.into()));
                 return;
             }
-            let _ = done.send(invoke_verb(&root, &verb));
+            let _ = done.send(work());
             pump_forever();
         })?;
     result
         .recv()
         .map_err(|_hung_up| PlatformError::MenuThreadNoReply)?
+}
+
+/// The canonical verbs of a drive's commands that browse it: a default among them is left to
+/// Arke, which opens the drive itself.
+const BROWSE_VERBS: [&str; 5] = ["open", "explore", "opennewwindow", "opennewtab", "find"];
+
+fn invoke_default_unless_open(root: &Path) -> Result<bool, PlatformError> {
+    let menu = ui_object_of::<IContextMenu>(root, HWND::default())?;
+    // SAFETY: creates an empty popup menu; destroyed below.
+    let hmenu = unsafe { CreatePopupMenu() }?;
+    let result = (|| {
+        // SAFETY: hmenu is valid; command IDs range over 1..=0x7FFF.
+        unsafe { menu.QueryContextMenu(hmenu, 0, 1, 0x7FFF, CMF_DEFAULTONLY) }.ok()?;
+        // SAFETY: hmenu is valid. The command's ID, not its position; -1 when there is none.
+        let id = unsafe { GetMenuDefaultItem(hmenu, 0, GET_MENU_DEFAULT_ITEM_FLAGS(0)) };
+        if id == u32::MAX || id == 0 {
+            return Ok(false);
+        }
+        let verb = crate::windows::menu::item_verb(&menu, id).unwrap_or_default();
+        if BROWSE_VERBS.iter().any(|b| verb.eq_ignore_ascii_case(b)) {
+            return Ok(false);
+        }
+        log::info!("disc drive's default command run: {verb:?}");
+        // MAKEINTRESOURCE: the offset of the command (IDs start at 1 in QueryContextMenu).
+        let offset = (id - 1) as usize;
+        let info = CMINVOKECOMMANDINFO {
+            cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
+            lpVerb: PCSTR(offset as *const u8),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        // SAFETY: info is fully initialized with its cbSize; the verb is an offset, not a pointer.
+        unsafe { menu.InvokeCommand(&raw const info) }?;
+        Ok(true)
+    })();
+    // Ignored: it fails only for a menu that is already gone.
+    // SAFETY: hmenu was created above and not yet destroyed.
+    let _ = unsafe { DestroyMenu(hmenu) };
+    result
 }
 
 fn invoke_verb(root: &Path, verb: &std::ffi::CStr) -> Result<(), PlatformError> {

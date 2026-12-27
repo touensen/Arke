@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Folders' localized names (#370) and custom icons (#274): what File Explorer shows for a folder
 //! whose `desktop.ini` names it, such as the user folder's Desktop, Documents and Downloads in a
 //! language other than English (`LocalizedResourceName=@%SystemRoot%\system32\shell32.dll,-21769`),
@@ -16,6 +20,18 @@ const MARKED: u32 = 0x1 | 0x4;
 /// Whether Windows would read the `desktop.ini` of a folder with these attributes.
 pub(crate) const fn may_have_name(attributes: u32) -> bool {
     attributes & MARKED != 0
+}
+
+/// Whether the folder `dir` has the read-only or system attribute (a folder that doesn't isn't
+/// asked for a `desktop.ini`). Reads the disk: background thread.
+pub(crate) fn is_marked(fs: &dyn arke_core::Fs, dir: &Path) -> bool {
+    fs.stat(dir).is_ok_and(|e| may_have_name(e.attributes))
+}
+
+/// [`read`] for the folder `dir` itself, which Windows reads the `desktop.ini` of only when the
+/// folder is marked ([`is_marked`]). Reads the disk: background thread.
+pub(crate) fn read_marked(fs: &dyn arke_core::Fs, dir: &Path) -> Option<String> {
+    is_marked(fs, dir).then(|| read(fs, dir)).flatten()
 }
 
 /// A `desktop.ini` is a few hundred bytes; anything far larger isn't one Windows wrote.

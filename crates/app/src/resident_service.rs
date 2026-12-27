@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The resident Arke: a launch handing its request over to it, the requests it answers, and
 //! quitting with the last window when it shouldn't stay.
 
@@ -109,6 +113,17 @@ pub(crate) fn start_resident_service(
             #[cfg(target_os = "linux")]
             cx.update(crate::platform::sys::apply_activation_token);
             let handled = cx.update(|cx| match request {
+                // The installer "Update as administrator" started asks this too, before it puts
+                // the new version in. Arke stays and starts the new version itself once the
+                // installer has ended: one the installer started would run as administrator
+                // (#2165). A running program file can be renamed, so the installer goes on.
+                Request::Quit if crate::update::admin_setup_running(cx) => {
+                    log::info!(
+                        "asked to quit while the update runs as administrator: staying until it \
+                         ends"
+                    );
+                    true
+                }
                 Request::Quit => {
                     update_quiet::quit(update_quiet::QuitReason::Other, cx);
                     true
@@ -136,7 +151,10 @@ pub(crate) fn start_resident_service(
                 Request::Api(_) => false,
             });
             let finishing = quitting && cx.update(|cx| crate::finish_first::waiting(cx));
-            let _ = ack.send(if finishing {
+            let staying = quitting && cx.update(|cx| crate::update::admin_setup_running(cx));
+            let _ = ack.send(if staying {
+                instance::Reply::Data(vec![instance::STAYS_FOR_UPDATE])
+            } else if finishing {
                 instance::Reply::Data(vec![instance::QUITS_LATER])
             } else {
                 handled.into()

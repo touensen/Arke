@@ -30,6 +30,9 @@ ruzstd.workspace = true
 crc32fast.workspace = true
 aho-corasick.workspace = true
 memchr.workspace = true
+ignore.workspace = true
+sha1.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -40,6 +43,7 @@ serde_json.workspace = true
 [target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
+    "Wdk_Storage_FileSystem",
     "Win32_Globalization",
     "Win32_Security",
     "Win32_Storage_FileSystem",

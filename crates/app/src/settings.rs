@@ -1,8 +1,14 @@
-//! User settings: pins, favorite tiles, recent folders, tab layout, density, and the Settings page toggles.
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
+//! User settings: pins, favorite tiles, tab layout, density, and the Settings page toggles.
 //!
 //! Stored in `%APPDATA%\Arke\settings.json`, never the registry. Reads and writes happen on background
 //! threads. Startup renders with defaults and updates once the file is read. Writes are debounced to
 //! coalesce bursts, and go to a temp file that is then renamed so a crash cannot leave a broken file.
+//! The file is written only when a setting changes: the recent folders, the last session's windows
+//! and the windows' places are kept beside it, in `session.json` (`session_state.rs`).
 //!
 //! One app-wide copy (`Global`) shared by all windows.
 
@@ -14,16 +20,18 @@ use arke_core::sort::{SortColumn, SortSpec};
 use gpui::{App, AppContext, Context, Entity, Global, Subscription, Task};
 use serde::{Deserialize, Serialize};
 
+use crate::explorer::groups::Grouping;
 use crate::explorer::{IconSize, ViewMode};
+use crate::json_store::{self, Parsed, Step};
+use crate::session_state::SessionKeeper;
 
+mod groups;
 mod read;
+
+pub(crate) use groups::FavoriteGroup;
 
 /// Debounce for coalescing consecutive changes into one write.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
-/// How long startup waits for the settings file (read in the background, usually 1-2 ms). If it arrives
-/// in time the first window opens with the saved size, tabs and language; otherwise defaults are used
-/// and the file is applied when it arrives (e.g. %APPDATA% on a slow network).
-const STARTUP_WAIT: Duration = Duration::from_millis(60);
 /// Most windows a restored session opens: each takes a moment to open, and many at once would
 /// keep a second `arke.exe` waiting.
 pub(crate) const RESTORED_WINDOWS_MAX: usize = 20;
@@ -45,11 +53,26 @@ pub(crate) enum PinPlace {
     Already,
 }
 
-/// Drop target for a dragged pin: an index in the tiles or the list (past the end means last).
+/// What was learned of the commands pinned to the menu ([`Settings::known_pins`]).
+#[derive(PartialEq, Eq)]
+pub(crate) struct KnownPins {
+    owners: std::collections::BTreeMap<String, String>,
+    verbs: std::collections::BTreeMap<String, String>,
+    types: std::collections::BTreeMap<String, Vec<String>>,
+    seen: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+/// Drop target for a dragged pin: an index in the tiles, among the listed favorites that are in no
+/// group, or in a group (past the end means last).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PinSlot {
     Tile(usize),
     List(usize),
+    /// Place `at` in group `group` (`Settings::favorite_groups`).
+    Group {
+        group: usize,
+        at: usize,
+    },
 }
 
 /// A favorite taken off ([`Settings::take_favorite`]): what Undo puts back.
@@ -57,8 +80,13 @@ pub(crate) struct RemovedFavorite {
     path: PathBuf,
     /// Its slot on the tiles or in the list.
     slot: PinSlot,
+    /// The group it was in, with the others in it: the groups may have moved, or this one have
+    /// another name, by the time it goes back.
+    group: Option<FavoriteGroup>,
     /// The name the user gave it (#259), which removing forgets.
     name: Option<String>,
+    /// The icon the user chose for it (#1205), the same.
+    icon: Option<PathBuf>,
     /// It is a file (#348).
     file: bool,
     /// The tiles were the default folders (`Settings::favorites` unset).
@@ -76,48 +104,35 @@ pub(crate) enum SidebarSection {
     Favorites,
     ThisPc,
     Network,
-    /// Added in 0.11; 0.10 skips the name (`known_sections`) and shows the Shelf.
+    /// Added in 0.11; 0.10 skips the name and shows the Shelf.
     Shelf,
     /// The Recycle Bin's row, a section of its own since 0.13 (#1026): hidden while it isn't
     /// pinned (`Settings::recycle_pinned`), never stored in `hidden_sections`.
     RecycleBin,
 }
 
-/// Reads the collapsed sections, skipping names this version doesn't know (a section added later):
-/// one unknown name must not fail the whole file, which would fall back to the defaults.
-fn known_sections<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Vec<SidebarSection>, D::Error> {
-    let raw = Vec::<serde_json::Value>::deserialize(deserializer)?;
-    let mut out: Vec<SidebarSection> = Vec::new();
-    for section in raw
-        .into_iter()
-        .filter_map(|v| serde_json::from_value(v).ok())
-    {
-        if !out.contains(&section) {
-            out.push(section);
-        }
-    }
-    Ok(out)
+/// A part of the Home page that can be hidden on its own (#1551), in the order Home draws them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HomePart {
+    Favorites,
+    Drives,
+    Network,
+    Recent,
 }
 
-/// Reads a list of keys (the arranged regions' orders and hidden items, `layout.rs`): anything
-/// but a list of strings is left out, with a warning, instead of failing the whole file, which
-/// would fall back to the defaults. Keys this version doesn't know are kept here and skipped
-/// where they are used.
-fn string_list<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
-    let raw = serde_json::Value::deserialize(deserializer)?;
-    let serde_json::Value::Array(values) = raw else {
-        log::warn!("settings: a list of keys is {raw}; using an empty one");
-        return Ok(Vec::new());
-    };
-    Ok(values
-        .into_iter()
-        .filter_map(|v| match v {
-            serde_json::Value::String(key) => Some(key),
-            _ => None,
-        })
-        .collect())
+impl HomePart {
+    const ALL: [Self; 4] = [Self::Favorites, Self::Drives, Self::Network, Self::Recent];
+
+    /// Its name in `Settings::home_hidden`. The recent files are never stored there: their
+    /// switch is `Settings::home_recent_files`, which keeps working as it did.
+    pub(crate) const fn key(self) -> &'static str {
+        match self {
+            Self::Favorites => "favorites",
+            Self::Drives => "drives",
+            Self::Network => "network",
+            Self::Recent => "recent",
+        }
+    }
 }
 
 /// Reads a setting a later version may add values to (an enum): a value this version doesn't
@@ -155,7 +170,7 @@ mod lenient {
         )*};
     }
 
-    fields!(page, expanded);
+    fields!(page, expanded, searches, scope, split);
 }
 
 /// 0.10 fails to parse a settings file whose `material` it doesn't know and then uses every
@@ -235,6 +250,8 @@ pub(crate) enum NewTabAction {
     Home,
     /// A new tab on the current folder, as in File Explorer.
     CurrentFolder,
+    /// A new tab on a folder of the user's choice, `Settings::new_tab_folder` (#781).
+    Folder,
 }
 
 /// What closing the last tab does (#253, #255).
@@ -354,13 +371,25 @@ impl From<Tint> for String {
     }
 }
 
-/// Background of the dark theme: near-black (since 0.5) or the gray of Arke 0.4 and earlier.
+/// Background of the dark theme: near-black (since 0.5), the gray of Arke 0.4 and earlier, or pure
+/// black for OLED screens (#2402).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum DarkShade {
     #[default]
     Black,
     Gray,
+    Pure,
+}
+
+/// Whose icons files, folders and drives have (#500).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FileIcons {
+    #[default]
+    Arke,
+    /// The system's, as in File Explorer.
+    System,
 }
 
 /// How "Copy path" writes a path to the clipboard (#408 #391).
@@ -414,6 +443,8 @@ pub(crate) enum StartLocation {
     LastSession,
     /// Home page (recent files, drives, network locations).
     HomePage,
+    /// A folder of the user's choice, `Settings::start_folder` (#1841).
+    Folder,
 }
 
 /// A saved tab: the folder of each of its one or two panes.
@@ -436,7 +467,8 @@ pub(crate) struct SessionTab {
     /// Home was shown over this tab's folder, so it comes back on Home (#98).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) home: bool,
-    /// Settings or the Recycle Bin was this tab's page, so the tab comes back as that page (#598).
+    /// Settings or the Recycle Bin was this tab's page, or it listed the shelf, so the tab comes
+    /// back as that (#598).
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -452,10 +484,32 @@ pub(crate) struct SessionTab {
         deserialize_with = "lenient::expanded"
     )]
     pub(crate) expanded: Vec<Vec<String>>,
+    /// What each pane was searched for, so the search comes back with its tab (#1174): one per
+    /// pane, `None` for one showing its folder; empty when no pane was searched. Older files have
+    /// none, and older versions keep it as a key they don't know.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "lenient::searches"
+    )]
+    pub(crate) searches: Vec<Option<SessionSearch>>,
     /// Keys this version doesn't know, such as a later version's: kept and written back as they
     /// were, as [`Settings::other`] is.
     #[serde(flatten)]
     pub(crate) other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// What a pane of a saved tab was searched for: the conditions only, never what was found, which
+/// the search finds again once the tab is shown.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SessionSearch {
+    /// The search box's text: its filters (`type:image`) and the words typed.
+    pub(crate) text: String,
+    #[serde(default, deserialize_with = "lenient::scope")]
+    pub(crate) scope: crate::explorer::scope::Scope,
+    /// The folder "Search in this folder" searched, when it isn't the pane's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) within: Option<PathBuf>,
 }
 
 /// A page other than Home that a saved tab was showing.
@@ -464,6 +518,8 @@ pub(crate) struct SessionTab {
 pub(crate) enum SessionPage {
     Settings,
     Recycle,
+    /// The list of what is on the shelf.
+    Shelf,
 }
 
 const fn half() -> f32 {
@@ -479,9 +535,36 @@ pub(crate) struct Session {
     /// The saved workspace the window showed (#269), so its name comes back with the tabs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) workspace: Option<SessionWorkspace>,
+    /// Tabs on top: the window's two sides, when it had them. Older versions show all its tabs
+    /// on one strip.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient::split"
+    )]
+    pub(crate) split: Option<SessionSplit>,
     /// Keys this version doesn't know, such as a later version's: kept and written back as they
     /// were, as [`Settings::other`] is. In a [`SessionWindow`] these are the window's own unknown
     /// keys too, since the session is flattened into it.
+    #[serde(flatten)]
+    pub(crate) other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// A window split into two sides, each with tabs of its own (tabs on top). The left side's tabs
+/// come first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SessionSplit {
+    /// The first tab of the right side, an index into the saved tabs.
+    pub(crate) right_from: usize,
+    /// The tab each side showed.
+    pub(crate) shown: [usize; 2],
+    /// Width fraction of the left side.
+    #[serde(default = "half")]
+    pub(crate) ratio: f32,
+    /// Browsing in one side repeats in the other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) synced: bool,
+    /// Keys this version doesn't know, such as a later version's: kept and written back as they
+    /// were, as [`Settings::other`] is.
     #[serde(flatten)]
     pub(crate) other: serde_json::Map<String, serde_json::Value>,
 }
@@ -507,12 +590,50 @@ pub(crate) struct SessionWindow {
     #[serde(flatten)]
     pub(crate) session: Session,
     pub(crate) place: Option<WindowPlace>,
+    /// Its place in the taskbar, which is the order the windows opened in; the list itself goes by
+    /// last use. Older files have none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) taskbar: Option<u32>,
+}
+
+impl SessionTab {
+    /// Whether the two show the same: the same page or none, over the same folders, however they
+    /// are spelled.
+    pub(crate) fn shows_same(&self, other: &Self) -> bool {
+        (self.home, self.page) == (other.home, other.page)
+            && self.panes.len() == other.panes.len()
+            && (self.panes.iter())
+                .zip(&other.panes)
+                .all(|(a, b)| arke_core::path::same(a, b))
+    }
+}
+
+impl Session {
+    /// Whether the window showed two folders beside each other: its two sides, or its tab in
+    /// front was split.
+    pub(crate) fn shows_two(&self) -> bool {
+        let front = self.tabs.get(self.active);
+        self.split.is_some() || front.is_some_and(|t| t.panes.len() > 1)
+    }
 }
 
 impl SessionWindow {
     /// The folder its first tab opens on; `None` for a window with nothing to restore.
     pub(crate) fn first_folder(&self) -> Option<&PathBuf> {
         self.session.tabs.first().and_then(|t| t.panes.first())
+    }
+
+    /// The indices of `windows` (the session's, the one used last first) in the order they had
+    /// in the taskbar (#1730). Those saved by older versions keep the order of the list.
+    pub(crate) fn taskbar_order(windows: &[Self]) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..windows.len()).collect();
+        order.sort_by_key(|&ix| windows[ix].taskbar.unwrap_or(u32::MAX));
+        order
+    }
+
+    /// The index of the first of `windows` in the taskbar; 0 when there are none.
+    pub(crate) fn first_in_taskbar(windows: &[Self]) -> usize {
+        Self::taskbar_order(windows).first().copied().unwrap_or(0)
     }
 
     /// Takes the unknown keys of the saved windows these were restored from. A window is matched
@@ -557,6 +678,9 @@ impl Session {
             taken[ix] = true;
             tab.keep_unknown_keys_of(Some(&saved.tabs[ix]));
         }
+        if let Some(split) = &mut self.split {
+            split.keep_unknown_keys_of(saved.split.as_ref());
+        }
         if let Some(workspace) = &mut self.workspace {
             workspace.keep_unknown_keys_of(
                 saved
@@ -598,6 +722,7 @@ macro_rules! keeps_unknown_keys {
 keeps_unknown_keys!(
     SessionTab,
     SessionWorkspace,
+    SessionSplit,
     WindowPlace,
     PropertiesPlace,
     RemotePlace,
@@ -674,6 +799,8 @@ pub(crate) enum SortBy {
     Extension,
     Attributes,
     Dimensions,
+    Length,
+    Bitrate,
 }
 
 impl SortBy {
@@ -688,6 +815,8 @@ impl SortBy {
             Self::Extension => SortColumn::Extension,
             Self::Attributes => SortColumn::Attributes,
             Self::Dimensions => SortColumn::Dimensions,
+            Self::Length => SortColumn::Length,
+            Self::Bitrate => SortColumn::Bitrate,
         }
     }
 
@@ -702,6 +831,8 @@ impl SortBy {
             SortColumn::Extension => Self::Extension,
             SortColumn::Attributes => Self::Attributes,
             SortColumn::Dimensions => Self::Dimensions,
+            SortColumn::Length => Self::Length,
+            SortColumn::Bitrate => Self::Bitrate,
         }
     }
 }
@@ -734,7 +865,14 @@ pub(crate) struct ColumnWidths {
     pub(crate) attributes: Option<u16>,
     pub(crate) link_target: Option<u16>,
     pub(crate) dimensions: Option<u16>,
+    pub(crate) length: Option<u16>,
+    pub(crate) bitrate: Option<u16>,
     pub(crate) location: Option<u16>,
+    /// Those of a zip, written once the user sized them: most files never have them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) packed: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) ratio: Option<u16>,
     /// Keys this version doesn't know, such as a later version's: kept and written back as they
     /// were, as [`Settings::other`] is.
     #[serde(flatten)]
@@ -754,7 +892,11 @@ impl ColumnWidths {
             Col::Attributes => self.attributes,
             Col::LinkTarget => self.link_target,
             Col::Dimensions => self.dimensions,
+            Col::Length => self.length,
+            Col::Bitrate => self.bitrate,
             Col::Location => self.location,
+            Col::Packed => self.packed,
+            Col::Ratio => self.ratio,
         }
     }
 
@@ -770,7 +912,11 @@ impl ColumnWidths {
             Col::Attributes => &mut self.attributes,
             Col::LinkTarget => &mut self.link_target,
             Col::Dimensions => &mut self.dimensions,
+            Col::Length => &mut self.length,
+            Col::Bitrate => &mut self.bitrate,
             Col::Location => &mut self.location,
+            Col::Packed => &mut self.packed,
+            Col::Ratio => &mut self.ratio,
         };
         *slot = width;
     }
@@ -825,26 +971,22 @@ impl FolderOrder {
     }
 }
 
-/// UI language.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// UI language: the system's, or one of the languages of `arke_lang`. In settings.json it is
+/// `system` or the language's [`arke_lang::Lang::setting`] (`zh_tw`, `pt_br`, `ja`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Language {
     #[default]
     System,
-    ZhTw,
-    ZhCn,
-    En,
-    Ja,
-    De,
-    Es,
-    PtBr,
-    Ru,
-    Fr,
-    Ko,
-    Th,
+    Is(&'static arke_lang::Lang),
 }
 
 impl Language {
+    /// The language whose locale code is `code`.
+    #[cfg(test)]
+    pub(crate) fn of(code: &str) -> Option<Self> {
+        arke_lang::find(code).map(Self::Is)
+    }
+
     /// Locale for this option. `ARKE_LANG` always wins (tests, debugging).
     pub(crate) fn locale(self) -> String {
         if std::env::var_os("ARKE_LANG").is_some() {
@@ -852,18 +994,29 @@ impl Language {
         }
         match self {
             Self::System => crate::platform::sys::ui_locale(),
-            Self::ZhTw => "zh-TW".into(),
-            Self::ZhCn => "zh-CN".into(),
-            Self::En => "en".into(),
-            Self::Ja => "ja".into(),
-            Self::De => "de".into(),
-            Self::Es => "es".into(),
-            Self::PtBr => "pt-BR".into(),
-            Self::Ru => "ru".into(),
-            Self::Fr => "fr".into(),
-            Self::Ko => "ko".into(),
-            Self::Th => "th".into(),
+            Self::Is(lang) => lang.code.into(),
         }
+    }
+}
+
+impl Serialize for Language {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::System => serializer.serialize_str("system"),
+            Self::Is(lang) => serializer.serialize_str(&lang.setting()),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Language {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        if name == "system" {
+            return Ok(Self::System);
+        }
+        arke_lang::from_setting(&name)
+            .map(Self::Is)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown language `{name}`")))
     }
 }
 
@@ -912,8 +1065,13 @@ pub(crate) struct Settings {
     /// Schema version of the file (see [`SETTINGS_VERSION`]); 0 when the file has none, while
     /// new settings are of this version.
     pub(crate) version: u32,
-    /// Pinned folders that do not fit on the tiles: the list under the tiles, in user order.
+    /// Pinned folders that do not fit on the tiles: the list under the tiles, in user order. The
+    /// ones in no group first, then each group's (`settings/groups.rs`).
     pub(crate) pinned: Vec<PathBuf>,
+    /// The groups favorites of the list are in, in order (#1272, #1026). Added in 0.15; older
+    /// versions show their favorites in the list.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) favorite_groups: Vec<FavoriteGroup>,
     /// Favorites that are files (#348, #375), in `pinned` with the folders: their rows open the
     /// file instead of listing a folder, and they stay in the list, off the tiles. Kept apart so
     /// the sidebar never asks the disk which favorite is a file.
@@ -927,15 +1085,17 @@ pub(crate) struct Settings {
     pub(crate) quick_access_seen: Option<Vec<PathBuf>>,
     /// Recycle Bin row at the end of the pinned list.
     pub(crate) recycle_pinned: bool,
-    /// Recent folders, newest first (for Ctrl+T).
-    pub(crate) recent: Vec<PathBuf>,
     pub(crate) tab_layout: TabLayout,
     /// Where the tab strip is drawn with the tabs on top (layout edit mode).
     pub(crate) tab_strip_place: TabStripPlace,
     /// Opening a folder in a new tab switches to a tab already showing it instead.
     pub(crate) one_tab_per_folder: bool,
+    /// A double click on a tab closes it, but for a pinned one (#471).
+    pub(crate) double_click_closes_tab: bool,
     /// What Ctrl+T does (#90).
     pub(crate) new_tab: NewTabAction,
+    /// The folder of [`NewTabAction::Folder`]; kept while another action is chosen.
+    pub(crate) new_tab_folder: Option<PathBuf>,
     /// What closing the last tab does (#253, #255).
     pub(crate) last_tab: LastTabAction,
     pub(crate) density: Density,
@@ -966,6 +1126,12 @@ pub(crate) struct Settings {
     pub(crate) remember_commands: bool,
     /// Home lists the files recently used (Windows' own list), unless this is off (#710 #1021).
     pub(crate) home_recent_files: bool,
+    /// The parts of Home taken off it by the user (`HomePart::key`: `favorites`, `drives`,
+    /// `network`; the recent files have their own switch above, #1551). Unknown keys are kept.
+    pub(crate) home_hidden: Vec<String>,
+    /// The parts of Home folded to their heading (`HomePart::key`, the recent files too).
+    /// Unknown keys are kept.
+    pub(crate) home_folded: Vec<String>,
     /// Network locations added to global search by the user. One index each; the last index is used when offline.
     pub(crate) search_network: Vec<PathBuf>,
     /// Also add network drives and recently opened shares to global search automatically.
@@ -976,15 +1142,20 @@ pub(crate) struct Settings {
     pub(crate) search_skipped_drives: Vec<PathBuf>,
     /// Folders global search does not index. The folder itself is still found, its contents are not.
     pub(crate) search_excluded: Vec<PathBuf>,
-    /// Recently opened network shares (`\\server\share`), newest first (sidebar Network section).
-    pub(crate) net_places: Vec<PathBuf>,
-    /// Shares the user took out of the Network list: opening one no longer puts it back.
+    /// The default exclusions the user added back to global search, by their ids
+    /// ([`arke_core::index::DefaultRule::id`]).
+    pub(crate) search_defaults_added_back: Vec<String>,
+    /// Shares the user took out of the Network list: opening one no longer puts it back. The
+    /// list itself, the shares opened lately, is kept with the session (`session_state.rs`): it
+    /// changes as shares are opened.
     pub(crate) net_places_removed: Vec<PathBuf>,
-    /// Saved SFTP and WebDAV locations (sidebar Network section). Never holds a password: those
-    /// stay in Windows Credential Manager.
+    /// Saved SFTP, WebDAV and FTP locations (sidebar Network section). Never holds a password:
+    /// those stay in Windows Credential Manager.
     pub(crate) remote_places: Vec<RemotePlace>,
-    /// Origins (`http://user@host:port`) the user allowed to sign in over plain http, where the
-    /// password crosses the network unencrypted. Per location and per user, never per network.
+    /// Origins (`http://user@host:port`, `ftp://user@host`) the user allowed to connect to
+    /// without encryption (plain http, FTP), where the password crosses the network as it is, and
+    /// SFTP servers that sign with SHA-1 only (#2465). Per location and per user, never per
+    /// network. (Named for http, which came first.)
     pub(crate) insecure_http: Vec<String>,
     /// By location (origin, as [`Self::insecure_http`]), the other servers (`https://host:port`)
     /// the user allowed its requests to be sent on to, without the sign-in (#381, #1404).
@@ -994,9 +1165,14 @@ pub(crate) struct Settings {
     pub(crate) place_names: crate::place_names::Names,
     /// Names the user gave favorites (#259), shown on their tile or row in the sidebar only.
     pub(crate) favorite_names: crate::place_names::Names,
+    /// The pictures the user chose as favorites' icons (#1205), by the key their names have
+    /// (`media/chosen.rs`).
+    pub(crate) favorite_icons: std::collections::BTreeMap<String, PathBuf>,
     pub(crate) theme: ThemeMode,
     /// Background of the dark theme.
     pub(crate) dark_shade: DarkShade,
+    /// Whose icons files, folders and drives have.
+    pub(crate) file_icons: FileIcons,
     /// The sidebar is collapsed to a column of icons (Ctrl+B).
     pub(crate) sidebar_collapsed: bool,
     /// The collapsed sidebar opens over the content while the pointer rests on it (#122).
@@ -1015,10 +1191,17 @@ pub(crate) struct Settings {
     /// drive, the user folder, a cloud folder, a WSL distribution, a Windows folder. Shown again
     /// from "Show hidden items" in the sidebar's menus; Home and the path bar still list them.
     pub(crate) hidden_places: Vec<PathBuf>,
+    /// The drives and folders under This PC and Network in the order arranged (`layout/places.rs`,
+    /// #1262), empty for the built-in order.
+    pub(crate) place_order: Vec<PathBuf>,
     /// The sidebar's sections in the order arranged (`layout.rs` keys: `home`, `favorites`,
     /// `this_pc`, `network`, `tabs`), empty for the built-in order. Unknown keys are skipped and a
     /// section it doesn't name keeps its built-in place, as in [`Settings::menu_order`].
     pub(crate) sidebar_order: Vec<String>,
+    /// The sections drawn in the sidebar's bottom row instead of its list (`layout.rs` keys:
+    /// `shelf`, `recycle_bin`), once one was moved. `None` until then: those that were not
+    /// arranged elsewhere (`layout::foot`).
+    pub(crate) sidebar_foot: Option<Vec<String>>,
     /// The pane bar's buttons in the order arranged, the actions' and the view tools' together
     /// (`layout.rs` keys), empty for the built-in order.
     pub(crate) pane_bar_order: Vec<String>,
@@ -1043,6 +1226,10 @@ pub(crate) struct Settings {
     pub(crate) material: Material,
     /// UI font name; empty means default.
     pub(crate) font: String,
+    /// The weight of ordinary text (400 is regular), one the font has.
+    pub(crate) font_weight: u16,
+    /// Text size in percent, the text alone; `None` follows the system's.
+    pub(crate) text_size: Option<u32>,
     /// Image drawn under the file list.
     pub(crate) background_image: Option<PathBuf>,
     /// Background image opacity in percent.
@@ -1057,12 +1244,30 @@ pub(crate) struct Settings {
     /// Show hidden items (Ctrl+H, applies to all tabs).
     pub(crate) show_hidden: bool,
     pub(crate) start_location: StartLocation,
+    /// The folder of [`StartLocation::Folder`]; kept while another place is chosen.
+    pub(crate) start_folder: Option<PathBuf>,
+    /// The saved workspace the first window goes to when Arke starts, whatever the start location
+    /// is (#1759); chosen in the workspace's menu.
+    pub(crate) start_workspace: Option<String>,
     /// Show file extensions. When off the list shows only the stem; rename still edits the full name.
     pub(crate) show_extensions: bool,
     /// Thumbnails for images in grid view; type icons when off.
     pub(crate) show_thumbnails: bool,
-    /// Thumbnails on network locations too. Reads images from the server, off by default.
+    /// Thumbnails on network locations too (shares and mapped drives; never SFTP, WebDAV, FTP or
+    /// phones). Reads the files from the server, through the network lane (`media.rs`). On by
+    /// default since settings version 4 ([`Settings::migrate_to_4`] switched it on once for older
+    /// files); off before.
     pub(crate) network_thumbnails: bool,
+    /// Mark the files Git or Subversion says were changed or are new, and what other programs'
+    /// icon overlays say of a file.
+    pub(crate) status_marks: bool,
+    /// The tags the user made, in their order (#312). What is tagged with them is not here but in
+    /// a file of its own (`tags.rs`).
+    pub(crate) tags: Vec<arke_core::tags::Tag>,
+    /// Tags are shown and offered. Off, everything of them is hidden and nothing forgotten.
+    pub(crate) tags_on: bool,
+    /// An item's tags are written out after its name, not only drawn.
+    pub(crate) tag_names: bool,
     /// Default sort for new tabs; changes also apply to tabs that have not picked their own sort.
     pub(crate) sort_by: SortBy,
     pub(crate) sort_descending: bool,
@@ -1128,13 +1333,24 @@ pub(crate) struct Settings {
     /// Windows' "Single-click to open an item (point to select)" (#46). Off: it only highlights,
     /// as File Explorer on Windows 11 does.
     pub(crate) point_to_select: bool,
+    /// An archive that is opened is a folder in Arke even when another program is the default for
+    /// its type (#2069).
+    pub(crate) archives_as_folders: bool,
     /// Selection checkboxes to the left of items.
     pub(crate) show_checkboxes: bool,
     /// The item count and the selection's summary in a thin status row under the list (#528).
     /// On by default; files from before it load with it on.
     pub(crate) status_chip: bool,
-    /// Group rows in details view by the sort column.
+    /// Group the folders that have no grouping of their own (the default grouping, #1748,
+    /// #1749). Kept as the switch it was, so an older version reads it: on groups by the sort
+    /// column there, whatever [`group_by`](Self::group_by) says. Off: no groups.
     pub(crate) group_rows: bool,
+    /// With [`group_rows`](Self::group_rows) on: the column the groups follow; `None` follows the
+    /// sort's own column, as the switch always did. An older version ignores it and keeps it.
+    pub(crate) group_by: Option<SortBy>,
+    /// Folders form a group of their own in the default grouping (#995). An older version ignores
+    /// it and keeps it.
+    pub(crate) group_folders_own: bool,
     /// Details view: folders get an expand arrow and list their contents indented below them.
     pub(crate) details_tree: bool,
     /// Full date and time for modified dates instead of the short form ("Today 07:49").
@@ -1147,6 +1363,10 @@ pub(crate) struct Settings {
     pub(crate) column_widths: ColumnWidths,
     /// Width the preview pane was dragged to, app-wide (`None`: follows the window).
     pub(crate) preview_width: Option<u16>,
+    /// The width of the pane's room (what the list and the preview share) when the preview was
+    /// dragged to `preview_width`: the width is kept as a share of it as the window changes.
+    /// `None` with a width saved before this existed: the width is taken as it is.
+    pub(crate) preview_room: Option<u16>,
     /// Share of the preview pane's height the dragged preview content takes above its details, in
     /// thousandths (`None`: automatic, from the content's shape).
     pub(crate) preview_split: Option<u16>,
@@ -1164,11 +1384,14 @@ pub(crate) struct Settings {
     pub(crate) column_view_widths: ColumnViewWidths,
     pub(crate) show_type: bool,
     pub(crate) show_size: bool,
-    /// Extension, Attributes (R/H/S/A), Link target and Dimensions columns, hidden by default.
+    /// Extension, Attributes (R/H/S/A), Link target, Dimensions, Length and Bitrate columns,
+    /// hidden by default.
     pub(crate) show_extension: bool,
     pub(crate) show_attributes: bool,
     pub(crate) show_link_target: bool,
     pub(crate) show_dimensions: bool,
+    pub(crate) show_length: bool,
+    pub(crate) show_bitrate: bool,
     /// Details columns after Name, left to right, as dragged in the header (`prefs::Col` keys).
     /// Unknown keys are ignored and missing columns keep their default place, so files from
     /// other versions still load.
@@ -1179,20 +1402,31 @@ pub(crate) struct Settings {
     pub(crate) kb_sizes: bool,
     /// Notification area icon while running in the background.
     pub(crate) tray_icon: bool,
-    /// Arke context menu entries turned off (keys from `workspace/menuprefs.rs`).
+    /// Arke context menu entries turned off (keys from `menu_layout::ENTRIES`), and other programs'
+    /// items left out of the main menu (`menu_layout::hidden_item`). What isn't known is kept.
     pub(crate) menu_hidden: Vec<String>,
-    /// Arke context menu entries in the order dragged to in Settings › Context menu (keys from
-    /// `menu_order::DEFAULT`), empty for the built-in order. Unknown keys are ignored and missing
-    /// entries keep their built-in place, so files from other versions still load (#263).
+    /// Arke context menu entries in the order Arke 0.13 and earlier let them be dragged to (keys
+    /// from `menu_order::DEFAULT`), empty for the built-in order (#263). Read only to make
+    /// [`Settings::menu_layout`] from (`migrate_to_3`), and kept for those versions.
     pub(crate) menu_order: Vec<String>,
+    /// The order of the context menus' rows, their lines and the icon row, as arranged in
+    /// Settings › Context menu (`menu_layout.rs` tokens), empty while the menus are as built.
+    /// Unknown tokens are ignored and entries it doesn't mention keep their built-in place, so
+    /// files from other versions still load (#1431, #823).
+    pub(crate) menu_layout: Vec<String>,
     /// Windows commands pinned to the main menu from "More options" (`explorer_menu::pin_key` keys, in pin order).
     pub(crate) menu_pinned: Vec<String>,
+    /// The user's own commands (`custom_commands.rs`), in the order the menus have them.
+    pub(crate) commands: Vec<crate::custom_commands::CustomCommand>,
     /// Where each pinned command comes from, learned from the menus seen
     /// (`shell::MenuHandler::owner`): an extension's class id, `verb:<verb>` for a
     /// registry command, `command:{CLSID}` for a packaged app's, `-` for none of those (left to
     /// the whole Windows menu). Empty: learned by an older version, learned again. Lets a pinned
     /// command show before the whole Windows menu is read (#129, #278).
     pub(crate) menu_pin_owners: std::collections::BTreeMap<String, String>,
+    /// Pinned commands, by pin key: the canonical verb of the row that was pinned. Two programs
+    /// may name a command alike; this tells them apart when the menu's order changes (#2445).
+    pub(crate) menu_pin_verbs: std::collections::BTreeMap<String, String>,
     /// Packaged apps' pinned commands (`command:{CLSID}` owners): the item kinds they are for,
     /// from the app's manifest and the menus they were seen in (`item_kind` in
     /// `platform/src/windows/menu_parts.rs`).
@@ -1200,7 +1434,8 @@ pub(crate) struct Settings {
     /// Extensions' pinned commands, by pin key: the item kinds (`item_kind` in
     /// `platform/src/windows/menu_parts.rs`) the extension showed them for when last read. An
     /// extension decides for itself whether it adds an item, so its row is drawn ahead only where
-    /// it showed last time (#278).
+    /// it showed last time (#278). For a packaged app's command, the kinds its app registered it
+    /// for (`menu_pin_types`) where it wasn't there last time, each with a `!` before it.
     pub(crate) menu_pin_seen: std::collections::BTreeMap<String, Vec<String>>,
     /// "More options" has shown, once, the line saying its pins keep a command in the main menu.
     pub(crate) pin_hint_seen: bool,
@@ -1263,21 +1498,18 @@ pub(crate) struct Settings {
     pub(crate) onboarding_done: bool,
     /// What's new has shown, once, the entry offering the welcome page to someone who updated.
     pub(crate) onboarding_offered: bool,
-    /// The tabs of the window used last (the first of `session_windows`), which versions before
-    /// 0.7 read as the whole last session.
-    pub(crate) session: Session,
-    /// Every window open when Arke last quit, the one used last first, for "New windows open to:
-    /// Last tabs" (`session.rs`).
-    pub(crate) session_windows: Vec<SessionWindow>,
-    /// Last window position and size.
-    pub(crate) window: Option<WindowPlace>,
-    /// Last position and size of the Properties window.
-    pub(crate) properties_window: Option<PropertiesPlace>,
+    // The recent folders, the last session's windows and the places of the windows are kept
+    // apart, in `session.json` (`session_state.rs`): they change with every folder opened.
     /// Keys this version doesn't know, such as a later version's settings: kept and written back
     /// as they were, so those settings survive going back to this version and forward again.
     /// Never holds [`HANDLED_KEYS`].
     #[serde(flatten)]
     pub(crate) other: serde_json::Map<String, serde_json::Value>,
+    /// The entries of the lists above this version can't read (a later version's, a slip in an
+    /// edit by hand), by setting, each with its place in the list: written back there as they were
+    /// ([`to_file`]).
+    #[serde(skip)]
+    pub(crate) kept: std::collections::BTreeMap<String, Vec<(usize, serde_json::Value)>>,
 }
 
 impl Default for Settings {
@@ -1289,11 +1521,12 @@ impl Default for Settings {
             favorites: None,
             quick_access_seen: None,
             recycle_pinned: true,
-            recent: Vec::new(),
             tab_layout: TabLayout::default(),
             tab_strip_place: TabStripPlace::default(),
             one_tab_per_folder: true,
+            double_click_closes_tab: false,
             new_tab: NewTabAction::default(),
+            new_tab_folder: None,
             last_tab: LastTabAction::default(),
             density: Density::default(),
             preview_pane: false,
@@ -1306,31 +1539,38 @@ impl Default for Settings {
             search_network_excluded: Vec::new(),
             search_skipped_drives: Vec::new(),
             search_excluded: Vec::new(),
+            search_defaults_added_back: Vec::new(),
             search_skip_build_dirs: false,
             search_history: true,
             remember_folders: true,
             remember_commands: true,
             home_recent_files: true,
-            net_places: Vec::new(),
+            home_hidden: Vec::new(),
+            home_folded: Vec::new(),
             net_places_removed: Vec::new(),
             remote_places: Vec::new(),
             insecure_http: Vec::new(),
             dav_redirects: std::collections::BTreeMap::new(),
             place_names: crate::place_names::Names::new(),
             favorite_names: crate::place_names::Names::new(),
+            favorite_icons: std::collections::BTreeMap::new(),
             favorite_files: Vec::new(),
+            favorite_groups: Vec::new(),
             theme: ThemeMode::default(),
             accent: Accent::default(),
             tint: Tint::default(),
             material: Material::default(),
             dark_shade: DarkShade::default(),
+            file_icons: FileIcons::default(),
             sidebar_collapsed: false,
             sidebar_peek: false,
             sidebar_follow: false,
             collapsed_sections: Vec::new(),
             hidden_sections: Vec::new(),
             hidden_places: Vec::new(),
+            place_order: Vec::new(),
             sidebar_order: Vec::new(),
+            sidebar_foot: None,
             pane_bar_order: Vec::new(),
             pane_bar_hidden: Vec::new(),
             nav_hidden: Vec::new(),
@@ -1338,6 +1578,8 @@ impl Default for Settings {
             nav_pane_bar: Vec::new(),
             layout_tip_seen: false,
             font: String::new(),
+            font_weight: 400,
+            text_size: None,
             background_image: None,
             background_opacity: 20,
             ui_scale: 100,
@@ -1345,9 +1587,15 @@ impl Default for Settings {
             sidebar_split: 0.,
             show_hidden: false,
             start_location: StartLocation::default(),
+            start_folder: None,
+            start_workspace: None,
             show_extensions: true,
             show_thumbnails: true,
-            network_thumbnails: false,
+            network_thumbnails: true,
+            status_marks: true,
+            tags: Vec::new(),
+            tags_on: true,
+            tag_names: false,
             sort_by: SortBy::default(),
             sort_descending: false,
             folders: FolderOrder::default(),
@@ -1376,11 +1624,13 @@ impl Default for Settings {
             show_protected: false,
             single_click: false,
             point_to_select: true,
+            archives_as_folders: false,
             full_dates: false,
             show_modified: true,
             show_created: false,
             column_widths: ColumnWidths::default(),
             preview_width: None,
+            preview_room: None,
             preview_split: None,
             preview_info_hidden: false,
             look_width: None,
@@ -1394,14 +1644,19 @@ impl Default for Settings {
             show_attributes: false,
             show_link_target: false,
             show_dimensions: false,
+            show_length: false,
+            show_bitrate: false,
             column_order: Vec::new(),
             decimal_sizes: false,
             kb_sizes: false,
             tray_icon: true,
             menu_hidden: Vec::new(),
             menu_order: Vec::new(),
+            menu_layout: Vec::new(),
             menu_pinned: Vec::new(),
+            commands: Vec::new(),
             menu_pin_owners: std::collections::BTreeMap::new(),
+            menu_pin_verbs: std::collections::BTreeMap::new(),
             menu_pin_types: std::collections::BTreeMap::new(),
             menu_pin_seen: std::collections::BTreeMap::new(),
             pin_hint_seen: false,
@@ -1425,23 +1680,22 @@ impl Default for Settings {
             show_checkboxes: false,
             status_chip: true,
             group_rows: false,
+            group_by: None,
+            group_folders_own: false,
             details_tree: false,
             autostart: false,
             start_menu: false,
             start_menu_offered: false,
             onboarding_done: false,
             onboarding_offered: false,
-            session: Session::default(),
-            session_windows: Vec::new(),
-            window: None,
-            properties_window: None,
             other: serde_json::Map::new(),
+            kept: std::collections::BTreeMap::new(),
         }
     }
 }
 
 /// Max entries in the sidebar Network section.
-const NET_PLACES_MAX: usize = 6;
+pub(crate) const NET_PLACES_MAX: usize = 6;
 /// Most removed shares remembered; the oldest removal is forgotten first.
 const NET_PLACES_REMOVED_MAX: usize = 100;
 
@@ -1456,47 +1710,18 @@ impl Settings {
         .with_always_first(self.folders == FolderOrder::AlwaysFirst)
     }
 
-    pub(crate) fn remember(&mut self, path: &Path) {
-        if !self.remember_folders || self.recent.first().map(PathBuf::as_path) == Some(path) {
-            return;
+    /// The grouping of a folder that has none of its own (#1748, #1749). Off, the column is
+    /// left out: it only counts while grouped.
+    pub(crate) fn default_grouping(&self) -> Grouping {
+        Grouping {
+            on: self.group_rows,
+            by: self
+                .group_rows
+                .then_some(self.group_by)
+                .flatten()
+                .map(SortBy::column),
+            folders_own: self.group_folders_own,
         }
-        self.recent.retain(|p| p != path);
-        self.recent.insert(0, path.to_path_buf());
-        self.recent.truncate(RECENT_MAX);
-    }
-
-    /// Records the share root of a network location that was opened. Only real SMB servers: WSL
-    /// distros and localhost already have their own place under This PC.
-    pub(crate) fn remember_share(&mut self, path: &Path) {
-        if !self.remember_folders || arke_core::net::server_of(path).is_none() {
-            return;
-        }
-        let Some(share) = arke_core::net::share_root(path) else {
-            return;
-        };
-        if self.net_places.first() == Some(&share)
-            || self
-                .net_places_removed
-                .iter()
-                .any(|p| arke_core::path::same(p, &share))
-        {
-            return;
-        }
-        self.net_places
-            .retain(|p| !arke_core::path::same(p, &share));
-        self.net_places.insert(0, share);
-        self.net_places.truncate(NET_PLACES_MAX);
-    }
-
-    /// Drops the copies of a share a file saved by 0.11.1 holds (the same share in another letter
-    /// case or with a trailing separator), keeping the newest, and the ones the user removed.
-    fn dedupe_net_places(&mut self) {
-        let removed = &self.net_places_removed;
-        let mut seen = std::collections::HashSet::new();
-        self.net_places.retain(|p| {
-            let key = arke_core::path::key(p);
-            !removed.iter().any(|r| arke_core::path::key(r) == key) && seen.insert(key)
-        });
     }
 
     /// A share typed in the path bar: no longer removed, so opening it lists it again. Only
@@ -1508,10 +1733,10 @@ impl Settings {
         }
     }
 
-    /// Takes a share out of the Network list for good: visiting it later does not add it again,
-    /// unless it is typed in the path bar (`unforget_share`).
+    /// Keeps a share out of the Network list for good (the list itself is the session's,
+    /// [`SettingsStore::forget_share`] takes it out of both): visiting it later does not add it
+    /// again, unless it is typed in the path bar (`unforget_share`).
     pub(crate) fn forget_share(&mut self, share: &Path) {
-        self.net_places.retain(|p| !arke_core::path::same(p, share));
         if !self
             .net_places_removed
             .iter()
@@ -1603,14 +1828,51 @@ impl Settings {
         folders.take(FAVORITES_MAX).cloned().collect()
     }
 
-    /// Where a favorite moved to place `to` of [`Self::home_favorites`] goes.
-    pub(crate) fn home_slot(&self, to: usize) -> PinSlot {
+    /// Where the favorite at `path`, moved to place `to` of [`Self::home_favorites`], goes: into
+    /// the group of the one there, which Home doesn't show.
+    pub(crate) fn home_slot(&self, path: &Path, to: usize) -> PinSlot {
         if !self.favorites_in_list() {
             return PinSlot::Tile(to);
         }
         let mut folders =
             (0..self.pinned.len()).filter(|&ix| !self.is_favorite_file(&self.pinned[ix]));
-        PinSlot::List(folders.nth(to).unwrap_or(self.pinned.len()))
+        let Some(ix) = folders.nth(to) else {
+            return PinSlot::List(self.pinned.len());
+        };
+        let from = self.pinned.iter().position(|p| p == path);
+        // Taken out of a zone before, it leaves the places in this one as they are, so it goes
+        // behind the one there to stand where it was put.
+        let zone = |ix| self.row_slot(ix, false).group();
+        let behind = from.is_some_and(|from| from < ix && zone(from) != zone(ix));
+        self.row_slot(ix, behind)
+    }
+
+    /// What is known of the commands pinned to the menu.
+    pub(crate) fn known_pins(&self) -> KnownPins {
+        KnownPins {
+            owners: self.menu_pin_owners.clone(),
+            verbs: self.menu_pin_verbs.clone(),
+            types: self.menu_pin_types.clone(),
+            seen: self.menu_pin_seen.clone(),
+        }
+    }
+
+    pub(crate) fn set_known_pins(&mut self, known: KnownPins) {
+        self.menu_pin_owners = known.owners;
+        self.menu_pin_verbs = known.verbs;
+        self.menu_pin_types = known.types;
+        self.menu_pin_seen = known.seen;
+    }
+
+    /// Forgets what was learned of the command `key`, unpinned from the menu.
+    pub(crate) fn forget_pin(&mut self, key: &str) {
+        self.menu_pin_seen.remove(key);
+        self.menu_pin_verbs.remove(key);
+        if let Some(owner) = self.menu_pin_owners.remove(key)
+            && !self.menu_pin_owners.values().any(|o| *o == owner)
+        {
+            self.menu_pin_types.remove(&owner);
+        }
     }
 
     /// Whether the folder is pinned, on the tiles or in the list.
@@ -1626,7 +1888,7 @@ impl Settings {
             return PinPlace::Already;
         }
         if self.favorites_in_list() {
-            self.pinned.push(path.to_path_buf());
+            self.add_row(path);
             return PinPlace::AsList;
         }
         let mut tiles = self.tiles(places);
@@ -1635,50 +1897,52 @@ impl Settings {
             self.favorites = Some(tiles);
             PinPlace::Tiles
         } else {
-            self.pinned.push(path.to_path_buf());
+            self.add_row(path);
             PinPlace::List
         }
     }
 
     /// Drags a pinned folder to `slot`: reorders within an area, moves across areas.
-    /// Dropping a list entry on full tiles swaps it with that tile (the displaced tile takes its list slot).
+    /// Dropping a list entry on full tiles swaps it with that tile (the displaced tile takes its
+    /// list slot, but none in a group, which only takes what is put there).
     pub(crate) fn place_pin(&mut self, path: &Path, slot: PinSlot, places: &[crate::shell::Place]) {
         // A file stays in the list (#348).
         if matches!(slot, PinSlot::Tile(_)) && self.is_favorite_file(path) {
             return;
         }
         let mut tiles = self.tiles(places);
-        let mut list = self.pinned.clone();
         let in_tiles = tiles.iter().position(|p| p == path);
-        let in_list = list.iter().position(|p| p == path);
-        match (slot, in_tiles, in_list) {
-            (PinSlot::Tile(to), Some(from), _) => {
+        match (slot, in_tiles) {
+            (PinSlot::Tile(to), Some(from)) => {
                 let moved = tiles.remove(from);
                 tiles.insert(to.min(tiles.len()), moved);
             }
-            (PinSlot::Tile(to), None, Some(from)) => {
-                let moved = list.remove(from);
+            (PinSlot::Tile(to), None) => {
+                // Unpinned folders cannot be added by dragging.
+                let Some(from) = self.take_row(path) else {
+                    return;
+                };
+                let moved = path.to_path_buf();
                 if tiles.len() >= FAVORITES_MAX {
                     let to = to.min(tiles.len() - 1);
                     let bumped = std::mem::replace(&mut tiles[to], moved);
-                    list.insert(from, bumped);
+                    let from = from.group().map_or(from, |_| PinSlot::List(0));
+                    self.insert_row(bumped, from);
                 } else {
                     tiles.insert(to.min(tiles.len()), moved);
                 }
             }
-            (PinSlot::List(to), _, Some(from)) => {
-                let moved = list.remove(from);
-                list.insert(to.min(list.len()), moved);
+            (PinSlot::List(_) | PinSlot::Group { .. }, _) => {
+                if self.take_row(path).is_none() {
+                    let Some(from) = in_tiles else {
+                        return;
+                    };
+                    tiles.remove(from);
+                }
+                self.insert_row(path.to_path_buf(), slot);
             }
-            (PinSlot::List(to), Some(from), None) => {
-                let moved = tiles.remove(from);
-                list.insert(to.min(list.len()), moved);
-            }
-            // Unpinned folders cannot be added by dragging.
-            _ => return,
         }
         self.favorites = Some(tiles);
-        self.pinned = list;
     }
 
     /// Puts a folder in at `slot`, an insertion point (a tile or list index, past the end means
@@ -1694,55 +1958,111 @@ impl Settings {
         // A file stays where it is in the list (#348): a tile is a folder's.
         if matches!(slot, PinSlot::Tile(_))
             && self.is_favorite_file(path)
-            && let Some(at) = self.pinned.iter().position(|p| p == path)
+            && let Some(at) = self.listed_slot(path)
         {
-            return PinSlot::List(at);
+            return at;
         }
         let mut tiles = self.tiles(places);
-        let mut list = self.pinned.clone();
-        // Takes the folder out of `items`; `at` counted with it still there.
-        let take = |items: &mut Vec<PathBuf>, at: usize| -> usize {
-            match items.iter().position(|p| p == path) {
-                Some(from) => {
-                    items.remove(from);
-                    if from < at { at - 1 } else { at }
-                }
-                None => at,
-            }
-        };
-        let landed = match slot {
-            PinSlot::Tile(at) => {
-                let at = take(&mut tiles, at).min(tiles.len());
-                list.retain(|p| p != path);
+        let tile = tiles.iter().position(|p| p == path);
+        tiles.retain(|p| p != path);
+        // `at` counted with the folder still there, at `from`.
+        let without = |at: usize, from: usize| if from < at { at - 1 } else { at };
+        let landed = match (slot, self.take_row(path)) {
+            (PinSlot::Tile(at), _) => {
+                let at = tile.map_or(at, |from| without(at, from)).min(tiles.len());
                 tiles.insert(at, path.to_path_buf());
                 if tiles.len() > FAVORITES_MAX
                     && let Some(last) = tiles.iter().rposition(|p| p != path)
                 {
-                    list.insert(0, tiles.remove(last));
+                    self.insert_row(tiles.remove(last), PinSlot::List(0));
                 }
                 PinSlot::Tile(tiles.iter().position(|p| p == path).unwrap_or(at))
             }
-            PinSlot::List(at) => {
-                let at = take(&mut list, at).min(list.len());
-                tiles.retain(|p| p != path);
-                list.insert(at, path.to_path_buf());
-                PinSlot::List(at)
+            (PinSlot::List(at), Some(PinSlot::List(from))) => {
+                self.insert_row(path.to_path_buf(), PinSlot::List(without(at, from)))
             }
+            (
+                PinSlot::Group { group, at },
+                Some(PinSlot::Group {
+                    group: was,
+                    at: from,
+                }),
+            ) if group == was => {
+                let at = without(at, from);
+                self.insert_row(path.to_path_buf(), PinSlot::Group { group, at })
+            }
+            (slot, _) => self.insert_row(path.to_path_buf(), slot),
         };
         self.favorites = Some(tiles);
-        self.pinned = list;
         landed
     }
 
-    /// Unpins, from the tiles or the list. The name the user gave it goes with it.
+    /// Puts dragged `items` (each with whether it is a folder) in at `slot`, in their order
+    /// ([`Self::insert_pin`]). A file has no tile (#348): at the tiles it goes to the end of the
+    /// list, as from its menu ([`Self::pin_file`]).
+    pub(crate) fn insert_pins(
+        &mut self,
+        items: &[(PathBuf, bool)],
+        slot: PinSlot,
+        places: &[crate::shell::Place],
+    ) {
+        let mut at = slot;
+        for (path, folder) in items {
+            if !folder {
+                if matches!(at, PinSlot::Tile(_)) {
+                    self.pin_file(path);
+                    continue;
+                }
+                if !self.is_favorite_file(path) {
+                    self.favorite_files.push(path.clone());
+                }
+            }
+            let landed = self.insert_pin(path, at, places);
+            // A file that stayed in its group doesn't take the ones after it there.
+            if landed.group().is_none() || landed.group() == at.group() {
+                at = landed.after();
+            }
+        }
+    }
+
+    /// Unpins, from the tiles or the list. The name and the icon the user gave it go with it.
     pub(crate) fn unpin(&mut self, path: &Path, places: &[crate::shell::Place]) {
         let tiles = self.tiles(places);
         if tiles.iter().any(|p| p == path) {
             self.favorites = Some(tiles.into_iter().filter(|p| p != path).collect());
         }
-        self.pinned.retain(|p| p != path);
+        self.take_row(path);
         self.favorite_files.retain(|p| p != path);
         self.favorite_names.remove(&crate::place_names::key(path));
+        self.set_favorite_icon(path, None);
+    }
+
+    /// The picture the user chose as the icon of the favorite at `path` (#1205).
+    pub(crate) fn favorite_icon(&self, path: &Path) -> Option<&Path> {
+        if self.favorite_icons.is_empty() {
+            return None;
+        }
+        self.favorite_icons
+            .get(&crate::place_names::key(path))
+            .map(PathBuf::as_path)
+    }
+
+    /// What the icon of the favorite at `path` is made from.
+    pub(crate) fn favorite_look<'a>(&self, path: &'a Path) -> crate::media::Favorite<'a> {
+        crate::media::Favorite {
+            path,
+            file: self.is_favorite_file(path),
+            chose: self.favorite_icon(path).map(Path::to_path_buf),
+        }
+    }
+
+    /// Gives a favorite an icon of its own; `None` brings back the one it has without.
+    pub(crate) fn set_favorite_icon(&mut self, path: &Path, picture: Option<PathBuf>) {
+        let key = crate::place_names::key(path);
+        match picture {
+            Some(picture) => self.favorite_icons.insert(key, picture),
+            None => self.favorite_icons.remove(&key),
+        };
     }
 
     /// [`Self::unpin`], returning what [`Self::put_back_favorite`] puts back. `None` when `path`
@@ -1753,13 +2073,12 @@ impl Settings {
         places: &[crate::shell::Place],
     ) -> Option<RemovedFavorite> {
         let tile = self.tiles(places).iter().position(|p| p == path);
-        let row = || self.pinned.iter().position(|p| p == path);
         let removed = RemovedFavorite {
-            slot: tile
-                .map(PinSlot::Tile)
-                .or_else(|| row().map(PinSlot::List))?,
+            slot: tile.map(PinSlot::Tile).or_else(|| self.listed_slot(path))?,
+            group: self.favorite_group(path).cloned(),
             path: path.to_path_buf(),
             name: self.favorite_name(path).map(str::to_owned),
+            icon: self.favorite_icon(path).map(Path::to_path_buf),
             file: self.is_favorite_file(path),
             default_tiles: self.favorites.is_none(),
         };
@@ -1779,7 +2098,16 @@ impl Settings {
         if removed.file && !self.is_favorite_file(&removed.path) {
             self.favorite_files.push(removed.path.clone());
         }
-        self.insert_pin(&removed.path, removed.slot, places);
+        let slot = match (removed.slot, &removed.group) {
+            (PinSlot::Group { at, .. }, Some(was)) => self
+                .group_without(was, &removed.path)
+                .map_or(PinSlot::List(usize::MAX), |group| PinSlot::Group {
+                    group,
+                    at,
+                }),
+            (slot, _) => slot,
+        };
+        self.insert_pin(&removed.path, slot, places);
         if removed.default_tiles {
             let tiles = self.favorites.take();
             if tiles.as_ref() != Some(&self.tiles(places)) {
@@ -1790,6 +2118,7 @@ impl Settings {
             self.favorite_names
                 .insert(crate::place_names::key(&removed.path), name);
         }
+        self.set_favorite_icon(&removed.path, removed.icon.clone());
     }
 
     /// Pins or unpins. Returns where the pin went, or `None` when unpinned.
@@ -1813,8 +2142,8 @@ impl Settings {
             return;
         }
         self.favorites = Some(tiles.into_iter().filter(|p| p != path).collect());
-        self.pinned.retain(|p| p != path);
-        self.pinned.insert(0, path.to_path_buf());
+        self.take_row(path);
+        self.insert_row(path.to_path_buf(), PinSlot::List(0));
     }
 
     /// Moves a list entry to the last tile. Returns `false` and does nothing if the tiles are full.
@@ -1827,7 +2156,7 @@ impl Settings {
         if tiles.len() >= FAVORITES_MAX || self.is_favorite_file(path) {
             return false;
         }
-        self.pinned.retain(|p| p != path);
+        self.take_row(path);
         tiles.push(path.to_path_buf());
         self.favorites = Some(tiles);
         true
@@ -1841,7 +2170,8 @@ impl Settings {
     }
 
     /// "Show all as list": the tiles go to the top of the list, in their order; picked again, the
-    /// first of the list go back to the tiles, as many as they hold. Names and order are kept.
+    /// first of the list go back to the tiles, as many as they hold. Names and order are kept, and
+    /// so are the groups: only the ungrouped ones go.
     pub(crate) fn set_favorites_in_list(&mut self, list: bool, places: &[crate::shell::Place]) {
         let mut tiles = self.tiles(places);
         if list {
@@ -1852,9 +2182,10 @@ impl Settings {
         } else {
             // Files stay in the list: a tile is a folder's.
             let mut room = FAVORITES_MAX.saturating_sub(tiles.len());
+            let mut ungrouped = 0..self.ungrouped();
             let files = &self.favorite_files;
             self.pinned.retain(|p| {
-                if room == 0 || files.contains(p) {
+                if ungrouped.next().is_none() || room == 0 || files.contains(p) {
                     return true;
                 }
                 room -= 1;
@@ -1863,6 +2194,13 @@ impl Settings {
             });
             self.favorites = Some(tiles);
         }
+    }
+
+    /// Whether [`Self::set_favorites_in_list`] has a row to put on the tiles again: a folder that
+    /// is in no group.
+    pub(crate) fn has_row_for_tiles(&self) -> bool {
+        let ungrouped = self.pinned.iter().take(self.ungrouped());
+        ungrouped.into_iter().any(|p| !self.is_favorite_file(p))
     }
 
     /// Whether the favorite at `path` is a file (#348).
@@ -1875,7 +2213,7 @@ impl Settings {
         if self.pinned.iter().any(|p| p == path) {
             return PinPlace::Already;
         }
-        self.pinned.push(path.to_path_buf());
+        self.add_row(path);
         if !self.is_favorite_file(path) {
             self.favorite_files.push(path.to_path_buf());
         }
@@ -1883,12 +2221,24 @@ impl Settings {
     }
 
     /// Arke renamed items: the favorites that are one of them, or inside one, go on to the new
-    /// path, in their place and with the names they were given. Where the new path is a favorite
-    /// already (of an item long gone), one stays.
+    /// path, in their place and with the names and icons they were given. Where the new path is a
+    /// favorite already (of an item long gone), one stays. A picture chosen as an icon is
+    /// followed too.
     pub(crate) fn follow_renames(&mut self, renames: &crate::workspace::Renames) {
         use crate::place_names::key;
-        let mut names = Vec::new();
+        for picture in self.favorite_icons.values_mut() {
+            if let Some(new) = renames.rebased(picture) {
+                *picture = new;
+            }
+        }
+        let (mut names, mut icons) = (Vec::new(), Vec::new());
         let mut moved = false;
+        let members = self.favorite_groups.iter_mut().flat_map(|g| &mut g.items);
+        for path in members {
+            if let Some(new) = renames.rebased(path) {
+                *path = new;
+            }
+        }
         let tiles = self.favorites.iter_mut().flatten();
         for path in tiles.chain(&mut self.pinned) {
             let Some(new) = renames.rebased(path) else {
@@ -1896,6 +2246,9 @@ impl Settings {
             };
             if let Some(name) = self.favorite_names.remove(&key(path)) {
                 names.push((key(&new), name));
+            }
+            if let Some(icon) = self.favorite_icons.remove(&key(path)) {
+                icons.push((key(&new), icon));
             }
             *path = new;
             moved = true;
@@ -1910,16 +2263,22 @@ impl Settings {
         }
         // Put back once all are read: one may take the name another gave up.
         self.favorite_names.extend(names);
+        self.favorite_icons.extend(icons);
         let mut seen = std::collections::HashSet::new();
         if let Some(tiles) = &mut self.favorites {
             tiles.retain(|path| seen.insert(key(path)));
         }
         self.pinned.retain(|path| seen.insert(key(path)));
+        self.tidy_favorite_groups();
     }
 }
 
 pub(crate) struct SettingsStore {
     pub(crate) settings: Settings,
+    /// The recent folders, the last session's windows and the windows' places, kept in their own
+    /// file (`session_state.rs`): read with the settings, but never written with them, and
+    /// changing them notifies no one.
+    pub(crate) state: SessionKeeper,
     /// The settings file has been read; defaults are used until then.
     pub(crate) loaded: bool,
     /// Last folder before the previous exit (first recent entry at load time), for "Open at last location".
@@ -1927,12 +2286,71 @@ pub(crate) struct SettingsStore {
     /// There was no settings file at startup: Arke runs for the first time with this profile.
     pub(crate) first_run: bool,
     path: Option<PathBuf>,
+    /// Asks for another try at once at reading the file, while it can't be read.
+    again: Option<flume::Sender<()>>,
+    /// The file couldn't be read for some time, so no change is saved: the windows say so until it
+    /// is read or the note is closed (`workspace/welcome.rs`).
+    pub(crate) unsaved_note: bool,
     save_task: Option<Task<()>>,
     /// Changes made so far; each write says which change it holds (see [`save_change`]).
     changes: u64,
-    /// The newest change written to the file so far (see [`save_change`]).
-    written: Arc<parking_lot::Mutex<u64>>,
+    /// What the file holds so far (see [`save_change`]).
+    written: Arc<parking_lot::Mutex<Written>>,
     _quit: Option<Subscription>,
+    /// The system going to sleep saves the session ([`crate::session_state::save_soon`]).
+    _sleep: Option<Subscription>,
+}
+
+/// What writing the settings has to know of the file.
+#[derive(Default)]
+struct Written {
+    /// The newest change in it.
+    change: u64,
+    /// See [`json_store::Loaded::uncopied`].
+    uncopied: bool,
+}
+
+/// What the settings-load thread hands over.
+struct LoadedFiles {
+    settings: Settings,
+    /// There was no settings file: a first run.
+    first_run: bool,
+    /// See [`json_store::Loaded::uncopied`].
+    uncopied: bool,
+    state: crate::session_state::Loaded,
+}
+
+/// Reads the settings file and the session file at startup, off the UI thread, by the rules of
+/// `json_store.rs`: an error is a file that can't be read now, to be tried again. The settings
+/// don't wait for the session's for `long`. A settings file that still held the session state (an
+/// older version's) is written again without it once the session file has it.
+fn read_files_at_start(path: &Path, long: bool) -> std::io::Result<LoadedFiles> {
+    let bytes = json_store::bytes(path)?;
+    let session_path = crate::session_state::path_beside(path);
+    let session = match json_store::bytes(&session_path) {
+        Err(err) if !long => return Err(err),
+        session => session,
+    };
+    let read = json_store::understood(path, bytes.as_deref(), |bytes| {
+        parse_noting(bytes, path).map(|(settings, unread)| Parsed {
+            value: settings,
+            whole: unread.is_empty(),
+        })
+    });
+    let state = crate::session_state::from_contents(&session_path, session, bytes.as_deref());
+    if state.moved_out_of_settings
+        && !read.uncopied
+        && let Err(err) = save(path, &read.value)
+    {
+        // The settings file keeps it: the next start finds it there and moves it again.
+        log::warn!("failed to write settings {}: {err}", path.display());
+    }
+    Ok(LoadedFiles {
+        settings: read.value,
+        first_run: read.first,
+        uncopied: read.uncopied,
+        state,
+    })
 }
 
 pub(crate) struct GlobalSettings(pub(crate) Entity<SettingsStore>);
@@ -1947,48 +2365,65 @@ impl SettingsStore {
         #[cfg(test)]
         store.update(cx, |s, _| s.settings.pin_hint_seen = true);
         if let Some(path) = path {
-            let (tx, rx) = flume::bounded::<(Settings, bool)>(1);
-            let spawned = std::thread::Builder::new()
-                .name("settings-load".into())
-                .spawn(move || {
-                    // No file (first run) still has to report "loaded" with defaults, otherwise nothing is saved until the next launch.
-                    let _ = tx.send(read_at_start(&path));
-                });
-            if spawned.is_ok() {
-                // Wait briefly. The UI thread does not touch the file, it only waits for the background result.
-                if let Ok((loaded, first_run)) = rx.recv_timeout(STARTUP_WAIT) {
-                    store.update(cx, |store, cx| {
-                        store.first_run = first_run;
-                        store.merge_loaded(loaded, cx);
-                    });
-                    return store;
-                }
-                let weak = store.downgrade();
-                cx.spawn(async move |cx| {
-                    if let Ok((loaded, first_run)) = rx.recv_async().await {
-                        let _ = weak.update(cx, |store, cx| {
-                            store.first_run = first_run;
-                            store.merge_loaded(loaded, cx);
-                        });
-                    }
-                })
-                .detach();
-            }
+            // No file (first run) still has to report "loaded" with defaults, otherwise nothing is
+            // saved until the next launch.
+            let reading = json_store::read_on_thread("settings-load", move |long| {
+                read_files_at_start(&path, long)
+            });
+            let again = reading.again();
+            store.update(cx, |store, _| store.again = Some(again));
+            // Waits for the first window's devices (`startup_wait.rs`), no longer: if the file
+            // arrives in time the first window opens with the saved size, tabs and language;
+            // otherwise defaults are used and the file is applied when it arrives (e.g. %APPDATA%
+            // on a slow network). The UI thread does not touch the file, it only waits for the
+            // background result.
+            reading.follow(&store, true, Self::reading_went, cx);
         }
         store
     }
 
+    /// How reading the files goes: they were read, or can't be for now.
+    fn reading_went(&mut self, step: Step<LoadedFiles>, cx: &mut Context<Self>) {
+        match step {
+            Step::Read(files) => self.merge_loaded(files, cx),
+            Step::Unreadable => {
+                self.unsaved_note = true;
+                cx.notify();
+            }
+        }
+    }
+
+    /// Tries a file that couldn't be read again now.
+    pub(crate) fn read_again(&self) {
+        if let Some(again) = &self.again {
+            // Full: it is asked for already.
+            let _ = again.try_send(());
+        }
+    }
+
     /// The global settings on `path`, at the defaults until the file is read.
     fn unread(path: Option<PathBuf>, cx: &mut App) -> Entity<Self> {
+        let state = SessionKeeper::new(path.as_deref().map(crate::session_state::path_beside));
+        if path.is_some() {
+            // A panic about to end the process saves what changed of the session.
+            let keeper = state.clone();
+            crate::crashlog::on_panic(move || keeper.save_after_panic());
+        }
         let store = cx.new(|cx| Self {
             settings: Settings::default(),
+            state,
             loaded: false,
             last_session_folder: None,
             first_run: false,
             _quit: path
                 .is_some()
                 .then(|| cx.on_app_quit(Self::save_before_quit)),
+            _sleep: path
+                .is_some()
+                .then(|| cx.on_system_sleep(crate::session_state::save_soon)),
             path,
+            again: None,
+            unsaved_note: false,
             save_task: None,
             changes: 0,
             written: Arc::default(),
@@ -2007,8 +2442,9 @@ impl SettingsStore {
     /// The file read at last for [`Self::reading_slowly`].
     #[cfg(test)]
     pub(crate) fn finish_reading(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let loaded = load(path).unwrap_or_default();
-        self.merge_loaded(loaded, cx);
+        let mut files = read_files_at_start(path, true).unwrap();
+        files.first_run = self.first_run;
+        self.merge_loaded(files, cx);
     }
 
     /// Global settings. Creates a memory-only copy when not initialized (unit tests).
@@ -2024,18 +2460,29 @@ impl SettingsStore {
         cx.try_global::<GlobalSettings>().map(|g| g.0.clone())
     }
 
-    /// Applies the loaded file, keeping folders visited in the few milliseconds since startup, and
-    /// writes it if that added any.
-    fn merge_loaded(&mut self, mut loaded: Settings, cx: &mut Context<Self>) {
+    /// Applies the loaded files, keeping folders visited in the few milliseconds since startup
+    /// (saved with the session, at its next save), and writes the settings if this start changed
+    /// them.
+    fn merge_loaded(&mut self, files: LoadedFiles, cx: &mut Context<Self>) {
+        let LoadedFiles {
+            settings: mut loaded,
+            first_run,
+            uncopied,
+            state,
+        } = files;
         self.loaded = true;
-        self.last_session_folder = loaded.recent.first().cloned();
+        self.first_run = first_run;
+        self.again = None;
+        self.unsaved_note = false;
+        self.written.lock().uncopied = uncopied;
+        self.last_session_folder = state.state.recent.first().cloned();
+        self.state.set_loaded(state, loaded.remember_folders);
+        self.state
+            .change_if(|st| st.tidy_shares(&loaded.net_places_removed));
         let file = loaded.clone();
         // What this start found out about RedirectionGuard, written like any change.
         loaded.redirection_guard_by_policy =
             crate::platform::sys::remembered_redirection_policy(loaded.redirection_guard_by_policy);
-        for path in self.settings.recent.iter().rev() {
-            loaded.remember(path);
-        }
         let merged = loaded != file;
         self.settings = loaded;
         cx.notify();
@@ -2044,16 +2491,23 @@ impl SettingsStore {
         }
     }
 
+    /// Whether the file was read; until then the settings are the defaults.
+    pub(crate) const fn is_loaded(&self) -> bool {
+        self.loaded
+    }
+
     /// Pretends the settings file was read (tests use memory-only settings).
     #[cfg(test)]
     pub(crate) fn mark_loaded(&mut self, cx: &mut Context<Self>) {
         self.loaded = true;
+        self.state.mark_loaded();
         cx.notify();
     }
 
     /// Changes settings: applies now, writes the file in the background shortly after. Until the
     /// file is read only memory changes: a write then would replace the user's settings with the
-    /// defaults (the folders visited meanwhile are kept by [`Self::merge_loaded`]).
+    /// defaults. The session state (recent folders, windows) changes through [`Self::state`]
+    /// instead, which writes nothing and notifies no one.
     pub(crate) fn update(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let before = self.settings.clone();
         f(&mut self.settings);
@@ -2063,7 +2517,33 @@ impl SettingsStore {
         cx.notify();
         if self.loaded {
             self.schedule_save(cx);
+        } else {
+            self.read_again();
         }
+    }
+
+    /// A network location was opened: its share goes first in the Network list, in the session
+    /// state (written with the session, not now). What draws the list or follows it (the sidebar,
+    /// Home, global search's auto mode) is notified when it changed, which is only when another
+    /// share than the one used last is opened.
+    pub(crate) fn remember_share(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let on = self.settings.remember_folders;
+        let removed = &self.settings.net_places_removed;
+        if self
+            .state
+            .change_if(|st| st.remember_share(path, on, removed))
+        {
+            cx.notify();
+        }
+    }
+
+    /// Takes a share out of the Network list for good: out of the list (the session's) and into
+    /// the removed ones (a setting, written as any).
+    pub(crate) fn forget_share(&mut self, share: &Path, cx: &mut Context<Self>) {
+        if self.state.change_if(|st| st.forget_share(share)) {
+            cx.notify();
+        }
+        self.update(|st| st.forget_share(share), cx);
     }
 
     /// Writes the settings shortly, as one write with any change that follows.
@@ -2088,9 +2568,10 @@ impl SettingsStore {
         self.save_task = Some(task);
     }
 
-    /// Quitting (the notification area's Quit, the last window closing) within the write delay of
-    /// a change, such as a window closed just before: write it now instead of losing it. Nothing
-    /// before the file is read, which would write the defaults.
+    /// Quitting (the notification area's Quit, the last window closing, Windows ending the
+    /// session) within the write delay of a change, such as a window closed just before: write it
+    /// now instead of losing it. Nothing before the file is read, which would write the defaults.
+    /// The session is written too, when it changed since it was last.
     fn save_before_quit(&mut self, cx: &mut Context<Self>) -> impl Future<Output = ()> + use<> {
         let pending = self
             .path
@@ -2099,26 +2580,36 @@ impl SettingsStore {
             .map(|path| (path, self.settings.clone(), self.changes));
         let written = Arc::clone(&self.written);
         let background = cx.background_executor().clone();
+        let state = self.state.clone();
         async move {
+            let session = background.spawn(async move { state.save_blocking() });
             if let Some((path, settings, change)) = pending {
                 background
                     .spawn(async move { save_change(&path, &settings, change, &written) })
                     .await;
             }
+            session.await;
         }
     }
 }
 
 /// Writes the settings as of change number `change`, unless a newer change is already written
 /// (`written`): a write of an older one that finishes later is skipped, so the write at quit is
-/// never overwritten by one that started before it.
-fn save_change(path: &Path, settings: &Settings, change: u64, written: &parking_lot::Mutex<u64>) {
+/// never overwritten by one that started before it. One that fails is written with the next change,
+/// or at quit.
+fn save_change(
+    path: &Path,
+    settings: &Settings,
+    change: u64,
+    written: &parking_lot::Mutex<Written>,
+) {
     let mut written = written.lock();
-    if change <= *written {
+    if change <= written.change {
         return;
     }
-    match save(path, settings) {
-        Ok(()) => *written = change,
+    let saved = json_store::copy_first(path, &mut written.uncopied);
+    match saved.and_then(|()| save(path, settings)) {
+        Ok(()) => written.change = change,
         Err(err) => log::warn!("failed to write settings {}: {err}", path.display()),
     }
 }
@@ -2131,20 +2622,29 @@ pub(crate) fn default_path() -> Option<PathBuf> {
 /// Turns "Open folders in Arke" off in the settings file (for `--restore-explorer`, which runs
 /// without the UI). A missing file counts as off; an unreadable one is left untouched.
 pub(crate) fn turn_off_takeover(path: &Path) -> bool {
-    if !path.exists() {
-        return true;
-    }
-    let Some(mut settings) = load(path) else {
+    let bytes = match json_store::bytes(path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return true,
+        Err(_) => return false,
+    };
+    let Some((mut settings, unread)) = parse_noting(&bytes, path) else {
         return false;
     };
     if !settings.open_folders_in_arke {
         return true;
     }
     settings.open_folders_in_arke = false;
+    // What can't be read of it isn't in what is written.
+    if !unread.is_empty() && json_store::keep_aside(path).is_err() {
+        return false;
+    }
+    // The write leaves out what an older version kept of the session in the file: it goes to
+    // the session file first, as at a start.
+    crate::session_state::read_at_start(&crate::session_state::path_beside(path), Some(&bytes));
     save(path, &settings).is_ok()
 }
 
-/// The "Win+E and the File Explorer icon open Arke too" switch, read straight from the settings
+/// The "Win+E opens Arke too" switch, read straight from the settings
 /// file before anything else starts (the folder handler deciding where Home goes). Off when the
 /// file is missing or unreadable; nothing is written.
 pub(crate) fn home_opens_arke() -> bool {
@@ -2173,63 +2673,25 @@ fn switch(bytes: &[u8], key: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn load(path: &Path) -> Option<Settings> {
+/// The settings in the file at `path`; `None` when it is missing or can't be read. Not for the UI
+/// thread.
+pub(crate) fn load(path: &Path) -> Option<Settings> {
     let bytes = std::fs::read(path).ok()?;
     parse_settings(&bytes, path)
 }
 
-/// Reads the settings file at startup, off the UI thread: the settings, and whether there was no
-/// file (a first run). A file that is there but can't be read is not a first run: defaults are
-/// used, as before, but the file is copied aside first ([`keep_unreadable`]), since the next change
-/// saves the defaults over it. This runs once per start, so a start makes at most one copy.
-fn read_at_start(path: &Path) -> (Settings, bool) {
-    if let Some(settings) = load(path) {
-        return (settings, false);
-    }
-    if !path.exists() {
-        return (Settings::default(), true);
-    }
-    keep_unreadable(path);
-    (Settings::default(), false)
-}
-
-/// Copies a settings file this version can't read (broken JSON, not an object, a field of a type
-/// it doesn't expect) to `settings.json.unreadable-<unix seconds>` beside it: it holds the user's
-/// settings, perhaps a later version's, and the defaults used instead are saved over it at the
-/// next change. Returns where the copy went.
-fn keep_unreadable(path: &Path) -> Option<PathBuf> {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    let mut name = path.file_name()?.to_os_string();
-    name.push(format!(".unreadable-{secs}"));
-    let copy = path.with_file_name(name);
-    match std::fs::copy(path, &copy) {
-        Ok(_) => {
-            log::warn!(
-                "settings file {} can't be read, using defaults; it was copied to {}",
-                path.display(),
-                copy.display()
-            );
-            Some(copy)
-        }
-        Err(err) => {
-            log::error!(
-                "settings file {} can't be read, using defaults; copying it to {} failed: {err}",
-                path.display(),
-                copy.display()
-            );
-            None
-        }
-    }
-}
-
-/// Parses the settings file. Strips a leading BOM first: Notepad and PowerShell add one for UTF-8 and
-/// serde_json rejects it, which would fall back to defaults and overwrite the user's settings on next save.
+/// Parses the settings file ([`parse_noting`]).
 fn parse_settings(bytes: &[u8], path: &Path) -> Option<Settings> {
+    parse_noting(bytes, path).map(|(settings, _)| settings)
+}
+
+/// Parses the settings file: the settings, and the keys of the ones that can't be read. Strips a
+/// leading BOM first: Notepad and PowerShell add one for UTF-8 and serde_json rejects it, which
+/// would fall back to defaults and overwrite the user's settings on next save.
+fn parse_noting(bytes: &[u8], path: &Path) -> Option<(Settings, Vec<String>)> {
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
-    match decode(bytes) {
-        Ok(settings) => Some(settings),
+    match decode_noting(bytes) {
+        Ok(read) => Some(read),
         Err(err) => {
             // A broken file must not stop startup: keep it for the user and use defaults.
             log::warn!(
@@ -2244,42 +2706,68 @@ fn parse_settings(bytes: &[u8], path: &Path) -> Option<Settings> {
 /// Schema version of the settings file, written in it as `version`. A file without one is version
 /// 0: written by 0.11.0 or earlier, or by any version that doesn't know the key and so drops it.
 /// Raising it means adding the step to [`MIGRATIONS`].
-const SETTINGS_VERSION: u32 = 2;
+const SETTINGS_VERSION: u32 = 4;
 
 /// The migrations, in order: `MIGRATIONS[n]` brings a version-n file to version n + 1. Each gets
 /// the file's bytes (without a BOM) for keys that are no longer fields.
-const MIGRATIONS: [fn(&mut Settings, &[u8]); SETTINGS_VERSION as usize] =
-    [Settings::migrate_to_1, Settings::migrate_to_2];
+const MIGRATIONS: [fn(&mut Settings, &[u8]); SETTINGS_VERSION as usize] = [
+    Settings::migrate_to_1,
+    Settings::migrate_to_2,
+    Settings::migrate_to_3,
+    Settings::migrate_to_4,
+];
 
 /// Reads a settings file's contents (without a BOM): the fields, leniently, then the migrations
 /// from the file's version up to this one. Shared by the settings file and imported backups.
 fn decode(bytes: &[u8]) -> serde_json::Result<Settings> {
-    let mut settings: Settings = serde_json::from_slice(bytes)?;
+    decode_noting(bytes).map(|(settings, _)| settings)
+}
+
+/// [`decode`], and the keys of the settings that can't be read.
+fn decode_noting(bytes: &[u8]) -> serde_json::Result<(Settings, Vec<String>)> {
+    let (mut settings, unread) = read::from_slice(bytes)?;
     // Not a migration: every version writes Acrylic this way, for 0.10's sake.
     settings.read_backdrop(bytes);
-    settings.dedupe_net_places();
+    settings.keep_folders_opening(bytes);
     let from = usize::try_from(settings.version).unwrap_or(usize::MAX);
     for migrate in MIGRATIONS.iter().skip(from) {
         migrate(&mut settings, bytes);
     }
+    settings.check_favorite_groups();
     // A file from a later version (a higher number) loads as this version understands it and
     // keeps its number when saved here, so that version doesn't run its migrations again on
     // settings it already migrated (its own are kept in `other`). The fields this version knows
     // are written as it understands them: a later version's migration must not change what an
     // existing key means, only move it to a new key.
     settings.version = settings.version.max(SETTINGS_VERSION);
-    Ok(settings)
+    Ok((settings, unread))
 }
 
 fn save(path: &Path, settings: &Settings) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+    let value = to_file(settings).map_err(std::io::Error::other)?;
+    json_store::write(path, &value)
+}
+
+/// The settings as a file holds them, with the list entries this version can't read back in their
+/// places ([`Settings::kept`]) and in a form 0.10 can read.
+fn to_file(settings: &Settings) -> serde_json::Result<serde_json::Value> {
+    let mut value = serde_json::to_value(settings)?;
+    if let Some(object) = value.as_object_mut() {
+        for (key, kept) in &settings.kept {
+            // Some lists aren't written while they are empty.
+            let list = object
+                .entry(key.as_str())
+                .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+            // Not a list any more: the setting is back at its default, without entries.
+            if let serde_json::Value::Array(list) = list {
+                for (at, entry) in kept {
+                    list.insert((*at).min(list.len()), entry.clone());
+                }
+            }
+        }
     }
-    let mut value = serde_json::to_value(settings).map_err(std::io::Error::other)?;
     downgrade_material(&mut value);
-    let json = serde_json::to_vec_pretty(&value).map_err(std::io::Error::other)?;
-    let tmp = path.with_extension("json.tmp");
-    arke_core::fs::replace_file(path, &tmp, json)
+    Ok(value)
 }
 
 /// "Open folders from other apps in a tab" before 0.7 (see [`Settings::migrate_single_window`]).
@@ -2318,10 +2806,9 @@ impl Settings {
     /// Version 0 to 1: the conversions every file got when files had no version (0.11.0 and
     /// earlier), unchanged, so such a file loads as before.
     fn migrate_to_1(&mut self, bytes: &[u8]) {
-        // Older versions also remembered WSL paths as network shares.
-        self.net_places
-            .retain(|p| arke_core::net::server_of(p).is_some());
-        self.migrate_session();
+        // The one window's tabs of before 0.7 become the last session, and the WSL paths older
+        // versions remembered as network shares are left out, where the session is read now
+        // (`session_state.rs`).
         self.migrate_single_window(bytes);
         self.migrate_this_pc_collapsed(bytes);
         self.migrate_pin_owners(bytes);
@@ -2358,15 +2845,27 @@ impl Settings {
         }
     }
 
-    /// Settings from before 0.7 kept one window's tabs (`session`) and the last placement: they
-    /// become the one window of the last session.
-    fn migrate_session(&mut self) {
-        if self.session_windows.is_empty() && !self.session.tabs.is_empty() {
-            self.session_windows = vec![SessionWindow {
-                session: self.session.clone(),
-                place: self.window.clone(),
-            }];
+    /// Version 2 to 3: the order of Arke's own entries (`menu_order`) becomes the layout of the
+    /// whole menu (`menu_layout`, #1431), which draws the menus as before: the same order, and
+    /// the lines where Settings' preview of a folder's menu had them. `menu_order` stays as it
+    /// was, for the versions that read it. "Compress" turned off took "Extract here" with it, which
+    /// is an entry of its own now, and stays off.
+    fn migrate_to_3(&mut self, _bytes: &[u8]) {
+        if self.menu_layout.is_empty() {
+            self.menu_layout = crate::menu_layout::from_old_order(&self.menu_order);
         }
+        let off = |key: &str| self.menu_hidden.iter().any(|k| k == key);
+        if off("archive") && !off("extract") {
+            self.menu_hidden.push("extract".to_owned());
+        }
+    }
+
+    /// Version 3 to 4: thumbnails on network locations are on by default (#1606), and a file
+    /// written while they were off, by choice or not, has them switched on once. After this the
+    /// file is of version 4, so turning them off stays; an older version reads the same switch and
+    /// keeps the number, so it doesn't switch them on again when the file comes back to this one.
+    fn migrate_to_4(&mut self, _bytes: &[u8]) {
+        self.network_thumbnails = true;
     }
 
     /// "Open folders from other apps in a tab" (`open_external_in_tab`, before 0.7) became single
@@ -2397,6 +2896,19 @@ impl Settings {
         };
         if map.get(BACKDROP_KEY).and_then(serde_json::Value::as_str) == Some(BACKDROP_ACRYLIC) {
             self.material = Material::Acrylic;
+        }
+    }
+
+    /// Before 0.14.2 folders opened in Arke with "Keep running" off too, when a file had the two
+    /// that way; since then they need it. Such a file has it on, so they still open after the
+    /// update (#2542). Told by the file rather than by its version, which 0.14.2 didn't raise: in
+    /// one of its own the two are as the user left them.
+    fn keep_folders_opening(&mut self, bytes: &[u8]) {
+        if self.open_folders_in_arke
+            && !self.keep_running
+            && crate::session_state::in_old_settings(bytes)
+        {
+            self.keep_running = true;
         }
     }
 
@@ -2455,7 +2967,112 @@ impl Settings {
         if section == SidebarSection::RecycleBin {
             return !self.recycle_pinned;
         }
+        if section == SidebarSection::Home {
+            return !self.home_on();
+        }
         self.hidden_sections.contains(&section)
+    }
+
+    /// Whether folders other programs open go to Arke now: the choice, while Arke stays in the
+    /// background to answer them (#2233). With "Keep running" off the choice is kept as the user
+    /// made it, and the registration, the watcher and the hook stand down until it is back on.
+    /// Every part that acts on the choice asks here, none reads the two switches on its own.
+    pub(crate) fn folders_open_in_arke(&self) -> bool {
+        self.open_folders_in_arke && self.keep_running
+    }
+
+    /// Turns [`Self::folders_open_in_arke`] on or off, as every switch for it does. On keeps Arke
+    /// in the background as well, which it needs (#2542); off leaves that as it is.
+    pub(crate) const fn open_folders(&mut self, on: bool) {
+        self.open_folders_in_arke = on;
+        self.keep_running |= on;
+    }
+
+    /// Whether Win+E and the File Explorer icon go to Arke now: [`Self::folders_open_in_arke`] and
+    /// the choice of this one.
+    pub(crate) fn win_e_opens_arke_now(&self) -> bool {
+        self.folders_open_in_arke() && self.win_e_opens_arke
+    }
+
+    /// The folder a new window opens on when `start` names one, `last` being the last visited.
+    /// `None`: it names none, or there is none yet.
+    pub(crate) fn start_path(
+        &self,
+        start: StartLocation,
+        last: Option<&PathBuf>,
+    ) -> Option<PathBuf> {
+        match start {
+            StartLocation::LastFolder => last.cloned(),
+            StartLocation::Folder => self.start_folder.clone(),
+            StartLocation::Home | StartLocation::HomePage | StartLocation::LastSession => None,
+        }
+    }
+
+    /// Whether there is a Home at all. Hidden in the sidebar, or with every part taken off it,
+    /// nothing opens it any more: what would opens the user folder instead.
+    pub(crate) fn home_on(&self) -> bool {
+        !self.hidden_sections.contains(&SidebarSection::Home)
+            && HomePart::ALL.iter().any(|&part| self.home_shows(part))
+    }
+
+    /// Whether the user took `part` off Home themselves: its own choice, not the sidebar's.
+    pub(crate) fn home_own_hidden(&self, part: HomePart) -> bool {
+        match part {
+            HomePart::Recent => !self.home_recent_files,
+            HomePart::Favorites | HomePart::Drives | HomePart::Network => {
+                self.home_hidden.iter().any(|k| k == part.key())
+            }
+        }
+    }
+
+    /// Takes `part` off Home, or puts it back; the sidebar's own hiding is left as it is.
+    pub(crate) fn set_home_own_hidden(&mut self, part: HomePart, hidden: bool) {
+        match part {
+            HomePart::Recent => self.home_recent_files = !hidden,
+            HomePart::Favorites | HomePart::Drives | HomePart::Network => {
+                self.home_hidden.retain(|k| k != part.key());
+                if hidden {
+                    self.home_hidden.push(part.key().to_owned());
+                }
+            }
+        }
+    }
+
+    /// Whether Home shows `part`: not taken off it, and for the favorites and the network, not
+    /// hidden in the sidebar either (#539, #584, #1551).
+    pub(crate) fn home_shows(&self, part: HomePart) -> bool {
+        let sidebar = match part {
+            HomePart::Favorites => Some(SidebarSection::Favorites),
+            HomePart::Network => Some(SidebarSection::Network),
+            HomePart::Drives | HomePart::Recent => None,
+        };
+        !self.home_own_hidden(part) && !sidebar.is_some_and(|s| self.is_hidden(s))
+    }
+
+    /// Shows or hides `part` on Home, as its switch in Settings does: showing one the sidebar
+    /// hides shows it there again, or the switch would be on with nothing on Home.
+    pub(crate) fn set_home_shows(&mut self, part: HomePart, shown: bool) {
+        self.set_home_own_hidden(part, !shown);
+        if shown {
+            match part {
+                HomePart::Favorites => self.set_hidden(SidebarSection::Favorites, false),
+                HomePart::Network => self.set_hidden(SidebarSection::Network, false),
+                HomePart::Drives | HomePart::Recent => {}
+            }
+        }
+    }
+
+    /// Whether `part` of Home is folded to its heading.
+    pub(crate) fn home_folded(&self, part: HomePart) -> bool {
+        self.home_folded.iter().any(|k| k == part.key())
+    }
+
+    /// Folds `part` of Home to its heading, or opens it again.
+    pub(crate) fn set_home_folded(&mut self, part: HomePart, folded: bool) {
+        self.home_folded.retain(|k| k != part.key());
+        if folded {
+            self.home_folded.push(part.key().to_owned());
+        }
     }
 
     /// Whether the place at `path` (a drive, a folder of This PC) was taken off the sidebar.
@@ -2488,55 +3105,43 @@ impl Settings {
             }
             _ => {}
         }
-    }
-
-    /// The windows of the last session that have something to restore, the one used last first;
-    /// at most [`RESTORED_WINDOWS_MAX`].
-    pub(crate) fn last_windows(&self) -> Vec<SessionWindow> {
-        self.session_windows
-            .iter()
-            .filter(|w| w.first_folder().is_some())
-            .take(RESTORED_WINDOWS_MAX)
-            .cloned()
-            .collect()
-    }
-
-    /// The pinned tabs of the last session's windows, in order: they come back at every start,
-    /// whatever the start location is, as in a browser (#298). A tab pinned in two windows on the
-    /// same folders comes back once, and none of them reopens Home over its folder.
-    pub(crate) fn last_pinned_tabs(&self) -> Session {
-        let mut tabs: Vec<SessionTab> = Vec::new();
-        for tab in self
-            .last_windows()
-            .iter()
-            .flat_map(|w| w.session.tabs.iter())
-            .filter(|t| t.pinned)
-        {
-            if !tabs.iter().any(|t| t.panes == tab.panes) {
-                tabs.push(SessionTab {
-                    home: false,
-                    page: None,
-                    ..tab.clone()
-                });
+        // Home turned on with no part left on it: all of them come back, or it would stay off.
+        if section == SidebarSection::Home && !hidden && !self.home_on() {
+            for part in HomePart::ALL {
+                self.set_home_own_hidden(part, false);
             }
         }
-        Session {
-            tabs,
-            active: 0,
-            workspace: None,
-            other: serde_json::Map::new(),
-        }
+    }
+
+    /// Whether auto mode adds `path` to global search: it is a network drive in `drives` or a recent
+    /// share (`shares`, the session's network list), and not on a WebDAV server (`unc` says where
+    /// a mapped drive points). Walking one of those whole gets the connection throttled and
+    /// dropped (#1592); the user can still add it by hand. The one place that decides what auto
+    /// mode covers.
+    pub(crate) fn auto_covers(
+        &self,
+        path: &Path,
+        drives: &[PathBuf],
+        shares: &[PathBuf],
+        unc: impl Fn(&Path) -> Option<PathBuf>,
+    ) -> bool {
+        self.search_network_auto
+            && (drives.iter().chain(shares).any(|p| p == path))
+            && !arke_core::net::is_webdav_location(path, unc)
     }
 
     /// Network locations global search actually indexes: user-added ones plus, when auto is on, network
-    /// drives `drives` and recent shares, minus exclusions.
-    pub(crate) fn searched_network(&self, drives: &[PathBuf]) -> Vec<PathBuf> {
+    /// drives `drives` and recent shares `shares` (see [`Self::auto_covers`]), minus exclusions.
+    pub(crate) fn searched_network(
+        &self,
+        drives: &[PathBuf],
+        shares: &[PathBuf],
+        unc: impl Fn(&Path) -> Option<PathBuf>,
+    ) -> Vec<PathBuf> {
         let mut out = self.search_network.clone();
-        if self.search_network_auto {
-            for p in drives.iter().chain(&self.net_places) {
-                if !out.contains(p) {
-                    out.push(p.clone());
-                }
+        for p in drives.iter().chain(shares) {
+            if !out.contains(p) && self.auto_covers(p, drives, shares, &unc) {
+                out.push(p.clone());
             }
         }
         out.retain(|p| !self.search_network_excluded.contains(p));
@@ -2594,41 +3199,149 @@ pub(crate) enum BackupError {
     Broken(#[source] serde_json::Error),
 }
 
+/// What imported settings would have Arke run that the user's own don't: only taken over once they
+/// were shown it and said so ([`Settings::offered_by`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Programs {
+    pub(crate) commands: Vec<crate::custom_commands::CustomCommand>,
+    pub(crate) external_copy: Option<String>,
+    /// The external preview program, and what it is sent as the selection moves.
+    pub(crate) external_preview: Option<(String, String)>,
+    /// Programs for "Open with".
+    pub(crate) open_with: Vec<PathBuf>,
+}
+
 /// Marker in exported files so import only accepts Arke settings, not arbitrary JSON.
 const EXPORT_MARK: &str = "arke_settings_export";
 
 impl Settings {
-    /// Strips per-machine, per-session state for export (tabs, window placement, recent folders).
+    /// Strips per-machine state for export. The tabs, window places and recent folders aren't
+    /// settings at all (`session_state.rs`), so neither exported nor imported.
     fn for_export(&self) -> Self {
         let mut out = self.clone();
-        out.session = Session::default();
-        out.session_windows.clear();
-        out.window = None;
-        out.recent.clear();
         out.redirection_guard_by_policy = false;
         out.taskbar_pins_id = None;
         out
     }
 
-    /// Applies imported settings while keeping this machine's tabs, window placement and recent folders.
+    /// Applies imported settings while keeping this machine's own. What would run a program stays
+    /// as it is too: the file's are only taken over when the user says so, having seen them
+    /// ([`Self::offered_by`], `settings_panel/backup.rs`).
     pub(crate) fn imported(&self, mut from: Self) -> Self {
-        from.session.clone_from(&self.session);
-        from.session_windows.clone_from(&self.session_windows);
-        from.window.clone_from(&self.window);
-        from.recent.clone_from(&self.recent);
+        let offered = self.offered_by(&from);
+        from.commands.clone_from(&self.commands);
+        from.open_with_extra.clone_from(&self.open_with_extra);
+        if offered.external_copy.is_some() {
+            from.external_copy.clone_from(&self.external_copy);
+        }
+        if offered.external_preview.is_some() {
+            from.external_preview.clone_from(&self.external_preview);
+            from.external_preview_switch
+                .clone_from(&self.external_preview_switch);
+        }
         from.redirection_guard_by_policy = self.redirection_guard_by_policy;
         from.taskbar_pins_id.clone_from(&self.taskbar_pins_id);
+        from.tags = self.with_tags_of(std::mem::take(&mut from.tags));
+        // The entries that can't be read belong to the lists that stay.
+        for key in ["commands", "open_with_extra", "tags"] {
+            from.kept.remove(key);
+            if let Some(own) = self.kept.get(key) {
+                from.kept.insert(key.to_owned(), own.clone());
+            }
+        }
         from
+    }
+
+    /// What of `from`, imported settings, runs a program and isn't here.
+    pub(crate) fn offered_by(&self, from: &Self) -> Programs {
+        let preview = |s: &Self| {
+            (
+                s.external_preview.clone(),
+                s.external_preview_switch.clone(),
+            )
+        };
+        // Without a program nothing is run: turned off as any setting is.
+        let some = |line: &str| !line.trim().is_empty();
+        Programs {
+            commands: (from.commands.iter())
+                .filter(|theirs| !self.commands.iter().any(|own| own.same_as(theirs)))
+                .cloned()
+                .collect(),
+            external_copy: Some(from.external_copy.clone())
+                .filter(|theirs| some(theirs) && *theirs != self.external_copy),
+            external_preview: Some(preview(from))
+                .filter(|theirs| some(&theirs.0) && *theirs != preview(self)),
+            open_with: (from.open_with_extra.iter())
+                .filter(|theirs| !self.open_with_extra.contains(theirs))
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// Takes over what an imported file offered, once the user said so.
+    pub(crate) fn take_programs(&mut self, offered: Programs) {
+        for mut command in offered.commands {
+            // Its own id keeps its shortcut and place in the menus from the file.
+            if self.commands.iter().any(|c| c.id == command.id) {
+                command.id = crate::custom_commands::new_id(&self.commands);
+            }
+            self.commands.push(command);
+        }
+        if let Some(line) = offered.external_copy {
+            self.external_copy = line;
+        }
+        if let Some((line, switch)) = offered.external_preview {
+            self.external_preview = line;
+            self.external_preview_switch = switch;
+        }
+        for program in offered.open_with {
+            if !self.open_with_extra.contains(&program) {
+                self.open_with_extra.push(program);
+            }
+        }
+    }
+
+    /// Undoes an import: the settings as they were `before` it, what runs programs too.
+    pub(crate) fn before_import(&self, before: Self) -> Self {
+        let own = before.clone();
+        Self {
+            commands: own.commands,
+            external_copy: own.external_copy,
+            external_preview: own.external_preview,
+            external_preview_switch: own.external_preview_switch,
+            open_with_extra: own.open_with_extra,
+            kept: own.kept,
+            ..self.imported(before)
+        }
+    }
+
+    /// This PC's tags with the `imported` ones: what is tagged here refers to them by number, and
+    /// the numbers of another PC are its own. One there is here too takes the imported color, the
+    /// others are added.
+    fn with_tags_of(&self, imported: Vec<arke_core::tags::Tag>) -> Vec<arke_core::tags::Tag> {
+        use arke_core::tags::{Tag, TagId, same_name};
+        let mut tags = self.tags.clone();
+        for new in imported {
+            if let Some(own) = tags.iter_mut().find(|own| same_name(&own.name, &new.name)) {
+                own.color = new.color;
+                continue;
+            }
+            let id = tags.iter().map(|tag| tag.id.0).max().map_or(1, |id| id + 1);
+            tags.push(Tag {
+                id: TagId(id),
+                ..new
+            });
+        }
+        tags
     }
 }
 
 /// Serializes settings for export (pure).
 pub(crate) fn export_json(settings: &Settings) -> Result<Vec<u8>, BackupError> {
-    let mut value = serde_json::to_value(settings.for_export()).map_err(BackupError::Serialize)?;
+    let mut value = to_file(&settings.for_export()).map_err(BackupError::Serialize)?;
     if let Some(object) = value.as_object_mut() {
         object.insert(EXPORT_MARK.into(), serde_json::Value::from(1));
     }
-    downgrade_material(&mut value);
     serde_json::to_vec_pretty(&value).map_err(BackupError::Serialize)
 }
 
@@ -2664,6 +3377,41 @@ mod tests {
         material: Material010,
     }
 
+    /// The language setting is written as it was when the languages were enum variants, for
+    /// every language of the list, and each name reads back as the same language; a name the
+    /// version doesn't know is an error, which the lenient read turns into the default.
+    #[test]
+    fn the_language_setting_keeps_its_names() {
+        let json = |language: Language| serde_json::to_value(language).unwrap();
+        assert_eq!(json(Language::System), "system");
+        for (code, name) in [
+            ("zh-TW", "zh_tw"),
+            ("zh-CN", "zh_cn"),
+            ("en", "en"),
+            ("ja", "ja"),
+            ("de", "de"),
+            ("es", "es"),
+            ("pt-BR", "pt_br"),
+            ("ru", "ru"),
+            ("fr", "fr"),
+            ("ko", "ko"),
+            ("th", "th"),
+        ] {
+            let language = Language::of(code).unwrap();
+            assert_eq!(json(language), name, "{code}");
+            assert_eq!(
+                serde_json::from_value::<Language>(json(language)).unwrap(),
+                language
+            );
+        }
+        for lang in arke_lang::LANGS {
+            let language = Language::Is(lang);
+            let back = serde_json::from_value::<Language>(json(language)).unwrap();
+            assert_eq!(back, language, "{}", lang.code);
+        }
+        assert!(serde_json::from_value::<Language>(serde_json::json!("klingon")).is_err());
+    }
+
     /// Global search network locations: user-added plus, when auto is on, network drives and recent shares,
     /// minus exclusions, without duplicates.
     #[test]
@@ -2671,16 +3419,48 @@ mod tests {
         let p = PathBuf::from;
         let mut s = Settings {
             search_network: vec![p(r"\\nas\manual")],
-            net_places: vec![p(r"\\nas\recent"), p(r"\\nas\manual")],
             search_network_excluded: vec![p(r"\\nas\recent")],
             ..Settings::default()
         };
+        let shares = [p(r"\\nas\recent"), p(r"\\nas\manual")];
         assert_eq!(
-            s.searched_network(&[p(r"X:\"), p(r"Y:\")]),
+            s.searched_network(&[p(r"X:\"), p(r"Y:\")], &shares, |_| None),
             [p(r"\\nas\manual"), p(r"X:\"), p(r"Y:\")]
         );
         s.search_network_auto = false;
-        assert_eq!(s.searched_network(&[p(r"X:\")]), [p(r"\\nas\manual")]);
+        assert_eq!(
+            s.searched_network(&[p(r"X:\")], &shares, |_| None),
+            [p(r"\\nas\manual")]
+        );
+    }
+
+    /// Auto mode leaves WebDAV locations out (mapped drives and recent shares alike), while one the
+    /// user added by hand is indexed as before (#1592).
+    #[test]
+    fn auto_mode_skips_webdav_locations() {
+        let p = PathBuf::from;
+        let dav_drive = p(r"W:\");
+        let unc = |path: &Path| {
+            (path == Path::new(r"W:\")).then(|| p(r"\\corp.sharepoint.com@SSL\DavWWWRoot\docs"))
+        };
+        let s = Settings {
+            search_network: vec![p(r"\\h@SSL\DavWWWRoot\mine")],
+            ..Settings::default()
+        };
+        let shares = [p(r"\\nas\recent"), p(r"\\h@SSL\DavWWWRoot\recent")];
+        let drives = [p(r"X:\"), dav_drive.clone()];
+        assert_eq!(
+            s.searched_network(&drives, &shares, unc),
+            [p(r"\\h@SSL\DavWWWRoot\mine"), p(r"X:\"), p(r"\\nas\recent")]
+        );
+        assert!(!s.auto_covers(&dav_drive, &drives, &shares, unc));
+        assert!(s.auto_covers(Path::new(r"X:\"), &drives, &shares, unc));
+        assert!(!s.auto_covers(
+            Path::new(r"\\h@SSL\DavWWWRoot\recent"),
+            &drives,
+            &shares,
+            unc
+        ));
     }
 
     /// A UTF-8 BOM from Notepad or PowerShell still loads instead of falling back to defaults,
@@ -2789,13 +3569,22 @@ mod tests {
         assert!(old.remember_folders && old.remember_commands && old.home_recent_files);
         assert!(old.search_history);
         let mut s = Settings::default();
-        s.remember(Path::new(r"C:\a"));
-        assert_eq!(s.recent, [PathBuf::from(r"C:\a")]);
+        let mut state = crate::session_state::SessionState::default();
+        state.remember(Path::new(r"C:\a"), s.remember_folders);
+        assert_eq!(state.recent, [PathBuf::from(r"C:\a")]);
         s.remember_folders = false;
-        s.remember(Path::new(r"C:\b"));
-        s.remember_share(Path::new(r"\\nas\share\x"));
-        assert_eq!(s.recent, [PathBuf::from(r"C:\a")], "nothing new while off");
-        assert!(s.net_places.is_empty());
+        state.remember(Path::new(r"C:\b"), s.remember_folders);
+        state.remember_share(
+            Path::new(r"\\nas\share\x"),
+            s.remember_folders,
+            &s.net_places_removed,
+        );
+        assert_eq!(
+            state.recent,
+            [PathBuf::from(r"C:\a")],
+            "nothing new while off"
+        );
+        assert!(state.net_places.is_empty());
         let off = parse_settings(
             br#"{"remember_folders": false, "home_recent_files": false}"#,
             Path::new("settings.json"),
@@ -2825,58 +3614,80 @@ mod tests {
     fn dark_shade_defaults_to_black() {
         let old = parse_settings(br#"{"theme": "dark"}"#, Path::new("settings.json")).unwrap();
         assert_eq!(old.dark_shade, DarkShade::Black);
-        let gray =
-            parse_settings(br#"{"dark_shade": "gray"}"#, Path::new("settings.json")).unwrap();
-        assert_eq!(gray.dark_shade, DarkShade::Gray);
+        for (written, shade) in [("gray", DarkShade::Gray), ("pure", DarkShade::Pure)] {
+            let file = format!(r#"{{"dark_shade": "{written}"}}"#);
+            let read = parse_settings(file.as_bytes(), Path::new("settings.json")).unwrap();
+            assert_eq!(read.dark_shade, shade);
+        }
     }
 
-    /// Settings from before 0.7 kept one window's tabs and the last placement: they become the one
-    /// window of the last session. A file with every window keeps them as they are.
+    /// The recent folders, the last session and the window places an older version kept in the
+    /// settings are no settings any more (`session_state.rs` moves them): not kept as unknown
+    /// keys, so a settings file written by this version never has them, and the other settings
+    /// of such a file read as before.
     #[test]
-    fn an_old_single_window_session_becomes_the_first_window() {
+    fn the_session_an_older_version_kept_is_no_part_of_the_settings() {
         let old = br#"{
+            "show_hidden": true,
+            "recent": ["C:\\a"],
+            "net_places": ["\\\\nas\\docs"],
+            "net_places_removed": ["\\\\nas\\old"],
             "session": {"tabs": [{"panes": ["C:\\a", "C:\\b"]}, {"panes": ["C:\\c"]}], "active": 1},
-            "window": {"x": 10, "y": 20, "width": 900, "height": 700}
+            "session_windows": [{"tabs": [{"panes": ["C:\\a"]}], "active": 0, "place": null}],
+            "window": {"x": 10, "y": 20, "width": 900, "height": 700},
+            "properties_window": {"x": 5, "y": 6, "width": 700},
+            "future_switch": true
         }"#;
         let s = parse_settings(old, Path::new("settings.json")).unwrap();
-        let windows = s.last_windows();
-        assert_eq!(windows.len(), 1);
-        assert_eq!(windows[0].session, s.session);
-        assert_eq!(windows[0].session.active, 1);
-        assert_eq!(windows[0].place, s.window);
-        assert_eq!(windows[0].first_folder(), Some(&PathBuf::from(r"C:\a")));
+        assert!(s.show_hidden);
+        assert_eq!(
+            s.net_places_removed,
+            [PathBuf::from(r"\\nas\old")],
+            "the shares removed stay a setting"
+        );
+        assert_eq!(
+            s.other.keys().collect::<Vec<_>>(),
+            ["future_switch"],
+            "only the later version's key is kept"
+        );
+        let text = String::from_utf8(serde_json::to_vec(&s).unwrap()).unwrap();
+        for key in crate::session_state::OLD_KEYS {
+            assert!(!text.contains(&format!("\"{key}\"")), "{key} in {text}");
+        }
+    }
 
-        let tab = |path: &str| SessionTab {
-            panes: vec![PathBuf::from(path)],
-            active_pane: 0,
-            ratio: 0.5,
-            pinned: false,
-            name: None,
-            synced: false,
-            home: false,
-            page: None,
-            expanded: Vec::new(),
-            other: serde_json::Map::new(),
-        };
-        let window = |path: &str| SessionWindow {
-            session: Session {
-                tabs: vec![tab(path)],
-                active: 0,
-                workspace: None,
-                other: serde_json::Map::new(),
-            },
-            place: None,
-        };
-        let new = Settings {
-            session: window(r"C:\front").session,
-            session_windows: vec![window(r"C:\front"), window(r"C:\behind")],
-            ..Settings::default()
-        };
-        let bytes = serde_json::to_vec(&new).unwrap();
-        let back = parse_settings(&bytes, Path::new("settings.json")).unwrap();
-        assert_eq!(back.session_windows, new.session_windows);
-        // Nothing to restore in an empty session.
-        assert!(Settings::default().last_windows().is_empty());
+    /// A start with an older version's settings file: its session goes to the session file, and
+    /// the settings file is written again without it, every setting kept.
+    #[test]
+    fn a_start_moves_the_session_out_of_an_older_settings_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(
+            &path,
+            br#"{"show_hidden": true, "recent": ["C:\\a", "C:\\b"],
+                "session_windows": [{"tabs": [{"panes": ["C:\\a"]}], "active": 0, "place": null}]}"#,
+        )
+        .unwrap();
+        let files = read_files_at_start(&path, false).unwrap();
+        let state = files.state;
+        assert!(!files.first_run && files.settings.show_hidden);
+        assert!(state.moved_out_of_settings);
+        assert_eq!(
+            state.state.recent,
+            [PathBuf::from(r"C:\a"), PathBuf::from(r"C:\b")]
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !text.contains("\"recent\"") && !text.contains("session_windows"),
+            "{text}"
+        );
+        assert!(load(&path).unwrap().show_hidden, "the settings stay");
+        let session = std::fs::read_to_string(crate::session_state::path_beside(&path)).unwrap();
+        assert!(session.contains(r"C:\\b"), "{session}");
+        // The next start finds nothing more to move, and the same session.
+        let again = read_files_at_start(&path, false).unwrap().state;
+        assert!(!again.moved_out_of_settings);
+        assert_eq!(again.state, state.state);
     }
 
     /// "Open folders from other apps in a tab" turned off before 0.7 keeps single window mode off.
@@ -3006,6 +3817,90 @@ mod tests {
         assert!(s.hidden_sections.is_empty());
     }
 
+    /// Each part of Home hides on its own (#1551): a file from before has none hidden and keeps
+    /// its recent files switch, what is hidden is written back, and the favorites and the
+    /// network stay hidden where the sidebar hides them.
+    #[test]
+    fn home_parts_hide_on_their_own() {
+        let read = |json: &[u8]| parse_settings(json, Path::new("settings.json")).unwrap();
+        let old = read(br#"{"home_recent_files": false}"#);
+        assert!(old.home_hidden.is_empty());
+        assert!(
+            old.home_own_hidden(HomePart::Recent),
+            "the old switch counts"
+        );
+        assert!(old.home_shows(HomePart::Drives));
+
+        let later = read(br#"{"home_hidden": ["drives", "someday", 3, "network"]}"#);
+        assert_eq!(later.home_hidden, ["drives", "someday", "network"]);
+        assert!(!later.home_shows(HomePart::Drives));
+        assert!(!later.home_shows(HomePart::Network));
+        assert!(later.home_shows(HomePart::Favorites));
+        let json = serde_json::to_string(&later).unwrap();
+        assert!(
+            json.contains(r#""home_hidden":["drives","someday","network"]"#),
+            "{json}"
+        );
+
+        let mut s = Settings::default();
+        for part in HomePart::ALL {
+            assert!(s.home_shows(part), "{part:?} is shown by default");
+        }
+        s.set_home_shows(HomePart::Favorites, false);
+        s.set_home_shows(HomePart::Favorites, false);
+        assert_eq!(s.home_hidden, ["favorites"], "once");
+        assert!(
+            !s.is_hidden(SidebarSection::Favorites),
+            "the sidebar keeps them"
+        );
+        s.set_home_shows(HomePart::Recent, false);
+        assert!(!s.home_recent_files && s.home_hidden == ["favorites"]);
+        s.set_home_shows(HomePart::Drives, false);
+        s.set_home_shows(HomePart::Network, false);
+        assert!(HomePart::ALL.iter().all(|&part| !s.home_shows(part)));
+        s.set_home_shows(HomePart::Drives, true);
+        assert!(s.home_shows(HomePart::Drives));
+
+        // The sidebar's hiding hides on Home too, and showing it there shows it in both.
+        let mut s = Settings::default();
+        s.set_hidden(SidebarSection::Network, true);
+        assert!(!s.home_shows(HomePart::Network));
+        assert!(!s.home_own_hidden(HomePart::Network));
+        s.set_home_shows(HomePart::Network, true);
+        assert!(s.home_shows(HomePart::Network));
+        assert!(!s.is_hidden(SidebarSection::Network));
+    }
+
+    /// Home is off while the sidebar hides it, and once no part is left on it. Turned off, it keeps
+    /// its parts as they were; turned on with none left, it has all of them.
+    #[test]
+    fn home_is_off_when_hidden_or_empty() {
+        let mut s = Settings::default();
+        assert!(s.home_on() && !s.is_hidden(SidebarSection::Home));
+        s.set_home_shows(HomePart::Drives, false);
+        s.set_hidden(SidebarSection::Home, true);
+        assert!(!s.home_on() && s.is_hidden(SidebarSection::Home));
+        s.set_hidden(SidebarSection::Home, false);
+        assert!(s.home_on());
+        assert_eq!(s.home_hidden, ["drives"], "the parts are as they were");
+
+        for part in HomePart::ALL {
+            assert!(s.home_on(), "before {part:?}");
+            s.set_home_shows(part, false);
+        }
+        assert!(!s.home_on() && s.is_hidden(SidebarSection::Home));
+        s.set_hidden(SidebarSection::Home, false);
+        assert!(HomePart::ALL.iter().all(|&part| s.home_shows(part)));
+
+        // What the sidebar hides stays hidden there.
+        s.set_hidden(SidebarSection::Network, true);
+        for part in HomePart::ALL {
+            s.set_home_shows(part, false);
+        }
+        s.set_hidden(SidebarSection::Home, false);
+        assert!(s.home_on() && s.is_hidden(SidebarSection::Network));
+    }
+
     /// A file with both the old switch and single window mode (an older Arke ran after 0.7 and
     /// kept the key it knew) is read, not replaced by the defaults; the new key wins.
     #[test]
@@ -3030,20 +3925,130 @@ mod tests {
         let tmp_dir = tempfile::tempdir().unwrap();
         let dir = tmp_dir.path().to_path_buf();
         let path = dir.join("settings.json");
-        let written = parking_lot::Mutex::new(0);
-        let with_recent = |p: &str| Settings {
-            recent: vec![PathBuf::from(p)],
+        let written = parking_lot::Mutex::new(Written::default());
+        let with_pin = |p: &str| Settings {
+            pinned: vec![PathBuf::from(p)],
             ..Settings::default()
         };
-        save_change(&path, &with_recent(r"C:\new"), 2, &written);
-        save_change(&path, &with_recent(r"C:\old"), 1, &written);
-        assert_eq!(load(&path).unwrap().recent, [PathBuf::from(r"C:\new")]);
+        save_change(&path, &with_pin(r"C:\new"), 2, &written);
+        save_change(&path, &with_pin(r"C:\old"), 1, &written);
+        assert_eq!(load(&path).unwrap().pinned, [PathBuf::from(r"C:\new")]);
         // The same change again is no newer either.
-        save_change(&path, &with_recent(r"C:\again"), 2, &written);
-        assert_eq!(load(&path).unwrap().recent, [PathBuf::from(r"C:\new")]);
-        save_change(&path, &with_recent(r"C:\newer"), 3, &written);
-        assert_eq!(load(&path).unwrap().recent, [PathBuf::from(r"C:\newer")]);
-        assert_eq!(*written.lock(), 3);
+        save_change(&path, &with_pin(r"C:\again"), 2, &written);
+        assert_eq!(load(&path).unwrap().pinned, [PathBuf::from(r"C:\new")]);
+        save_change(&path, &with_pin(r"C:\newer"), 3, &written);
+        assert_eq!(load(&path).unwrap().pinned, [PathBuf::from(r"C:\newer")]);
+        assert_eq!(written.lock().change, 3);
+    }
+
+    /// A settings file, or the session beside it, that another program holds is no first run and
+    /// no broken file: reading it is an error, to be tried again. The settings don't wait for the
+    /// session's for long.
+    #[test]
+    fn a_file_that_cant_be_read_now_is_not_a_first_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let session = crate::session_state::path_beside(&path);
+        // A folder in a file's place can be read as little as a file that is held.
+        std::fs::create_dir(&path).unwrap();
+        assert!(read_files_at_start(&path, false).is_err());
+        assert!(read_files_at_start(&path, true).is_err());
+        assert!(!turn_off_takeover(&path));
+        std::fs::remove_dir(&path).unwrap();
+
+        std::fs::write(&path, br#"{"show_hidden": true}"#).unwrap();
+        std::fs::create_dir(&session).unwrap();
+        assert!(read_files_at_start(&path, false).is_err());
+        let files = read_files_at_start(&path, true).unwrap();
+        assert!(files.settings.show_hidden && !files.first_run);
+        let in_folder = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(in_folder, 2, "nothing copied, nothing written");
+    }
+
+    /// A settings file that isn't understood and can't be copied aside isn't written over until
+    /// it is.
+    #[test]
+    fn a_broken_file_is_copied_before_the_first_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let written = parking_lot::Mutex::new(Written {
+            change: 0,
+            uncopied: true,
+        });
+        // A folder can't be copied as a file.
+        std::fs::create_dir(&path).unwrap();
+        save_change(&path, &Settings::default(), 1, &written);
+        assert!(path.is_dir() && written.lock().change == 0);
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, b"{ broken").unwrap();
+        save_change(&path, &Settings::default(), 1, &written);
+        assert!(load(&path).is_some() && written.lock().change == 1);
+        let copy = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|p| p.to_string_lossy().contains(".unreadable-"))
+            .unwrap();
+        assert_eq!(std::fs::read(copy).unwrap(), b"{ broken");
+    }
+
+    /// Entries of a list this version can't read are written back in their places, commands and
+    /// names of sections too, also into a backup; the entries around them are read. A list that
+    /// isn't one is what the file is copied aside for.
+    #[test]
+    fn list_entries_that_cant_be_read_are_kept() {
+        let file = serde_json::json!({
+            "version": SETTINGS_VERSION,
+            "pinned": ["D:\\a", {"path": "D:\\b", "color": "red"}, "D:\\c"],
+            "favorites": [7, "D:\\tile"],
+            "favorite_groups": ["Work"],
+            "hidden_sections": ["shelf", "someday"],
+            "menu_hidden": [3, "open"],
+            "commands": [
+                {"id": "1", "name": "One", "run": "a.exe {file}", "icon": "star"},
+                {"id": "2", "name": "Two", "run": {"later": "b.exe"}},
+            ],
+        });
+        let (mut settings, unread) =
+            parse_noting(file.to_string().as_bytes(), Path::new("settings.json")).unwrap();
+        assert!(unread.is_empty(), "{unread:?}");
+        assert_eq!(
+            settings.pinned,
+            [PathBuf::from(r"D:\a"), PathBuf::from(r"D:\c")]
+        );
+        assert_eq!(settings.menu_hidden, ["open"]);
+        assert_eq!(settings.commands.len(), 1);
+
+        let lists = [
+            "pinned",
+            "favorites",
+            "favorite_groups",
+            "hidden_sections",
+            "menu_hidden",
+        ];
+        let written = to_file(&settings).unwrap();
+        for key in lists {
+            assert_eq!(written[key], file[key], "{key}");
+        }
+        assert_eq!(written["commands"][0]["icon"], "star");
+        assert_eq!(written["commands"][1], file["commands"][1]);
+        let backup: serde_json::Value =
+            serde_json::from_slice(&export_json(&settings).unwrap()).unwrap();
+        assert_eq!(backup["pinned"], file["pinned"]);
+
+        // Fewer entries around it now, and tiles back at the defaults.
+        settings.pinned.clear();
+        settings.favorites = None;
+        let written = to_file(&settings).unwrap();
+        assert_eq!(
+            written["pinned"],
+            serde_json::json!([{"path": "D:\\b", "color": "red"}])
+        );
+        assert!(written["favorites"].is_null());
+
+        let odd = br#"{"pinned": "D:\\a", "commands": {}, "nav_hidden": 3, "show_hidden": true}"#;
+        let (odd, unread) = parse_noting(odd, Path::new("settings.json")).unwrap();
+        assert!(odd.show_hidden && odd.pinned.is_empty() && odd.commands.is_empty());
+        assert_eq!(unread.len(), 3, "{unread:?}");
     }
 
     /// Settings saved before the Recycle Bin moved into the pinned list keep it pinned.
@@ -3078,55 +4083,36 @@ mod tests {
 
     #[test]
     fn export_and_import_round_trip() {
-        let mut mine = Settings {
+        let mine = Settings {
             density: Density::Compact,
             show_hidden: true,
-            recent: vec![PathBuf::from(r"C:\work")],
+            taskbar_pins_id: Some("mine".into()),
             ..Settings::default()
         };
-        mine.session.tabs.push(SessionTab {
-            panes: vec![PathBuf::from(r"C:\tab")],
-            active_pane: 0,
-            ratio: 0.5,
-            pinned: false,
-            name: None,
-            synced: false,
-            home: false,
-            page: None,
-            expanded: Vec::new(),
-            other: serde_json::Map::new(),
-        });
-        mine.session_windows.push(SessionWindow {
-            session: mine.session.clone(),
-            place: None,
-        });
         let bytes = export_json(&mine).unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
         assert!(text.contains(EXPORT_MARK));
-        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(
-            value["recent"],
-            serde_json::json!([]),
-            "recent folders are not exported"
-        );
-        assert_eq!(
-            value["session"]["tabs"],
-            serde_json::json!([]),
-            "tabs are not exported"
-        );
-        assert_eq!(value["session_windows"], serde_json::json!([]));
+        // The recent folders and tabs aren't settings: never in an export.
+        for key in crate::session_state::OLD_KEYS {
+            assert!(!text.contains(&format!("\"{key}\"")), "{key} in {text}");
+        }
         let back = parse_export(&bytes).unwrap();
         assert_eq!(back.density, Density::Compact);
         assert!(back.show_hidden);
-        assert!(back.session.tabs.is_empty() && back.recent.is_empty());
+        assert_eq!(back.taskbar_pins_id, None, "per machine");
+        // A backup an older version made has them: they are left out.
+        let old = br#"{"tab_layout": "top", "density": "compact", "recent": ["C:\\work"],
+            "session_windows": [{"tabs": [{"panes": ["C:\\tab"]}], "active": 0, "place": null}]}"#;
+        let old = parse_export(old).unwrap();
+        assert!(old.other.is_empty(), "{:?}", old.other);
 
         let other = Settings {
-            recent: vec![PathBuf::from(r"D:\other")],
+            taskbar_pins_id: Some("other".into()),
             ..Settings::default()
         };
         let applied = other.imported(back);
         assert_eq!(applied.density, Density::Compact);
-        assert_eq!(applied.recent, vec![PathBuf::from(r"D:\other")]);
+        assert_eq!(applied.taskbar_pins_id.as_deref(), Some("other"));
 
         assert!(matches!(
             parse_export(b"{\"name\": \"package\"}"),
@@ -3137,6 +4123,38 @@ mod tests {
             Err(BackupError::NotJson(_))
         ));
         assert!(matches!(parse_export(b"[1, 2]"), Err(BackupError::NotArke)));
+    }
+
+    /// What an imported file would run is named in full before any of it is taken over: not what is
+    /// here already, nor an entry this version can't read.
+    #[test]
+    fn an_import_offers_what_runs_programs() {
+        let theirs = Settings {
+            external_copy: "copy.exe {sources}".into(),
+            external_preview: "look.exe {file}".into(),
+            external_preview_switch: "Go|{file}".into(),
+            open_with_extra: vec!["a.exe".into(), "b.exe".into()],
+            kept: [("commands".to_owned(), vec![(0, 5.into())])].into(),
+            ..Settings::default()
+        };
+        let mine = Settings {
+            external_copy: "copy.exe {sources}".into(),
+            open_with_extra: vec!["a.exe".into()],
+            ..Settings::default()
+        };
+        let offered = mine.offered_by(&theirs);
+        let expected = Programs {
+            external_preview: Some(("look.exe {file}".into(), "Go|{file}".into())),
+            open_with: vec!["b.exe".into()],
+            ..Programs::default()
+        };
+        assert_eq!(offered, expected);
+        let mut applied = mine.imported(theirs.clone());
+        assert_eq!(applied, mine, "nothing of theirs is run");
+        applied.take_programs(offered);
+        assert_eq!(applied.offered_by(&theirs), Programs::default());
+        assert_eq!(applied.before_import(mine.clone()), mine);
+        assert_eq!(mine.offered_by(&Settings::default()), Programs::default());
     }
 
     /// Pinning fills the tiles first, then the list. Unpinning works from either. Entries can move
@@ -3255,6 +4273,40 @@ mod tests {
         s.put_back_favorite(&removed, &[]);
         assert_eq!(s.pinned, [p("notes.txt")]);
         assert!(s.is_favorite_file(&p("notes.txt")), "still a file");
+    }
+
+    /// Folders and programs dragged in together go in where they are let go, in their order; at
+    /// the tiles the programs go to the end of the list, once (#1444).
+    #[test]
+    fn dragged_programs_go_in_the_list() {
+        let p = |n: &str| PathBuf::from(format!(r"D:\{n}"));
+        let mut s = Settings {
+            favorites: Some(vec![p("a")]),
+            pinned: vec![p("b"), p("c")],
+            ..Settings::default()
+        };
+        let items = [(p("tool.exe"), false), (p("d"), true), (p("e.lnk"), false)];
+        s.insert_pins(&items, PinSlot::List(1), &[]);
+        assert_eq!(
+            s.pinned,
+            [p("b"), p("tool.exe"), p("d"), p("e.lnk"), p("c")]
+        );
+        assert_eq!(s.favorite_files, [p("tool.exe"), p("e.lnk")]);
+        let items = [(p("x.exe"), false), (p("f"), true), (p("e.lnk"), false)];
+        s.insert_pins(&items, PinSlot::Tile(0), &[]);
+        assert_eq!(s.favorites, Some(vec![p("f"), p("a")]));
+        assert_eq!(
+            s.pinned,
+            [
+                p("b"),
+                p("tool.exe"),
+                p("d"),
+                p("e.lnk"),
+                p("c"),
+                p("x.exe")
+            ]
+        );
+        assert_eq!(s.favorite_files, [p("tool.exe"), p("e.lnk"), p("x.exe")]);
     }
 
     /// A place taken off the sidebar on its own is known in any letter case, once, and comes
@@ -3407,6 +4459,42 @@ mod tests {
         assert_eq!(load(&path).unwrap().material, Material::Solid);
     }
 
+    /// `--restore-explorer` flips only that switch in the file.
+    #[test]
+    fn restoring_explorer_flips_only_its_switch() {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let path = tmp_dir.path().join("settings.json");
+        std::fs::write(
+            &path,
+            br#"{"pinned":["D:\\x"],"open_folders_in_arke":true}"#,
+        )
+        .unwrap();
+        assert!(turn_off_takeover(&path));
+        let off = load(&path).unwrap();
+        assert!(!off.open_folders_in_arke);
+        assert_eq!(off.pinned, [PathBuf::from(r"D:\x")], "other settings stay");
+        // An older version's file: its recent folders go to the session file, not away.
+        std::fs::write(
+            &path,
+            br#"{"recent":["C:\\kept"],"open_folders_in_arke":true}"#,
+        )
+        .unwrap();
+        assert!(turn_off_takeover(&path));
+        let session = crate::session_state::path_beside(&path);
+        assert!(
+            std::fs::read_to_string(&session)
+                .unwrap()
+                .contains(r"C:\\kept")
+        );
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("kept"));
+        std::fs::write(&path, b"{ broken").unwrap();
+        assert!(
+            !turn_off_takeover(&path),
+            "an unreadable file is left alone"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"{ broken");
+    }
+
     #[test]
     fn round_trips_and_tolerates_missing_fields() {
         let tmp_dir = tempfile::tempdir().unwrap();
@@ -3414,17 +4502,9 @@ mod tests {
         let path = dir.join("settings.json");
         let mut s = Settings::default();
         s.toggle_pin(Path::new(r"C:\a"), &[]);
-        s.remember(Path::new(r"C:\b"));
-        s.remember(Path::new(r"C:\c"));
-        s.remember(Path::new(r"C:\b"));
         s.density = Density::Compact;
         save(&path, &s).unwrap();
         assert_eq!(load(&path), Some(s.clone()));
-        assert_eq!(
-            s.recent,
-            [PathBuf::from(r"C:\b"), PathBuf::from(r"C:\c")],
-            "most recent first, no duplicates"
-        );
         // Old settings files with missing fields get defaults.
         std::fs::write(&path, br#"{"pinned":["D:\\x"]}"#).unwrap();
         let old = load(&path).unwrap();
@@ -3442,22 +4522,6 @@ mod tests {
             !old.open_folders_in_arke,
             "taking over Explorer is opt-in, never on by default"
         );
-        // `--restore-explorer` flips only that switch in the file.
-        std::fs::write(
-            &path,
-            br#"{"pinned":["D:\\x"],"open_folders_in_arke":true}"#,
-        )
-        .unwrap();
-        assert!(turn_off_takeover(&path));
-        let off = load(&path).unwrap();
-        assert!(!off.open_folders_in_arke);
-        assert_eq!(off.pinned, [PathBuf::from(r"D:\x")], "other settings stay");
-        std::fs::write(&path, b"{ broken").unwrap();
-        assert!(
-            !turn_off_takeover(&path),
-            "an unreadable file is left alone"
-        );
-        assert_eq!(std::fs::read(&path).unwrap(), b"{ broken");
         // Accent is a string; unknown values fall back to the default and other settings still load.
         std::fs::write(&path, br##"{"accent":"#0078D4","density":"compact"}"##).unwrap();
         let blue = load(&path).unwrap();
@@ -3592,65 +4656,22 @@ mod tests {
         );
     }
 
+    /// A share taken out of the Network list is a setting: kept once, whatever the spelling.
+    /// (The list itself, and that visiting a removed share doesn't bring it back:
+    /// `session_state.rs`'s tests.)
     #[test]
     #[cfg_attr(not(windows), ignore = "UNC paths")]
-    fn a_removed_share_is_not_remembered_again() {
+    fn a_removed_share_is_kept_once() {
         let mut s = Settings::default();
-        s.remember_share(Path::new(r"\\nas\docs\a"));
         s.forget_share(Path::new(r"\\nas\docs"));
-        assert!(s.net_places.is_empty());
-        s.remember_share(Path::new(r"\\NAS\Docs\b"));
-        assert!(
-            s.net_places.is_empty(),
-            "visiting it does not bring it back"
-        );
-        s.forget_share(Path::new(r"\\nas\docs\"));
+        s.forget_share(Path::new(r"\\NAS\Docs\"));
         assert_eq!(
             s.net_places_removed.len(),
             1,
             "removed once, whatever the spelling"
         );
-    }
-
-    #[test]
-    #[cfg_attr(not(windows), ignore = "UNC paths")]
-    fn saved_copies_of_a_share_are_merged_on_load() {
-        let json = r#"{"net_places": ["\\\\nas\\docs", "\\\\NAS\\Docs\\", "\\\\nas\\gone", "\\\\nas\\media"],
-            "net_places_removed": ["\\\\NAS\\GONE"]}"#;
-        let s = decode(json.as_bytes()).expect("settings decode");
-        assert_eq!(
-            s.net_places,
-            [PathBuf::from(r"\\nas\docs"), PathBuf::from(r"\\nas\media")]
-        );
-    }
-
-    #[test]
-    #[cfg_attr(not(windows), ignore = "UNC paths")]
-    fn remembers_the_shares_of_network_folders() {
-        let mut s = Settings::default();
-        s.remember_share(Path::new(r"C:\Users"));
-        s.remember_share(Path::new(r"\\?\C:\x"));
-        s.remember_share(Path::new(r"\\wsl.localhost\Ubuntu\home"));
-        s.remember_share(Path::new(r"\\wsl$\Ubuntu"));
-        assert!(
-            s.net_places.is_empty(),
-            "local and WSL paths are not remembered"
-        );
-        s.remember_share(Path::new(r"\\nas\docs\2026\report"));
-        s.remember_share(Path::new(r"\\nas\media"));
-        s.remember_share(Path::new(r"\\NAS\DOCS\other"));
-        assert_eq!(
-            s.net_places,
-            [PathBuf::from(r"\\NAS\DOCS"), PathBuf::from(r"\\nas\media")],
-            "the share itself, case-insensitive, newest first"
-        );
-        for i in 0..10 {
-            s.remember_share(Path::new(&format!(r"\\server{i}\share")));
-        }
-        assert_eq!(s.net_places.len(), NET_PLACES_MAX);
-        assert!(s.net_places.contains(&PathBuf::from(r"\\server9\share")));
-        s.forget_share(Path::new(r"\\server9\share"));
-        assert!(!s.net_places.contains(&PathBuf::from(r"\\server9\share")));
+        s.unforget_share(Path::new(r"\\nas\docs\sub"));
+        assert!(s.net_places_removed.is_empty(), "typed in the path bar");
     }
 
     #[test]
@@ -3729,9 +4750,6 @@ mod tests {
         "pinned": ["D:\\work"],
         "hidden_sections": ["shelf", "someday"],
         "column_widths": {"name": 300, "rating": 80},
-        "session_windows": [
-            {"tabs": [{"panes": ["C:\\a"], "page": "downloads", "color": "red"}], "active": 0, "place": null}
-        ],
         "future_switch": true,
         "future_look": {"glow": {"strength": 3, "colors": ["#fff", "#000"]}}
     }"##;
@@ -3770,28 +4788,9 @@ mod tests {
                 other: object(serde_json::json!({"rating": 80})),
                 ..ColumnWidths::default()
             },
-            session_windows: vec![SessionWindow {
-                session: Session {
-                    tabs: vec![SessionTab {
-                        panes: vec![PathBuf::from(r"C:\a")],
-                        active_pane: 0,
-                        ratio: 0.5,
-                        pinned: false,
-                        name: None,
-                        synced: false,
-                        home: false,
-                        page: None,
-                        expanded: Vec::new(),
-                        other: object(serde_json::json!({"color": "red"})),
-                    }],
-                    active: 0,
-                    workspace: None,
-                    other: serde_json::Map::new(),
-                },
-                place: None,
-            }],
             // `material`, `theme`, `update_channel_choice` and `tint`: their defaults.
             other: future_keys(),
+            kept: [("hidden_sections".to_owned(), vec![(1, "someday".into())])].into(),
             ..Settings::default()
         };
         assert_eq!(loaded, expected);
@@ -3803,7 +4802,6 @@ mod tests {
         assert_eq!(saved["future_switch"], true);
         assert_eq!(saved["future_look"], future_keys()["future_look"]);
         assert_eq!(saved["column_widths"]["rating"], 80);
-        assert_eq!(saved["session_windows"][0]["tabs"][0]["color"], "red");
         assert_eq!(saved["show_hidden"], true);
         assert_eq!(saved["density"], "compact");
         assert_eq!(saved["material"], "mica");
@@ -3815,28 +4813,11 @@ mod tests {
         assert_eq!(load(&path), Some(loaded), "and it reads back the same");
     }
 
-    /// A later version's keys inside each nested object of the file: a session tab, the session
-    /// and its saved workspace, a session window and its place, the window place, the Properties
-    /// window's place, a remote place, the column widths, the column view widths and a drive's
-    /// table time.
+    /// A later version's keys inside each nested object of the file: a remote place, the column
+    /// widths, the column view widths and a drive's table time. (Those of the session's objects
+    /// are in `session_state.rs`'s tests.)
     const FUTURE_NESTED: &str = r#"{
         "show_hidden": true,
-        "session": {
-            "tabs": [{"panes": ["C:\\a"], "tab_color": "red"}],
-            "active": 0,
-            "workspace": {"name": "Work", "tabs": [0], "workspace_icon": "star"},
-            "session_mark": 1
-        },
-        "session_windows": [
-            {
-                "tabs": [{"panes": ["C:\\b"], "tab_color": "blue"}],
-                "active": 0,
-                "place": {"x": 10, "y": 20, "width": 900, "height": 700, "monitor": "DISPLAY2"},
-                "window_mark": {"a": [1, 2]}
-            }
-        ],
-        "window": {"x": 10, "y": 20, "width": 900, "height": 700, "snapped": "left"},
-        "properties_window": {"x": 5, "y": 6, "width": 500, "pane": "details"},
         "remote_places": [{"url": "sftp://a@nas", "port_knock": [1, 2, 3]}],
         "column_widths": {"name": 300, "rating": 80},
         "column_view_widths": {"parent": 200, "preview": 400},
@@ -3844,15 +4825,7 @@ mod tests {
     }"#;
 
     /// Where each of [`FUTURE_NESTED`]'s unknown keys is (a JSON pointer).
-    const FUTURE_NESTED_KEYS: [&str; 12] = [
-        "/session/tabs/0/tab_color",
-        "/session/workspace/workspace_icon",
-        "/session/session_mark",
-        "/session_windows/0/tabs/0/tab_color",
-        "/session_windows/0/window_mark",
-        "/session_windows/0/place/monitor",
-        "/window/snapped",
-        "/properties_window/pane",
+    const FUTURE_NESTED_KEYS: [&str; 4] = [
         "/remote_places/0/port_knock",
         "/column_widths/rating",
         "/column_view_widths/preview",
@@ -3871,23 +4844,6 @@ mod tests {
         let keys = |map: &serde_json::Map<String, serde_json::Value>| {
             map.keys().cloned().collect::<Vec<_>>()
         };
-        assert_eq!(keys(&loaded.session.tabs[0].other), ["tab_color"]);
-        assert_eq!(keys(&loaded.session.other), ["session_mark"]);
-        let workspace = loaded.session.workspace.as_ref().unwrap();
-        assert_eq!(keys(&workspace.other), ["workspace_icon"]);
-        let window = &loaded.session_windows[0];
-        assert_eq!(keys(&window.session.tabs[0].other), ["tab_color"]);
-        assert_eq!(
-            keys(&window.session.other),
-            ["window_mark"],
-            "the window's own unknown keys, not its place"
-        );
-        assert_eq!(keys(&window.place.as_ref().unwrap().other), ["monitor"]);
-        assert_eq!(keys(&loaded.window.as_ref().unwrap().other), ["snapped"]);
-        assert_eq!(
-            keys(&loaded.properties_window.as_ref().unwrap().other),
-            ["pane"]
-        );
         assert_eq!(keys(&loaded.remote_places[0].other), ["port_knock"]);
         assert_eq!(keys(&loaded.column_widths.other), ["rating"]);
         assert_eq!(loaded.column_widths.name, Some(300));
@@ -3917,56 +4873,9 @@ mod tests {
     /// nested objects hold their fields and nothing more: an empty map of kept keys writes
     /// nothing.
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one value in every nested object, then each object checked"
-    )]
     fn a_current_file_saves_byte_for_byte_as_it_was() {
-        let place = WindowPlace {
-            x: 10.,
-            y: 20.,
-            width: 1200.,
-            height: 800.,
-            maximized: true,
-            other: serde_json::Map::new(),
-        };
-        let session = Session {
-            tabs: vec![SessionTab {
-                panes: vec![PathBuf::from(r"D:\projects"), PathBuf::from(r"D:\notes")],
-                active_pane: 1,
-                ratio: 0.4,
-                pinned: true,
-                name: Some("Projects".to_owned()),
-                synced: true,
-                home: false,
-                page: Some(SessionPage::Recycle),
-                expanded: vec![vec!["src".to_owned(), r"src\app".to_owned()], Vec::new()],
-                other: serde_json::Map::new(),
-            }],
-            active: 0,
-            workspace: Some(SessionWorkspace {
-                name: "Work".to_owned(),
-                tabs: vec![0],
-                other: serde_json::Map::new(),
-            }),
-            other: serde_json::Map::new(),
-        };
         let settings = Settings {
             show_hidden: true,
-            session: session.clone(),
-            session_windows: vec![SessionWindow {
-                session,
-                place: Some(place.clone()),
-            }],
-            window: Some(place),
-            properties_window: Some(PropertiesPlace {
-                x: 5.,
-                y: 6.,
-                width: 500.,
-                height: Some(400.),
-                scale: Some(1.5),
-                other: serde_json::Map::new(),
-            }),
             remote_places: vec![RemotePlace {
                 url: PathBuf::from("sftp://a@nas"),
                 key_file: Some(PathBuf::from(r"C:\k\id_ed25519")),
@@ -4008,41 +4917,16 @@ mod tests {
             keys.sort();
             keys
         };
-        // A pinned tab's name and the folders expanded in its panes (written only when it has
-        // them, as here).
-        let tab = [
-            "active_pane",
-            "expanded",
-            "name",
-            "page",
-            "panes",
-            "pinned",
-            "ratio",
-            "synced",
-        ];
-        let place = ["height", "maximized", "width", "x", "y"];
-        assert_eq!(keys("/session"), ["active", "tabs", "workspace"]);
-        assert_eq!(keys("/session/tabs/0"), tab);
-        assert_eq!(keys("/session/workspace"), ["name", "tabs"]);
-        assert_eq!(
-            keys("/session_windows/0"),
-            ["active", "place", "tabs", "workspace"]
-        );
-        assert_eq!(keys("/session_windows/0/tabs/0"), tab);
-        assert_eq!(keys("/session_windows/0/place"), place);
-        assert_eq!(keys("/window"), place);
-        assert_eq!(
-            keys("/properties_window"),
-            ["height", "scale", "width", "x", "y"]
-        );
         assert_eq!(keys("/remote_places/0"), ["key_file", "url"]);
         assert_eq!(
             keys("/column_widths"),
             [
                 "attributes",
+                "bitrate",
                 "created",
                 "dimensions",
                 "extension",
+                "length",
                 "link_target",
                 "location",
                 "modified",
@@ -4058,6 +4942,152 @@ mod tests {
         assert_eq!(loaded, settings);
         save(&path, &loaded).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), first, "byte for byte");
+    }
+
+    /// #2171: a file from before the Bitrate column loads with it off, and what chooses it (the
+    /// column, its width, the default sort) comes back as written.
+    #[test]
+    fn the_bitrate_column_is_read_and_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"show_length": true}"#).unwrap();
+        let mut settings = load(&path).expect("an older file reads");
+        assert!(!settings.show_bitrate);
+        assert_eq!(settings.column_widths.bitrate, None);
+
+        settings.show_bitrate = true;
+        settings.sort_by = SortBy::Bitrate;
+        settings
+            .column_widths
+            .set(crate::prefs::Col::Bitrate, Some(120));
+        save(&path, &settings).unwrap();
+        assert_eq!(load(&path).expect("what was written reads"), settings);
+    }
+
+    /// What an older version reads of the default grouping: the switch it always had.
+    #[derive(Deserialize)]
+    struct GroupSwitch {
+        group_rows: bool,
+    }
+
+    /// #1748, #1749: a file from before the default grouping had a column holds the switch
+    /// only: on groups by the sort's column, off doesn't group, folders aren't kept apart.
+    #[test]
+    fn an_old_group_switch_reads_as_the_default_grouping() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        for on in [true, false] {
+            std::fs::write(&path, format!(r#"{{"group_rows": {on}}}"#)).unwrap();
+            let loaded = load(&path).expect("an older file reads");
+            assert_eq!(loaded.group_rows, on);
+            assert_eq!(loaded.group_by, None);
+            assert!(!loaded.group_folders_own);
+            assert_eq!(
+                loaded.default_grouping(),
+                Grouping {
+                    on,
+                    by: None,
+                    folders_own: false
+                }
+            );
+        }
+        // A file that never had it: not grouped.
+        std::fs::write(&path, "{}").unwrap();
+        assert!(!load(&path).unwrap().default_grouping().on);
+    }
+
+    /// The other way: a file written with a column and folders kept apart still holds the switch
+    /// as the version before had it, so that version groups by the sort's column (the two new
+    /// keys are ones it keeps unread, like any later key). A column this version doesn't know
+    /// reads as the sort's, without costing the rest of the file.
+    #[test]
+    fn the_default_grouping_is_readable_by_an_older_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let settings = Settings {
+            group_rows: true,
+            group_by: Some(SortBy::Created),
+            group_folders_own: true,
+            ..Settings::default()
+        };
+        save(&path, &settings).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["group_rows"], true);
+        assert_eq!(value["group_by"], "created");
+        assert_eq!(value["group_folders_own"], true);
+        assert!(
+            serde_json::from_slice::<GroupSwitch>(&bytes)
+                .unwrap()
+                .group_rows,
+            "an older version sees the switch on"
+        );
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded, settings);
+        assert_eq!(
+            loaded.default_grouping(),
+            Grouping {
+                on: true,
+                by: Some(SortColumn::Created),
+                folders_own: true
+            }
+        );
+        // Saved again, byte for byte.
+        save(&path, &loaded).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes, "byte for byte");
+
+        // Not grouped: the switch is off there too, whatever column was left.
+        let off = Settings {
+            group_rows: false,
+            group_by: Some(SortBy::Created),
+            ..Settings::default()
+        };
+        save(&path, &off).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(
+            !serde_json::from_slice::<GroupSwitch>(&bytes)
+                .unwrap()
+                .group_rows
+        );
+        assert!(!load(&path).unwrap().default_grouping().on);
+
+        // A later version's column: the sort's, and the rest of the file is kept.
+        std::fs::write(
+            &path,
+            r#"{"group_rows": true, "group_by": "hologram", "show_hidden": true}"#,
+        )
+        .unwrap();
+        let later = load(&path).expect("a later version's column doesn't fail the file");
+        assert!(later.show_hidden);
+        assert_eq!(
+            later.default_grouping(),
+            Grouping {
+                on: true,
+                by: None,
+                folders_own: false
+            }
+        );
+    }
+
+    /// The widths of a zip's two columns are in the file once the user sized them, and gone again
+    /// with the default width.
+    #[test]
+    fn a_zip_s_column_widths_are_written_once_sized() {
+        use crate::prefs::Col;
+        let mut widths = ColumnWidths::default();
+        let written = |widths: &ColumnWidths| serde_json::to_value(widths).unwrap();
+        for col in Col::OF_ZIP {
+            assert!(written(&widths).get(col.key()).is_none());
+            widths.set(col, Some(90));
+            let value = written(&widths);
+            assert_eq!(value[col.key()], 90);
+            assert_eq!(
+                serde_json::from_value::<ColumnWidths>(value).unwrap(),
+                widths
+            );
+            widths.set(col, None);
+            assert!(written(&widths).get(col.key()).is_none());
+        }
     }
 
     /// The keys read or written by code of their own are not kept unread: `backdrop` is written
@@ -4124,17 +5154,28 @@ mod tests {
                 })
                 .collect()
         };
-        let broken: [&[u8]; 4] = [
-            b"{ broken",
-            b"[1, 2]",
-            b"null",
-            br#"{"show_hidden": "yes", "pinned": ["D:\\x"]}"#,
+        let read_at_start = |path: &Path| {
+            let files = read_files_at_start(path, false).unwrap();
+            (files.settings, files.first_run)
+        };
+        // A value of another type costs only its own setting.
+        let rest = Settings {
+            pinned: vec![PathBuf::from(r"D:\x")],
+            show_extensions: false,
+            ..Settings::default()
+        };
+        let some = br#"{"version": 4, "show_hidden": "yes", "pinned": ["D:\\x"], "show_extensions": false}"#;
+        let broken: [(&[u8], &Settings); 4] = [
+            (b"{ broken", &Settings::default()),
+            (b"[1, 2]", &Settings::default()),
+            (b"null", &Settings::default()),
+            (some, &rest),
         ];
-        for bytes in broken {
+        for (bytes, expected) in broken {
             std::fs::write(&path, bytes).unwrap();
             let (settings, first_run) = read_at_start(&path);
             assert!(!first_run, "a broken file is not a first run");
-            assert_eq!(settings, Settings::default());
+            assert_eq!(settings, *expected);
             let copies = copies();
             assert_eq!(copies.len(), 1, "one copy");
             assert_eq!(std::fs::read(&copies[0]).unwrap(), bytes);
@@ -4180,31 +5221,7 @@ mod tests {
     #[cfg_attr(not(windows), ignore = "UNC paths")]
     fn files_of_0_10_and_0_11_load_and_save_as_before() {
         let p = PathBuf::from;
-        let place = WindowPlace {
-            x: 10.,
-            y: 20.,
-            width: 1200.,
-            height: 800.,
-            maximized: true,
-            other: serde_json::Map::new(),
-        };
-        let session = Session {
-            tabs: vec![SessionTab {
-                panes: vec![p(r"D:\projects"), p(r"D:\notes")],
-                active_pane: 1,
-                ratio: 0.5,
-                pinned: true,
-                name: None,
-                synced: false,
-                home: false,
-                page: Some(SessionPage::Settings),
-                expanded: Vec::new(),
-                other: serde_json::Map::new(),
-            }],
-            active: 0,
-            workspace: None,
-            other: serde_json::Map::new(),
-        };
+        // Their recent folders and windows: `session_state.rs`'s tests.
         let v0_11 = Settings {
             material: Material::Acrylic,
             tint: Tint::Paper,
@@ -4224,23 +5241,16 @@ mod tests {
             folders: FolderOrder::AlwaysFirst,
             default_view: ViewMode::Columns,
             nav_scope: NavScope::WithinTab,
-            language: Language::Ja,
+            language: Language::of("ja").unwrap(),
             update_channel_choice: Some(crate::build_info::Channel::Rc),
             pinned: vec![p(r"D:\projects")],
             favorites: Some(vec![p(r"C:\Users\u\Desktop")]),
-            recent: vec![p(r"D:\projects"), p(r"C:\Users\u")],
-            net_places: vec![p(r"\\nas\docs")],
+            net_places_removed: vec![p(r"\\nas\old")],
             column_widths: ColumnWidths {
                 name: Some(320),
                 ..ColumnWidths::default()
             },
             menu_pin_owners: [("Edit".to_owned(), "verb:Edit".to_owned())].into(),
-            session: session.clone(),
-            session_windows: vec![SessionWindow {
-                session,
-                place: Some(place.clone()),
-            }],
-            window: Some(place),
             ..Settings::default()
         };
         // 0.10: no Acrylic, no Shelf, and none of the fields 0.11 added.
@@ -4303,6 +5313,93 @@ mod tests {
             "new settings"
         );
         assert_eq!(MIGRATIONS.len(), SETTINGS_VERSION as usize);
+    }
+
+    /// Version 2 to 3: the order dragged to in Settings by 0.13 becomes the layout that draws the
+    /// menus as before, and stays for 0.13 to read; a file that has a layout keeps it (#1431).
+    #[test]
+    fn the_old_menu_order_becomes_the_layout() {
+        let read = |json: &[u8]| parse_settings(json, Path::new("settings.json")).unwrap();
+        let old = read(br#"{"version": 2, "menu_order": ["properties", "open"]}"#);
+        assert_eq!(old.menu_order, ["properties", "open"]);
+        assert_eq!(
+            old.menu_layout,
+            crate::menu_layout::from_old_order(&old.menu_order)
+        );
+        assert!(old.menu_layout.iter().any(|t| t == "properties"));
+        assert!(
+            read(br#"{"version": 2}"#).menu_layout.is_empty(),
+            "the menus as built"
+        );
+        let new = read(br#"{"version": 3, "menu_order": ["properties"], "menu_layout": ["open"]}"#);
+        assert_eq!(new.menu_layout, ["open"]);
+        // "Compress" turned off took the extract rows with it; now they are two.
+        let old = read(br#"{"version": 2, "menu_hidden": ["archive"]}"#);
+        assert_eq!(old.menu_hidden, ["archive", "extract"]);
+        let new = read(br#"{"version": 3, "menu_hidden": ["archive"]}"#);
+        assert_eq!(new.menu_hidden, ["archive"]);
+    }
+
+    /// Thumbnails on network locations are on by default, and a file written while they were off
+    /// has them on once; turning them off after that stays, in the file an older version reads
+    /// and saves with the same version number (#1606).
+    #[test]
+    fn network_thumbnails_are_switched_on_once() {
+        let read =
+            |json: &str| parse_settings(json.as_bytes(), Path::new("settings.json")).unwrap();
+        assert!(Settings::default().network_thumbnails);
+        for old in [
+            r#"{"network_thumbnails": false}"#,
+            r#"{"version": 1, "network_thumbnails": false}"#,
+            r#"{"version": 2, "network_thumbnails": false}"#,
+            r#"{"version": 3, "network_thumbnails": false}"#,
+        ] {
+            let loaded = read(old);
+            assert!(loaded.network_thumbnails, "{old}");
+            assert_eq!(loaded.version, SETTINGS_VERSION, "{old}");
+        }
+        assert!(
+            !read(r#"{"version": 4, "network_thumbnails": false}"#).network_thumbnails,
+            "turned off since: stays off"
+        );
+        assert!(
+            !read(r#"{"version": 9, "network_thumbnails": false}"#).network_thumbnails,
+            "a later version's file is read as it is"
+        );
+
+        // Turned off by the user in a migrated file, and saved: read again, it is off.
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let path = tmp_dir.path().join("settings.json");
+        std::fs::write(&path, br#"{"version": 2, "network_thumbnails": false}"#).unwrap();
+        let mut settings = load(&path).unwrap();
+        assert!(settings.network_thumbnails);
+        settings.network_thumbnails = false;
+        save(&path, &settings).unwrap();
+        let again = load(&path).unwrap();
+        assert!(!again.network_thumbnails);
+        // What an older version reads: the same switch, and a number it keeps (it takes a higher
+        // one as it is), so it never runs this step.
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["network_thumbnails"], false);
+        assert!(saved["version"].as_u64().unwrap() >= 4);
+    }
+
+    /// #2542: a file of 0.14.1 or before with folders opening in Arke and "Keep running" off has it
+    /// on, which they need since 0.14.2; one 0.14.2 wrote, where the user may have turned it off
+    /// knowing that, stays as it is (#2233).
+    #[test]
+    fn folders_still_open_in_arke_after_an_update() {
+        let read =
+            |json: &str| parse_settings(json.as_bytes(), Path::new("settings.json")).unwrap();
+        let old = read(
+            r#"{"version": 4, "recent": [], "open_folders_in_arke": true, "keep_running": false}"#,
+        );
+        assert!(old.keep_running && old.folders_open_in_arke());
+        let since = read(r#"{"version": 4, "open_folders_in_arke": true, "keep_running": false}"#);
+        assert!(!since.keep_running && since.open_folders_in_arke);
+        let unused = read(r#"{"version": 4, "recent": [], "keep_running": false}"#);
+        assert!(!unused.keep_running, "nothing needs it");
     }
 
     /// Names saved under the path keys of version 1 (a drive root as `z:`, a `\\?\` path, letter

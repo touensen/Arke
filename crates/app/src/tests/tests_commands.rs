@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for the command palette (Ctrl+Shift+P) and the Keyboard shortcuts settings
 //! (`commands.rs`, `palette.rs`, `workspace/settings_panel/shortcuts.rs`).
 
@@ -74,7 +78,8 @@ fn click_named(cx: &mut VisualTestContext, selector: String) {
 }
 
 /// The command whose new keys are awaited, as a screen reader reads its row ("Go up, press the
-/// keys"), and whether the keys pressed are taken (Swap is offered).
+/// keys"), and whether the keys pressed are taken: the row says by what first, and Swap or "Use
+/// here" is offered.
 fn recording(cx: &mut VisualTestContext) -> Option<(&'static str, bool)> {
     screen::connect(cx);
     let screen = screen::Screen::read(cx);
@@ -82,13 +87,18 @@ fn recording(cx: &mut VisualTestContext) -> Option<(&'static str, bool)> {
     let name = screen
         .with_role("ListItem")
         .find_map(|n| n.label().strip_suffix(waiting.as_str()))?;
-    let id = COMMANDS
+    let (id, says_more) = COMMANDS
         .iter()
-        .find(|c| c.label() == name)
-        .unwrap_or_else(|| panic!("{name:?} is a command"))
-        .id;
-    let swap = t!("shortcuts.swap");
-    let taken = screen.with_role("Button").any(|n| n.label() == swap);
+        .find_map(|c| {
+            let more = name.strip_prefix(&c.plain_label())?;
+            (more.is_empty() || more.starts_with(", ")).then_some((c.id, !more.is_empty()))
+        })
+        .unwrap_or_else(|| panic!("{name:?} is a command"));
+    let choices = [t!("shortcuts.swap"), t!("shortcuts.take")];
+    let taken = screen
+        .with_role("Button")
+        .any(|n| choices.iter().any(|c| n.label() == *c));
+    assert_eq!(says_more, taken, "{name:?}");
     Some((id, taken))
 }
 
@@ -119,7 +129,10 @@ fn the_list_agrees_with_the_keys_bound_by_default(cx: &mut TestAppContext) {
                 .default_keys()
                 .iter()
                 .chain(command.also_keys())
-                .map(|k| (*k).to_owned())
+                .copied()
+                .flat_map(|k| [Some(k), crate::commands::with_alt_gr(k)])
+                .flatten()
+                .map(str::to_owned)
                 .collect();
             assert_eq!(bound, listed, "keys of {}", command.id);
             for key in command.default_keys() {
@@ -138,9 +151,7 @@ fn the_list_agrees_with_the_keys_bound_by_default(cx: &mut TestAppContext) {
 fn every_command_is_named_in_every_language() {
     for command in COMMANDS {
         let key = format!("cmd.{}", command.id);
-        for locale in [
-            "en", "zh-TW", "zh-CN", "ja", "de", "es", "pt-BR", "ru", "fr", "ko", "th",
-        ] {
+        for locale in arke_lang::codes() {
             let name = t!(&key, locale = locale).into_owned();
             assert_ne!(name, key, "{key} has no {locale} name");
         }
@@ -185,13 +196,13 @@ fn ctrl_shift_p_searches_commands_and_enter_runs_one(cx: &mut TestAppContext) {
     let shown = palette_entity.update(cx, |p, _| p.row_shortcuts());
     assert_eq!(shown.first(), Some(&Some("Ctrl+W".to_owned())));
 
-    // Enter runs it in the window: "New tab" opens a tab beside this one.
+    // Enter runs it in the window: "New tab here" opens a tab beside this one.
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(ws.update(cx, |ws, _| ws.palette.open.is_none()));
     cx.simulate_keystrokes("ctrl-shift-p");
     cx.run_until_parked();
-    cx.simulate_input("new tab");
+    cx.simulate_input("new tab here");
     cx.run_until_parked();
     assert_eq!(
         labels(&ws, cx).first(),
@@ -370,6 +381,42 @@ fn a_recorded_shifted_symbol_is_stored_as_the_keyboard_reports_it_and_fires(
     assert_eq!(current(&ws, cx), PathBuf::from(r"C:\a"));
 }
 
+/// #2768: Tab can be a shortcut like any other key. It is another command's by default, which the
+/// choice says; there Tab goes to the buttons, as it does everywhere.
+#[gpui::test]
+fn tab_can_be_recorded(cx: &mut TestAppContext) {
+    let (_ws, cx) = start(cx);
+    open_shortcuts(cx, "up one");
+    click(cx, "shortcut-key-go_up");
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert_eq!(recording(cx), Some(("go_up", true)), "asked about");
+    cx.simulate_keystrokes("tab shift-tab");
+    cx.run_until_parked();
+    assert_eq!(recording(cx), Some(("go_up", true)), "still asked about");
+    assert!(shortcuts(cx).is_empty());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(recording(cx), None);
+
+    // Free once its command has another key.
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            let keys = vec!["f9".to_owned()];
+            store.update(
+                |s| _ = s.shortcuts.insert("focus_next_stop".to_owned(), keys),
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    click(cx, "shortcut-key-go_up");
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert_eq!(recording(cx), None);
+    assert_eq!(shortcuts(cx)["go_up"], ["tab"]);
+}
+
 /// #883: a letter with Ctrl+Shift is recorded and shown as before.
 #[gpui::test]
 fn a_recorded_shifted_letter_is_unchanged(cx: &mut TestAppContext) {
@@ -395,7 +442,7 @@ fn a_saved_shifted_symbol_key_still_loads_and_fires(cx: &mut TestAppContext) {
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |store, cx| {
             store.update(
-                |s| crate::commands::assign(&mut s.shortcuts, "go_up", "ctrl-_", false),
+                |s| crate::commands::assign(&mut s.shortcuts, "go_up", None, "ctrl-_", false),
                 cx,
             );
         });
@@ -492,6 +539,47 @@ fn the_cross_clears_a_key_and_reset_brings_it_back(cx: &mut TestAppContext) {
     assert_eq!(go_up_keys(cx), default);
 }
 
+/// Another keyboard layout binds every key again, the user's own among them: a cleared key stays
+/// cleared and a changed one changed. (The test platform has one layout, so this calls what a
+/// change of layout calls.)
+#[gpui::test]
+fn another_keyboard_layout_binds_the_same_keys_again(cx: &mut TestAppContext) {
+    let (_ws, cx) = start(cx);
+    let changed = Overrides::from([
+        ("go_up".to_owned(), Vec::new()),
+        ("refresh".to_owned(), vec!["ctrl-alt-j".to_owned()]),
+    ]);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.shortcuts = changed, cx);
+        });
+    });
+    cx.run_until_parked();
+    let bound = |cx: &mut VisualTestContext| -> Vec<(String, String)> {
+        cx.update(|_, cx| {
+            let map = cx.key_bindings();
+            let map = map.borrow();
+            map.bindings()
+                .map(|b| {
+                    let key = b.keystrokes()[0].unparse(gpui::OperatingSystem::Windows);
+                    (b.action().name().to_owned(), key)
+                })
+                .collect()
+        })
+    };
+    let before = bound(cx);
+    assert!(before.iter().any(|(_, key)| key == "ctrl-alt-j"));
+    assert!(before.iter().any(|(_, key)| key == "ctrl-shift-6"));
+
+    // As if the layout they were loaded with were gone.
+    cx.update(|_, cx| {
+        cx.clear_key_bindings();
+        crate::commands::rebind(cx);
+    });
+    assert_eq!(bound(cx), before);
+    assert_eq!(go_up_keys(cx), 0, "a key taken away stays away");
+}
+
 /// #508: Space opening Quick Look is the key of a command in the list, so clearing it turns the
 /// key off, and Reset brings it back.
 #[gpui::test]
@@ -521,7 +609,7 @@ fn clearing_the_quick_look_key_stops_space_opening_it(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     cx.simulate_keystrokes("space");
-    assert!(!open(cx), "no key: Space does nothing");
+    assert!(!open(cx), "no key: Space only selects");
 
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| {
@@ -595,10 +683,10 @@ fn the_shortcuts_are_a_list_of_commands_and_their_keys(cx: &mut TestAppContext) 
     open_shortcuts(cx, "up one");
     let items = shortcut_items(cx).expect("the page is a list");
     let go_up = COMMANDS.iter().find(|c| c.id == "go_up").unwrap();
-    let name = |keys: &str| format!("{}, {keys}", go_up.label());
+    let name = |keys: &str| format!("{}, {keys}", go_up.plain_label());
     let (_, label) = items
         .iter()
-        .find(|(_, label)| label.starts_with(&format!("{}, ", go_up.label())))
+        .find(|(_, label)| label.starts_with(&format!("{}, ", go_up.plain_label())))
         .unwrap_or_else(|| panic!("Go up is an item of the list: {items:?}"));
     assert_ne!(label, &name(&t!("shortcuts.none")), "its keys are told");
     assert_ne!(label, &name(&t!("shortcuts.press")));
@@ -611,6 +699,40 @@ fn the_shortcuts_are_a_list_of_commands_and_their_keys(cx: &mut TestAppContext) 
             .any(|(_, label)| *label == name(&t!("shortcuts.none"))),
         "no keys now: {items:?}"
     );
+}
+
+/// #2397: Ctrl+T is called what the "+" button is, on the Shortcuts page and in the palette, as
+/// what both do is chosen in Settings; the command without a key is called something else.
+#[gpui::test]
+fn ctrl_t_is_named_as_the_plus_button(cx: &mut TestAppContext) {
+    use crate::settings::NewTabAction;
+    let (ws, cx) = start(cx);
+    let label = |id: &str, cx: &mut VisualTestContext| {
+        let command = COMMANDS.iter().find(|c| c.id == id).expect("a command");
+        cx.update(|_, cx| command.label(cx))
+    };
+    for (action, name) in [
+        (NewTabAction::GoToFolder, t!("cmd.go_to_folder")),
+        (NewTabAction::Home, t!("sidebar.new_tab")),
+        (NewTabAction::CurrentFolder, t!("sidebar.new_tab")),
+    ] {
+        cx.update(|_, cx| {
+            SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.new_tab = action, cx));
+        });
+        assert_eq!(label("go_to_folder", cx), name, "{action:?}");
+        assert_eq!(cx.update(|_, cx| crate::workspace::new_tab_label(cx)), name);
+        assert_ne!(label("new_tab", cx), name, "{action:?}");
+        cx.simulate_keystrokes("ctrl-shift-p");
+        cx.simulate_input(&name);
+        cx.run_until_parked();
+        assert_eq!(labels(&ws, cx).first().map(String::as_str), Some(&*name));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+    open_shortcuts(cx, "ctrl+t");
+    let items = shortcut_items(cx).expect("the page is a list");
+    let said = format!("{}, Ctrl+T", t!("sidebar.new_tab"));
+    assert!(items.iter().any(|(_, l)| *l == said), "{items:?}");
 }
 
 /// #881: Up and Down move the keyboard between the rows, a screen reader reading each; Enter on a
@@ -639,7 +761,11 @@ fn arrows_move_between_the_rows_and_enter_records(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("down enter");
     cx.run_until_parked();
     let second = items[1].1.split(", ").next().unwrap();
-    let id = COMMANDS.iter().find(|c| c.label() == second).unwrap().id;
+    let id = COMMANDS
+        .iter()
+        .find(|c| c.plain_label() == second)
+        .unwrap()
+        .id;
     assert_eq!(
         recording(cx),
         Some((id, false)),
@@ -889,22 +1015,274 @@ fn keys_of_text_boxes_keep_working_whatever_is_assigned(cx: &mut TestAppContext)
 #[test]
 fn only_changes_are_stored_and_a_default_is_not_a_change() {
     let mut overrides = Overrides::new();
-    crate::commands::assign(&mut overrides, "go_up", "ctrl-shift-u", false);
+    crate::commands::assign(&mut overrides, "go_up", Some(0), "ctrl-shift-u", false);
     assert_eq!(overrides.len(), 1);
     // Back to the default: nothing left to store.
-    crate::commands::assign(&mut overrides, "go_up", "alt-up", false);
+    crate::commands::assign(&mut overrides, "go_up", Some(0), "alt-up", false);
     assert!(overrides.is_empty());
 
     // A swap changes both commands; swapping back leaves nothing.
-    crate::commands::assign(&mut overrides, "go_up", "ctrl-t", true);
+    crate::commands::assign(&mut overrides, "go_up", Some(0), "ctrl-t", true);
     assert_eq!(overrides["go_up"], ["ctrl-t"]);
     assert_eq!(overrides["go_to_folder"], ["alt-up"]);
-    crate::commands::assign(&mut overrides, "go_up", "alt-up", true);
+    crate::commands::assign(&mut overrides, "go_up", Some(0), "alt-up", true);
     assert!(overrides.is_empty(), "{overrides:?}");
 
     // A command with two keys loses only the one that was taken.
-    crate::commands::assign(&mut overrides, "go_up", "ctrl-w", true);
+    crate::commands::assign(&mut overrides, "go_up", Some(0), "ctrl-w", true);
     assert_eq!(overrides["close_tab"], ["ctrl-f4", "alt-up"]);
+}
+
+/// #2399: a command has as many keys as it is given; each is changed and taken away on its own,
+/// and none is there twice. A key taken for one more leaves the other command without it.
+#[test]
+fn a_command_has_several_keys() {
+    use crate::commands::{assign, remove_key};
+    let mut overrides = Overrides::new();
+    assign(&mut overrides, "go_up", None, "ctrl-shift-u", false);
+    assign(&mut overrides, "go_up", None, "ctrl-t", true);
+    assert_eq!(overrides["go_up"], ["alt-up", "ctrl-shift-u", "ctrl-t"]);
+    assert!(overrides["go_to_folder"].is_empty(), "nothing to give back");
+
+    assign(&mut overrides, "go_up", Some(1), "f8", false);
+    assert_eq!(overrides["go_up"], ["alt-up", "f8", "ctrl-t"]);
+    assign(&mut overrides, "go_up", None, "f8", false);
+    assign(&mut overrides, "go_up", Some(2), "alt-up", false);
+    assert_eq!(overrides["go_up"], ["alt-up", "f8"], "each once");
+
+    remove_key(&mut overrides, "go_up", 5);
+    remove_key(&mut overrides, "go_up", 1);
+    assert!(!overrides.contains_key("go_up"), "the default again");
+    remove_key(&mut overrides, "go_up", 0);
+    assert!(overrides["go_up"].is_empty());
+}
+
+/// #2415: resetting a command takes its default keys back from the commands that were given them
+/// since, and says which those are.
+#[test]
+fn a_reset_takes_the_default_keys_back() {
+    use crate::commands::{assign, reset, taken_defaults};
+    let mut overrides = Overrides::new();
+    // Close tab is Ctrl+W and Ctrl+F4 by default.
+    assign(&mut overrides, "go_up", None, "ctrl-w", true);
+    assign(&mut overrides, "refresh", Some(0), "ctrl-f4", true);
+    assert_eq!(overrides["close_tab"], ["f5"]);
+    let taken: Vec<(String, &str)> = taken_defaults("close_tab", &overrides)
+        .into_iter()
+        .map(|(key, by)| (key, by.id))
+        .collect();
+    assert_eq!(
+        taken,
+        [
+            ("ctrl-w".to_owned(), "go_up"),
+            ("ctrl-f4".to_owned(), "refresh")
+        ]
+    );
+    reset(&mut overrides, "close_tab");
+    assert_eq!(
+        overrides,
+        Overrides::from([("refresh".to_owned(), vec!["ctrl-r".to_owned()])])
+    );
+    // F5 is free again now, so Refresh gets it back without asking.
+    assert!(taken_defaults("refresh", &overrides).is_empty());
+    reset(&mut overrides, "refresh");
+    assert!(overrides.is_empty());
+}
+
+/// #2399: "+" records one more key; clicking a key changes that one and its "×" takes it away,
+/// and the others stay. A key another command has is moved here, as there is none to swap.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn keys_are_added_changed_and_removed_one_by_one(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    let keys = |cx: &mut VisualTestContext| shortcuts(cx).remove("go_up");
+    open_shortcuts(cx, "up one");
+    click(cx, "shortcut-add-go_up");
+    assert_eq!(recording(cx), Some(("go_up", false)));
+    cx.simulate_keystrokes("ctrl-shift-u");
+    cx.run_until_parked();
+    assert_eq!(recording(cx), None);
+    assert_eq!(
+        keys(cx),
+        Some(vec!["alt-up".to_owned(), "ctrl-shift-u".to_owned()])
+    );
+
+    click(cx, "shortcut-key-go_up-2");
+    cx.simulate_keystrokes("f8");
+    cx.run_until_parked();
+    assert_eq!(keys(cx), Some(vec!["alt-up".to_owned(), "f8".to_owned()]));
+
+    click(cx, "shortcut-add-go_up");
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    assert_eq!(recording(cx), Some(("go_up", true)));
+    // With the choice open, Tab goes to it and Enter picks "Use here".
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    for _ in 0..4 {
+        if read_focus(cx).as_deref() == Some(&*t!("shortcuts.take")) {
+            break;
+        }
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+    }
+    assert_eq!(read_focus(cx), Some(t!("shortcuts.take").into_owned()));
+    cx.simulate_keystrokes("enter");
+    super::dialog_keys::release(cx, "enter");
+    assert_eq!(recording(cx), None);
+    assert_eq!(
+        keys(cx),
+        Some(vec![
+            "alt-up".to_owned(),
+            "f8".to_owned(),
+            "ctrl-t".to_owned()
+        ])
+    );
+    assert_eq!(shortcuts(cx)["go_to_folder"], Vec::<String>::new());
+
+    click(cx, "shortcut-clear-go_up-2");
+    assert_eq!(
+        keys(cx),
+        Some(vec!["alt-up".to_owned(), "ctrl-t".to_owned()])
+    );
+    // Both work.
+    cx.simulate_keystrokes("ctrl-t");
+    wait_for_folder(&ws, cx, r"C:\a");
+    cx.simulate_keystrokes("alt-up");
+    wait_for_folder(&ws, cx, r"C:\");
+    assert_eq!(current(&ws, cx), PathBuf::from(r"C:\"));
+}
+
+/// #2415: "↺" on a command whose default key was given to another says so and asks, like a key
+/// that is recorded; Esc leaves everything as it is.
+#[gpui::test]
+fn a_reset_asks_about_a_key_given_to_another_command(cx: &mut TestAppContext) {
+    let (_ws, cx) = start(cx);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |s| {
+                    crate::commands::assign(&mut s.shortcuts, "go_up", Some(0), "f8", false);
+                    crate::commands::assign(&mut s.shortcuts, "refresh", None, "alt-up", false);
+                },
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    let before = shortcuts(cx);
+    let said = t!(
+        "shortcuts.taken",
+        key = "Alt+Up",
+        command = t!("cmd.refresh")
+    );
+    let asks = |cx: &mut VisualTestContext| {
+        shortcut_items(cx)
+            .expect("the page is a list")
+            .iter()
+            .any(|(_, name)| name.ends_with(&*said))
+    };
+    open_shortcuts(cx, "up one");
+    click(cx, "shortcut-reset-go_up");
+    assert!(asks(cx), "the row says who has the key");
+    assert_eq!(shortcuts(cx), before, "nothing changes until the choice");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!asks(cx));
+    assert_eq!(shortcuts(cx), before);
+
+    click(cx, "shortcut-reset-go_up");
+    click(cx, "shortcut-swap-go_up");
+    assert!(!asks(cx));
+    assert!(shortcuts(cx).is_empty(), "{:?}", shortcuts(cx));
+}
+
+/// #1425: Shift+Insert pastes and Ctrl+Insert copies, in the list and in a text box, where they
+/// are the text's: the files copied before stay out of it.
+#[gpui::test]
+fn insert_copies_and_pastes_as_in_windows(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    let bound = |cx: &mut VisualTestContext, key: &'static str, context: &'static str| {
+        cx.update(|_, cx| {
+            let map = cx.key_bindings();
+            let map = map.borrow();
+            let contexts: Vec<gpui::KeyContext> = ["Workspace", "Explorer", context]
+                .iter()
+                .map(|c| gpui::KeyContext::parse(c).unwrap())
+                .collect();
+            map.bindings_for_input(&[gpui::Keystroke::parse(key).unwrap()], &contexts)
+                .0
+                .first()
+                .map(|b| b.action().name().to_owned())
+        })
+    };
+    for (insert, letter) in [("shift-insert", "ctrl-v"), ("ctrl-insert", "ctrl-c")] {
+        for context in ["FileList", "TextInput"] {
+            let action = bound(cx, insert, context);
+            assert!(action.is_some(), "{insert} in {context}");
+            assert_eq!(
+                action,
+                bound(cx, letter, context),
+                "{insert} is {letter} in {context}"
+            );
+        }
+        assert_ne!(
+            bound(cx, insert, "FileList"),
+            bound(cx, insert, "TextInput")
+        );
+    }
+
+    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("ctrl-a ctrl-insert end shift-insert");
+    cx.run_until_parked();
+    let filter = view.update(cx, |v, _| v.filter_input_for_test());
+    assert_eq!(filter.update(cx, |f, _| f.committed_text()), "abcabc");
+
+    // #2742: Shift+Delete cuts in a box, and deletes files only in the list.
+    for (context, letter) in [("TextInput", "ctrl-x"), ("FileList", "shift-delete")] {
+        let action = bound(cx, "shift-delete", context);
+        assert!(action.is_some(), "in {context}");
+        assert_eq!(action, bound(cx, letter, context), "in {context}");
+    }
+    assert_ne!(
+        bound(cx, "shift-delete", "FileList"),
+        bound(cx, "shift-delete", "TextInput")
+    );
+    cx.simulate_keystrokes("ctrl-a shift-delete");
+    assert_eq!(filter.update(cx, |f, _| f.committed_text()), "");
+    cx.simulate_keystrokes("shift-insert");
+    assert_eq!(filter.update(cx, |f, _| f.committed_text()), "abcabc");
+}
+
+/// #1425: Properties is a command like the others: it is in the palette, takes a key of the
+/// user's, and the menu shows that one.
+#[gpui::test]
+fn properties_takes_a_key_of_its_own(cx: &mut TestAppContext) {
+    let (_ws, cx) = start(cx);
+    open_shortcuts(cx, &t!("cmd.properties"));
+    click(cx, "shortcut-key-properties");
+    cx.simulate_keystrokes("f8");
+    cx.run_until_parked();
+    assert_eq!(
+        shortcuts(cx),
+        Overrides::from([("properties".to_owned(), vec!["f8".to_owned()])])
+    );
+    cx.update(|_, cx| {
+        let map = cx.key_bindings();
+        let keys: Vec<String> = map
+            .borrow()
+            .bindings_for_action(&crate::explorer::ShowProperties)
+            .map(|b| b.keystrokes()[0].unparse(gpui::OperatingSystem::Windows))
+            .collect();
+        assert_eq!(keys, ["f8"], "Alt+Enter is given up");
+        assert_eq!(
+            crate::commands::key_static("properties", cx),
+            Some("F8"),
+            "the menu's"
+        );
+    });
 }
 
 #[test]
@@ -1017,6 +1395,59 @@ fn open_in_terminal_and_duplicate_tab_are_commands_without_a_key(cx: &mut TestAp
     }
 }
 
+/// #2491: what the notification area icon's menu does is there without the icon too: "Open folders
+/// in Arke" on and off, said on the tab, and quitting. Neither has a key by default, and no other
+/// program can run them.
+#[gpui::test]
+fn the_icons_commands_are_in_the_palette(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    for id in ["toggle_takeover", "quit"] {
+        let command = COMMANDS.iter().find(|c| c.id == id).expect(id);
+        assert!(
+            command.default_keys().is_empty() && command.changes_files,
+            "{id}"
+        );
+    }
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.open_folders_in_arke = false;
+                    st.keep_running = false;
+                },
+                cx,
+            );
+        });
+    });
+    let toggled = |cx: &mut VisualTestContext| {
+        cx.dispatch_action(crate::workspace::ToggleTakeover);
+        cx.run_until_parked();
+        let on = cx.update(|_, cx| {
+            SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .folders_open_in_arke()
+        });
+        let said = ws.update(cx, |ws, cx| ws.active_view().read(cx).notice.text.clone());
+        (on, said)
+    };
+    let text = |state: String| Some(t!("takeover.now", state = state).into_owned());
+    assert_eq!(
+        toggled(cx),
+        (true, text(t!("onboarding.on").into_owned())),
+        "on, with Arke kept in the background to answer"
+    );
+    assert_eq!(
+        toggled(cx),
+        (false, text(t!("onboarding.off").into_owned()))
+    );
+
+    assert!(!crate::update_quiet::quit_noted());
+    cx.dispatch_action(crate::workspace::Quit);
+    cx.run_until_parked();
+    assert!(crate::update_quiet::quit_noted());
+}
+
 /// #880: "Show or hide file name extensions" is a command with no key by default, in the palette
 /// and in Settings > Keyboard shortcuts; running it flips the setting the view options' switch
 /// flips.
@@ -1078,6 +1509,90 @@ fn go_to_home_is_a_command(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert!(cx.debug_bounds("home-path-row").is_some(), "Home shows");
+}
+
+/// What a screen reader was told by "Read status line" (#2206): the status nodes that are not the
+/// window's status bar or a pane's own row, as (node id, text).
+fn said_on_request(cx: &mut VisualTestContext) -> Vec<(accesskit::NodeId, String)> {
+    let screen = screen::Screen::read(cx);
+    screen
+        .with_role("Status")
+        .filter(|n| {
+            ["window-status", "status-row", "status-row-a11y"]
+                .iter()
+                .all(|id| !n.made_as(id))
+        })
+        .map(|n| (n.id(), n.label().to_owned()))
+        .collect()
+}
+
+/// #2206: "Read status line" is in the palette with no key, and reads the pane's status line out;
+/// run again it is read again, as a new line.
+#[gpui::test]
+fn read_status_line_reads_the_line_each_time(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    screen::connect(cx);
+    assert!(said_on_request(cx).is_empty(), "nothing before it is run");
+    let line = ws
+        .update(cx, |ws, cx| ws.active_view().read(cx).status_line(cx))
+        .expect("the pane has a status line");
+
+    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.run_until_parked();
+    cx.simulate_input("read status");
+    cx.run_until_parked();
+    assert_eq!(
+        labels(&ws, cx).first(),
+        Some(&t!("cmd.read_status_line").into_owned())
+    );
+    assert_eq!(
+        palette(&ws, cx)
+            .update(cx, |p, _| p.row_shortcuts())
+            .first(),
+        Some(&None),
+        "no key"
+    );
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let first = said_on_request(cx);
+    assert_eq!(first.len(), 1, "{first:?}");
+    // A folder being read again at that moment adds "Loading…" after the count.
+    assert!(first[0].1.starts_with(&line), "{first:?}");
+
+    cx.dispatch_action(crate::workspace::ReadStatusLine);
+    cx.run_until_parked();
+    let second = said_on_request(cx);
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert!(second[0].1.starts_with(&line), "{second:?}");
+    assert_ne!(second[0].0, first[0].0, "a new line, so it is read again");
+}
+
+/// #2206: with the status row hidden (Settings › Browsing) the line is still read; on a page there
+/// is no list, and it says so.
+#[gpui::test]
+fn read_status_line_works_with_the_row_hidden_and_on_a_page(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    screen::connect(cx);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.status_chip = false, cx));
+    });
+    cx.run_until_parked();
+    let line = ws
+        .update(cx, |ws, cx| ws.active_view().read(cx).status_line(cx))
+        .expect("the pane has a status line with its row hidden");
+    cx.dispatch_action(crate::workspace::ReadStatusLine);
+    cx.run_until_parked();
+    let said = said_on_request(cx);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].1.starts_with(&line), "{said:?}");
+
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    cx.dispatch_action(crate::workspace::ReadStatusLine);
+    cx.run_until_parked();
+    let said = said_on_request(cx);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].1, t!("status.nothing_to_read"));
 }
 
 #[gpui::test]

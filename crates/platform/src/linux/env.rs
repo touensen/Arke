@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Environment variables in typed paths, as a shell expands them: `~`, `$VAR`, `${VAR}`.
 
 /// `input` with `~` at its start the home folder and each `$NAME` or `${NAME}` its variable's

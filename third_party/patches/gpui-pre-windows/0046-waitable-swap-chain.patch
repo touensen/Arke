@@ -1,0 +1,713 @@
+perf(gpui): waitable two-buffer swap chains paced by the vsync thread
+
+Window swap chains get a frame latency waitable object, a maximum latency of one frame and two buffers instead of three. The vsync thread ticks a window only when its swap chain has room, and sleeps on a full one when nothing else ticks. ARKE_SWAP_CHAIN_LEGACY brings back the old swap chain for A/B measuring.
+
+
+diff --git a/src/directx_renderer.rs b/src/directx_renderer.rs
+index 0e447a598c67b6f3bc25788fdea938479a6376d3..bd9ef54892b250437959a1537f593b5ea51a5080 100644
+--- a/src/directx_renderer.rs
++++ b/src/directx_renderer.rs
+@@ -1,9 +1,9 @@
+ use std::{
+     ops::Range,
+     slice,
+-    // Arke: `AtomicUsize` and `Ordering` for `LIVE_RENDERERS`.
++    // Arke: `AtomicUsize` and `Ordering` for `LIVE_RENDERERS`, `LazyLock` for `SwapChainMode`.
+     sync::{
+-        Arc, OnceLock,
++        Arc, LazyLock, OnceLock,
+         atomic::{AtomicUsize, Ordering},
+     },
+ };
+@@ -53,6 +53,9 @@ pub(crate) struct DirectXRenderer {
+     /// Arke: texture rings other processes share (`gpui::SharedTexture`), opened on this window's
+     /// device while frames draw them.
+     shared_textures: SharedTextures,
++    /// Arke: whether the swap chain has room for the next frame, shared with the vsync thread
++    /// (see `SwapChainMode`). The same for the renderer's life; its object follows the swap chain.
++    frame_latency: Arc<FrameLatency>,
+ 
+     width: u32,
+     height: u32,
+@@ -161,9 +164,15 @@ struct TopBorderVisual {
+ 
+ impl TopBorderVisual {
+     fn new(comp_device: &IDCompositionDevice, devices: &DirectXRendererDevices) -> Result<Self> {
+-        let swap_chain =
+-            create_swap_chain_for_composition(&devices.dxgi_factory, &devices.device, 1, 1)
+-                .context("Creating the top border swap chain")?;
++        // Arke: presented once and never waited on, so made as upstream makes it (one pixel).
++        let swap_chain = create_swap_chain_for_composition(
++            &devices.dxgi_factory,
++            &devices.device,
++            1,
++            1,
++            SwapChainMode::Legacy,
++        )
++        .context("Creating the top border swap chain")?;
+         unsafe {
+             let buffer: ID3D11Texture2D = swap_chain.GetBuffer(0)?;
+             let mut view = None;
+@@ -239,8 +248,16 @@ impl DirectXRenderer {
+             .context("Creating DirectX devices")?;
+         let atlas = Arc::new(DirectXAtlas::new(&devices.device, &devices.device_context));
+ 
+-        let resources = DirectXResources::new(&devices, 1, 1, hwnd, disable_direct_composition)
+-            .context("Creating DirectX resources")?;
++        let frame_latency = FrameLatency::new();
++        let resources = DirectXResources::new(
++            &devices,
++            1,
++            1,
++            hwnd,
++            disable_direct_composition,
++            &frame_latency,
++        )
++        .context("Creating DirectX resources")?;
+         let globals = DirectXGlobalElements::new(&devices.device)
+             .context("Creating DirectX global elements")?;
+         // Arke: the shaders are the device's, shared with every other window.
+@@ -280,6 +297,7 @@ impl DirectXRenderer {
+             direct_composition,
+             font_info: Self::get_font_info(),
+             shared_textures: SharedTextures::default(),
++            frame_latency,
+             width: 1,
+             height: 1,
+             pending_size: None,
+@@ -291,6 +309,11 @@ impl DirectXRenderer {
+         self.atlas.clone()
+     }
+ 
++    /// Arke: for the vsync thread (see `SwapChainMode`).
++    pub(crate) fn frame_latency(&self) -> Arc<FrameLatency> {
++        self.frame_latency.clone()
++    }
++
+     fn pre_draw(&self, clear_color: &[f32; 4], depth_scale: f32) -> Result<()> {
+         let resources = self.resources.as_ref().expect("resources missing");
+         let device_context = &self
+@@ -359,6 +382,8 @@ impl DirectXRenderer {
+                 .swap_chain
+                 .Present(0, DXGI_PRESENT(0))
+         };
++        // Arke: this frame used the room the vsync thread found in the swap chain.
++        self.frame_latency.presented();
+         result.ok().context("Presenting swap chain failed")?;
+         // Arke: timing the first frame after the devices were let go and made again.
+         crate::frame_presented();
+@@ -408,6 +433,7 @@ impl DirectXRenderer {
+             self.height,
+             self.hwnd,
+             disable_direct_composition,
++            &self.frame_latency,
+         )
+         .context("Creating DirectX resources")?;
+         let globals = DirectXGlobalElements::new(&devices.device)
+@@ -797,15 +823,17 @@ impl DirectXRenderer {
+         // The app might have moved to a monitor that's attached to a different graphics device.
+         // When a graphics device is removed or reset, the desktop resolution often changes, resulting in a window size change.
+         // But here we just return the error, because we are handling device lost scenarios elsewhere.
++        // Arke: the buffer count and flags the swap chain was made with (see `SwapChainMode`).
++        let mode = SwapChainMode::current();
+         unsafe {
+             resources
+                 .swap_chain
+                 .ResizeBuffers(
+-                    BUFFER_COUNT as u32,
++                    mode.buffer_count(),
+                     width,
+                     height,
+                     RENDER_TARGET_FORMAT,
+-                    DXGI_SWAP_CHAIN_FLAG(0),
++                    mode.flags(),
+                 )
+                 .context("Failed to resize swap chain")?;
+         }
+@@ -1189,17 +1217,29 @@ impl DirectXResources {
+         height: u32,
+         hwnd: HWND,
+         disable_direct_composition: bool,
++        // Arke: given the new swap chain's frame latency object (see `SwapChainMode`).
++        frame_latency: &FrameLatency,
+     ) -> Result<Self> {
++        let mode = SwapChainMode::current();
+         let swap_chain = if disable_direct_composition {
+-            create_swap_chain(&devices.dxgi_factory, &devices.device, hwnd, width, height)?
++            create_swap_chain(
++                &devices.dxgi_factory,
++                &devices.device,
++                hwnd,
++                width,
++                height,
++                mode,
++            )?
+         } else {
+             create_swap_chain_for_composition(
+                 &devices.dxgi_factory,
+                 &devices.device,
+                 width,
+                 height,
++                mode,
+             )?
+         };
++        frame_latency.replace(mode.latency_object(&swap_chain));
+ 
+         let (render_target, render_target_view, viewport) =
+             create_resources(devices, &swap_chain, width, height)?;
+@@ -1903,6 +1943,9 @@ impl Drop for DirectXRenderer {
+         if let Some(devices) = &self.devices {
+             report_live_objects(&devices.device).ok();
+         }
++        // Arke: the frame latency object goes with the swap chain. The vsync thread may still
++        // hold the window for a moment; with no object it no longer waits for this one.
++        self.frame_latency.replace(None);
+         // Arke: with the last one gone, nothing but the platform holds the devices, which may then
+         // go (`release_gpu_if_idle`). The renderer's own objects are released as this returns,
+         // before the posted check runs.
+@@ -1932,6 +1975,8 @@ fn create_swap_chain_for_composition(
+     device: &ID3D11Device,
+     width: u32,
+     height: u32,
++    // Arke: see `SwapChainMode`.
++    mode: SwapChainMode,
+ ) -> Result<IDXGISwapChain1> {
+     let desc = DXGI_SWAP_CHAIN_DESC1 {
+         Width: width,
+@@ -1943,12 +1988,12 @@ fn create_swap_chain_for_composition(
+             Quality: 0,
+         },
+         BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+-        BufferCount: BUFFER_COUNT as u32,
++        BufferCount: mode.buffer_count(),
+         // Composition SwapChains only support the DXGI_SCALING_STRETCH Scaling.
+         Scaling: DXGI_SCALING_STRETCH,
+         SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+         AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+-        Flags: 0,
++        Flags: mode.flags().0 as u32,
+     };
+     Ok(unsafe { dxgi_factory.CreateSwapChainForComposition(device, &desc, None)? })
+ }
+@@ -1959,6 +2004,8 @@ fn create_swap_chain(
+     hwnd: HWND,
+     width: u32,
+     height: u32,
++    // Arke: see `SwapChainMode`.
++    mode: SwapChainMode,
+ ) -> Result<IDXGISwapChain1> {
+     use windows::Win32::Graphics::Dxgi::DXGI_MWA_NO_ALT_ENTER;
+ 
+@@ -1972,11 +2019,11 @@ fn create_swap_chain(
+             Quality: 0,
+         },
+         BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+-        BufferCount: BUFFER_COUNT as u32,
++        BufferCount: mode.buffer_count(),
+         Scaling: DXGI_SCALING_NONE,
+         SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+         AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+-        Flags: 0,
++        Flags: mode.flags().0 as u32,
+     };
+     let swap_chain =
+         unsafe { dxgi_factory.CreateSwapChainForHwnd(device, hwnd, &desc, None, None) }?;
+@@ -2319,7 +2366,83 @@ fn report_live_objects(device: &ID3D11Device) -> Result<()> {
+     Ok(())
+ }
+ 
+-const BUFFER_COUNT: usize = 3;
++/// Arke: how a window's swap chain is made. Every `CreateSwapChain*` and `ResizeBuffers` of a
++/// window's swap chain takes its buffer count and flags from here, so the two can't disagree
++/// (`ResizeBuffers` fails when the flags differ from the swap chain's).
++///
++/// Waitable (the default): two buffers, a frame latency waitable object and a maximum frame
++/// latency of one frame. The vsync thread ticks a window only when its swap chain has room for a
++/// frame (`FrameLatency`), so a frame is never drawn to wait behind one that isn't shown yet, and
++/// with at most one frame queued a third buffer has nothing to hold: it is one window-sized
++/// buffer less (4 bytes a pixel) for every window.
++///
++/// Legacy, with `ARKE_SWAP_CHAIN_LEGACY` set (to anything): the swap chain as it was, three
++/// buffers, no waitable object and the default maximum latency (three frames). **A development
++/// aid for measuring the two against each other, not a setting**; like `ARKE_RENDER_WARP`.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum SwapChainMode {
++    Waitable,
++    Legacy,
++}
++
++pub(crate) const LEGACY_SWAP_CHAIN: &str = "ARKE_SWAP_CHAIN_LEGACY";
++
++impl SwapChainMode {
++    /// Read once per process, so every swap chain is made, and resized, the same way.
++    pub(crate) fn current() -> Self {
++        static MODE: LazyLock<SwapChainMode> = LazyLock::new(|| {
++            let mode = SwapChainMode::new(std::env::var_os(LEGACY_SWAP_CHAIN).is_some());
++            if mode == SwapChainMode::Legacy {
++                log::info!("Legacy swap chains ({LEGACY_SWAP_CHAIN} is set)");
++            }
++            mode
++        });
++        *MODE
++    }
++
++    fn new(legacy: bool) -> Self {
++        if legacy {
++            SwapChainMode::Legacy
++        } else {
++            SwapChainMode::Waitable
++        }
++    }
++
++    /// One buffer on the screen and one drawn into is all a queue of one frame uses; the legacy
++    /// swap chain keeps upstream's three.
++    pub(crate) fn buffer_count(self) -> u32 {
++        match self {
++            SwapChainMode::Waitable => 2,
++            SwapChainMode::Legacy => 3,
++        }
++    }
++
++    pub(crate) fn flags(self) -> DXGI_SWAP_CHAIN_FLAG {
++        match self {
++            SwapChainMode::Waitable => DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
++            SwapChainMode::Legacy => DXGI_SWAP_CHAIN_FLAG(0),
++        }
++    }
++
++    /// The swap chain's frame latency waitable object, with the latency set to one frame.
++    /// `None` for the legacy swap chain, or if it can't be had (the vsync thread then ticks the
++    /// window as before).
++    fn latency_object(self, swap_chain: &IDXGISwapChain1) -> Option<LatencyObject> {
++        if self != SwapChainMode::Waitable {
++            return None;
++        }
++        let made = (|| -> Result<LatencyObject> {
++            let swap_chain: IDXGISwapChain2 = swap_chain.cast()?;
++            // One frame queued at most: drawing ahead of the screen only delays what it shows.
++            unsafe { swap_chain.SetMaximumFrameLatency(1) }?;
++            let handle = unsafe { swap_chain.GetFrameLatencyWaitableObject() };
++            anyhow::ensure!(!handle.is_invalid(), "no handle");
++            Ok(LatencyObject::new(handle))
++        })();
++        made.context("Getting the swap chain's frame latency waitable object")
++            .log_err()
++    }
++}
+ 
+ pub(crate) mod shader_resources {
+     use anyhow::Result;
+@@ -2741,6 +2864,51 @@ mod tests {
+         Ok(())
+     }
+ 
++    // Arke: the waitable swap chain by default, the legacy one only when asked for.
++    #[test]
++    fn swap_chain_mode_buffer_count_and_flags() {
++        let waitable = SwapChainMode::new(false);
++        assert_eq!(waitable, SwapChainMode::Waitable);
++        assert_eq!(waitable.buffer_count(), 2);
++        assert_eq!(
++            waitable.flags(),
++            DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
++        );
++
++        let legacy = SwapChainMode::new(true);
++        assert_eq!(legacy, SwapChainMode::Legacy);
++        assert_eq!(legacy.buffer_count(), 3);
++        assert_eq!(legacy.flags(), DXGI_SWAP_CHAIN_FLAG(0));
++    }
++
++    // Arke: a waitable swap chain has its object and room for the first frame, and resizes with
++    // the flags it was made with (`ResizeBuffers` refuses others).
++    #[test]
++    fn waitable_swap_chain_has_room_and_resizes() -> Result<()> {
++        let Some(device) = warp_device() else {
++            return Ok(());
++        };
++        let factory: IDXGIFactory6 = unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }?;
++        for mode in [SwapChainMode::Waitable, SwapChainMode::Legacy] {
++            let swap_chain = create_swap_chain_for_composition(&factory, &device, 64, 64, mode)?;
++            let latency = FrameLatency::new();
++            let object = mode.latency_object(&swap_chain);
++            assert_eq!(object.is_some(), mode == SwapChainMode::Waitable);
++            latency.replace(object);
++            assert!(latency.room().is_ok());
++            unsafe {
++                swap_chain.ResizeBuffers(
++                    mode.buffer_count(),
++                    128,
++                    96,
++                    RENDER_TARGET_FORMAT,
++                    mode.flags(),
++                )
++            }?;
++        }
++        Ok(())
++    }
++
+     // Arke: frames without opaque rectangles go without a depth buffer, so this must find every
+     // quad the shader's opaque pass draws.
+     #[test]
+diff --git a/src/frame_gate.rs b/src/frame_gate.rs
+index b74e12b6909b7013dff1964f8aab36712450a869..105008cf5e0f2537d9044c834ccc0aeecd8b4b41 100644
+--- a/src/frame_gate.rs
++++ b/src/frame_gate.rs
+@@ -11,6 +11,8 @@
+ //! - When no window is left to tick, the vsync thread waits on [`VSyncWake`] (or on the device's
+ //!   removed event) instead of `DwmFlush`.
+ //! - Any frame demand ([`WindowFrames::wake`]) marks the window busy again and wakes the thread.
++//! - A window whose swap chain still holds its last frame ([`FrameLatency`]) is not ticked until
++//!   the swap chain has room; when nothing else ticks, the thread sleeps on that too.
+ 
+ use std::sync::{
+     Arc,
+@@ -19,11 +21,19 @@ use std::sync::{
+ 
+ use anyhow::{Context as _, Result};
+ use gpui_util::ResultExt as _;
++use parking_lot::Mutex;
++use smallvec::SmallVec;
+ use windows::{
+     Win32::{
+         Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0},
+         Graphics::Direct3D11::{ID3D11Device, ID3D11Device4},
+-        System::Threading::{CreateEventW, INFINITE, ResetEvent, SetEvent, WaitForMultipleObjects},
++        System::{
++            SystemServices::MAXIMUM_WAIT_OBJECTS,
++            Threading::{
++                CreateEventW, INFINITE, ResetEvent, SetEvent, WaitForMultipleObjects,
++                WaitForSingleObject,
++            },
++        },
+     },
+     core::Interface as _,
+ };
+@@ -55,15 +65,33 @@ impl VSyncWake {
+         unsafe { ResetEvent(self.event) }.log_err();
+     }
+ 
+-    /// Sleeps until [`Self::notify`], or until `device_removed` (if any) is signaled.
+-    pub(crate) fn wait(&self, device_removed: Option<&DeviceRemovedEvent>) -> WakeReason {
+-        let mut handles = vec![self.event];
++    /// Sleeps until [`Self::notify`], until `device_removed` (if any) is signaled, or until one of
++    /// the `full` swap chains has room for a frame. In the last case that swap chain's
++    /// [`FrameLatency`] holds the room, so its window can be ticked at once.
++    pub(crate) fn wait(
++        &self,
++        device_removed: Option<&DeviceRemovedEvent>,
++        full: &[FullSwapChain],
++    ) -> WakeReason {
++        let mut handles: SmallVec<[HANDLE; 6]> = SmallVec::new();
++        handles.push(self.event);
+         handles.extend(device_removed.map(|d| d.event));
++        let first_swap_chain = handles.len();
++        // A window or two waits here at a time; more than the system's limit just wait for the
++        // next tick.
++        let room = (MAXIMUM_WAIT_OBJECTS as usize).saturating_sub(first_swap_chain);
++        handles.extend(full.iter().take(room).map(|swap_chain| swap_chain.object.0));
+         let result = unsafe { WaitForMultipleObjects(&handles, false, INFINITE) };
+-        if result.0 == WAIT_OBJECT_0.0 + 1 {
+-            WakeReason::DeviceRemoved
+-        } else {
+-            WakeReason::Notified
++        match result.0.wrapping_sub(WAIT_OBJECT_0.0) as usize {
++            0 => WakeReason::Notified,
++            index if index < first_swap_chain => WakeReason::DeviceRemoved,
++            index if index < handles.len() => {
++                // The wait took the swap chain's room; its window draws next.
++                full[index - first_swap_chain].latency.took();
++                WakeReason::SwapChainRoom
++            }
++            // A failed wait: look at the windows again.
++            _ => WakeReason::Notified,
+         }
+     }
+ }
+@@ -78,6 +106,107 @@ impl Drop for VSyncWake {
+ pub(crate) enum WakeReason {
+     Notified,
+     DeviceRemoved,
++    /// A swap chain that was full has room for a frame: its window draws now, without waiting
++    /// for the next vblank, as the swap chain itself paced it.
++    SwapChainRoom,
++}
++
++/// A swap chain's frame latency waitable object (`IDXGISwapChain2::GetFrameLatencyWaitableObject`):
++/// signaled when the swap chain can take another frame without queueing it behind one that is
++/// not shown yet. The handle is the app's to close. Holding it keeps the object alive after the
++/// swap chain is gone, so a wait on it never outlives its handle; it just isn't signaled again.
++pub(crate) struct LatencyObject(HANDLE);
++
++// SAFETY: a waitable handle may be waited on and closed from any thread.
++unsafe impl Send for LatencyObject {}
++unsafe impl Sync for LatencyObject {}
++
++impl LatencyObject {
++    pub(crate) fn new(handle: HANDLE) -> Self {
++        Self(handle)
++    }
++
++    /// Takes the room for one frame if there is some, without waiting.
++    fn try_take(&self) -> bool {
++        unsafe { WaitForSingleObject(self.0, 0) }.0 == WAIT_OBJECT_0.0
++    }
++}
++
++impl Drop for LatencyObject {
++    fn drop(&mut self) {
++        unsafe { CloseHandle(self.0) }.log_err();
++    }
++}
++
++/// Arke: whether a window's swap chain has room for the next frame, shared by its renderer (UI
++/// thread) and the vsync thread. With a maximum frame latency of one, a frame drawn while the last
++/// one is still queued would wait behind it, and so would the input it shows; the vsync thread
++/// ticks such a window once the swap chain has room instead, which drops a frame when the GPU
++/// falls behind rather than adding a frame of delay.
++///
++/// The object is a semaphore: each wait that returns takes one frame's room, and the swap chain
++/// gives it back as a presented frame is shown. So the room taken is held (`has_room`) until a frame
++/// is presented, however many ticks the window takes to present one; waiting again before that
++/// would take room no frame gives back.
++pub(crate) struct FrameLatency {
++    /// The current swap chain's object, replaced with the swap chain. `None` without one: the
++    /// legacy swap chain (`ARKE_SWAP_CHAIN_LEGACY`), or none could be had, and frames are not held.
++    object: Mutex<Option<Arc<LatencyObject>>>,
++    /// Room was taken and no frame presented since.
++    has_room: AtomicBool,
++}
++
++impl FrameLatency {
++    pub(crate) fn new() -> Arc<Self> {
++        Arc::new(Self {
++            object: Mutex::new(None),
++            has_room: AtomicBool::new(false),
++        })
++    }
++
++    /// The renderer made a new swap chain (or dropped it, with `None`).
++    pub(crate) fn replace(&self, object: Option<LatencyObject>) {
++        *self.object.lock() = object.map(Arc::new);
++        self.has_room.store(false, Ordering::Release);
++    }
++
++    /// The renderer presented a frame, which used the room.
++    pub(crate) fn presented(&self) {
++        self.has_room.store(false, Ordering::Release);
++    }
++
++    /// Whether a frame drawn now goes straight to the screen at the next composition; takes the
++    /// room if there is some. Otherwise gives the object to wait on.
++    pub(crate) fn room(&self) -> std::result::Result<(), Arc<LatencyObject>> {
++        if self.has_room.load(Ordering::Acquire) {
++            return Ok(());
++        }
++        let Some(object) = self.object.lock().clone() else {
++            return Ok(());
++        };
++        if object.try_take() {
++            self.took();
++            Ok(())
++        } else {
++            Err(object)
++        }
++    }
++
++    fn took(&self) {
++        self.has_room.store(true, Ordering::Release);
++    }
++}
++
++/// A swap chain the vsync thread found full, to sleep on along with its wake.
++pub(crate) struct FullSwapChain {
++    latency: Arc<FrameLatency>,
++    object: Arc<LatencyObject>,
++}
++
++impl FullSwapChain {
++    pub(crate) fn new(latency: Arc<FrameLatency>, object: Arc<LatencyObject>) -> Self {
++        Self { latency, object }
++    }
+ }
+ 
+ /// Signaled by the driver when a D3D11 device is removed, so a sleeping vsync thread still
+@@ -215,7 +344,7 @@ mod tests {
+             let vsync = vsync.clone();
+             move || {
+                 let started = Instant::now();
+-                (vsync.wait(None), started.elapsed())
++                (vsync.wait(None, &[]), started.elapsed())
+             }
+         });
+         std::thread::sleep(Duration::from_millis(50));
+@@ -230,6 +359,72 @@ mod tests {
+         let vsync = VSyncWake::new().unwrap();
+         vsync.reset();
+         vsync.notify();
+-        assert_eq!(vsync.wait(None), WakeReason::Notified);
++        assert_eq!(vsync.wait(None, &[]), WakeReason::Notified);
++    }
++
++    /// A stand-in for a swap chain's frame latency object: a semaphore with room for one frame,
++    /// and a way to give the room back as the swap chain does when a frame is shown.
++    fn latency_object(room: bool) -> (LatencyObject, impl Fn()) {
++        use windows::Win32::System::Threading::{CreateSemaphoreW, ReleaseSemaphore};
++        let semaphore = unsafe { CreateSemaphoreW(None, room as i32, 1, None) }.unwrap();
++        let shown = move || unsafe { ReleaseSemaphore(semaphore, 1, None) }.unwrap();
++        (LatencyObject::new(semaphore), shown)
++    }
++
++    #[test]
++    fn without_a_latency_object_a_window_always_has_room() {
++        let latency = FrameLatency::new();
++        assert!(latency.room().is_ok());
++        latency.presented();
++        assert!(latency.room().is_ok());
++    }
++
++    #[test]
++    fn room_is_held_until_a_frame_is_presented() {
++        let latency = FrameLatency::new();
++        let (object, shown) = latency_object(true);
++        latency.replace(Some(object));
++        assert!(latency.room().is_ok());
++        // Ticks without a present keep the room they took instead of taking more.
++        assert!(latency.room().is_ok());
++        latency.presented();
++        // The presented frame isn't shown yet: no room.
++        assert!(latency.room().is_err());
++        shown();
++        assert!(latency.room().is_ok());
++    }
++
++    #[test]
++    fn a_new_swap_chain_starts_without_held_room() {
++        let latency = FrameLatency::new();
++        let (object, _shown) = latency_object(true);
++        latency.replace(Some(object));
++        assert!(latency.room().is_ok());
++        let (full, _shown) = latency_object(false);
++        latency.replace(Some(full));
++        assert!(latency.room().is_err());
++    }
++
++    #[test]
++    fn a_full_swap_chain_wakes_the_vsync_thread_once_it_has_room() {
++        let vsync = VSyncWake::new().unwrap();
++        vsync.reset();
++        let latency = FrameLatency::new();
++        let (object, shown) = latency_object(false);
++        latency.replace(Some(object));
++        let Err(object) = latency.room() else {
++            panic!("the swap chain should be full");
++        };
++        let full = [FullSwapChain::new(latency.clone(), object)];
++        let waiter = std::thread::spawn({
++            let vsync = vsync.clone();
++            move || vsync.wait(None, &full)
++        });
++        shown();
++        assert_eq!(waiter.join().unwrap(), WakeReason::SwapChainRoom);
++        // The wait took the room for the window: it is held, not taken again.
++        assert!(latency.room().is_ok());
++        latency.presented();
++        assert!(latency.room().is_err());
+     }
+ }
+diff --git a/src/platform.rs b/src/platform.rs
+index 242c83443038aa3a560cecae20a7e45313b3bec8..8fffe0547b06593cd37966cd68870d64a23a310a 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -46,6 +46,8 @@ struct TrackedWindow {
+     frame_signal: Arc<PlatformFrameSignal>,
+     /// Arke: whether the window needs vsync ticks (see `frame_gate.rs`).
+     frames: Arc<WindowFrames>,
++    /// Arke: whether its swap chain has room for a frame (see `SwapChainMode`).
++    frame_latency: Arc<FrameLatency>,
+ }
+ 
+ impl TrackedWindow {
+@@ -585,6 +587,7 @@ impl WindowsPlatform {
+                 loop {
+                     // Arke: sleep while no visible window needs frames, instead of waking the UI
+                     // thread on every vblank (see `frame_gate.rs`).
++                    let mut swap_chain_paced = false;
+                     {
+                         let Some(all_windows) = all_windows.upgrade() else {
+                             break;
+@@ -594,20 +597,42 @@ impl WindowsPlatform {
+                         if stop.load(Ordering::Acquire) {
+                             break;
+                         }
+-                        let ticking = all_windows
+-                            .read()
+-                            .iter()
+-                            .any(|window| !window.frames.is_idle() && is_shown(window.as_raw()));
++                        // Arke: a busy window whose swap chain is full doesn't tick (see
++                        // `FrameLatency`); with nothing else ticking the thread sleeps on its
++                        // swap chain too, and draws it as soon as it has room.
++                        let mut ticking = false;
++                        let mut full: SmallVec<[FullSwapChain; 2]> = SmallVec::new();
++                        for window in all_windows.read().iter() {
++                            if window.frames.is_idle() || !is_shown(window.as_raw()) {
++                                continue;
++                            }
++                            match window.frame_latency.room() {
++                                Ok(()) => {
++                                    ticking = true;
++                                    break;
++                                }
++                                Err(object) => full
++                                    .push(FullSwapChain::new(window.frame_latency.clone(), object)),
++                            }
++                        }
+                         drop(all_windows);
+-                        if !ticking
+-                            && !invalidate_devices.load(Ordering::Acquire)
+-                            && vsync_wake.wait(device_removed.as_ref())
+-                                == WakeReason::DeviceRemoved
+-                        {
+-                            log::info!("device removed while no window was drawing");
++                        if !ticking && !invalidate_devices.load(Ordering::Acquire) {
++                            match vsync_wake.wait(device_removed.as_ref(), &full) {
++                                WakeReason::DeviceRemoved => {
++                                    log::info!("device removed while no window was drawing")
++                                }
++                                WakeReason::SwapChainRoom => swap_chain_paced = true,
++                                WakeReason::Notified => {}
++                            }
+                         }
+                     }
+-                    let signal_source = vsync_provider.wait_for_vsync();
++                    // Arke: a swap chain that just got room was paced by the compositor already;
++                    // waiting for the next vblank as well would show its frame one later.
++                    let signal_source = if swap_chain_paced {
++                        FrameRequestSource::NativeCallback
++                    } else {
++                        vsync_provider.wait_for_vsync()
++                    };
+                     let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
+                     if stop.load(Ordering::Acquire) {
+                         break;
+@@ -639,6 +664,12 @@ impl WindowsPlatform {
+                         if hwnd.frames.is_idle() {
+                             continue;
+                         }
++                        // Arke: a frame drawn now would wait behind the one its swap chain still
++                        // holds, and so would the input it shows: the window draws once there is
++                        // room, on a later tick or when the thread wakes for it (above).
++                        if hwnd.frame_latency.room().is_err() {
++                            continue;
++                        }
+                         if let Some(signal_at) = signal_at {
+                             hwnd.frame_signal.record(signal_at, signal_source);
+                         }
+@@ -949,6 +980,7 @@ impl Platform for WindowsPlatform {
+             handle: handle.into(),
+             frame_signal: window.state.frame_signal.clone(),
+             frames: window.state.frames.clone(),
++            frame_latency: window.state.renderer.borrow().frame_latency(),
+         });
+ 
+         Ok(Box::new(window))

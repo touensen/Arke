@@ -4,7 +4,8 @@ name: top requests
 
 on:
   schedule:
-    - cron: "43 3 * * *"
+    # Every two hours; the issue is only written when the list changed.
+    - cron: "43 */2 * * *"
   workflow_dispatch:
     inputs:
       dry_run:

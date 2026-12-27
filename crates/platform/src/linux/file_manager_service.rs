@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Arke answering for the desktop's file manager on the session bus: the
 //! `org.freedesktop.FileManager1` interface (`file_manager.rs` is Arke asking it), which
 //! browsers' "Show in folder", mail programs and the desktops' own tools call. The app takes the

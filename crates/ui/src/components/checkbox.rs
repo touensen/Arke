@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! A check box with its label, as in the network dialog ("Remember") and the report and uninstall
 //! pages.
 
@@ -96,8 +100,8 @@ impl Checkbox {
 
 /// The box itself, following the pointer on the check box (its `group`) while it can be used.
 /// One that can't is gray rather than faded: under Mica a faded accent lets the desktop show
-/// through.
-fn check_box(state: CheckState, group: Option<SharedString>) -> Stateful<Div> {
+/// through. For a row that is itself the check box, as a menu's.
+pub fn check_box(state: CheckState, group: Option<SharedString>) -> Stateful<Div> {
     let enabled = group.is_some();
     let filled = state != CheckState::Unchecked;
     let (fill, mark) = if enabled {

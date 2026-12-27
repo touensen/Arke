@@ -1,0 +1,32 @@
+Arke (#480): the smallest size of an open window can be changed (`Window::set_min_size`).
+
+diff --git a/src/platform.rs b/src/platform.rs
+index d454fcecd6799135f485cb5ff863250e368dee3e..cab215ea944ac096881305a1b61cb753868999e4 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -1552,6 +1552,8 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+         WindowControls::default()
+     }
+     fn set_client_inset(&self, _inset: Pixels) {}
++    /// Arke: see `Window::set_min_size`.
++    fn set_min_size(&self, _min: Size<Pixels>) {}
+     fn set_client_corner_radii(&self, _radii: Corners<Pixels>) {}
+     fn gpu_specs(&self) -> Option<GpuSpecs>;
+ 
+diff --git a/src/window.rs b/src/window.rs
+index 7fe2a36394996a17e6329e37fe5b6473782a966a..6bfffe6192de33e1c83ba6f307e3c0bead9a4ccf 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3506,6 +3506,12 @@ impl Window {
+         true
+     }
+ 
++    /// Arke: the smallest size the window can be given from here on, in place of
++    /// `WindowOptions::window_min_size`. Only Windows takes it.
++    pub fn set_min_size(&mut self, min: Size<Pixels>) {
++        self.platform_window.set_min_size(min);
++    }
++
+     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
+     pub fn set_client_inset(&mut self, inset: Pixels) {
+         self.client_inset = Some(inset);

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What an optical drive holds, decided from a few cheap facts about it.
 //!
 //! The facts are read by the system's own module (`windows::optical`); the decision is here so it

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! File system abstraction. All directory I/O goes through `Fs`, so tests can swap in
 //! `FakeFs` with delays or permanent hangs.
 //!
@@ -13,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use crate::archive_fs::FolderFacts;
 use crate::entry::{Entry, EntryKind};
 
 /// Directory listing stream; each item is one entry or a per-entry error.
@@ -24,6 +29,86 @@ impl<T: io::Read + io::Seek + Send> ReadSeek for T {}
 
 /// Largest file the default [`Fs::open`] reads fully into memory.
 const OPEN_IN_MEMORY_MAX: u64 = 64 * 1024 * 1024;
+
+/// The whole file at `path`, of which `head` is the start already read: the rest is read in
+/// pieces that double, each as long as all read before it, and between two pieces `keep` is asked
+/// whether the bytes are still wanted. Once it says no, the read stops with
+/// [`io::ErrorKind::Interrupted`]. So a big file read for a thumbnail over a slow network stops
+/// soon after its row scrolls away, having read at most twice what it had when it was let go,
+/// while a fast line reads big files in big pieces and few round trips (about twenty for a file
+/// a million times the head). No piece size is fixed: the first is the head the caller read
+/// anyway. Each piece is read into room set aside for it, never filled with zeros first, so no
+/// byte of a big file is written twice. For files on the network: a local file is read whole with
+/// [`Fs::read`], in one go. Errors without reading when the file is longer than `max_len` (as
+/// [`Fs::read`]). Background thread.
+pub fn read_rest(
+    fs: &dyn Fs,
+    path: &Path,
+    head: Vec<u8>,
+    max_len: u64,
+    keep: &dyn Fn() -> bool,
+) -> io::Result<Vec<u8>> {
+    let mut file = fs.open(path)?;
+    read_rest_of(&mut *file, head, max_len, keep)
+}
+
+/// [`read_rest`] of an open file.
+fn read_rest_of(
+    file: &mut dyn ReadSeek,
+    head: Vec<u8>,
+    max_len: u64,
+    keep: &dyn Fn() -> bool,
+) -> io::Result<Vec<u8>> {
+    use io::SeekFrom;
+    // Its length as the open file has it (the listing's may be older): what is read, in one
+    // allocation, and a file grown too big isn't read.
+    let len = file.seek(SeekFrom::End(0))?;
+    if len > max_len {
+        return Err(io::Error::other(t!("io.too_large").into_owned()));
+    }
+    let len = usize::try_from(len)
+        .map_err(|_too_big| io::Error::other(t!("io.too_large").into_owned()))?;
+    let mut bytes = head;
+    file.seek(SeekFrom::Start(bytes.len() as u64))?;
+    bytes.reserve_exact(len.saturating_sub(bytes.len()));
+    while bytes.len() < len {
+        if !keep() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "no longer wanted",
+            ));
+        }
+        let start = bytes.len();
+        let piece = start.max(1).min(len - start);
+        // One read call per piece, into zeroed room: zeroing costs a few milliseconds for a large
+        // file, while reading through `Take::read_to_end` would split each piece into dozens of
+        // small reads that each wait a round trip on a share.
+        bytes.resize(start + piece, 0);
+        let got = read_full(file, &mut bytes[start..])?;
+        bytes.truncate(start + got);
+        // Shorter than it said: it was cut short meanwhile.
+        if got < piece {
+            break;
+        }
+    }
+    Ok(bytes)
+}
+
+/// Fills `buf` from `file` as far as the file goes: as many read calls as the system needs (one
+/// for a whole piece, almost always), fewer bytes only at the end of the file.
+fn read_full(file: &mut dyn ReadSeek, buf: &mut [u8]) -> io::Result<usize> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        match file.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(filled)
+}
+
 /// Watch event handler; called on the watcher's background thread.
 pub type WatchCallback = Box<dyn Fn(WatchEvent) + Send + Sync>;
 
@@ -107,10 +192,42 @@ pub enum SizeItem {
     Skip,
 }
 
+/// Says whether a listing isn't wanted any more ([`Fs::read_dir_until`]).
+pub type Stale = Box<dyn Fn() -> bool + Send + Sync>;
+
+/// Says whether what a listing was read from is in another state by now ([`Listed::outdated`]).
+/// Reads the disk.
+pub type Outdated = Box<dyn Fn() -> bool + Send>;
+
+/// The listing of a folder the user opened ([`Fs::read_dir_until`]).
+pub struct Listed {
+    /// Its items.
+    pub entries: DirIter,
+    /// For a folder that is listed from one state of a file, as those in archives are: asked once
+    /// the folder's watch is open, since that opens after the file was looked at and hears nothing
+    /// of a change in between.
+    pub outdated: Option<Outdated>,
+}
+
+impl From<DirIter> for Listed {
+    fn from(entries: DirIter) -> Self {
+        Self {
+            entries,
+            outdated: None,
+        }
+    }
+}
+
 /// File system operations used by the directory service, search and previews.
 pub trait Fs: Send + Sync + 'static {
     /// Starts listing. The iterator is consumed on a background thread.
     fn read_dir(&self, path: &Path) -> io::Result<DirIter>;
+    /// [`Fs::read_dir`] for a folder the user opened: where waiting for an item can take long
+    /// (a compressed archive is read through for it), the wait ends once `stale` says so.
+    fn read_dir_until(&self, path: &Path, stale: Stale) -> io::Result<Listed> {
+        drop(stale);
+        self.read_dir(path).map(Listed::from)
+    }
     /// Stats a single entry without following symlinks.
     fn stat(&self, path: &Path) -> io::Result<Entry>;
     /// The name `path`'s item has in its folder, when it differs from the last part of `path`: a
@@ -169,11 +286,39 @@ pub trait Fs: Send + Sync + 'static {
     fn scan_sizes(&self, dir: &Path, each: &mut dyn FnMut(SizeItem)) -> io::Result<()> {
         scan_sizes_by_listing(self, dir, each)
     }
+    /// What the archive says of the folder `folder` in it and of its items
+    /// ([`crate::archive_fs::ArchiveFs::facts`]). Only places in archives have any.
+    fn archive_facts(&self, folder: &Path) -> io::Result<FolderFacts> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("archive_facts({})", folder.display()),
+        ))
+    }
     /// Watches a whole tree (recursive, used by the global search index). The default only
     /// watches one level, like [`Fs::watch`].
     fn watch_tree(&self, path: &Path, on_event: WatchCallback) -> io::Result<Box<dyn Send>> {
         self.watch(path, on_event)
     }
+    /// Why what was asked at `path` has had no answer for a while, when the place knows: the UI
+    /// says so instead of only "Loading" (`explorer/held_up.rs`). Memory only, for the UI thread;
+    /// `None` when nothing is known to hold it up.
+    fn held_up(&self, path: &Path) -> Option<HeldUp> {
+        let _ = path;
+        None
+    }
+    /// The user stopped waiting for `path` (left the folder) while it was [`Fs::held_up`]: what
+    /// only looked at it may be withdrawn where the place can. Returns at once.
+    fn give_up(&self, path: &Path) {
+        let _ = path;
+    }
+}
+
+/// What holds up a place that has stopped answering ([`Fs::held_up`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldUp {
+    /// Windows is reading everything on a phone or other portable device again, which takes
+    /// minutes on a full one; it answers nothing else meanwhile.
+    DeviceRereading,
 }
 
 /// [`Fs::scan_sizes`] over [`Fs::read_dir`]: what the trait does unless the file system has a
@@ -227,6 +372,29 @@ pub fn is_network_path(path: &Path) -> bool {
     }
 }
 
+/// Sets how the network shares of Windows' own file sharing are told from those of other network
+/// clients: `check` is given `\\server\share` or a drive (`Z:`), on a background thread. Only
+/// folders on Windows' own are asked what changed with the newer request that tells the details
+/// (see `winfs::share`).
+#[cfg(windows)]
+pub fn set_windows_share_check(check: fn(&Path) -> bool) {
+    crate::winfs::share::set_check(check);
+}
+
+/// Whether folders are listed the way they were before 0.14 (`ARKE_OLD_LISTING=1`): with
+/// `FindFirstFileExW` instead of by their handle, and not before their window is there. For a
+/// PC where the new way goes wrong, until that is fixed. Windows only; read once.
+pub fn old_listing() -> bool {
+    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(windows)
+        && *ASKED.get_or_init(|| asks_for_old_listing(std::env::var_os("ARKE_OLD_LISTING")))
+}
+
+/// Whether the variable's `value` turns it on: anything but nothing and `0`.
+fn asks_for_old_listing(value: Option<OsString>) -> bool {
+    value.is_some_and(|value| !value.is_empty() && value != "0")
+}
+
 /// Replaces `path` with `bytes` so that it is always either the old file or the whole new one:
 /// written to `tmp`, flushed to the disk, then renamed over `path`. Without the flush a power cut
 /// right after the rename can leave `path` full of zeros (the rename reaches the disk before the
@@ -238,6 +406,27 @@ pub fn replace_file(path: &Path, tmp: &Path, bytes: impl AsRef<[u8]>) -> io::Res
     file.sync_all()?;
     drop(file);
     std::fs::rename(tmp, path)
+}
+
+/// Gives the file or folder at `path` the date of change `time`, for a copy that is to keep its
+/// original's. A folder's changes with everything put into it, so it gets its date last.
+/// Background threads only.
+pub fn set_modified(path: &Path, time: SystemTime) -> io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        /// Only the dates are written.
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+        /// What opening a folder takes.
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        options
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+    }
+    #[cfg(not(windows))]
+    options.read(true);
+    options.open(path)?.set_modified(time)
 }
 
 /// Panics (debug builds) on file system calls from the UI thread.
@@ -799,6 +988,109 @@ mod folds_case_tests {
         });
         if on_fat {
             assert!(RealFs.folds_case(efi));
+        }
+    }
+}
+
+#[cfg(test)]
+mod read_rest_tests {
+    use super::read_rest_of;
+    use std::cell::Cell;
+    use std::io::{self, Cursor, Read, Seek, SeekFrom};
+
+    /// A file in memory that counts the bytes read from it.
+    struct Counted {
+        inner: Cursor<Vec<u8>>,
+        read: usize,
+    }
+
+    impl Read for Counted {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.inner.read(buf)?;
+            self.read += n;
+            Ok(n)
+        }
+    }
+
+    impl Seek for Counted {
+        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+            self.inner.seek(pos)
+        }
+    }
+
+    fn file(len: usize) -> (Vec<u8>, Counted) {
+        let content: Vec<u8> = (0..len).map(|i| u8::try_from(i % 251).unwrap()).collect();
+        let counted = Counted {
+            inner: Cursor::new(content.clone()),
+            read: 0,
+        };
+        (content, counted)
+    }
+
+    /// The rest after the head comes in pieces that double, each asked for in turn: a thousand
+    /// bytes after a head of ten take seven pieces (10, 20, 40, ... 320, then the 360 left), and
+    /// the head isn't read again.
+    #[test]
+    fn the_rest_is_read_in_doubling_pieces() {
+        let (content, mut counted) = file(1000);
+        let asked = Cell::new(0);
+        let keep = || {
+            asked.set(asked.get() + 1);
+            true
+        };
+        let bytes = read_rest_of(&mut counted, content[..10].to_vec(), 1 << 20, &keep).unwrap();
+        assert_eq!(bytes, content);
+        assert_eq!(asked.get(), 7, "one look before each piece");
+        assert_eq!(counted.read, 990, "the head isn't read again");
+    }
+
+    /// A read let go stops before its next piece: after the head of ten, the pieces of 10 and 20
+    /// were read when it was let go, and nothing more.
+    #[test]
+    fn a_read_let_go_stops_before_the_next_piece() {
+        let (content, mut counted) = file(1000);
+        let asked = Cell::new(0);
+        let keep = || {
+            asked.set(asked.get() + 1);
+            asked.get() <= 2
+        };
+        let err = read_rest_of(&mut counted, content[..10].to_vec(), 1 << 20, &keep).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(counted.read, 30);
+    }
+
+    /// A file longer than allowed isn't read at all; one that is exactly as long is.
+    #[test]
+    fn a_file_too_long_is_not_read() {
+        let (content, mut counted) = file(1000);
+        assert!(read_rest_of(&mut counted, content[..10].to_vec(), 999, &|| true).is_err());
+        assert_eq!(counted.read, 0);
+        let (content, mut counted) = file(1000);
+        let bytes = read_rest_of(&mut counted, content[..10].to_vec(), 1000, &|| true).unwrap();
+        assert_eq!(bytes, content);
+    }
+
+    /// A head that is the whole file: nothing more to read.
+    #[test]
+    fn a_head_that_is_the_whole_file_reads_nothing_more() {
+        let (content, mut counted) = file(10);
+        let bytes = read_rest_of(&mut counted, content.clone(), 1 << 20, &|| true).unwrap();
+        assert_eq!(bytes, content);
+        assert_eq!(counted.read, 0);
+    }
+}
+
+#[cfg(test)]
+mod old_listing_tests {
+    use super::asks_for_old_listing;
+
+    #[test]
+    fn the_old_listing_is_asked_for_with_anything_but_0() {
+        for value in [None, Some(""), Some("0")] {
+            assert!(!asks_for_old_listing(value.map(Into::into)), "{value:?}");
+        }
+        for value in ["1", "true"] {
+            assert!(asks_for_old_listing(Some(value.into())), "{value}");
         }
     }
 }

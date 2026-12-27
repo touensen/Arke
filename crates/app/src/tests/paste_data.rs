@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for Paste with no files on the clipboard (#675): a picture becomes a `.png` and
 //! text a UTF-8 `.txt` in the folder shown.
 
@@ -87,7 +91,7 @@ fn a_bitmap_is_pasted_as_a_png(cx: &mut TestAppContext) {
     let [(_, NewFill::Data(bytes))] = written.as_slice() else {
         panic!("one file filled with bytes, got {written:?}");
     };
-    let pixel = image::load_from_memory(bytes)
+    let pixel = arke_core::thumbs::load_any_image(bytes)
         .expect("what was written is a PNG")
         .to_rgba8();
     assert_eq!(pixel.get_pixel(0, 0).0, [255, 0, 0, 255]);
@@ -182,7 +186,7 @@ fn a_folders_menu_pastes_data_into_that_folder(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\p"));
 
     right_click(&view, cx, Some(0));
-    run_command(&view, cx, MenuCommand::Paste);
+    run_command(&view, cx, MenuCommand::PasteInto);
     wait_until(cx, &view, "pasted", |v| {
         v.running.count() == 0 && !shell.ops().is_empty()
     });

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Tests of the saved index file.
 
 use super::*;
@@ -62,6 +66,37 @@ fn files_of_the_previous_format_are_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Format 9 adds an extension area, whose tags a reader passes over when it doesn't know them, and
+/// a file of format 8 (0.14) is still read, so an upgrade rebuilds nothing.
+#[test]
+fn format_8_is_still_read_and_extensions_come_back() {
+    use crate::index::persist::tags;
+    let mut index = sample();
+    index.set_extension(tags::RULES, b"rules".to_vec());
+    index.set_extension(77, vec![1, 2, 3]);
+    let mut bytes = Vec::new();
+    index.write_to(&mut bytes).unwrap();
+    let back = Index::read_from(&mut bytes.as_slice()).unwrap();
+    assert_eq!(back.len(), index.len());
+    assert_eq!(back.extension(tags::RULES), Some(&b"rules"[..]));
+    assert_eq!(back.extension(77), Some(&[1u8, 2, 3][..]));
+    // Format 8 is the same columns with its magic and no extension area.
+    let mut old = Vec::new();
+    sample().write_to(&mut old).unwrap();
+    old.truncate(old.len() - 8);
+    old[..8].copy_from_slice(b"ARKEIDX8");
+    let read = Index::read_from(&mut old.as_slice()).unwrap();
+    assert_eq!(read.len(), index.len());
+    assert!(read.extension(tags::RULES).is_none());
+    for query in ["report", "ext:pdf"] {
+        assert_eq!(
+            paths(&find(&read, query, 10, false)),
+            paths(&find(&index, query, 10, false)),
+            "{query}"
+        );
+    }
+}
+
 /// Black-tech #6: choosing between the two saved files reads only their headers; the columns
 /// are validated when the chosen one is opened.
 #[test]
@@ -81,6 +116,7 @@ fn the_header_is_read_without_the_columns() {
             built_at: index.built_at(),
             skipped_build_dirs: false,
             excluded_hash: 0,
+            rules: None,
         }
     );
     // A damaged name pool: the header still reads, opening refuses the file.

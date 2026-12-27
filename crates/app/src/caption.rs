@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Caption buttons that reach the screen edges when the window is maximized.
 //!
 //! A maximized window's top and right edges are the screen's, and Windows gives the pixels above
@@ -74,7 +78,7 @@ pub(crate) fn edge_hit(area: WindowControlArea, last: bool, gap: Pixels) -> impl
         move |button, hitbox, window, _| {
             let Some(hitbox) = hitbox else {
                 if last && CLOSE_EDGE_HOVERED.swap(false, Ordering::Relaxed) {
-                    window.refresh();
+                    crate::redraw::after_this_frame(window);
                 }
                 return;
             };
@@ -85,7 +89,7 @@ pub(crate) fn edge_hit(area: WindowControlArea, last: bool, gap: Pixels) -> impl
             let lit = in_edge(window);
             // Close's icon color is chosen at render: draw once more when this changes it.
             if last && CLOSE_EDGE_HOVERED.swap(lit, Ordering::Relaxed) != lit {
-                window.refresh();
+                crate::redraw::after_this_frame(window);
             }
             if lit {
                 let color = if last {

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "Open folders in Arke" at the shell level: registers Arke as the folder handler for the current
 //! Windows account, and undoes it exactly.
 //!
@@ -9,6 +13,15 @@
 //!   browsers and editors), goes through these verbs, so no File Explorer window is created.
 //!   The COM class can be registered on its own first ([`register_com_class`]), so the verbs go
 //!   straight to COM mode without ever holding an empty `DelegateExecute` on the way (#540).
+//! - `Folder\shell\opennewwindow\command`, File Explorer's own "Open in new window", the same way
+//!   but with `--new-window`: a window of Arke's of its own, whatever "single window" says. Without
+//!   it File Explorer opened its window first, which Arke then took over (#1528). Under `Directory`
+//!   and `Drive` the shell lists the verb but runs `Folder`'s.
+//! - The same verb of the places Win+E and the taskbar's icon open ([`HOME_CLSIDS`]), as Windows
+//!   has it under `Folder`: a folder's own class comes before `Folder`, so they stay File Explorer's
+//!   and never reach Arke. Without these values Win+E went to Arke and back (19045: some 20 ms more,
+//!   and Arke started for it when it wasn't running). They stay after Arke while somebody else has
+//!   a value in the verb's key ([`keep_home_verbs`]).
 //! - Win+E: `CLSID\{52205fd8-...}\shell\opennewwindow\command` with an empty `DelegateExecute`
 //!   runs `"<arke.exe>" --home`. Only on request ([`apply_scoped`]): File Explorer started from the
 //!   taskbar or Start runs the same verb, so this also replaces File Explorer started on purpose.
@@ -36,6 +49,8 @@ pub const CLASSES: &str = r"Software\Classes";
 pub const BACKUP_FILE: &str = "folder-handler-backup.json";
 /// `REG_SZ`.
 pub const REG_SZ: u32 = 1;
+/// `REG_DWORD`.
+const REG_DWORD: u32 = 4;
 
 /// The Win+E handler's class id.
 const WIN_E_CLSID: &str = "{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
@@ -44,8 +59,37 @@ const WIN_E_CLSID: &str = "{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
 /// the caller starting `arke.exe "%1"` itself, which some programs can't (they block every
 /// program they would start).
 pub const ARKE_CLSID: &str = "{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}";
-/// Verbs of the `Folder` class that open a folder.
-const FOLDER_VERBS: [&str; 2] = ["open", "explore"];
+/// The verb of File Explorer's "Open in new window" (#1528). The shell tells Arke's COM class
+/// which verb it was made for by this name.
+pub const NEW_WINDOW_VERB: &str = "opennewwindow";
+/// What follows the exe in the command of a verb that opens a folder.
+const OPEN_ARGS: &str = r#" "%1""#;
+/// ... and in [`NEW_WINDOW_VERB`]'s.
+const NEW_WINDOW_ARGS: &str = r#" --new-window "%1""#;
+/// Verbs of the `Folder` class that open a folder, with what follows the exe in their commands.
+const FOLDER_VERBS: [(&str, &str); 3] = [
+    ("open", OPEN_ARGS),
+    ("explore", OPEN_ARGS),
+    (NEW_WINDOW_VERB, NEW_WINDOW_ARGS),
+];
+/// The places Win+E opens: Quick access (Windows 10), Home (Windows 11) and This PC.
+const HOME_CLSIDS: [&str; 3] = [
+    "{679f85cb-0220-4080-b29b-5540cc05aab6}",
+    "{f874310e-b6b7-47dc-bc84-b9e6b38f5903}",
+    "{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+];
+/// The shell's own handler of the folder verbs.
+const STOCK_CLSID: &str = "{11dbb47c-a525-400b-9e80-a54615a090c0}";
+
+/// The key of a `Folder` verb's command.
+fn verb_key(verb: &str) -> String {
+    classes_key(&format!(r"Folder\shell\{verb}\command"))
+}
+
+/// The key of [`NEW_WINDOW_VERB`] of a place of [`HOME_CLSIDS`].
+fn home_key(clsid: &str) -> String {
+    classes_key(&format!(r"CLSID\{clsid}\shell\{NEW_WINDOW_VERB}"))
+}
 
 /// How the folder verbs reach Arke: what their `DelegateExecute` says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +138,14 @@ impl RegValue {
             .flat_map(u16::to_le_bytes)
             .collect();
         Self { kind: REG_SZ, data }
+    }
+
+    /// A `REG_DWORD` value.
+    fn dword(number: u32) -> Self {
+        Self {
+            kind: REG_DWORD,
+            data: number.to_le_bytes().to_vec(),
+        }
     }
 
     /// The text of a `REG_SZ` value (without the terminator).
@@ -181,7 +233,8 @@ pub trait BackupStore: Send + Sync {
 /// How to recognise a value Arke wrote (as opposed to one somebody else set).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Pattern {
-    /// Exactly this text.
+    /// Exactly this text, or a `REG_DWORD` of this number. (An Arke before 0.14 only knows the
+    /// text, and leaves the number behind when it undoes the registration.)
     Literal(String),
     /// `"<some arke.exe>"` followed by this suffix.
     Command(String),
@@ -196,7 +249,8 @@ impl Pattern {
     #[must_use]
     pub fn matches(&self, value: &RegValue) -> bool {
         let Some(text) = value.as_sz() else {
-            return false;
+            let number = |text: &String| text.parse().is_ok_and(|n| *value == RegValue::dword(n));
+            return matches!(self, Self::Literal(expected) if number(expected));
         };
         match self {
             Self::Literal(expected) => text == *expected,
@@ -212,7 +266,8 @@ impl Pattern {
 /// (`arke-0.1.1.exe`, `arke-0.1.1-arm64.exe`, which is also what winget installs). Only matching
 /// `arke.exe` made turning the setting off leave a release exe's values behind as "another
 /// program's", and made each update save the previous Arke's command as the value to put back.
-fn is_arke_exe(name: &str) -> bool {
+#[must_use]
+pub fn is_arke_exe(name: &str) -> bool {
     let path = Path::new(name);
     let exe = path
         .extension()
@@ -233,7 +288,7 @@ fn command_exe(text: &str, suffix: &str) -> Option<PathBuf> {
 /// The exe a registered command points at, if `text` is a command Arke wrote.
 #[must_use]
 pub fn registered_exe(text: &str) -> Option<PathBuf> {
-    [r#" "%1""#, " --home"]
+    [OPEN_ARGS, NEW_WINDOW_ARGS, " --home"]
         .iter()
         .find_map(|suffix| command_exe(text, suffix))
 }
@@ -245,6 +300,18 @@ struct Spec {
     value: &'static str,
     data: String,
     pattern: Pattern,
+    /// Windows' own value, under another key: one that is there already isn't Arke's.
+    stock: bool,
+}
+
+impl Spec {
+    /// As the registry holds it.
+    fn data(&self) -> RegValue {
+        match self.data.parse() {
+            Ok(number) if self.stock => RegValue::dword(number),
+            _ => RegValue::sz(&self.data),
+        }
+    }
 }
 
 fn classes_key(rest: &str) -> String {
@@ -257,14 +324,16 @@ fn classes_key(rest: &str) -> String {
 /// order: in COM mode each verb's `DelegateExecute` comes before its command, so no moment has
 /// Arke's command under the verb without Arke's class id next to it (#540).
 fn specs(exe: &Path, win_e: bool, mode: VerbMode) -> Vec<Spec> {
-    let mut out = Vec::new();
-    for verb in FOLDER_VERBS {
-        let key = classes_key(&format!(r"Folder\shell\{verb}\command"));
+    // Before the `Folder` verb that they keep Win+E from.
+    let mut out: Vec<Spec> = HOME_CLSIDS.iter().flat_map(|id| home_specs(id)).collect();
+    for (verb, args) in FOLDER_VERBS {
+        let key = verb_key(verb);
         let command = Spec {
             key: key.clone(),
             value: "",
-            data: format!(r#""{}" "%1""#, exe.display()),
-            pattern: Pattern::Command(r#" "%1""#.into()),
+            data: format!(r#""{}"{args}"#, exe.display()),
+            pattern: Pattern::Command(args.into()),
+            stock: false,
         };
         // Empty: the shell runs the default value instead of the stock handler. Arke's class id:
         // the shell calls Arke over COM; the command stays for callers that ignore it.
@@ -276,6 +345,7 @@ fn specs(exe: &Path, win_e: bool, mode: VerbMode) -> Vec<Spec> {
                 VerbMode::Command => String::new(),
             },
             pattern: Pattern::Delegate,
+            stock: false,
         };
         match mode {
             VerbMode::Com => out.extend([delegate, command]),
@@ -289,6 +359,26 @@ fn specs(exe: &Path, win_e: bool, mode: VerbMode) -> Vec<Spec> {
     out
 }
 
+/// "Open in new window" of a place of [`HOME_CLSIDS`], as Windows has it under `Folder` (the same
+/// on 19045 and 28000). Its name needs no value: the shell takes it from there. The flag does:
+/// without it, or as text, File Explorer opened This PC in the window that was there (19045).
+fn home_specs(clsid: &str) -> Vec<Spec> {
+    let stock = |key: String, value, data: &str| Spec {
+        key,
+        value,
+        data: data.to_owned(),
+        pattern: Pattern::Literal(data.to_owned()),
+        stock: true,
+    };
+    let verb = home_key(clsid);
+    vec![
+        stock(verb.clone(), "LaunchExplorerFlags", "1"),
+        stock(verb.clone(), "OnlyInBrowserWindow", ""),
+        stock(verb.clone(), "MultiSelectModel", "Document"),
+        stock(format!(r"{verb}\command"), "DelegateExecute", STOCK_CLSID),
+    ]
+}
+
 /// The registration of Arke's COM class. COM appends `-Embedding` when it starts this.
 fn com_class_spec(exe: &Path) -> Spec {
     Spec {
@@ -296,6 +386,7 @@ fn com_class_spec(exe: &Path) -> Spec {
         value: "",
         data: format!(r#""{}""#, exe.display()),
         pattern: Pattern::Command(String::new()),
+        stock: false,
     }
 }
 
@@ -330,6 +421,7 @@ fn win_e_specs(exe: &Path) -> Vec<Spec> {
             value: "",
             data: format!(r#""{}" --home"#, exe.display()),
             pattern: Pattern::Command(" --home".into()),
+            stock: false,
         },
         // Empty on purpose: the shell then runs the default value instead of the stock handler.
         Spec {
@@ -337,6 +429,7 @@ fn win_e_specs(exe: &Path) -> Vec<Spec> {
             value: "DelegateExecute",
             data: String::new(),
             pattern: Pattern::Literal(String::new()),
+            stock: false,
         },
     ]
 }
@@ -410,6 +503,9 @@ pub struct Restored {
     pub values: usize,
     /// Values left alone because somebody else changed them after Arke.
     pub left_alone: usize,
+    /// Verbs of [`HOME_CLSIDS`] that kept Windows' own command, as somebody else's value keeps
+    /// their key ([`keep_home_verbs`]).
+    pub kept: usize,
     /// There was a backup (otherwise Arke's own values were removed without one).
     pub had_backup: bool,
 }
@@ -553,6 +649,16 @@ fn apply_specs(
     let mut dirty = false;
     for spec in specs {
         let current = reg.read(&spec.key, spec.value)?;
+        // Another program's that already says the same: not Arke's to remove later.
+        if spec.stock
+            && current.as_ref() == Some(&spec.data())
+            && !backup
+                .entries
+                .iter()
+                .any(|e| e.key == spec.key && e.value == spec.value)
+        {
+            continue;
+        }
         // What to put back later: whatever is there that Arke didn't write.
         let foreign = current.filter(|v| !spec.pattern.matches(v));
         let known = backup
@@ -590,7 +696,7 @@ fn apply_specs(
     }
     let mut applied = Applied::default();
     for spec in specs {
-        let desired = RegValue::sz(&spec.data);
+        let desired = spec.data();
         let current = reg.read(&spec.key, spec.value)?;
         if current.as_ref() == Some(&desired) {
             continue;
@@ -675,7 +781,8 @@ fn put_back(reg: &dyn Registry, entry: &BackupEntry) -> Result<PutBack, Error> {
 }
 
 /// Puts everything back as it was before [`apply`] and removes the backup. Values somebody else
-/// changed after Arke are left alone. Without a backup, only Arke's own values are removed.
+/// changed after Arke are left alone. Without a backup, only Arke's own values are removed. Also
+/// mends a home verb that was left without a command ([`keep_home_verbs`]).
 ///
 /// # Errors
 /// A registry or backup call failed; the backup is kept so it can be retried.
@@ -711,8 +818,46 @@ pub fn restore(reg: &dyn Registry, store: &dyn BackupStore) -> Result<Restored, 
     let mut keys: Vec<String> = created;
     keys.extend(entries.iter().flat_map(|e| managed_chain(&e.key)));
     delete_empty(reg, keys)?;
+    done.kept = keep_home_verbs(reg)?;
     store.remove()?;
     Ok(done)
+}
+
+/// Gives the verbs of [`HOME_CLSIDS`] that are still there, but have nothing to run, what Windows
+/// has under `Folder` ([`home_specs`]); returns how many.
+///
+/// A program that hides menu entries writes a value of its own (`ProgrammaticAccessOnly`) in the
+/// verb's key, which so outlives Arke's values. Windows has no such verb there itself, so without
+/// a command Win+E and the taskbar's icon opened an error instead of File Explorer (#2539; on
+/// 19045, Windows 11 opens it all the same). The value stays, whoever wrote it, and so does a verb
+/// that runs something. The same left under `Folder` or the Win+E class does no harm: Windows' own
+/// command shows through it.
+fn keep_home_verbs(reg: &dyn Registry) -> Result<usize, Error> {
+    let says = |key: &str, value: &str| -> Result<bool, Error> {
+        let value = reg.read(key, value)?;
+        Ok(value.is_some_and(|v| v.as_sz().is_none_or(|text| !text.is_empty())))
+    };
+    let mut kept = 0;
+    for clsid in HOME_CLSIDS {
+        let verb = home_key(clsid);
+        if !reg.key_exists(&verb)?
+            || says(&format!(r"{verb}\command"), "")?
+            || says(&format!(r"{verb}\command"), "DelegateExecute")?
+            || says(&format!(r"{verb}\DropTarget"), "CLSID")?
+            || says(&verb, "ExplorerCommandHandler")?
+        {
+            continue;
+        }
+        for spec in home_specs(clsid) {
+            check_allowed(&spec.key)?;
+            // An empty `DelegateExecute` is as good as none here.
+            if reg.read(&spec.key, spec.value)?.is_none() || spec.value == "DelegateExecute" {
+                reg.write(&spec.key, spec.value, &spec.data())?;
+            }
+        }
+        kept += 1;
+    }
+    Ok(kept)
 }
 
 /// The keys of a value Arke manages that may go once empty: from the value's key up to, but not
@@ -741,20 +886,46 @@ fn delete_empty(reg: &dyn Registry, mut keys: Vec<String>) -> Result<(), Error> 
 /// Whether any folder verb or Win+E is registered to start `exe`. Removing one copy of Arke hands
 /// folders back only when they are this copy's: another copy keeps what it registered.
 pub fn handled_by(reg: &dyn Registry, exe: &Path) -> bool {
+    command_exes(reg).any(|path| same_exe(&path, exe))
+}
+
+/// The exes the folder verbs' and Win+E's commands start, where Arke wrote them.
+fn command_exes(reg: &dyn Registry) -> impl Iterator<Item = PathBuf> + '_ {
     FOLDER_VERBS
         .iter()
-        .map(|verb| classes_key(&format!(r"Folder\shell\{verb}\command")))
+        .map(|(verb, _)| verb_key(verb))
         .chain(std::iter::once(classes_key(&format!(
             r"CLSID\{WIN_E_CLSID}\shell\opennewwindow\command"
         ))))
         .filter_map(|key| reg.read(&key, "").ok().flatten().and_then(|v| v.as_sz()))
         .filter_map(|command| registered_exe(&command))
-        .any(|path| same_exe(&path, exe))
+}
+
+/// What a copy of Arke that never registers (a portable one) finds of a registration another run
+/// left, which nothing would ever undo: an Arke exe named by a folder verb, Win+E or Arke's COM
+/// class that is gone (moved or deleted: then no folder opens at all), or that is `exe` itself
+/// (registered before it became portable, and it doesn't answer as the folder handler now).
+/// Another copy of Arke that is still there keeps its registration, and another program's values
+/// are never Arke's. `exists` is asked about each exe named. Only reads.
+pub fn leftover(reg: &dyn Registry, exe: &Path, exists: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
+    let server = reg
+        .read(&com_class_key(), "")
+        .ok()
+        .flatten()
+        .and_then(|value| value.as_sz())
+        .and_then(|text| command_exe(&text, ""));
+    command_exes(reg)
+        .chain(server)
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| is_arke_exe(&name.to_string_lossy()))
+        })
+        .find(|path| same_exe(path, exe) || !exists(path))
 }
 
 /// Whether the folder verbs call Arke over COM now (`DelegateExecute` is Arke's class id).
 pub fn uses_com(reg: &dyn Registry) -> bool {
-    let key = classes_key(&format!(r"Folder\shell\{}\command", FOLDER_VERBS[0]));
+    let key = verb_key(FOLDER_VERBS[0].0);
     reg.read(&key, "DelegateExecute")
         .ok()
         .flatten()
@@ -783,12 +954,7 @@ pub fn describe(reg: &dyn Registry, exe: &Path) -> Vec<String> {
     let read = |key: &str, value: &str| reg.read(key, value).ok().flatten().and_then(|v| v.as_sz());
     let mut keys: Vec<(String, String)> = FOLDER_VERBS
         .iter()
-        .map(|verb| {
-            (
-                format!("folder {verb}"),
-                classes_key(&format!(r"Folder\shell\{verb}\command")),
-            )
-        })
+        .map(|(verb, _)| (format!("folder {verb}"), verb_key(verb)))
         .collect();
     keys.push((
         "Win+E".into(),
@@ -838,6 +1004,97 @@ pub fn describe(reg: &dyn Registry, exe: &Path) -> Vec<String> {
             format!("- COM class: {who}")
         }))
         .collect()
+}
+
+/// Classes whose `open` verb Windows asks before `Folder`'s when a folder or a drive is opened.
+const OPEN_CLASSES: [&str; 2] = ["Directory", "Drive"];
+
+/// The text of a string value, `REG_EXPAND_SZ` too (a command often is one).
+fn command_text(reg: &dyn Registry, key: &str, value: &str) -> Option<String> {
+    let value = reg.read(key, value).ok().flatten()?;
+    RegValue {
+        kind: REG_SZ,
+        ..value
+    }
+    .as_sz()
+}
+
+/// The exe path a command line starts with: the quoted part, or up to the first `.exe`.
+fn command_path(text: &str) -> Option<&str> {
+    let text = text.trim();
+    if let Some(rest) = text.strip_prefix('"') {
+        return rest.split_once('"').map(|(path, _)| path);
+    }
+    let lower = text.to_ascii_lowercase();
+    let end = lower
+        .find(".exe")
+        .map(|at| at + 4)
+        .or_else(|| text.find(' '))
+        .unwrap_or(text.len());
+    Some(&text[..end]).filter(|path| !path.is_empty())
+}
+
+/// What the `open` verbs of `Directory` and `Drive` say, per hive, for problem reports: Windows asks
+/// them before `Folder`'s, so a program that left one pointing at an exe that is gone makes
+/// "Open" on a folder fail with "application not found" (0x800401F5) whatever `Folder` says (#1646).
+/// One line each: whether it is set, the exe's file name (never the path), whether that file
+/// exists (`exists` gets the path as stored, with `%VARIABLES%`), and `DelegateExecute`; then one
+/// line telling whether that is what makes it fail. Only reads.
+pub fn describe_open_commands(
+    user: &dyn Registry,
+    machine: &dyn Registry,
+    exists: &dyn Fn(&str) -> bool,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut failing = None;
+    for class in OPEN_CLASSES {
+        let key = classes_key(&format!(r"{class}\shell\open\command"));
+        for (hive, reg) in [("HKCU", user), ("HKLM", machine)] {
+            let command = command_text(reg, &key, "");
+            let delegate = command_text(reg, &key, "DelegateExecute");
+            let delegate_text = match delegate.as_deref() {
+                None => "no DelegateExecute",
+                Some("") => "DelegateExecute empty",
+                Some(id) if id.eq_ignore_ascii_case(ARKE_CLSID) => {
+                    "DelegateExecute Arke's COM class"
+                }
+                Some(_) => "DelegateExecute set",
+            };
+            let Some(command) = command else {
+                lines.push(if delegate.is_some() {
+                    format!("- {class} open ({hive}): no command, {delegate_text}")
+                } else {
+                    format!("- {class} open ({hive}): not set")
+                });
+                continue;
+            };
+            let Some(path) = command_path(&command) else {
+                lines.push(format!("- {class} open ({hive}): no exe, {delegate_text}"));
+                continue;
+            };
+            let name = path
+                .rsplit(['\\', '/'])
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            let there = exists(path);
+            lines.push(format!(
+                "- {class} open ({hive}): {name} ({}), {delegate_text}",
+                if there { "found" } else { "missing" }
+            ));
+            // With a `DelegateExecute` the shell doesn't run the command line at all.
+            if !there && delegate.as_deref().is_none_or(str::is_empty) && failing.is_none() {
+                failing = Some(format!("{class} {hive} names {name}"));
+            }
+        }
+    }
+    lines.push(match failing {
+        Some(who) => format!(
+            "- Opening a folder with \"Open\" fails with 0x800401F5 (application not found): {who}, which is missing"
+        ),
+        None => "- No Directory or Drive open command names a missing exe (a failure through Arke's COM class is \"class not registered\" or \"server execution failed\", not 0x800401F5)".to_owned(),
+    });
+    lines
 }
 
 /// A [`Registry`] in memory, for tests.
@@ -1026,6 +1283,9 @@ mod tests {
     const EXE: &str = r"C:\Apps\Arke\arke.exe";
     const OPEN_CMD: &str = r"Software\Classes\Folder\shell\open\command";
     const EXPLORE_CMD: &str = r"Software\Classes\Folder\shell\explore\command";
+    const NEW_WINDOW_CMD: &str = r"Software\Classes\Folder\shell\opennewwindow\command";
+    const THIS_PC: &str =
+        r"Software\Classes\CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\shell\opennewwindow";
     const WIN_E_CMD: &str = r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command";
     const STOCK_DELEGATE: &str = "{11dbb47c-a525-400b-9e80-a54615a090c0}";
     const COM_SERVER: &str =
@@ -1033,6 +1293,25 @@ mod tests {
 
     fn exe() -> &'static Path {
         Path::new(EXE)
+    }
+
+    /// The installer hands folders back without the program, so it has its own list: every verb
+    /// and place written here is in it.
+    #[test]
+    fn the_installer_hands_back_every_verb() {
+        let script = include_str!("../../../installer/arke.iss");
+        let (_, hands_back) = script.split_once("procedure HandFoldersBack;").unwrap();
+        let (hands_back, _) = hands_back.split_once("\nend;").unwrap();
+        for (verb, _) in FOLDER_VERBS {
+            let key = format!(r"'Software\Classes\Folder\shell\{verb}'");
+            assert!(hands_back.contains(&key), "{verb}");
+        }
+        for clsid in HOME_CLSIDS {
+            let call = format!("HandBackHome('{clsid}');");
+            assert!(hands_back.contains(&call), "{clsid}");
+        }
+        assert!(hands_back.contains(WIN_E_CLSID));
+        assert!(script.contains(STOCK_CLSID), "what HandBackHome looks for");
     }
 
     /// Problem reports say who handles Win+E and the folder verbs, by exe name only.
@@ -1044,6 +1323,7 @@ mod tests {
             [
                 "- folder open: not set (File Explorer), no DelegateExecute",
                 "- folder explore: not set (File Explorer), no DelegateExecute",
+                "- folder opennewwindow: not set (File Explorer), no DelegateExecute",
                 "- Win+E: not set (File Explorer), no DelegateExecute",
                 "- COM class: not registered",
             ]
@@ -1056,6 +1336,8 @@ mod tests {
             r#""C:\Users\me\Downloads\arke-0.2.0.exe" "%1""#,
         );
         reg.put(EXPLORE_CMD, "DelegateExecute", STOCK_DELEGATE);
+        reg.put(NEW_WINDOW_CMD, "", &format!(r#""{EXE}" --new-window "%1""#));
+        reg.put(NEW_WINDOW_CMD, "DelegateExecute", ARKE_CLSID);
         reg.put(WIN_E_CMD, "", r#""C:\Files\Files.App.Launcher.exe""#);
         reg.put(WIN_E_CMD, "DelegateExecute", "");
         reg.put(COM_SERVER, "", &format!(r#""{EXE}""#));
@@ -1064,10 +1346,47 @@ mod tests {
             [
                 "- folder open: this Arke, DelegateExecute empty",
                 "- folder explore: another exe (arke-0.2.0.exe), DelegateExecute set (the shell's own handler runs)",
+                "- folder opennewwindow: this Arke, DelegateExecute Arke's COM class",
                 "- Win+E: another program, DelegateExecute empty",
                 "- COM class: this Arke",
             ]
         );
+    }
+
+    /// The `Directory` and `Drive` open commands are told per hive by exe name, with whether the
+    /// file is there, and one line says whether a missing one is what makes "Open" fail (#1646).
+    #[test]
+    fn describes_the_directory_and_drive_open_commands() {
+        const DIR_OPEN: &str = r"Software\Classes\Directory\shell\open\command";
+        let user = MemoryRegistry::default();
+        let machine = MemoryRegistry::default();
+        let there = |path: &str| path.ends_with("here.exe");
+        let lines = describe_open_commands(&user, &machine, &there);
+        assert_eq!(lines.len(), 5);
+        assert_eq!(lines[0], "- Directory open (HKCU): not set");
+        assert!(lines[4].contains("No Directory or Drive open command names a missing exe"));
+
+        user.put(DIR_OPEN, "", r#""C:\Gone\private\other.exe" "%1""#);
+        machine.put(DIR_OPEN, "", r#"%SystemRoot%\here.exe "%1""#);
+        machine.put(DIR_OPEN, "DelegateExecute", "");
+        let lines = describe_open_commands(&user, &machine, &there);
+        assert_eq!(
+            lines[..2],
+            [
+                "- Directory open (HKCU): other.exe (missing), no DelegateExecute",
+                "- Directory open (HKLM): here.exe (found), DelegateExecute empty",
+            ]
+        );
+        assert_eq!(
+            lines[4],
+            "- Opening a folder with \"Open\" fails with 0x800401F5 (application not found): Directory HKCU names other.exe, which is missing"
+        );
+        assert!(lines.iter().all(|l| !l.contains("private")), "no path");
+
+        // With a `DelegateExecute` the command line isn't run, so it isn't the cause.
+        user.put(DIR_OPEN, "DelegateExecute", ARKE_CLSID);
+        let lines = describe_open_commands(&user, &machine, &there);
+        assert!(lines[4].contains("No Directory or Drive open command"));
     }
 
     /// What the COM class starts is told with one read (for the startup log): this exe, another
@@ -1144,6 +1463,55 @@ mod tests {
         assert!(reg.snapshot().is_empty(), "{:?}", reg.snapshot());
     }
 
+    /// A portable copy finds what another run left: an Arke exe that is gone, or itself; never
+    /// another copy that is still there, nor another program.
+    #[test]
+    fn finds_a_registration_left_for_an_exe_that_is_gone() {
+        let portable = Path::new(r"D:\Arke\arke.exe");
+        let gone = Path::new(r"C:\Users\me\Desktop\arke.exe");
+        let installed = Path::new(r"C:\Program Files\Arke\arke.exe");
+        let exists = |path: &Path| path != gone;
+        let reg = MemoryRegistry::default();
+        assert_eq!(
+            leftover(&reg, portable, &exists),
+            None,
+            "nothing registered"
+        );
+
+        reg.put(OPEN_CMD, "", &cmd(r"D:\Other\fm.exe"));
+        reg.put(COM_SERVER, "", r#""D:\Other\fm.exe""#);
+        assert_eq!(
+            leftover(&reg, portable, &|_| false),
+            None,
+            "another program's"
+        );
+
+        let reg = MemoryRegistry::default();
+        apply(&reg, &MemoryBackup::default(), installed).unwrap();
+        assert_eq!(
+            leftover(&reg, portable, &exists),
+            None,
+            "a copy that is there"
+        );
+
+        let reg = MemoryRegistry::default();
+        apply(&reg, &MemoryBackup::default(), gone).unwrap();
+        assert_eq!(leftover(&reg, portable, &exists), Some(gone.to_path_buf()));
+
+        let reg = MemoryRegistry::default();
+        apply(&reg, &MemoryBackup::default(), portable).unwrap();
+        assert_eq!(
+            leftover(&reg, portable, &|_| true),
+            Some(portable.to_path_buf()),
+            "registered before it became portable"
+        );
+
+        // Only the COM class is left.
+        let reg = MemoryRegistry::default();
+        register_com_class(&reg, &MemoryBackup::default(), gone).unwrap();
+        assert_eq!(leftover(&reg, portable, &exists), Some(gone.to_path_buf()));
+    }
+
     #[test]
     fn knows_whose_folder_handler_it_is() {
         let reg = MemoryRegistry::default();
@@ -1198,7 +1566,7 @@ mod tests {
         assert_eq!(
             applied,
             Applied {
-                written: 7,
+                written: 21,
                 repaired: 0,
                 dropped: 0
             }
@@ -1207,21 +1575,40 @@ mod tests {
             assert_eq!(reg.text(key, "").unwrap(), cmd(EXE));
             assert_eq!(reg.text(key, "DelegateExecute").as_deref(), Some(""));
         }
+        // "Open in new window" asks for a window of its own (#1528); the places Win+E opens keep
+        // Windows' own, flag and all.
+        assert_eq!(
+            reg.text(NEW_WINDOW_CMD, "").as_deref(),
+            Some(r#""C:\Apps\Arke\arke.exe" --new-window "%1""#)
+        );
+        assert_eq!(
+            reg.text(NEW_WINDOW_CMD, "DelegateExecute").as_deref(),
+            Some("")
+        );
+        let this_pc = format!(r"{THIS_PC}\command");
+        assert_eq!(
+            reg.text(&this_pc, "DelegateExecute").as_deref(),
+            Some(STOCK_DELEGATE)
+        );
+        assert_eq!(reg.read(&this_pc, "").unwrap(), None);
+        assert_eq!(
+            reg.read(THIS_PC, "LaunchExplorerFlags").unwrap(),
+            Some(RegValue::dword(1))
+        );
         assert_eq!(
             reg.text(WIN_E_CMD, "").as_deref(),
             Some(r#""C:\Apps\Arke\arke.exe" --home"#)
         );
         assert_eq!(reg.text(WIN_E_CMD, "DelegateExecute").as_deref(), Some(""));
         for (key, _, _) in reg.snapshot() {
-            assert!(
-                key.starts_with(r"software\classes\folder")
-                    || key.starts_with(r"software\classes\clsid"),
-                "{key} is outside the Folder verbs and the Win+E class"
-            );
-            assert!(
-                !key.contains(r"\directory") && !key.contains(r"\drive"),
-                "Directory and Drive stay untouched"
-            );
+            // Nothing of Directory and Drive, whose "open" comes before Folder's (#1646).
+            let allowed = [
+                r"software\classes\folder\shell\",
+                r"software\classes\clsid\",
+            ];
+            // The keys on the way to them are listed too.
+            let ok = |a: &&str| key.starts_with(*a) || a.starts_with(key.as_str());
+            assert!(allowed.iter().any(ok), "{key}");
         }
     }
 
@@ -1233,8 +1620,8 @@ mod tests {
         reg.put(WIN_E_CMD, "", r#""D:\Other\fm.exe""#);
         let applied = apply_scoped(&reg, &backup, exe(), false).unwrap();
         assert_eq!(
-            applied.written, 5,
-            "only the folder verbs and the COM class"
+            applied.written, 19,
+            "only the folder verbs, what keeps Win+E from them, and the COM class"
         );
         assert_eq!(
             reg.text(WIN_E_CMD, "").as_deref(),
@@ -1394,6 +1781,93 @@ mod tests {
         assert!(backup.load().unwrap().is_none(), "backup removed");
     }
 
+    const THIS_PC_CMD: &str = r"Software\Classes\CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\shell\opennewwindow\command";
+
+    /// Another program's value in the key of a home verb, from before Arke or after, keeps the
+    /// key there: the verb keeps Windows' own command, so Win+E opens File Explorer (#2539).
+    #[test]
+    fn a_home_verb_somebody_else_has_a_value_in_still_opens_file_explorer() {
+        for before in [true, false] {
+            let reg = MemoryRegistry::default();
+            let backup = MemoryBackup::default();
+            let hide = || reg.put(THIS_PC, "ProgrammaticAccessOnly", "");
+            if before {
+                hide();
+            }
+            apply(&reg, &backup, exe()).unwrap();
+            hide();
+            let done = restore(&reg, &backup).unwrap();
+            assert_eq!(done.kept, 1, "before {before}");
+            let left = reg.snapshot();
+            assert!(
+                left.iter()
+                    .all(|(key, _, _)| THIS_PC_CMD.to_lowercase().starts_with(key.as_str())),
+                "nothing else: {left:?}"
+            );
+            assert_eq!(
+                reg.text(THIS_PC, "ProgrammaticAccessOnly").as_deref(),
+                Some("")
+            );
+            assert_eq!(
+                reg.text(THIS_PC_CMD, "DelegateExecute").as_deref(),
+                Some(STOCK_DELEGATE)
+            );
+            assert_eq!(
+                reg.read(THIS_PC, "LaunchExplorerFlags").unwrap(),
+                Some(RegValue::dword(1))
+            );
+            // Again, and on and off again: the same.
+            restore(&reg, &backup).unwrap();
+            assert_eq!(reg.snapshot(), left);
+            apply(&reg, &backup, exe()).unwrap();
+            restore(&reg, &backup).unwrap();
+            assert_eq!(reg.snapshot(), left);
+        }
+    }
+
+    /// One an earlier Arke left without a command is mended without a backup to go by, as
+    /// `arke --restore-explorer` runs.
+    #[test]
+    fn a_home_verb_left_without_a_command_is_mended() {
+        let reg = MemoryRegistry::default();
+        reg.put(THIS_PC, "ProgrammaticAccessOnly", "");
+        reg.put(THIS_PC_CMD, "DelegateExecute", "");
+        let done = restore(&reg, &MemoryBackup::default()).unwrap();
+        assert_eq!((done.kept, done.had_backup), (1, false));
+        assert_eq!(
+            reg.text(THIS_PC_CMD, "DelegateExecute").as_deref(),
+            Some(STOCK_DELEGATE)
+        );
+    }
+
+    /// A home verb that runs another program's command, from before Arke or after, is that
+    /// program's, whichever way it runs it.
+    #[test]
+    fn another_programs_home_verb_is_left_as_it_was() {
+        let handler = r"Software\Classes\CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\shell\opennewwindow\DropTarget";
+        for (key, value) in [
+            (THIS_PC_CMD, ""),
+            (THIS_PC_CMD, "DelegateExecute"),
+            (THIS_PC, "ExplorerCommandHandler"),
+            (handler, "CLSID"),
+        ] {
+            let reg = MemoryRegistry::default();
+            let backup = MemoryBackup::default();
+            reg.put(key, value, "theirs");
+            let theirs = reg.snapshot();
+            apply(&reg, &backup, exe()).unwrap();
+            assert_eq!(restore(&reg, &backup).unwrap().kept, 0, "{key} {value}");
+            let has = |entry: &(String, String, String)| reg.snapshot().contains(entry);
+            assert!(theirs.iter().all(has), "{key} {value}");
+
+            let reg = MemoryRegistry::default();
+            apply(&reg, &backup, exe()).unwrap();
+            reg.put(key, value, "theirs");
+            assert_eq!(restore(&reg, &backup).unwrap().kept, 0, "{key} {value}");
+            assert_eq!(reg.text(key, value).as_deref(), Some("theirs"));
+        }
+    }
+
     #[test]
     fn restore_puts_back_what_another_file_manager_had_set() {
         let reg = MemoryRegistry::default();
@@ -1445,6 +1919,35 @@ mod tests {
         );
     }
 
+    /// With the setting on since before Arke took "Open in new window" (#1528), it is added at the
+    /// next start, backed up like the rest: another program's values come back when it goes off,
+    /// one that says the same as Arke's included.
+    #[test]
+    fn open_in_new_window_joins_a_registration_that_lacks_it() {
+        const OTHER: &str = r#""D:\Other\fm.exe" "%1""#;
+        let reg = MemoryRegistry::default();
+        let backup = MemoryBackup::default();
+        reg.put(NEW_WINDOW_CMD, "", OTHER);
+        reg.put_raw(THIS_PC, "LaunchExplorerFlags", RegValue::dword(1));
+        reg.put(THIS_PC_CMD, "DelegateExecute", STOCK_DELEGATE);
+        let before = reg.snapshot();
+        let older: Vec<Spec> = specs(exe(), false, VerbMode::Com)
+            .into_iter()
+            .filter(|spec| !spec.key.contains(NEW_WINDOW_VERB))
+            .collect();
+        apply_specs(&reg, &backup, &older).unwrap();
+        assert_eq!(reg.text(NEW_WINDOW_CMD, "").as_deref(), Some(OTHER));
+
+        let applied = apply_mode(&reg, &backup, exe(), false, VerbMode::Com).unwrap();
+        assert_eq!((applied.written, applied.repaired), (12, 0));
+        assert_eq!(
+            reg.text(NEW_WINDOW_CMD, "").as_deref(),
+            Some(r#""C:\Apps\Arke\arke.exe" --new-window "%1""#)
+        );
+        restore(&reg, &backup).unwrap();
+        assert_eq!(reg.snapshot(), before);
+    }
+
     #[test]
     fn a_moved_exe_is_repaired_at_the_next_apply() {
         let reg = MemoryRegistry::default();
@@ -1455,8 +1958,8 @@ mod tests {
         assert_eq!(
             applied,
             Applied {
-                written: 4,
-                repaired: 4,
+                written: 5,
+                repaired: 5,
                 dropped: 0
             }
         );
@@ -1505,7 +2008,11 @@ mod tests {
         assert!(!uses_com(&reg));
         let applied = apply_mode(&reg, &backup, exe(), true, VerbMode::Com).unwrap();
         assert!(uses_com(&reg));
-        assert_eq!(applied.written, 2, "only the two DelegateExecute values");
+        assert_eq!(applied.written, 3, "only the three DelegateExecute values");
+        assert_eq!(
+            reg.text(NEW_WINDOW_CMD, "DelegateExecute").as_deref(),
+            Some(ARKE_CLSID)
+        );
         assert_eq!(applied.repaired, 0);
         for key in [OPEN_CMD, EXPLORE_CMD] {
             assert_eq!(
@@ -1555,11 +2062,11 @@ mod tests {
         let writes = reg.writes();
         let verbs = apply_mode(&reg, &backup, exe(), false, VerbMode::Com).unwrap();
         assert_eq!(
-            verbs.written, 4,
-            "two commands and two DelegateExecute values"
+            verbs.written, 18,
+            "three commands, as many DelegateExecute values, and four of each of three places"
         );
-        assert_eq!(reg.writes() - writes, 4, "the class is not written again");
-        for key in [OPEN_CMD, EXPLORE_CMD] {
+        assert_eq!(reg.writes() - writes, 18, "the class is not written again");
+        for key in [OPEN_CMD, EXPLORE_CMD, NEW_WINDOW_CMD] {
             assert_eq!(
                 reg.text(key, "DelegateExecute").as_deref(),
                 Some(ARKE_CLSID)
@@ -1623,10 +2130,10 @@ mod tests {
             lines[0],
             "- folder open: this Arke, DelegateExecute Arke's COM class"
         );
-        assert_eq!(lines[3], "- COM class: this Arke");
+        assert_eq!(lines[4], "- COM class: this Arke");
         reg.put(COM_SERVER, "", r#""D:\Old\arke.exe""#);
         assert_eq!(
-            describe(&reg, exe())[3],
+            describe(&reg, exe())[4],
             "- COM class: another exe (arke.exe)"
         );
     }

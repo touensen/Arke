@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Back/forward navigation history.
 
 use std::path::{Path, PathBuf};
@@ -83,6 +87,11 @@ impl History {
         self.back.len()
     }
 
+    /// How many steps forward there are.
+    pub const fn forward_depth(&self) -> usize {
+        self.forward.len()
+    }
+
     /// Location a back navigation would open.
     pub fn back_target(&self) -> Option<&Location> {
         self.back.last()
@@ -113,6 +122,19 @@ impl History {
     /// Forward entries, the one Forward opens first.
     pub fn forward_entries(&self) -> impl Iterator<Item = &Location> {
         self.forward.iter().rev()
+    }
+
+    /// Takes `page` out of both stacks, for a page that can't be shown any more. `here` is the
+    /// folder the pane is on now, perhaps from the page: a step that would lead from a folder to
+    /// the same one goes too.
+    pub fn forget(&mut self, page: NavPage, here: Option<&Path>) {
+        for stack in [&mut self.back, &mut self.forward] {
+            stack.retain(|location| *location != Location::Page(page));
+            stack.dedup();
+            while here.is_some() && stack.last().and_then(Location::as_folder) == here {
+                stack.pop();
+            }
+        }
     }
 
     /// Rewrites the folders of both stacks: `moved` gives a folder's new path, or `None` to keep
@@ -183,6 +205,30 @@ mod tests {
 
     const HOME: Location = Location::Page(NavPage::Home);
     const BIN: Location = Location::Page(NavPage::RecycleBin);
+
+    /// A page that is gone leaves no step that goes nowhere: not its own, and not one between the
+    /// same folder on either side of it.
+    #[test]
+    fn a_forgotten_page_leaves_no_empty_steps() {
+        let (a, b) = (f("a"), f("b"));
+        let mut h = History::default();
+        // a, Home, a, the Recycle Bin, b, Home, and back on b.
+        h.commit(NavKind::New, Some(a.clone()), &HOME);
+        h.commit(NavKind::New, Some(HOME), &a);
+        h.commit(NavKind::New, Some(a.clone()), &BIN);
+        h.commit(NavKind::New, Some(BIN), &b);
+        h.commit(NavKind::New, Some(b.clone()), &HOME);
+        h.commit(NavKind::Back, Some(HOME), &b);
+        h.forget(NavPage::Home, b.as_folder());
+        assert_eq!(h.back_entries().collect::<Vec<_>>(), [&BIN, &a]);
+        assert!(!h.can_go_forward());
+
+        // Home was shown over a: what is left is on a, with nothing before it.
+        let mut h = History::default();
+        h.commit(NavKind::New, Some(a.clone()), &HOME);
+        h.forget(NavPage::Home, a.as_folder());
+        assert!(!h.can_go_back());
+    }
 
     #[test]
     fn back_and_forward() {

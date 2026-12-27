@@ -1,9 +1,13 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Embedded UI icons (simple SVGs drawn for this project).
 //!
 //! Each SVG is a single-color shape; GPUI draws it as a mask and `theme` picks the color.
-//! Multi-color icons are stacked layers: folders (see `explorer::kind_icon`) and colored place
-//! icons, a tinted fill under the line (see [`Icon::tint_layer`]; the app's `assets::tinted` draws
-//! them). File type icons are pictures in full color instead ([`crate::file_art`]).
+//! Folders are stacked layers of those (see `explorer::kind_icon`). Places and file types are
+//! pictures in full color instead ([`crate::place_art`], [`crate::file_art`]); a place's icon here
+//! is the plain line menus and settings show for it.
 
 use std::borrow::Cow;
 
@@ -19,7 +23,7 @@ macro_rules! icons {
             &[$(($name, include_bytes!(concat!("../assets/icons/", $name, ".svg")))),*];
 
         /// An icon, one per SVG in `assets/icons` (each variant names its file).
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         #[expect(missing_docs, reason = "each variant is named after its SVG file")]
         pub enum Icon {
             $($variant),*
@@ -55,6 +59,8 @@ icons![
     Paste => "paste",
     Rename => "rename",
     Trash => "trash",
+    // The Recycle Bin with something in it (#2213)
+    TrashFull => "trash-full",
     More => "more",
     Grip => "grip",
     Restore => "restore",
@@ -72,7 +78,21 @@ icons![
     CloudPinned => "cloud-pinned",
     CloudSyncing => "cloud-syncing",
     CloudError => "cloud-error",
+    // Something didn't go as asked, and can be put right (an update that isn't installed yet)
+    Warning => "warning",
+    // What Git or Subversion says of a file (#271): square, as the cloud's marks are round
+    VersionModified => "version-modified",
+    VersionAdded => "version-added",
+    VersionUntracked => "version-untracked",
+    VersionConflict => "version-conflict",
     Shelf => "shelf",
+    // Tags (#312): the menu's; an item's, a bookmark, which is 10 by 16; and a folder's that
+    // holds tagged items
+    Tag => "tag",
+    TagMark => "tag-mark",
+    TagMarkInside => "tag-mark-inside",
+    // Putting one tag on item after item
+    Brush => "brush",
     // Symlink/junction badge over an item's icon (fill, frame, arrow)
     LinkBadgeFill => "link-badge-fill",
     LinkBadgeFrame => "link-badge-frame",
@@ -95,6 +115,8 @@ icons![
     FtArchive => "ft-archive",
     FtSheet => "ft-sheet",
     FtSlides => "ft-slides",
+    // In the corner of an icon that opens choices
+    Corner => "corner",
     // Known folders (favorites tiles)
     KfHome => "kf-home",
     KfUser => "kf-user",
@@ -105,20 +127,15 @@ icons![
     KfMusic => "kf-music",
     KfVideos => "kf-videos",
     Folder => "folder",
-    // Tint layers under colored place icons (`theme::place_tint`), see `tinted`
-    KfHomeFill => "kf-home-fill",
-    KfUserFill => "kf-user-fill",
-    KfDesktopFill => "kf-desktop-fill",
-    KfDownloadFill => "kf-download-fill",
-    KfDocumentsFill => "kf-documents-fill",
-    KfPicturesFill => "kf-pictures-fill",
-    KfMusicFill => "kf-music-fill",
-    KfVideosFill => "kf-videos-fill",
-    CloudFill => "cloud-fill",
-    DriveFill => "drive-fill",
-    NetDriveFill => "net-drive-fill",
-    TerminalFill => "terminal-fill",
-    PhoneFill => "phone-fill",
+    // Kinds of drives and servers, told apart by their pictures (`place_art`); as a plain line they
+    // are a drive and a network drive
+    DriveUsb => "drive",
+    DriveStick => "drive",
+    Disc => "drive",
+    DiscEmpty => "drive",
+    NetSftp => "net-drive",
+    NetWebdav => "net-drive",
+    NetFtp => "net-drive",
     // Known folders' glyphs on the folder's front in the file list (#915), solid so they read at
     // 16 px (`theme::folder_glyph_color`)
     KfGlyphDesktop => "kf-glyph-desktop",
@@ -163,6 +180,8 @@ icons![
     Info => "info",
     // What only administrators may change (#586)
     Lock => "lock",
+    // The cross on a mapped drive that isn't connected (#1972)
+    Unconnected => "unconnected",
     // The UAC shield on what runs as administrator, as Windows marks it (#586): a light edge,
     // then its blue and gold quarters (see `components::uac_shield`)
     UacShieldBase => "uac-shield-base",
@@ -195,26 +214,6 @@ icons![
 ];
 
 impl Icon {
-    /// The fill drawn under a colored place icon, if it has one.
-    pub const fn tint_layer(self) -> Option<Self> {
-        Some(match self {
-            Self::KfHome => Self::KfHomeFill,
-            Self::KfUser => Self::KfUserFill,
-            Self::KfDesktop => Self::KfDesktopFill,
-            Self::KfDownload => Self::KfDownloadFill,
-            Self::KfDocuments => Self::KfDocumentsFill,
-            Self::KfPictures => Self::KfPicturesFill,
-            Self::KfMusic => Self::KfMusicFill,
-            Self::KfVideos => Self::KfVideosFill,
-            Self::Cloud => Self::CloudFill,
-            Self::Drive => Self::DriveFill,
-            Self::NetDrive => Self::NetDriveFill,
-            Self::Terminal => Self::TerminalFill,
-            Self::Phone => Self::PhoneFill,
-            _ => return None,
-        })
-    }
-
     /// The glyph a known folder's place icon wears on the folder's front in the file list
     /// (#915), if it has one.
     pub const fn folder_glyph(self) -> Option<Self> {
@@ -299,7 +298,6 @@ impl AssetSource for Assets {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme;
 
     /// The progress ring's layers load for every length it can be drawn with, and nothing else.
     #[test]
@@ -320,40 +318,20 @@ mod tests {
         assert!(String::from_utf8_lossy(&long).contains("0 1 1 "));
     }
 
-    /// Every icon is drawn on the same 16-unit grid, so icons line up at any size.
+    /// Every icon is drawn on the same 16-unit grid, so icons line up at any size. A tag's
+    /// bookmark is the one shape drawn at its own proportions (10 by 16), beside a name rather
+    /// than in a row of icons.
     #[test]
     fn icons_share_the_16_unit_grid() {
+        const OWN_SHAPE: [&str; 2] = ["tag-mark", "tag-mark-inside"];
         for (name, bytes) in ICONS {
             let svg = String::from_utf8_lossy(bytes);
-            assert!(svg.contains(r#"viewBox="0 0 16 16""#), "{name}");
-        }
-    }
-
-    /// A place gets a color exactly when it has a fill layer to show it with.
-    #[test]
-    fn tinted_places_have_a_fill_layer() {
-        let places = [
-            Icon::KfHome,
-            Icon::KfUser,
-            Icon::KfDesktop,
-            Icon::KfDownload,
-            Icon::KfDocuments,
-            Icon::KfPictures,
-            Icon::KfMusic,
-            Icon::KfVideos,
-            Icon::Cloud,
-            Icon::Drive,
-            Icon::NetDrive,
-            Icon::Terminal,
-            Icon::Folder,
-            Icon::Copy,
-        ];
-        for icon in places {
-            assert_eq!(
-                theme::place_tint(icon).is_some(),
-                icon.tint_layer().is_some(),
-                "{icon:?}"
-            );
+            let grid = if OWN_SHAPE.contains(name) {
+                r#"viewBox="0 0 10 16""#
+            } else {
+                r#"viewBox="0 0 16 16""#
+            };
+            assert!(svg.contains(grid), "{name}");
         }
     }
 }

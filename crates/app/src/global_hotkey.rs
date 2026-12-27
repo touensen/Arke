@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The one key that works in every program (#293): Settings › Keyboard shortcuts › "Bring Arke
 //! forward and search this PC". No key is bound by default; once the user records one, it is
 //! registered with the system, and pressing it brings Arke forward with the cursor in "Search

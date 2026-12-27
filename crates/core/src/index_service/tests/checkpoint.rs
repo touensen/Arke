@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Tests of checkpoints: resuming from them, and how often they are written.
 
 use super::*;
@@ -26,7 +30,7 @@ fn checkpoints_avoid_rebuilding_after_the_journal_wraps() {
         fs.add_file(a, "new-report.txt", 1);
         journal.push(a.join("new-report.txt"), false);
         wait("followed new file", || found(&svc, "new-report").len() == 1);
-        wait("checkpoint saved", || dir.join("index.checkpoint").exists());
+        wait("checkpoint saved", || dir.join("index.delta").exists());
         // Wait for it to write the latest position (checkpoints are spaced out by
         // CHECKPOINT_MAX_AGE).
         wait("checkpoint with the change", || svc.checkpoint_is_current());

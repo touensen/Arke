@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Caja's actions, for "More options": the `.desktop` files of FileManager-Actions
 //! (`caja-actions`), read from `file-manager/actions` in the user's data folder and in each of
 //! `$XDG_DATA_DIRS` (the folders caja-actions' own desktop provider scans, not their subfolders),

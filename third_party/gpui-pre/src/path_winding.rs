@@ -706,7 +706,8 @@ fn monotone_quadratic_root(a: f32, b: f32, c: f32, direction: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::{
-        ContentMask, Outline, PaintedPath, Path, PathBuilder, Pixels, Scene, black, px, size,
+        ContentMask, Outline, PaintedPath, Path, PathBuffers, PathBuilder, Pixels, Scene, black,
+        px, size,
     };
 
     /// A rectangle spanning many cells is four edge strips, four corners and
@@ -739,6 +740,31 @@ mod tests {
         scene.finish();
         let painted: usize = scene.paths.iter().map(PaintedPath::tile_count).sum();
         assert!(painted > 0 && painted < 20, "{painted} tiles");
+    }
+
+    /// Arke: the renderers' reused path buffers hold, after each fill, what appending the
+    /// frame's paths to new vectors gives.
+    #[test]
+    fn path_buffers_refill_like_new_vectors() {
+        let mask = ContentMask {
+            bounds: Bounds {
+                origin: point(px(0.), px(0.)),
+                size: size(px(1000.), px(1000.)),
+            },
+        };
+        let paths = [square(10., 10., 200., 100.), square(300., 50., 500., 400.)]
+            .map(|path| PaintedPath::new(path, 1.25, mask, black().into()));
+        let (mut paints, mut curves, mut tiles) = (Vec::new(), Vec::new(), Vec::new());
+        for path in &paths {
+            path.append_to(&mut paints, &mut curves, &mut tiles);
+        }
+
+        let mut buffers = PathBuffers::default();
+        buffers.fill(&paths[1..]);
+        buffers.fill(&paths);
+        assert_eq!(buffers.paints.len(), paints.len());
+        assert_eq!(buffers.curves, curves);
+        assert_eq!(buffers.tiles, tiles);
     }
 
     /// A path whose size overflows, at some scale or at any, is skipped.

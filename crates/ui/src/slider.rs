@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Horizontal slider: a thin track, filled in the accent color up to a round knob. Press anywhere on
 //! it to jump there, drag to adjust; the value follows while dragging. Used by the background
 //! opacity setting and the icon size in the view options flyout.

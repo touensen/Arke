@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests: "Continue as administrator" after an operation was refused for lack of permission
 //! (#586). A copy, move or delete asks on its own card (its toast, and its row in the operation
 //! center); a rename asks in a dialog. The fake shell stands in for the system's permission prompt
@@ -587,6 +591,66 @@ fn a_failure_summary_offers_the_full_list(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("toast-failures").is_some(),
         "the list is open"
+    );
+}
+
+/// A folder that can't be read deep in one being copied: Continue copies that folder alone, to its
+/// place in the copy (#2698). The rest arrived the first time, so nothing asks about its names and
+/// nothing is copied twice.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn an_item_refused_inside_a_folder_runs_again_alone(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\src", vec![dir("Tools")]);
+    fs.insert_dir(r"C:\src\Tools", vec![dir("D_save"), file("a.txt", 1)]);
+    fs.insert_dir(r"C:\src\Tools\D_save", vec![dir("Rule")]);
+    fs.insert_dir(r"C:\dst", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    shell.elevation.store(true, Ordering::Relaxed);
+    let rule = PathBuf::from(r"C:\src\Tools\D_save\Rule");
+    // As the engine reports it: once for listing it, once for the folder.
+    *shell.deny_settled.lock() = vec![rule.clone(), rule.clone()];
+    *shell.clipboard.lock() = Some((
+        ClipboardFiles {
+            paths: vec![PathBuf::from(r"C:\src\Tools")],
+            cut: false,
+        },
+        1,
+    ));
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\dst");
+    wait_until(cx, &view, "load", loaded(r"C:\dst"));
+    cx.simulate_keystrokes("ctrl-v");
+    wait_until(cx, &view, "refused", |v| v.running.count() == 0);
+    // What arrived the first time.
+    fs.insert_dir(r"C:\dst", vec![dir("Tools")]);
+    fs.insert_dir(r"C:\dst\Tools", vec![dir("D_save"), file("a.txt", 1)]);
+    fs.insert_dir(r"C:\dst\Tools\D_save", Vec::new());
+    cx.run_until_parked();
+    let (_, _, ask) = last_job(cx);
+    assert_eq!(
+        ask.expect("the card asks").op,
+        FileOp::Copy {
+            sources: vec![rule.clone()],
+            dest: PathBuf::from(r"C:\dst"),
+        }
+    );
+
+    click(cx, "toast-admin-continue");
+    wait_until(cx, &view, "ran as administrator", |v| {
+        v.running.count() == 0 && !elevated(&shell).is_empty()
+    });
+    view.update(cx, |v, _| {
+        assert!(v.conflict_rows().is_none(), "no name is asked about");
+    });
+    let ran = elevated(&shell);
+    assert_eq!(ran.len(), 1);
+    assert_eq!(
+        ran[0].items,
+        [Placed {
+            source: rule,
+            folder: PathBuf::from(r"C:\dst\Tools\D_save"),
+            landing: Landing::Free,
+        }]
     );
 }
 

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests: opening a multi-selection hands the files to the shell in one call (#747), and
 //! the pure grouping behind it.
 
@@ -45,11 +49,66 @@ fn different_programs_make_different_groups_in_first_seen_order() {
     );
 }
 
+/// #1979: search results from many folders that open with one program go to it in one call, as
+/// File Explorer hands them over, not one call per folder.
 #[test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn files_in_different_folders_are_not_grouped() {
-    let groups = open_groups(&paths(&[r"C:\v\a.mp4", r"C:\w\b.mp4"]), by_extension);
-    assert_eq!(groups, [paths(&[r"C:\v\a.mp4"]), paths(&[r"C:\w\b.mp4"])]);
+fn files_in_different_folders_with_one_program_form_one_group() {
+    let groups = open_groups(
+        &paths(&[
+            r"C:\v\1\a.mp4",
+            r"C:\v\2\b.mp4",
+            r"C:\v\2\doc.pdf",
+            r"C:\w\c.MP4",
+            r"D:\other.pdf",
+        ]),
+        by_extension,
+    );
+    assert_eq!(
+        groups,
+        [
+            paths(&[r"C:\v\1\a.mp4", r"C:\v\2\b.mp4", r"C:\w\c.MP4"]),
+            paths(&[r"C:\v\2\doc.pdf", r"D:\other.pdf"]),
+        ]
+    );
+}
+
+/// With the folder in the key, each folder's files are a group of their own: what a program that
+/// can't take several folders at once gets, and what Windows falls back to when files from
+/// several folders couldn't go together (#1979).
+#[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_folder_in_the_key_keeps_folders_apart() {
+    let by_folder_and_program = |path: &Path| {
+        let program = by_extension(path)?;
+        Some((path.parent().map(Path::to_path_buf), program))
+    };
+    let groups = open_groups(
+        &paths(&[r"C:\v\a.mp4", r"C:\w\b.mp4", r"C:\v\c.mp4", r"C:\w\d.mp4"]),
+        by_folder_and_program,
+    );
+    assert_eq!(
+        groups,
+        [
+            paths(&[r"C:\v\a.mp4", r"C:\v\c.mp4"]),
+            paths(&[r"C:\w\b.mp4", r"C:\w\d.mp4"]),
+        ]
+    );
+}
+
+/// The fallback splits a group by folder alone, in the group's order.
+#[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_group_splits_by_folder_in_its_order() {
+    let group = paths(&[r"C:\w\b.mp4", r"C:\v\a.mp4", r"C:\w\d.mp4"]);
+    let folders = open_groups(&group, |p| p.parent().map(Path::to_path_buf));
+    assert_eq!(
+        folders,
+        [
+            paths(&[r"C:\w\b.mp4", r"C:\w\d.mp4"]),
+            paths(&[r"C:\v\a.mp4"]),
+        ]
+    );
 }
 
 #[test]

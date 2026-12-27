@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Remote items on the clipboard and in drags to other programs, as virtual files (#529).
 //!
 //! Copying files off a phone or a server used to download them all first, so their local copies
@@ -38,8 +42,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
-use arke_core::remote::RemoteUrl;
-use arke_remote::{RemoteError, Remotes, TransferSink};
+use arke_remote::{RemoteError, TransferSink};
 use parking_lot::Mutex;
 use windows::Win32::Foundation::{
     CLIPBRD_E_CANT_OPEN, DV_E_FORMATETC, DV_E_LINDEX, DV_E_TYMED, E_ABORT, E_FAIL, E_INVALIDARG,
@@ -56,20 +59,20 @@ use windows::Win32::System::Com::{
     TYMED, TYMED_HGLOBAL, TYMED_ISTREAM,
 };
 use windows::Win32::System::DataExchange::{
-    GetClipboardFormatNameW, GetClipboardOwner, GetClipboardSequenceNumber,
-    RegisterClipboardFormatW,
+    GetClipboardOwner, GetClipboardSequenceNumber, RegisterClipboardFormatW,
 };
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::{CF_HDROP, OleInitialize, OleSetClipboard};
 use windows::Win32::UI::Shell::{
-    FD_ATTRIBUTES, FD_FILESIZE, FD_PROGRESSUI, FD_UNICODE, FD_WRITESTIME, FILEDESCRIPTORW,
-    SHCreateDataObject, SHCreateStdEnumFmtEtc,
+    CFSTR_ZONEIDENTIFIER, FD_ATTRIBUTES, FD_FILESIZE, FD_PROGRESSUI, FD_UNICODE, FD_WRITESTIME,
+    FILEDESCRIPTORW, SHCreateDataObject, SHCreateStdEnumFmtEtc,
 };
 use windows::core::{AgileReference, BOOL, HRESULT, PCWSTR, PWSTR, Ref, implement, w};
 
 use super::fileops::{DROPEFFECT_COPY, DROPEFFECT_MOVE, DragOutcome, Global};
 use super::remote_drop::{Copies, Offer, Paths};
-use crate::remote_shell::{Listing, RemoteItems, VirtualItem};
+use super::virtual_drop::format_name;
+use crate::remote_shell::{Listing, Origin, RemoteItems, VirtualItem};
 use crate::shell::{DragImage, ShellError};
 
 /// The target of this module's debug lines.
@@ -78,6 +81,8 @@ const LOG: &str = "arke::remote_clip";
 /// How long a read waits for the next piece of the file; the backends time out on their own
 /// before this (a step on a phone, a chunk on a server).
 const READ_WAIT: Duration = Duration::from_secs(120);
+/// The same for a file in an archive, which may be behind hours of others.
+const UNPACK_WAIT: Duration = Duration::from_hours(24);
 
 /// The formats the data object answers itself (others go to its store).
 #[derive(Clone, Copy)]
@@ -88,6 +93,8 @@ struct Formats {
     pasted: u16,
     performed: u16,
     logical: u16,
+    /// The zone the files came from, which the shell marks them with.
+    zone: u16,
 }
 
 impl Formats {
@@ -103,6 +110,7 @@ impl Formats {
                 pasted: register(w!("Paste Succeeded")),
                 performed: register(w!("Performed DropEffect")),
                 logical: register(w!("Logical Performed DropEffect")),
+                zone: register(CFSTR_ZONEIDENTIFIER),
             }
         })
     }
@@ -124,20 +132,6 @@ impl Formats {
             None
         }
     }
-}
-
-/// A clipboard format's name, for debug lines.
-fn format_name(format: u16) -> String {
-    let mut name = [0u16; 128];
-    // SAFETY: the buffer is valid for its whole length.
-    let len = unsafe { GetClipboardFormatNameW(u32::from(format), &mut name) };
-    usize::try_from(len)
-        .ok()
-        .filter(|&n| n > 0 && n <= name.len())
-        .map_or_else(
-            || format!("format {format}"),
-            |n| String::from_utf16_lossy(&name[..n]),
-        )
 }
 
 const fn format_of(format: u16, tymed: TYMED) -> FORMATETC {
@@ -274,16 +268,33 @@ unsafe fn describe_medium(medium: &STGMEDIUM) -> String {
 
 /// Deletes the originals of items another program moved, read in full (with the paths the panes
 /// show them under), on a thread of its own; then the panes showing their folders relist.
-fn delete_moved(remotes: &Arc<Remotes>, moved: Vec<(RemoteUrl, PathBuf)>) {
+fn delete_moved(items: &Arc<RemoteItems>, moved: Vec<(Origin, PathBuf)>) {
     if moved.is_empty() {
         return;
     }
     log::debug!(target: LOG, "deleting originals moved to another program: {moved:?}");
-    let remotes = Arc::clone(remotes);
+    let items = Arc::clone(items);
     crate::platform::spawn_thread("remote-moved-out", move || {
+        // The items given are all in one archive, which is written anew once for all of them; the
+        // panes on it hear of that as of any change of the file.
+        let packed: Vec<_> = moved
+            .iter()
+            .filter_map(|(origin, _)| match origin {
+                Origin::Archive(place) => Some(place),
+                Origin::Server(_) => None,
+            })
+            .collect();
+        match items.delete_moved(&packed) {
+            Ok(()) if packed.is_empty() => {}
+            Ok(()) => log::info!("{} items moved out of an archive", packed.len()),
+            Err(err) => log::warn!("not deleted from an archive after a move: {err}"),
+        }
         let mut folders: Vec<PathBuf> = Vec::new();
-        for (url, path) in moved {
-            match remotes.delete(&url, &arke_remote::NoProgress) {
+        for (origin, path) in &moved {
+            let Origin::Server(url) = origin else {
+                continue;
+            };
+            match items.remotes.delete(url, &arke_remote::NoProgress) {
                 Ok(()) => log::info!("{url} moved to another program, original deleted"),
                 Err(err) => log::warn!("{url} not deleted after a move to another program: {err}"),
             }
@@ -308,7 +319,7 @@ pub(super) const fn hresult_of(err: &RemoteError) -> HRESULT {
         RemoteError::Lost | RemoteError::Unreachable(_) | RemoteError::NoSuchHost(_) => {
             HRESULT::from_win32(ERROR_UNEXP_NET_ERR.0)
         }
-        RemoteError::Timeout => HRESULT::from_win32(ERROR_TIMEOUT.0),
+        RemoteError::Timeout | RemoteError::DeviceSilent => HRESULT::from_win32(ERROR_TIMEOUT.0),
         RemoteError::NotFound => STG_E_FILENOTFOUND,
         RemoteError::Denied
         | RemoteError::Locked
@@ -324,8 +335,8 @@ pub(super) const fn hresult_of(err: &RemoteError) -> HRESULT {
 
 /// What a stream reads.
 struct Source {
-    remotes: Arc<Remotes>,
-    url: RemoteUrl,
+    items: Arc<RemoteItems>,
+    url: Origin,
     /// The file's name, for `Stat`.
     name: String,
     /// As listed, if known.
@@ -370,6 +381,8 @@ impl TransferSink for Halt {
 struct Download {
     pieces: flume::Receiver<Piece>,
     stop: Arc<AtomicBool>,
+    /// How long the next piece may take.
+    wait: Duration,
     /// The piece being read, and how far.
     piece: Vec<u8>,
     at: usize,
@@ -383,23 +396,30 @@ impl Download {
     fn start(source: &Source) -> Self {
         let (tx, pieces) = flume::bounded::<Piece>(4);
         let stop = Arc::new(AtomicBool::new(false));
-        let (remotes, url, halt) = (
-            Arc::clone(&source.remotes),
-            source.url.clone(),
+        let (items, listing, index, halt) = (
+            Arc::clone(&source.items),
+            Arc::clone(&source.listing),
+            source.index,
             Arc::clone(&stop),
         );
         // If the thread can't start, the sender is dropped with the closure and the first read
         // fails (no end was sent).
         crate::platform::spawn_thread("remote-stream", move || {
             let mut pipe = Pipe(tx.clone());
-            let piece = remotes
-                .download_to(&url, &mut pipe, &Halt(halt))
+            let piece = items
+                .send(&listing, index, &mut pipe, &Halt(halt))
                 .map(|()| None);
             let _ = tx.send(piece);
         });
         Self {
             pieces,
             stop,
+            wait: match source.url {
+                Origin::Server(_) => READ_WAIT,
+                // Everything before the file may have to be decoded first. That is at work as long
+                // as the thread is there, and ends by itself when it can't go on.
+                Origin::Archive(_) => UNPACK_WAIT,
+            },
             piece: Vec::new(),
             at: 0,
             offset: 0,
@@ -412,7 +432,7 @@ impl Download {
         if self.ended {
             return Ok(false);
         }
-        match self.pieces.recv_timeout(READ_WAIT) {
+        match self.pieces.recv_timeout(self.wait) {
             Ok(Ok(Some(bytes))) => {
                 self.piece = bytes;
                 self.at = 0;
@@ -490,7 +510,7 @@ impl Position {
             source.listing.mark_read(source.index);
             log::debug!(target: LOG, "read in full by another program: {}", source.url);
             if source.listing.moved_out() {
-                delete_moved(&source.remotes, source.listing.take_fully_read());
+                delete_moved(&source.items, source.listing.take_fully_read());
             }
         }
         Ok(filled)
@@ -720,6 +740,12 @@ impl RemoteData {
         })
     }
 
+    /// Where an archive the items are in came from, once they are listed: the shell marks the
+    /// files it makes with it, as it does those it takes out of a zip itself.
+    fn zone(&self) -> Option<u32> {
+        self.items.listed().and_then(|listing| listing.zone)
+    }
+
     /// Item `index`'s bytes as a stream.
     fn contents(&self, index: i32) -> windows::core::Result<STGMEDIUM> {
         let listing = self.listing()?;
@@ -732,7 +758,7 @@ impl RemoteData {
         let url = item.url.clone().ok_or(DV_E_LINDEX)?;
         let name = item.rel.rsplit('\\').next().unwrap_or(&item.rel).to_owned();
         let stream = make_stream(Source {
-            remotes: Arc::clone(&self.items.remotes),
+            items: Arc::clone(&self.items),
             url,
             name,
             size: item.size,
@@ -768,7 +794,7 @@ impl RemoteData {
             return;
         };
         listing.set_moved_out();
-        delete_moved(&self.items.remotes, listing.take_fully_read());
+        delete_moved(&self.items, listing.take_fully_read());
     }
 }
 
@@ -803,6 +829,14 @@ impl IDataObject_Impl for RemoteData_Impl {
             }
             return global_medium(&self.effect.to_le_bytes());
         }
+        if asked.cfFormat == formats.zone
+            && let Some(zone) = self.zone()
+        {
+            if asked.tymed & TYMED_HGLOBAL.0.cast_unsigned() == 0 {
+                return Err(DV_E_TYMED.into());
+            }
+            return global_medium(&zone.to_le_bytes());
+        }
         if asked.cfFormat == CF_HDROP.0
             && let Some(paths) = &self.paths
         {
@@ -834,6 +868,7 @@ impl IDataObject_Impl for RemoteData_Impl {
             TYMED_ISTREAM
         } else if formats.in_memory(asked.cfFormat)
             || (asked.cfFormat == CF_HDROP.0 && self.paths.is_some())
+            || (asked.cfFormat == formats.zone && self.zone().is_some())
         {
             TYMED_HGLOBAL
         } else {
@@ -892,6 +927,9 @@ impl IDataObject_Impl for RemoteData_Impl {
         ];
         if self.paths.is_some() {
             list.push(format_of(CF_HDROP.0, TYMED_HGLOBAL));
+        }
+        if self.zone().is_some() {
+            list.push(format_of(formats.zone, TYMED_HGLOBAL));
         }
         // And what was set on it (a drag image), which drop targets look for.
         // SAFETY: asks the store for its formats.
@@ -1050,7 +1088,7 @@ pub(crate) fn drag_out(
     }
     let fits = items.fit_a_drop();
     let copies = Rc::new(Copies::new(Arc::clone(items), told.clone()));
-    let _modal = gpui_windows::begin_modal_drag();
+    let _modal = super::modal_drag();
     let mut offer = Offer::Contents;
     let mut goes_on = false;
     loop {
@@ -1094,6 +1132,8 @@ mod tests {
     use crate::platform::windows::virtual_drop::{ComThread, VirtualDrop};
     use crate::remote_shell::test_remotes_with;
     use crate::shell::{OpOutcome, OpProgress};
+    use arke_core::remote::RemoteUrl;
+    use arke_remote::Remotes;
     use arke_remote::testing_mtp::{FakeDevices, Node};
     use windows::Win32::System::Ole::ReleaseStgMedium;
 
@@ -1154,7 +1194,7 @@ mod tests {
             },
             VirtualItem {
                 rel: r"DCIM\a.jpg".into(),
-                url: Some(file),
+                url: Some(Origin::Server(file)),
                 size: Some(5_000_000_000),
                 modified: None,
             },
@@ -1423,10 +1463,7 @@ mod tests {
             else {
                 panic!("a start and an end");
             };
-            assert_eq!(
-                progress.work_done.load(Ordering::Relaxed),
-                progress.work_total.load(Ordering::Relaxed)
-            );
+            assert!(progress.work().is_complete());
             // Programs ask more than once.
             assert_eq!(paths_on(&data).unwrap(), paths);
             assert!(heard.is_empty(), "downloaded once");

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for items a copy or move leaves out because the destination can't keep some of
 //! their properties (alternate data streams on an exFAT drive, #613): Arke asks, as File Explorer
 //! does, and runs just those again without them, or skips them. The fake shell stands in for the

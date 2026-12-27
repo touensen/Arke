@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Plain `.gz` files: one gzip-compressed file (`.tar.gz` is an archive, see [`crate::archive`]).
 //! The preview shows the name stored in the header, the uncompressed size and the first bytes.
 //!

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for Ctrl+Z after making shortcuts, "Move to new folder" and restoring from the
 //! Recycle Bin. The folders are real ones under %TEMP%: undoing looks at what is there.
 

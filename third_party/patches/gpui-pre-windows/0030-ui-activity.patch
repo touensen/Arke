@@ -369,10 +369,10 @@ index 0000000000000000000000000000000000000000..50f07e6969a603b5c734c64e57a5dbcb
 +    unsafe { GetTickCount64() }
 +}
 diff --git a/src/window.rs b/src/window.rs
-index 053f5a38b84048dcda27ab27a9dc1ba6c238e523..9097d98435668218d728d37f1210a93522cfa11b 100644
+index 3cb6161d8f38d254e580c265279bf3dd362c02e4..81d66767cbc8cb9c32b217df30d3b42b7ebebcd3 100644
 --- a/src/window.rs
 +++ b/src/window.rs
-@@ -1548,6 +1548,8 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1554,6 +1554,8 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
          pt: &POINTL,
          pdweffect: *mut DROPEFFECT,
      ) -> windows::core::Result<()> {
@@ -381,7 +381,7 @@ index 053f5a38b84048dcda27ab27a9dc1ba6c238e523..9097d98435668218d728d37f1210a935
          unsafe {
              let idata_obj = pdataobj.ok()?;
              let cursor_position = POINT { x: pt.x, y: pt.y };
-@@ -1592,6 +1594,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1598,6 +1600,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
          pt: &POINTL,
          pdweffect: *mut DROPEFFECT,
      ) -> windows::core::Result<()> {
@@ -389,7 +389,7 @@ index 053f5a38b84048dcda27ab27a9dc1ba6c238e523..9097d98435668218d728d37f1210a935
          let screen_position = POINT { x: pt.x, y: pt.y };
          let mut cursor_position = screen_position;
          unsafe {
-@@ -1624,6 +1627,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1630,6 +1633,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
      }
  
      fn DragLeave(&self) -> windows::core::Result<()> {
@@ -397,7 +397,7 @@ index 053f5a38b84048dcda27ab27a9dc1ba6c238e523..9097d98435668218d728d37f1210a935
          unsafe {
              self.0.drop_target_helper.DragLeave().log_err();
          }
-@@ -1642,6 +1646,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
+@@ -1648,6 +1652,7 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
          pt: &POINTL,
          pdweffect: *mut DROPEFFECT,
      ) -> windows::core::Result<()> {
@@ -405,7 +405,7 @@ index 053f5a38b84048dcda27ab27a9dc1ba6c238e523..9097d98435668218d728d37f1210a935
          let idata_obj = pdataobj.ok()?;
          let mut cursor_position = POINT { x: pt.x, y: pt.y };
          // Arke: what the source allows, for the app to keep to (`drop_effect.rs`).
-@@ -1968,6 +1973,8 @@ unsafe extern "system" fn window_procedure(
+@@ -1974,6 +1979,8 @@ unsafe extern "system" fn window_procedure(
      wparam: WPARAM,
      lparam: LPARAM,
  ) -> LRESULT {
@@ -414,7 +414,7 @@ index 053f5a38b84048dcda27ab27a9dc1ba6c238e523..9097d98435668218d728d37f1210a935
      if msg == WM_NCCREATE {
          let window_params = unsafe { &*(lparam.0 as *const CREATESTRUCTW) };
          let window_creation_context = window_params.lpCreateParams as *mut WindowCreateContext;
-@@ -2064,6 +2071,9 @@ thread_local! {
+@@ -2070,6 +2077,9 @@ thread_local! {
  /// test answers without asking; nothing during a drag is a title bar or a caption button.
  pub fn begin_modal_drag() -> ModalDragGuard {
      IN_MODAL_DRAG.with(|d| d.set(true));

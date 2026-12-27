@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What a problem report says about the system (Settings > About > Report a problem), so a
 //! reporter isn't asked the same questions again: the antivirus products, the file system filter
 //! drivers that load where antivirus filters do, and the drive letters.

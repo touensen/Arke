@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! "Open folders in Arke": shows folders opened from anywhere in Arke instead of File Explorer.
 //!
 //! This is the net for what the folder handler registration (`folder_handler.rs`) cannot reach:
@@ -35,6 +39,19 @@
 //! started or gave a folder back to, launchers above Arke's integrity level, and everything the
 //! watcher leaves alone. `ARKE_EARLY_TAKEOVER=0` turns it off.
 //!
+//! A launcher the early path can't end (one above Arke's integrity level, such as one a program
+//! running as administrator started) still hands its folder to the shell. The window that brings is
+//! hidden the moment it shows instead of when the watcher gets to it (#2253): the launcher's target
+//! is expected for [`VIEW_TIMEOUT`], and an out-of-context `EVENT_OBJECT_SHOW` hook, set only while
+//! one is expected, hides the next `CabinetWClass` window that shows. The watcher then decides it
+//! as any other window and shows it again whenever it leaves it to File Explorer.
+//!
+//! The shell's own process is watched for its hidden helper windows being shown (#2324): where the
+//! taskbar's File Explorer icon opens Arke through the folder verb, the shell was seen showing one of
+//! them in place of the File Explorer window it didn't get (`MS_WebcheckMonitor`, or an empty
+//! Progress window). One that is never shown on purpose is hidden again; the Progress window, which
+//! the shell shows on purpose while files are copied, is only logged.
+//!
 //! Only local drives are looked at on the takeover thread. A network folder (`\\server\share`,
 //! `\\wsl$`, a mapped drive) could keep it waiting on the server for longer than the launcher takes
 //! to hand over, so it is taken without looking ([`OnDisk::Network`]): the launcher is ended and the
@@ -46,7 +63,7 @@
 //! Left alone: File Explorer opened on purpose (a window at Home or This PC: the taskbar, Start or a
 //! bare `explorer.exe`), windows opened while Shift is held, windows of elevated processes, windows Arke
 //! itself asked Explorer for ("Show in File Explorer", see [`note_reveal`]), and every folder Arke
-//! cannot show (Control Panel, Network, phones, archives, search results, ...).
+//! cannot show (Control Panel, Network, phones, search results, ...).
 //!
 //! Everything runs on one dedicated STA thread with a message loop (COM and WinEvent events arrive
 //! through it). `ARKE_TAKEOVER_TEST_ROOT` restricts the takeover to folders inside that directory,
@@ -96,11 +113,11 @@ use windows::Win32::UI::Shell::{
     SID_STopLevelBrowser, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH, ShellWindows,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, EVENT_OBJECT_CREATE, GW_HWNDNEXT, GetClassNameW, GetForegroundWindow,
-    GetMessageW, GetShellWindow, GetWindow, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
-    KillTimer, MSG, OBJID_WINDOW, PostThreadMessageW, SW_HIDE, SW_SHOWNA, SetTimer,
-    ShowWindowAsync, TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
-    WM_NULL, WM_QUIT, WM_TIMER,
+    DispatchMessageW, EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, FindWindowW, GW_HWNDNEXT,
+    GetClassNameW, GetForegroundWindow, GetMessageW, GetShellWindow, GetWindow,
+    GetWindowThreadProcessId, IsWindow, IsWindowVisible, KillTimer, MSG, OBJID_WINDOW,
+    PostThreadMessageW, SW_HIDE, SW_SHOWNA, SetTimer, ShowWindowAsync, TranslateMessage,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_NULL, WM_QUIT, WM_TIMER,
 };
 use windows::core::{GUID, Interface, Owned, PCWSTR, PWSTR, implement};
 
@@ -130,6 +147,16 @@ static BYPASS: LazyLock<Mutex<Bypass>> = LazyLock::new(|| Mutex::new(Bypass::def
 static HANDOFF: LazyLock<Mutex<takeover::DriveHandoff>> =
     LazyLock::new(|| Mutex::new(takeover::DriveHandoff::default()));
 
+/// When a folder last came to Arke through the folder verb ([`note_folder_request`]), for the log
+/// line of a hidden shell window shown after it (#2324).
+static LAST_FOLDER_REQUEST: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(Mutex::default);
+
+/// A folder came to Arke through the folder verb (the shell, or a program, asked for it). Only
+/// noted for the log: the line of a hidden shell window shown next says how long after it was.
+pub fn note_folder_request() {
+    *LAST_FOLDER_REQUEST.lock() = Some(Instant::now());
+}
+
 /// Hands the drive at `root` to File Explorer (a blank disc to burn, #470): while File Explorer
 /// keeps opening folders on it, none is taken over or opened in Arke.
 pub fn hand_drive_to_explorer(root: &Path) {
@@ -145,11 +172,20 @@ pub fn handed_to_explorer(path: &Path) -> bool {
 /// Arke is about to open `path` in Explorer ("Show in File Explorer"); that window is not taken
 /// over.
 pub(crate) fn note_reveal(path: &Path, select: bool) {
-    // Servers never reach Explorer (the remote shell refuses them first); keep them out anyway.
-    if arke_core::remote::is_remote(path) {
+    // Servers and archives never reach Explorer (the remote shell refuses them first); keep them
+    // out anyway.
+    if arke_core::site::off_disk(path) {
         return;
     }
     BYPASS.lock().add(path, select, Instant::now());
+}
+
+/// The user opens the archive `path` with a program picked in Arke, which may be File Explorer:
+/// its window on the archive isn't taken back.
+pub fn note_archive_opened(path: &Path) {
+    if let Some(place) = arke_core::archive_path::ArchivePath::new(path, "") {
+        BYPASS.lock().add(&place.to_path(), false, Instant::now());
+    }
 }
 
 /// The running watcher; dropping it (or [`Watcher::stop`]) ends the thread.
@@ -348,6 +384,8 @@ fn run(tx: &flume::Sender<OpenRequest>, thread_id: &AtomicU32, stopped: &AtomicB
     };
     watch.seed();
     let early = start_early(tx, watch.test_root.clone());
+    let mut shell_shows = None;
+    follow_shell(&mut shell_shows);
     // SAFETY: a thread timer (no window): WM_TIMER arrives in this thread's queue.
     let slow_timer = unsafe { SetTimer(None, 0, SLOW_TICK_MS, None) };
     log::info!(
@@ -376,6 +414,8 @@ fn run(tx: &flume::Sender<OpenRequest>, thread_id: &AtomicU32, stopped: &AtomicB
                         watch.windows = windows.clone();
                     }
                 }
+                // A restarted shell is a new process: its windows need a hook of their own.
+                follow_shell(&mut shell_shows);
             } else {
                 watch.look();
                 watch.step();
@@ -405,6 +445,13 @@ fn run(tx: &flume::Sender<OpenRequest>, thread_id: &AtomicU32, stopped: &AtomicB
             let _ = unsafe { ShowWindowAsync(HWND(c.hwnd as *mut _), SW_SHOWNA) };
         }
     }
+    // So does every window hidden as it showed that the watcher hasn't decided yet.
+    for hwnd in take_all_pre_hidden() {
+        log::info!("takeover: stopping, showing window {hwnd:x} hidden as it showed again");
+        // SAFETY: asynchronous post to a window handle; harmless if it is gone.
+        let _ = unsafe { ShowWindowAsync(HWND(hwnd as *mut _), SW_SHOWNA) };
+    }
+    drop(shell_shows);
     // Ignored, both: this thread is ending, and a timer that is already gone needs no killing.
     // Unadvising happens as `connection` drops.
     // SAFETY: kills a timer created above.
@@ -504,18 +551,25 @@ fn levels(pid: u32) -> (Option<u32>, Option<u32>) {
 /// Explorer (`e_hook::refresh`): whether it runs above Arke's level, where Windows passes none of
 /// its keys to Arke's hook, and then its file name, so a report says which program it was
 /// (#1410). Only then: the programs in use at Arke's level are nobody else's business.
-fn describe_used_before(opened: HWND) -> String {
+fn describe_used_before(opened: HWND) -> super::e_hook::UsedBefore {
     let Some(window) = used_before(opened) else {
-        return used_before_text(None, None);
+        return super::e_hook::UsedBefore {
+            above: false,
+            text: used_before_text(None, None),
+        };
     };
     let pid = window_pid(window);
     let (theirs, ours) = levels(pid);
-    let exe = if leaves_to_explorer(theirs, ours) {
+    let above = leaves_to_explorer(theirs, ours);
+    let exe = if above {
         super::inuse::exe_name(pid)
     } else {
         None
     };
-    used_before_text(Some((theirs, ours)), exe.as_deref())
+    super::e_hook::UsedBefore {
+        above,
+        text: used_before_text(Some((theirs, ours)), exe.as_deref()),
+    }
 }
 
 /// The words of [`describe_used_before`]: `found` are the program's and Arke's integrity levels
@@ -532,6 +586,36 @@ fn used_before_text(found: Option<(Option<u32>, Option<u32>)>, exe: Option<&str>
             format!("program in use before{named} of a level Arke can't read, counted as above")
         }
     }
+}
+
+/// The log line of a File Explorer launcher the early path leaves because it runs above Arke's
+/// integrity level (Arke can't end it then). `levels` are the launcher's and Arke's as read (`None`
+/// where one can't be), `parent` the file name of the program that started it and whether that is
+/// the shell, `takes` whether Arke would have taken its window otherwise. A launcher above Arke's
+/// level comes from a program running as administrator, or from a shell that does; which one tells
+/// a report whether anything but File Explorer's own window was lost.
+fn launcher_above_text(
+    levels: (Option<u32>, Option<u32>),
+    parent: Option<(&str, bool)>,
+    takes: bool,
+) -> String {
+    let level = match levels {
+        (Some(theirs), Some(ours)) => {
+            format!("launcher above Arke's integrity level ({theirs:#x}, Arke {ours:#x})")
+        }
+        _ => "launcher of an integrity level Arke can't read, counted as above".to_owned(),
+    };
+    let parent = match parent {
+        Some((name, true)) => format!("started by {name} (the shell)"),
+        Some((name, false)) => format!("started by {name}"),
+        None => "started by a program Arke can't name".to_owned(),
+    };
+    let what = if takes {
+        "Arke would have taken its folder"
+    } else {
+        "a place Arke leaves to File Explorer anyway"
+    };
+    format!("{level}, {parent}; {what}, leaving it")
 }
 
 /// The window in use before `opened` came up: the foreground window while `opened` isn't it yet,
@@ -620,7 +704,8 @@ fn integrity_level(process: windows::Win32::Foundation::HANDLE) -> Option<u32> {
     })
 }
 
-fn shift_down() -> bool {
+/// Whether Shift is held down now, whichever window has the keyboard. Any thread.
+pub fn shift_down() -> bool {
     // SAFETY: plain Win32 call; reads the key state, installs nothing.
     unsafe { GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0 }
 }
@@ -771,7 +856,15 @@ impl Watch {
         for (hwnd, browser) in listed {
             if self.seen.insert(hwnd) {
                 found = true;
-                log::info!("takeover: new Explorer window {hwnd:x}");
+                log::info!(
+                    "takeover: new Explorer window {hwnd:x} (CabinetWClass of explorer.exe {}{})",
+                    window_pid(HWND(hwnd as *mut _)),
+                    if is_pre_hidden(hwnd) {
+                        ", hidden as it showed"
+                    } else {
+                        ""
+                    }
+                );
                 self.candidates.push(Candidate {
                     hwnd,
                     browser,
@@ -795,9 +888,21 @@ impl Watch {
     /// Moves every candidate along; runs on the fast timer and right after a scan.
     fn step(&mut self) {
         let mut candidates = std::mem::take(&mut self.candidates);
-        candidates.retain_mut(|c| !self.advance(c));
+        candidates.retain_mut(|c| {
+            let done = self.advance(c);
+            if done {
+                // Finished while still looking: left to File Explorer, so a window hidden as it
+                // showed is shown again. The other stages show or close it themselves.
+                finish_pre_hidden(c.hwnd, matches!(c.stage, Stage::Looking));
+            }
+            !done
+        });
         // advance() never adds candidates; scan() is the only producer.
         self.candidates = candidates;
+        show_unclaimed_pre_hidden(
+            |hwnd| self.candidates.iter().any(|c| c.hwnd == hwnd),
+            Instant::now(),
+        );
     }
 
     /// Returns `true` when the candidate is finished.
@@ -821,13 +926,15 @@ impl Watch {
                 let located = read_location(&c.browser)
                     .map(|(parsing, attrs, _)| (parsing, attrs, Some(now)))
                     .or_else(|| {
-                        navigation_path(&c.browser).map(|path| {
-                            let attrs = ShellAttrs {
-                                filesystem: true,
-                                stream: false,
-                            };
-                            (path, attrs, None)
-                        })
+                        // Through an archive the URL can't tell a folder from a file: that waits
+                        // for the view.
+                        let path = navigation_path(&c.browser)
+                            .filter(|path| !takeover::may_be_in_archive(path))?;
+                        let attrs = ShellAttrs {
+                            filesystem: true,
+                            stream: false,
+                        };
+                        Some((path, attrs, None))
                     });
                 let Some((parsing, attrs, view_ready)) = located else {
                     let gave_up = now.duration_since(c.first_seen) > VIEW_TIMEOUT;
@@ -843,6 +950,20 @@ impl Watch {
                 // window that doesn't hide only stays on screen until it is closed.
                 // SAFETY: asynchronous post to a window handle.
                 let _ = unsafe { ShowWindowAsync(hwnd, SW_HIDE) };
+                // Names the window and its process, and how it got past the early path: what a
+                // report needs to tell why File Explorer showed before Arke (#2253).
+                log::info!(
+                    "takeover: hiding window {:x} (CabinetWClass of explorer.exe {}) showing \
+                     {parsing}, {} ms after it was found; {}",
+                    c.hwnd,
+                    window_pid(hwnd),
+                    now.duration_since(c.first_seen).as_millis(),
+                    if is_pre_hidden(c.hwnd) {
+                        "hidden as it showed already".to_owned()
+                    } else {
+                        early_left_note()
+                    }
+                );
                 c.stage = Stage::Selecting {
                     target,
                     view_ready,
@@ -867,7 +988,11 @@ impl Watch {
                                 };
                                 return false;
                             }
-                            log::info!("takeover: {parsing} is not what the URL said, restoring");
+                            log::info!(
+                                "takeover: {parsing} is not what the URL said, showing window \
+                                 {:x} again",
+                                c.hwnd
+                            );
                         }
                         None if now.duration_since(c.first_seen) <= VIEW_TIMEOUT => return false,
                         None => {}
@@ -900,7 +1025,11 @@ impl Watch {
                     select,
                     explorer_thread,
                     early: false,
-                    unchecked: false,
+                    // File Explorer may show a drive that Arke can't see.
+                    unchecked: matches!(
+                        target,
+                        Target::Folder(folder) if drive_not_seen(folder, drive_type)
+                    ),
                     reply,
                     explorer_kept: Arc::clone(&kept),
                 };
@@ -930,8 +1059,9 @@ impl Watch {
                     // SAFETY: valid interface pointer; closes the Explorer window.
                     let closed = unsafe { c.browser.Quit() };
                     log::info!(
-                        "takeover: Explorer window visible {} ms before hiding, Arke opened in {} ms, \
-                         {} ms from the window appearing to closing it, {} selected ({})",
+                        "takeover: Explorer window {:x} visible {} ms before hiding, Arke opened in \
+                         {} ms, {} ms from the window appearing to closing it, {} selected ({})",
+                        c.hwnd,
                         shown.as_millis(),
                         now.duration_since(*since).as_millis(),
                         now.duration_since(c.first_seen).as_millis(),
@@ -942,7 +1072,9 @@ impl Watch {
                 }
                 Ok(false) | Err(flume::TryRecvError::Disconnected) => {
                     log::warn!(
-                        "takeover: Arke could not open the folder, leaving Explorer's window"
+                        "takeover: Arke could not open the folder, showing Explorer's window {:x} \
+                         again",
+                        c.hwnd
                     );
                     // SAFETY: asynchronous post to a window handle.
                     let _ = unsafe { ShowWindowAsync(hwnd, SW_SHOWNA) };
@@ -955,8 +1087,9 @@ impl Watch {
                         kept.store(true, Ordering::SeqCst);
                         log::warn!(
                             "takeover: no answer from Arke within {} ms, showing Explorer's \
-                             window again",
-                            OPEN_TIMEOUT.as_millis()
+                             window {:x} again",
+                            OPEN_TIMEOUT.as_millis(),
+                            c.hwnd
                         );
                         // SAFETY: asynchronous post to a window handle.
                         let _ = unsafe { ShowWindowAsync(hwnd, SW_SHOWNA) };
@@ -1075,6 +1208,31 @@ struct Early {
     given_back: takeover::GivenBack,
     /// Requests waiting for Arke's answer.
     pending: Vec<Pending>,
+    /// A launcher Arke would have taken but could not end asked File Explorer for this: the next
+    /// File Explorer window that shows is hidden as it shows ([`on_folder_window_shown`], #2253).
+    expected: Option<Expected>,
+    /// The hook that sees that window show; set only while a window is expected.
+    expect_hook: Option<WinEventHook>,
+    /// The last File Explorer launcher left alone, for the log line of the window the watcher
+    /// takes next (#2253).
+    left: Option<Left>,
+}
+
+/// The folder of a launcher the early path could not end, until its window shows.
+struct Expected {
+    target: Target,
+    since: Instant,
+    /// File Explorer windows created since: only one of these is hidden as it shows, never a
+    /// window that was there before (one the watcher shows again, say).
+    created: Vec<isize>,
+}
+
+/// A File Explorer launcher the early path left alone, and why.
+struct Left {
+    pid: u32,
+    args: String,
+    why: &'static str,
+    at: Instant,
 }
 
 struct Pending {
@@ -1248,6 +1406,9 @@ fn start_early(tx: &flume::Sender<OpenRequest>, test_root: Option<PathBuf>) -> O
             next_serial: 0,
             given_back: takeover::GivenBack::default(),
             pending: Vec::new(),
+            expected: None,
+            expect_hook: None,
+            left: None,
         });
     });
     // SAFETY: an out-of-context hook: Windows posts the events to this thread, which has a message
@@ -1310,17 +1471,18 @@ unsafe extern "system" fn on_window_created(
             });
             return false;
         };
-        early
-            .as_mut()
-            .is_some_and(|early| !early.judged.contains(pid) && early.examine(hwnd, pid))
+        let Some(early) = early.as_mut() else {
+            return false;
+        };
+        // Only while a launcher's window is expected, so the class is read for no other window.
+        if early.expected.is_some() && class_name(hwnd) == "CabinetWClass" {
+            early.note_created(hwnd.0 as isize);
+        }
+        !early.judged.contains(pid) && early.examine(hwnd, pid)
     });
     if opened {
-        // Wake the message loop so the fast timer waits for Arke's answer (see `sink`). Ignored:
-        // only a wake-up; the slow timer gets there too if it is lost.
-        // SAFETY: plain Win32 call.
-        let thread = unsafe { GetCurrentThreadId() };
-        // SAFETY: posts an empty message to this thread's queue.
-        let _ = unsafe { PostThreadMessageW(thread, WM_NULL, WPARAM(0), LPARAM(0)) };
+        // So the fast timer waits for Arke's answer.
+        wake_loop();
     }
 }
 
@@ -1378,6 +1540,64 @@ impl Early {
         }
     }
 
+    /// Notes a launcher left alone, for the log line of the window the watcher takes next
+    /// ([`early_left_note`]).
+    fn leave(&mut self, pid: u32, args: String, why: &'static str) {
+        self.left = Some(Left {
+            pid,
+            args,
+            why,
+            at: Instant::now(),
+        });
+    }
+
+    /// A launcher Arke could not end asked File Explorer for `target`: its window is hidden as it
+    /// shows ([`on_folder_window_shown`]). The hook for that is set now, and removed once no window
+    /// is expected ([`Self::poll`]).
+    fn expect(&mut self, target: Target, now: Instant) {
+        if self.expect_hook.is_none() {
+            self.expect_hook = hook_shows(0, on_folder_window_shown);
+        }
+        if self.expect_hook.is_none() {
+            log::info!(
+                "takeover: early: cannot watch windows show; File Explorer's window for \
+                 {target:?} shows until the watcher takes it"
+            );
+            return;
+        }
+        log::info!(
+            "takeover: early: hiding File Explorer's window for {target:?} as soon as it shows"
+        );
+        self.note_expected(target, now);
+        // So the fast timer runs, and removes the hook once no window is expected.
+        wake_loop();
+    }
+
+    fn note_expected(&mut self, target: Target, now: Instant) {
+        self.expected = Some(Expected {
+            target,
+            since: now,
+            created: Vec::new(),
+        });
+    }
+
+    /// A File Explorer window `hwnd` was created: while one is expected, it may be the one.
+    fn note_created(&mut self, hwnd: isize) {
+        if let Some(expected) = &mut self.expected {
+            expected.created.push(hwnd);
+        }
+    }
+
+    /// The folder of the window expected at `now`, once, if `hwnd` may be that window (created
+    /// since it was expected); `None` when it can't be, or it was asked for too long ago.
+    fn take_expected(&mut self, hwnd: isize, now: Instant) -> Option<Target> {
+        let expected = self.expected.as_ref()?;
+        if !still_expected(expected, now) || !expected.created.contains(&hwnd) {
+            return None;
+        }
+        self.expected.take().map(|expected| expected.target)
+    }
+
     /// Whether to end the process that made window `hwnd`, and does so. Also gives when a File
     /// Explorer process started (read for those only).
     fn judge(&mut self, hwnd: HWND, pid: u32, process: &Process) -> (bool, Option<u64>) {
@@ -1395,6 +1615,9 @@ impl Early {
         };
         if !takeover::started_after(created, self.hooked) {
             log::debug!("takeover: early: explorer.exe {pid} predates the hook, leaving it");
+            if shell_pid() != Some(pid) {
+                self.leave(pid, String::new(), "it was running before Arke watched");
+            }
             return (false, Some(created));
         }
         let Some((launched, select)) = self.wanted(pid, process) else {
@@ -1427,30 +1650,71 @@ impl Early {
             return None;
         }
         let ours = parent_pid(process) == Some(std::process::id());
-        let line = command_line(process)?;
+        let Some(line) = command_line(process) else {
+            self.leave(pid, String::new(), "its command line can't be read");
+            return None;
+        };
         let args = takeover::command_line_arguments(&line);
         let Some(launch) = takeover::parse_explorer_args(args) else {
             log::debug!("takeover: early: leaving explorer.exe {args}");
+            self.leave(
+                pid,
+                args.to_owned(),
+                "arguments the early path doesn't read",
+            );
             return None;
         };
         if shift_down() {
             log::info!("takeover: early: Shift held, leaving explorer.exe {args}");
             return None;
         }
-        if leaves_to_explorer(integrity_level(*process.0), self.ours) {
-            log::info!("takeover: early: launcher above Arke's integrity level, leaving it");
+        let launched = takeover::launch_target(&launch, on_disk);
+        let takes = launched.as_ref().is_some_and(|launched| {
+            takeover::watcher_takes(&launched.target)
+                && takeover::allowed_by_test_root(&launched.target, self.test_root.as_deref())
+        });
+        // Checked once what the launcher opens is known, in the order the watcher decides a
+        // window: Arke leaves Home and This PC to File Explorer at any level, so the line says
+        // whether this launcher was one Arke would have taken, and what started it.
+        let level = integrity_level(*process.0);
+        if leaves_to_explorer(level, self.ours) {
+            let parent = parent_pid(process).and_then(|parent| {
+                let name = super::inuse::exe_name(parent)?;
+                Some((name, shell_pid() == Some(parent)))
+            });
+            log::info!(
+                "takeover: early: {}",
+                launcher_above_text(
+                    (level, self.ours),
+                    parent.as_ref().map(|(name, shell)| (name.as_str(), *shell)),
+                    takes,
+                )
+            );
+            self.leave(pid, args.to_owned(), "above Arke's integrity level");
+            // Arke can't end it, so its folder reaches the shell, whose window the watcher takes
+            // as usual: hide that window as it shows instead of after it was on screen (#2253).
+            // Not when the watcher would leave it (Arke asked for it), which would only delay it.
+            if takes
+                && let Some(launched) = launched
+                && !bypassed(&launched.target)
+            {
+                self.expect(launched.target, Instant::now());
+            }
             return None;
         }
-        let Some(launched) = takeover::launch_target(&launch, on_disk) else {
+        let Some(launched) = launched else {
             log::debug!("takeover: early: leaving explorer.exe {args} (not a folder Arke takes)");
+            self.leave(
+                pid,
+                args.to_owned(),
+                "not a folder Arke takes, as far as it looked",
+            );
             return None;
         };
-        let target = &launched.target;
-        if !takeover::watcher_takes(target)
-            || !takeover::allowed_by_test_root(target, self.test_root.as_deref())
-        {
+        if !takes {
             return None;
         }
+        let target = &launched.target;
         // Before the parent check, so Arke's own launcher uses the mark up.
         if self.given_back.take(target) {
             log::info!("takeover: early: Arke gave {target:?} back to File Explorer, leaving it");
@@ -1461,9 +1725,7 @@ impl Early {
             return None;
         }
         // Arke's own request that didn't come from Arke's process; the watcher uses up the mark.
-        if let Target::Folder(folder) = target
-            && (BYPASS.lock().holds(folder, Instant::now()) || handed_to_explorer(folder))
-        {
+        if bypassed(target) {
             return None;
         }
         Some((launched, launch.select.into_iter().collect()))
@@ -1484,7 +1746,12 @@ impl Early {
         let takeover::Launched { target, unchecked } = launched;
         // SAFETY: a terminate-only handle, closed when it drops.
         let Ok(handle) = (unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) }) else {
-            log::info!("takeover: early: cannot end File Explorer's launcher for {target:?}");
+            log::info!(
+                "takeover: early: cannot end File Explorer's launcher (explorer.exe {pid}) for \
+                 {target:?}"
+            );
+            // Its window comes: hidden as it shows (#2253).
+            self.expect(target, Instant::now());
             return false;
         };
         // SAFETY: OpenProcess just opened this handle for us; Owned closes it once.
@@ -1493,15 +1760,20 @@ impl Early {
         // keeps its id from being reused); the shell and every other File Explorer process are left
         // alone. Exit code 1 is what File Explorer's launcher returns on its own, too.
         if let Err(err) = unsafe { TerminateProcess(*killer.0, 1) } {
-            log::debug!("takeover: early: launcher gone ({err}), leaving it to the watcher");
+            log::info!(
+                "takeover: early: launcher explorer.exe {pid} gone ({err}), leaving it to the \
+                 watcher"
+            );
+            // It handed its folder over before it went: its window comes, hidden as it shows.
+            self.expect(target, Instant::now());
             return false;
         }
         // Only for the log (measuring how much room is left): nothing depends on it.
         // SAFETY: plain Win32 call.
         let now_ticks = ticks(unsafe { GetSystemTimePreciseAsFileTime() });
         log::info!(
-            "takeover: early: ended File Explorer's launcher {} ms after it started, opening \
-             {target:?} in Arke ({} selected{})",
+            "takeover: early: ended File Explorer's launcher (explorer.exe {pid}) {} ms after it \
+             started, opening {target:?} in Arke ({} selected{})",
             now_ticks.saturating_sub(created) / 10_000,
             select.len(),
             if unchecked {
@@ -1540,6 +1812,21 @@ impl Early {
     /// folder: that goes back to File Explorer, and dropping its receiver tells Arke not to open
     /// it any more.
     fn poll(&mut self, now: Instant) -> Vec<(Target, Vec<String>)> {
+        if let Some(expected) = &self.expected
+            && !still_expected(expected, now)
+        {
+            log::info!(
+                "takeover: early: no File Explorer window showed for {:?} in {} ms, no longer \
+                 waiting for one",
+                expected.target,
+                VIEW_TIMEOUT.as_millis()
+            );
+            self.expected = None;
+        }
+        if self.expected.is_none() {
+            // Unhooked once nothing is expected: no show event of any program reaches Arke then.
+            self.expect_hook = None;
+        }
         let mut failed = Vec::new();
         self.pending.retain(|p| match p.reply.try_recv() {
             Ok(true) => false,
@@ -1586,13 +1873,354 @@ fn poll_early() {
     }
 }
 
-/// Whether Arke's answer to an early request is awaited (the fast timer keeps running).
+/// Whether Arke's answer to an early request is awaited, a window is expected or one hidden as it
+/// showed waits for the watcher (the fast timer keeps running).
 fn early_busy() -> bool {
-    EARLY.with(|early| {
-        early
+    let early = EARLY.with(|early| {
+        early.try_borrow().is_ok_and(|early| {
+            early.as_ref().is_some_and(|e| {
+                !e.pending.is_empty() || e.expected.is_some() || e.expect_hook.is_some()
+            })
+        })
+    });
+    early || PRE_HIDDEN.with(|hidden| hidden.try_borrow().is_ok_and(|h| !h.is_empty()))
+}
+
+/// Whether a window expected since `expected.since` may still come at `now`: a launcher's window
+/// that takes longer than the watcher waits for a view ([`VIEW_TIMEOUT`]) is not waited for either.
+fn still_expected(expected: &Expected, now: Instant) -> bool {
+    now.saturating_duration_since(expected.since) <= VIEW_TIMEOUT
+}
+
+/// A Target Arke itself asked File Explorer for, or one on a drive handed to it: the watcher leaves
+/// its window alone, and so does the early path.
+fn bypassed(target: &Target) -> bool {
+    matches!(target, Target::Folder(folder)
+        if BYPASS.lock().holds(folder, Instant::now()) || handed_to_explorer(folder))
+}
+
+/// A WinEvent hook, removed when dropped.
+struct WinEventHook(HWINEVENTHOOK);
+
+impl Drop for WinEventHook {
+    fn drop(&mut self) {
+        // Ignored: nothing else can be done here, and the hook goes with Arke's process at the
+        // latest.
+        // SAFETY: the hook was set on this thread by `hook_shows`.
+        let _ = unsafe { UnhookWinEvent(self.0) };
+    }
+}
+
+/// The signature of a WinEvent callback.
+type WinEventCallback = unsafe extern "system" fn(HWINEVENTHOOK, u32, HWND, i32, i32, u32, u32);
+
+/// An out-of-context hook on windows being shown (`EVENT_OBJECT_SHOW`) in process `pid`, or in
+/// every process but Arke's with 0. Windows posts the events to this thread, which must pump
+/// messages, and calls `callback` from there; nothing is loaded into other processes.
+fn hook_shows(pid: u32, callback: WinEventCallback) -> Option<WinEventHook> {
+    // SAFETY: an out-of-context hook, as `start_early` sets; the takeover thread has a message
+    // loop.
+    let hook = unsafe {
+        SetWinEventHook(
+            EVENT_OBJECT_SHOW,
+            EVENT_OBJECT_SHOW,
+            None,
+            Some(callback),
+            pid,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        )
+    };
+    (!hook.is_invalid()).then(|| WinEventHook(hook))
+}
+
+/// Wakes the takeover thread's message loop: a WinEvent callback runs inside `GetMessageW`, which
+/// then keeps waiting (see `sink`), and the fast timer starts only once the loop goes round.
+fn wake_loop() {
+    // SAFETY: plain Win32 call.
+    let thread = unsafe { GetCurrentThreadId() };
+    // Ignored: only a wake-up; the slow timer gets there too if it is lost.
+    // SAFETY: posts an empty message to this thread's queue.
+    let _ = unsafe { PostThreadMessageW(thread, WM_NULL, WPARAM(0), LPARAM(0)) };
+}
+
+thread_local! {
+    /// File Explorer windows hidden as they showed ([`on_folder_window_shown`]), with when: each is
+    /// shown again unless the watcher takes it.
+    static PRE_HIDDEN: RefCell<Vec<(isize, Instant)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Every new window that shows while a launcher's window is expected ([`Early::expect`]): the first
+/// File Explorer window is hidden at once and left to the watcher, which decides it like any other.
+///
+/// # Safety
+///
+/// Called by Windows (a hook set by `hook_shows`) on the takeover thread.
+unsafe extern "system" fn on_folder_window_shown(
+    _: HWINEVENTHOOK,
+    _: u32,
+    hwnd: HWND,
+    object: i32,
+    child: i32,
+    _: u32,
+    _: u32,
+) {
+    if hwnd.0.is_null() || object != OBJID_WINDOW.0 || child != 0 {
+        return;
+    }
+    if class_name(hwnd) != "CabinetWClass" {
+        return;
+    }
+    let now = Instant::now();
+    let target = EARLY.with(|early| {
+        let mut early = early.try_borrow_mut().ok()?;
+        early.as_mut()?.take_expected(hwnd.0 as isize, now)
+    });
+    let Some(target) = target else {
+        return;
+    };
+    // Noted before it is hidden: a window hidden without the note would never be shown again.
+    let noted = PRE_HIDDEN.with(|hidden| {
+        hidden
+            .try_borrow_mut()
+            .map(|mut hidden| hidden.push((hwnd.0 as isize, now)))
+            .is_ok()
+    });
+    if !noted {
+        return;
+    }
+    // Ignored: a window that doesn't hide is only on screen until the watcher hides it.
+    // SAFETY: asynchronous post to a window handle.
+    let _ = unsafe { ShowWindowAsync(hwnd, SW_HIDE) };
+    log::info!(
+        "takeover: early: hid window {:x} (CabinetWClass of explorer.exe {}) as it showed, for \
+         {target:?}, which a launcher Arke could not end asked for",
+        hwnd.0 as isize,
+        window_pid(hwnd)
+    );
+    wake_loop();
+}
+
+/// Whether `hwnd` was hidden as it showed and waits for the watcher.
+fn is_pre_hidden(hwnd: isize) -> bool {
+    PRE_HIDDEN.with(|hidden| {
+        hidden
             .try_borrow()
-            .is_ok_and(|early| early.as_ref().is_some_and(|e| !e.pending.is_empty()))
+            .is_ok_and(|hidden| hidden.iter().any(|&(h, _)| h == hwnd))
     })
+}
+
+/// The watcher is done with `hwnd`: no longer noted as hidden as it showed, and shown again when
+/// it was and the watcher `left` it to File Explorer.
+fn finish_pre_hidden(hwnd: isize, left: bool) {
+    let was = PRE_HIDDEN.with(|hidden| {
+        let Ok(mut hidden) = hidden.try_borrow_mut() else {
+            return false;
+        };
+        let before = hidden.len();
+        hidden.retain(|&(h, _)| h != hwnd);
+        hidden.len() != before
+    });
+    if was && left {
+        log::info!("takeover: leaving window {hwnd:x} to File Explorer, showing it again");
+        // SAFETY: asynchronous post to a window handle; harmless if it is gone.
+        let _ = unsafe { ShowWindowAsync(HWND(hwnd as *mut _), SW_SHOWNA) };
+    }
+}
+
+/// Shows again every window hidden as it showed that the watcher never picked up (`watched` says
+/// which ones it has) within [`VIEW_TIMEOUT`], as long as it waits for any window's view.
+fn show_unclaimed_pre_hidden(watched: impl Fn(isize) -> bool, now: Instant) {
+    let overdue: Vec<isize> = PRE_HIDDEN.with(|hidden| {
+        let Ok(mut hidden) = hidden.try_borrow_mut() else {
+            return Vec::new();
+        };
+        if hidden.is_empty() {
+            return Vec::new();
+        }
+        let mut overdue = Vec::new();
+        hidden.retain(|&(hwnd, at)| {
+            let keep = watched(hwnd) || now.saturating_duration_since(at) <= VIEW_TIMEOUT;
+            if !keep {
+                overdue.push(hwnd);
+            }
+            keep
+        });
+        overdue
+    });
+    for hwnd in overdue {
+        log::info!(
+            "takeover: window {hwnd:x}, hidden as it showed, never reached the watcher; showing it \
+             again"
+        );
+        // SAFETY: asynchronous post to a window handle; harmless if it is gone.
+        let _ = unsafe { ShowWindowAsync(HWND(hwnd as *mut _), SW_SHOWNA) };
+    }
+}
+
+/// Every window still hidden as it showed, no longer noted (the takeover thread is ending).
+fn take_all_pre_hidden() -> Vec<isize> {
+    PRE_HIDDEN.with(|hidden| {
+        hidden.try_borrow_mut().map_or_else(
+            |_| Vec::new(),
+            |mut hidden| hidden.drain(..).map(|(hwnd, _)| hwnd).collect(),
+        )
+    })
+}
+
+/// What the log says, for a window the watcher takes, about the last File Explorer launcher the
+/// early path left alone (used up here, so it is told once).
+fn early_left_note() -> String {
+    let left = EARLY.with(|early| {
+        let mut early = early.try_borrow_mut().ok()?;
+        Some(early.as_mut()?.left.take())
+    });
+    match left {
+        None => "early path off".to_owned(),
+        Some(left) => left_text(left.as_ref(), Instant::now()),
+    }
+}
+
+/// The words of [`early_left_note`] for the launcher `left` alone, at `now`.
+fn left_text(left: Option<&Left>, now: Instant) -> String {
+    let Some(left) = left else {
+        return "no File Explorer launcher was left alone before it (it came without one, or from \
+                one Arke ended after it had handed over)"
+            .to_owned();
+    };
+    let args = if left.args.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", left.args)
+    };
+    format!(
+        "the last launcher left alone, {} ms before, was explorer.exe {}{args}: {}",
+        now.saturating_duration_since(left.at).as_millis(),
+        left.pid,
+        left.why
+    )
+}
+
+/// What Arke does when the shell's own process shows one of its windows (#2324).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShellShow {
+    /// A window the shell keeps hidden for itself and never shows on purpose: hidden again.
+    HideAgain,
+    /// File Explorer's Progress window, which the shell shows on purpose while files are copied:
+    /// only logged.
+    Note,
+    /// Anything else: not looked at.
+    Ignore,
+}
+
+/// [`ShellShow`] for a window of class `class`.
+fn shell_show(class: &str) -> ShellShow {
+    match class {
+        "MS_WebcheckMonitor" => ShellShow::HideAgain,
+        "OperationStatusWindow" => ShellShow::Note,
+        _ => ShellShow::Ignore,
+    }
+}
+
+/// The hook on the shell's own windows being shown, and the shell process it is for.
+struct ShellShows {
+    _hook: WinEventHook,
+    pid: u32,
+}
+
+/// Keeps the hook on the shell's windows ([`on_shell_window_shown`]) on the shell running now:
+/// set at the start, and again for a new shell process after Explorer restarted. Only the shell's
+/// own events reach Arke through it.
+fn follow_shell(current: &mut Option<ShellShows>) {
+    let pid = shell_pid();
+    if current.as_ref().map(|shows| shows.pid) == pid {
+        return;
+    }
+    *current = pid.and_then(|pid| {
+        let hook = hook_shows(pid, on_shell_window_shown)?;
+        log::info!("takeover: watching the shell's hidden windows (explorer.exe {pid})");
+        Some(ShellShows { _hook: hook, pid })
+    });
+}
+
+/// Every window the shell shows: one of its hidden windows that came on screen is named in the log
+/// with the threads involved, and hidden again if it is never shown on purpose (#2324).
+///
+/// # Safety
+///
+/// Called by Windows (the hook set by `follow_shell`) on the takeover thread.
+unsafe extern "system" fn on_shell_window_shown(
+    _: HWINEVENTHOOK,
+    _: u32,
+    hwnd: HWND,
+    object: i32,
+    child: i32,
+    event_thread: u32,
+    _: u32,
+) {
+    if hwnd.0.is_null() || object != OBJID_WINDOW.0 || child != 0 {
+        return;
+    }
+    let class = class_name(hwnd);
+    let what = shell_show(&class);
+    if what == ShellShow::Ignore {
+        return;
+    }
+    if what == ShellShow::HideAgain {
+        // Ignored: a window that doesn't hide stays as Windows left it.
+        // SAFETY: asynchronous post to a window handle.
+        let _ = unsafe { ShowWindowAsync(hwnd, SW_HIDE) };
+    }
+    // SAFETY: only reads the window's thread id.
+    let window_thread = unsafe { GetWindowThreadProcessId(hwnd, None) };
+    // SAFETY: a NUL-terminated literal.
+    let taskbar_thread = unsafe { FindWindowW(windows::core::w!("Shell_TrayWnd"), None) }
+        .ok()
+        // SAFETY: only reads the window's thread id.
+        .map(|bar| unsafe { GetWindowThreadProcessId(bar, None) });
+    let last_request = *LAST_FOLDER_REQUEST.lock();
+    let since_request = last_request.map(|at| at.elapsed());
+    log::info!(
+        "takeover: {}",
+        shell_shown_text(
+            &class,
+            hwnd.0 as isize,
+            what,
+            (window_thread, event_thread, taskbar_thread),
+            since_request
+        )
+    );
+}
+
+/// The log line of [`on_shell_window_shown`]: `threads` are the window's own, the one that showed
+/// it and the taskbar's; `since_request` how long before a folder last came through the folder
+/// verb.
+fn shell_shown_text(
+    class: &str,
+    hwnd: isize,
+    what: ShellShow,
+    threads: (u32, u32, Option<u32>),
+    since_request: Option<Duration>,
+) -> String {
+    let (window, shown_from, taskbar) = threads;
+    let taskbar = taskbar.map_or_else(|| "no taskbar".to_owned(), |t| format!("taskbar {t}"));
+    let since = since_request.map_or_else(
+        || "no folder came through the folder verb before".to_owned(),
+        |since| {
+            format!(
+                "{} ms after a folder last came through the folder verb",
+                since.as_millis()
+            )
+        },
+    );
+    let done = match what {
+        ShellShow::HideAgain => "hiding it again",
+        ShellShow::Note | ShellShow::Ignore => "left alone",
+    };
+    format!(
+        "the shell showed its window {class} {hwnd:x} (threads: its own {window}, shown from \
+         {shown_from}, {taskbar}), {since}; {done}"
+    )
 }
 
 /// Shows in File Explorer what Arke could not open. Started by Arke, so neither path takes it back
@@ -2045,6 +2673,17 @@ fn how_to_look(path: &Path, drive_type: impl FnOnce(u8) -> u32) -> Look {
     }
 }
 
+/// Whether `path` is on a drive letter Windows says nothing about here: a program's own drive,
+/// shown only to the programs it lets in. File Explorer may be one of them while Arke isn't, so
+/// Arke looks at the folder before File Explorer's window on it is closed.
+fn drive_not_seen(path: &Path, drive_type: impl FnOnce(u8) -> u32) -> bool {
+    // `GetDriveTypeW`: DRIVE_UNKNOWN and DRIVE_NO_ROOT_DIR.
+    let bytes = path.as_os_str().as_encoded_bytes();
+    bytes.first().is_some_and(u8::is_ascii_alphabetic)
+        && bytes.get(1) == Some(&b':')
+        && matches!(drive_type(bytes[0]), 0 | 1)
+}
+
 /// `GetDriveTypeW` for the drive `letter`.
 fn drive_type(letter: u8) -> u32 {
     let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
@@ -2181,6 +2820,9 @@ mod tests {
             next_serial: 0,
             given_back: takeover::GivenBack::default(),
             pending: Vec::new(),
+            expected: None,
+            expect_hook: None,
+            left: None,
         };
         (early, rx)
     }
@@ -2205,6 +2847,103 @@ mod tests {
         let handle = handle.expect("this process can be opened");
         // SAFETY: OpenProcess just opened this handle for us; Owned closes it once.
         Process(unsafe { Owned::new(handle) })
+    }
+
+    /// #2324: of the shell's own windows, only the one it never shows on purpose is hidden again;
+    /// the Progress window, shown on purpose while files are copied, is only logged.
+    #[test]
+    fn only_a_window_the_shell_never_shows_is_hidden_again() {
+        assert_eq!(shell_show("MS_WebcheckMonitor"), ShellShow::HideAgain);
+        assert_eq!(shell_show("OperationStatusWindow"), ShellShow::Note);
+        for class in [
+            "CabinetWClass",
+            "Shell_TrayWnd",
+            "#32770",
+            "",
+            "ms_webcheckmonitor",
+        ] {
+            assert_eq!(shell_show(class), ShellShow::Ignore, "{class}");
+        }
+    }
+
+    #[test]
+    fn the_shell_window_line_names_the_class_and_the_threads() {
+        let line = shell_shown_text(
+            "MS_WebcheckMonitor",
+            0x1a2b,
+            ShellShow::HideAgain,
+            (10, 11, Some(10)),
+            Some(Duration::from_millis(140)),
+        );
+        assert_eq!(
+            line,
+            "the shell showed its window MS_WebcheckMonitor 1a2b (threads: its own 10, shown from \
+             11, taskbar 10), 140 ms after a folder last came through the folder verb; hiding it \
+             again"
+        );
+        let line = shell_shown_text(
+            "OperationStatusWindow",
+            0x10,
+            ShellShow::Note,
+            (3, 3, None),
+            None,
+        );
+        assert!(line.ends_with("no folder came through the folder verb before; left alone"));
+        assert!(line.contains("no taskbar"));
+    }
+
+    /// #2253: the window of a launcher Arke could not end is hidden as it shows: only a File
+    /// Explorer window created after it was expected, only once, and not after the watcher would
+    /// have given up on it; then the hook goes.
+    #[test]
+    fn a_launchers_window_is_expected_once_and_not_for_long() {
+        let (mut early, _rx) = early();
+        let t0 = Instant::now();
+        let target = Target::Folder(PathBuf::from(r"C:\Work"));
+        assert_eq!(early.take_expected(1, t0), None, "nothing expected");
+        early.note_expected(target.clone(), t0);
+        early.note_created(2);
+        assert_eq!(
+            early.take_expected(1, t0),
+            None,
+            "a window from before is never hidden"
+        );
+        assert_eq!(early.take_expected(2, t0), Some(target.clone()));
+        assert_eq!(early.take_expected(2, t0), None, "once");
+
+        early.note_expected(target, t0);
+        early.note_created(3);
+        let late = t0 + VIEW_TIMEOUT + Duration::from_millis(1);
+        assert_eq!(early.take_expected(3, late), None, "too late");
+        assert!(early.poll(t0).is_empty());
+        assert!(early.expected.is_some(), "still expected in time");
+        assert!(early.poll(late).is_empty());
+        assert!(
+            early.expected.is_none(),
+            "given up with the watcher's own wait"
+        );
+        assert!(early.expect_hook.is_none());
+    }
+
+    #[test]
+    fn the_watchers_line_says_what_the_early_path_left() {
+        let t0 = Instant::now();
+        let left = Left {
+            pid: 42,
+            args: r#"/select,"D:/Wallpapers/a.jpg""#.to_owned(),
+            why: "arguments the early path doesn't read",
+            at: t0,
+        };
+        assert_eq!(
+            left_text(Some(&left), t0 + Duration::from_millis(700)),
+            r#"the last launcher left alone, 700 ms before, was explorer.exe 42 /select,"D:/Wallpapers/a.jpg": arguments the early path doesn't read"#
+        );
+        let bare = Left {
+            args: String::new(),
+            ..left
+        };
+        assert!(left_text(Some(&bare), t0).contains("explorer.exe 42: "));
+        assert!(left_text(None, t0).starts_with("no File Explorer launcher was left alone"));
     }
 
     #[test]
@@ -2307,6 +3046,21 @@ mod tests {
         }
         assert_eq!(no_drive(r"C:dir"), Look::Skip);
         assert_eq!(no_drive("dir"), Look::Skip);
+    }
+
+    /// A folder File Explorer shows on a drive Arke can't see is looked at before its window goes.
+    #[test]
+    fn a_drive_nothing_is_known_about_is_looked_at_first() {
+        let seen = |kind: u32| !drive_not_seen(Path::new(r"M:\Users\me\Desktop"), |_| kind);
+        // DRIVE_UNKNOWN, DRIVE_NO_ROOT_DIR.
+        assert!(!seen(0) && !seen(1));
+        // DRIVE_CDROM among them: a disc may take seconds to spin up.
+        for kind in [DRIVE_FIXED, DRIVE_REMOVABLE, DRIVE_RAMDISK, DRIVE_REMOTE, 5] {
+            assert!(seen(kind), "{kind}");
+        }
+        assert!(!drive_not_seen(Path::new(r"\\nas\share"), |_| -> u32 {
+            panic!("no drive type for a share")
+        }));
     }
 
     /// A process whose first window came while the state was in use is noted as left alone, and
@@ -2473,6 +3227,29 @@ mod tests {
         assert_eq!(
             used_before_text(None, None),
             "no program in use before found"
+        );
+    }
+
+    /// A launcher above Arke's level is logged with what started it, the shell or another program,
+    /// and whether Arke would have taken its window at all: one of Home or This PC is left to File
+    /// Explorer at any level, so it isn't why File Explorer opened.
+    #[test]
+    fn a_launcher_above_arkes_level_says_what_started_it() {
+        let (medium, high) = (Some(0x2000), Some(0x3000));
+        assert_eq!(
+            launcher_above_text((high, medium), Some(("Tool.exe", false)), true),
+            "launcher above Arke's integrity level (0x3000, Arke 0x2000), started by Tool.exe; \
+             Arke would have taken its folder, leaving it"
+        );
+        assert_eq!(
+            launcher_above_text((high, medium), Some(("explorer.exe", true)), false),
+            "launcher above Arke's integrity level (0x3000, Arke 0x2000), started by explorer.exe \
+             (the shell); a place Arke leaves to File Explorer anyway, leaving it"
+        );
+        assert_eq!(
+            launcher_above_text((None, medium), None, true),
+            "launcher of an integrity level Arke can't read, counted as above, started by a \
+             program Arke can't name; Arke would have taken its folder, leaving it"
         );
     }
 }

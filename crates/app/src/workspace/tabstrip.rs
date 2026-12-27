@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Tabs on top when they don't all fit (#533, #541): how narrow a tab gets before the strip
 //! scrolls, the close button that only takes room from the title where it shows, and the scroll
 //! buttons at the ends of the strip that show there are more tabs and step to them. With the tabs
@@ -9,6 +13,7 @@
 //! bounds, offset, largest offset and the tabs' places); the title row only measures the parts
 //! of it that don't depend on the tabs ([`TitleCells`]).
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
@@ -66,61 +71,40 @@ pub(super) struct TitleCells {
 /// into the "All tabs" list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct TitleFold {
-    /// The Workspaces button, left of the tabs.
-    pub(super) workspaces: bool,
     /// "+", right after the tabs.
     pub(super) new_tab: bool,
 }
 
 impl TitleFold {
-    /// Both buttons keep their place: the "All tabs" list has the tabs alone (the strip on a
-    /// row of its own, the stack in the sidebar).
-    pub(super) const KEPT: Self = Self {
-        workspaces: true,
-        new_tab: true,
-    };
+    /// It keeps its place: the "All tabs" list has the tabs alone (the strip on a row of its own,
+    /// the stack in the sidebar).
+    pub(super) const KEPT: Self = Self { new_tab: true };
 }
 
 /// What the title row keeps (`row` wide; `fixed`: its controls that always stay, the navigation
 /// group and the operations and window buttons, with the spaces between). The tabs give way
-/// first, down to nothing beside the "All tabs" button (`list`); then the Workspaces button
-/// (`workspaces`) and then "+" (`new_tab`) go into that list, so the drag area keeps `drag`.
-/// Before the row was laid out (`row` zero) everything stays.
+/// first, down to nothing beside the "All tabs" button (`list`); then "+" (`new_tab`) goes into
+/// that list, so the drag area keeps `drag`. Before the row was laid out (`row` zero) it stays.
 pub(super) fn title_fold(
     row: Pixels,
     fixed: Pixels,
-    workspaces: Pixels,
     new_tab: Pixels,
     list: Pixels,
     drag: Pixels,
 ) -> TitleFold {
-    let fits = |extra: Pixels| row <= Pixels::ZERO || fixed + list + drag + extra <= row;
-    if fits(workspaces + new_tab) {
-        TitleFold {
-            workspaces: true,
-            new_tab: true,
-        }
-    } else if fits(new_tab) {
-        TitleFold {
-            workspaces: false,
-            new_tab: true,
-        }
-    } else {
-        TitleFold {
-            workspaces: false,
-            new_tab: false,
-        }
+    TitleFold {
+        new_tab: row <= Pixels::ZERO || fixed + list + drag + new_tab <= row,
     }
 }
 
 /// Records the width of the element it's drawn in (which must be `relative`); draws once more
-/// when it changes, on the next frame (a refresh while drawing is dropped).
+/// when it changes.
 pub(super) fn measure_width(cell: &Rc<std::cell::Cell<Pixels>>) -> AnyElement {
     let cell = Rc::clone(cell);
     canvas(
         move |b, window, _| {
             if cell.replace(b.size.width) != b.size.width {
-                window.on_next_frame(|window, _| window.refresh());
+                crate::redraw::after_this_frame(window);
             }
         },
         |_, (), _, _| {},
@@ -138,7 +122,44 @@ pub(super) fn close_room() -> Pixels {
     theme::s_20() + theme::s_4()
 }
 
-/// The strip's own state, apart from the sidebar's: tabs on top don't draw the sidebar's tab list.
+/// One of the strips drawn: with two sides (`sides.rs`) each has its own over it, else the one
+/// there is has every tab.
+#[derive(Clone, Debug)]
+pub(super) struct StripPart {
+    /// 0 the left one, or the only one; 1 the right one.
+    pub(super) side: usize,
+    /// Its tabs.
+    pub(super) tabs: Range<usize>,
+    /// The other side has a strip too.
+    pub(super) two: bool,
+    /// Where on it the right side's tabs start, when a narrow window has both sides' here: a
+    /// line sets them apart.
+    pub(super) line_at: Option<usize>,
+}
+
+impl StripPart {
+    /// Of the right side.
+    pub(super) const fn is_right(&self) -> bool {
+        self.side == 1
+    }
+
+    /// The last thing on its row: the window's own buttons are at its end.
+    pub(super) const fn ends_row(&self) -> bool {
+        !self.two || self.side == 1
+    }
+
+    /// `name` for the only strip and the left one, with "-right" for the right one's parts.
+    pub(super) fn selector(&self, name: &str) -> String {
+        if self.is_right() {
+            format!("{name}-right")
+        } else {
+            name.to_owned()
+        }
+    }
+}
+
+/// A strip's own state, apart from the sidebar's: tabs on top don't draw the sidebar's tab list.
+/// Places on it are counted from its first tab.
 #[derive(Default)]
 pub(super) struct Strip {
     /// The strip, which scrolls sideways when the tabs don't fit.
@@ -149,8 +170,6 @@ pub(super) struct Strip {
     /// The tab on top the pointer rests on (its place), as the strip was last laid out: its
     /// close button shows and takes its room from the title.
     pub(super) hovered: Rc<std::cell::Cell<Option<usize>>>,
-    /// Where the title row was laid out, with the tabs in the title bar.
-    pub(super) title: TitleCells,
     /// After a tab was closed with the mouse, the width the unpinned tabs keep until the pointer
     /// leaves the strip (#488), as in Chrome: the next tab's close button comes under the
     /// pointer, so several can be closed in a row.
@@ -232,9 +251,45 @@ fn hovered_tab(scroll: &ScrollHandle, window: &Window, cx: &App) -> Option<usize
 }
 
 impl Workspace {
-    /// A press on the scroll button at one end of the strip.
-    fn scroll_strip(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let scroll = &self.strip.scroll;
+    /// The strips there are: one, or with two sides one over each.
+    pub(super) fn strip_parts(&self) -> (StripPart, Option<StripPart>) {
+        let left = self.side_range(false);
+        if self.two_strips() {
+            let part = |side, tabs| StripPart {
+                side,
+                tabs,
+                two: true,
+                line_at: None,
+            };
+            return (part(0, left), Some(part(1, self.side_range(true))));
+        }
+        let only = StripPart {
+            side: 0,
+            tabs: 0..self.tabs.len(),
+            two: false,
+            line_at: self.sides.as_ref().map(|_| left.end),
+        };
+        (only, None)
+    }
+
+    /// The strip tab `ix` is on, and its place there.
+    fn strip_of(&self, ix: usize) -> (&Strip, usize) {
+        if self.two_strips() && self.is_right(ix) {
+            (&self.strips[1], ix - self.side_range(true).start)
+        } else {
+            (&self.strips[0], ix)
+        }
+    }
+
+    /// Whether tab `ix` is the one its strip shows: the active one, or with a strip over each
+    /// side the one the other side shows.
+    pub(super) fn shown_on_strip(&self, ix: usize) -> bool {
+        ix == self.active || (self.two_strips() && self.beside_tab() == Some(ix))
+    }
+
+    /// A press on the scroll button at one end of the strip `side`.
+    fn scroll_strip(&mut self, side: usize, forward: bool, cx: &mut Context<Self>) {
+        let scroll = &self.strips[side].scroll;
         let view = scroll.bounds();
         let items: Vec<(Pixels, Pixels)> = (0..scroll.children_count())
             .filter_map(|ix| scroll.bounds_for_item(ix))
@@ -257,10 +312,12 @@ impl Workspace {
     /// The scroll button at the start (`forward` false) or the end of the strip, drawn while the
     /// tabs overflow; dimmed once the strip is scrolled all the way that way (#541).
     pub(super) fn strip_scroll_button(
+        part: &StripPart,
         forward: bool,
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let side = part.side;
         let (id, label) = if forward {
             ("strip-scroll-right", t!("sidebar.scroll_tabs_right"))
         } else {
@@ -268,7 +325,7 @@ impl Workspace {
         };
         div()
             .id(id)
-            .debug_selector(|| id.to_owned())
+            .debug_selector(|| part.selector(id))
             .a11y_button(label)
             .a11y_disabled(!enabled)
             .w(theme::s_24())
@@ -282,7 +339,7 @@ impl Workspace {
                 d.cursor_pointer()
                     .hover(|s| s.bg(theme::wash_strong()))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.scroll_strip(forward, cx);
+                        this.scroll_strip(side, forward, cx);
                     }))
             })
             .child(
@@ -308,16 +365,17 @@ impl Workspace {
     /// view), or another tab is under the pointer. `drawn` is what this frame's buttons were
     /// drawn from. It settles at once: neither depends on what it changes (a hovered tab's title
     /// gives way inside the tab, which keeps its width).
-    pub(super) fn strip_watch(&self, drawn: StripEdges) -> AnyElement {
-        let scroll = self.strip.scroll.clone();
-        let hovered = Rc::clone(&self.strip.hovered);
+    pub(super) fn strip_watch(&self, side: usize, drawn: StripEdges) -> AnyElement {
+        let strip = &self.strips[side];
+        let scroll = strip.scroll.clone();
+        let hovered = Rc::clone(&strip.hovered);
         let drawn_hover = hovered.get();
         canvas(
             move |_, window, cx| {
                 let hover = hovered_tab(&scroll, window, cx);
                 if StripEdges::of(&scroll) != drawn || hover != drawn_hover {
                     hovered.set(hover);
-                    window.refresh();
+                    crate::redraw::after_this_frame(window);
                 }
             },
             |_, (), _, _| {},
@@ -329,22 +387,28 @@ impl Workspace {
         .into_any_element()
     }
 
-    /// The width an unpinned tab on top is given (it shrinks from there, see `TAB_MIN_W`): the
-    /// width of the tab just closed with the mouse while the pointer stays on the strip (#488),
-    /// else the usual one.
-    pub(super) fn unpinned_tab_width(&self) -> Pixels {
-        self.strip
+    /// The width an unpinned tab on the strip `side` is given (it shrinks from there, see
+    /// `TAB_MIN_W`): the width of the tab just closed with the mouse while the pointer stays on
+    /// the strip (#488), else the usual one.
+    pub(super) fn unpinned_tab_width(&self, side: usize) -> Pixels {
+        self.strips[side]
             .hold
             .get()
             .unwrap_or_else(|| theme::scaled_px(200.))
     }
 
-    /// The width of the pinned tab `ix` on top (#1513): what its title needs beside the icon and
+    /// The width of the pinned tab `ix` on the strip `side` (#1513): what its title needs beside the icon and
     /// the pin, up to a normal tab's width, so a name is whole while the strip has room and the
     /// pin sits by it. It was a fixed width, which cut a name of ten characters in an empty strip.
     /// A split tab and a tab being renamed get the normal width.
-    pub(super) fn pinned_tab_width(&self, ix: usize, window: &Window, cx: &App) -> Pixels {
-        let widest = self.unpinned_tab_width();
+    pub(super) fn pinned_tab_width(
+        &self,
+        side: usize,
+        ix: usize,
+        window: &Window,
+        cx: &App,
+    ) -> Pixels {
+        let widest = self.unpinned_tab_width(side);
         let sidebar = self.sidebar.read(cx);
         let Some(row) = sidebar.props.tabs.rows.get(ix) else {
             return widest;
@@ -379,21 +443,22 @@ impl Workspace {
     /// The tab `ix` on top is about to be closed with the mouse: the tabs left keep its width.
     /// Closing another one meanwhile keeps the first width, so the strip doesn't creep.
     pub(super) fn hold_tab_widths(&self, ix: usize) {
-        if self.strip.hold.get().is_some() {
+        let (strip, at) = self.strip_of(ix);
+        if strip.hold.get().is_some() {
             return;
         }
-        let width = self
-            .strip
+        let width = strip
             .scroll
-            .bounds_for_item(ix)
+            .bounds_for_item(at)
             .map(|b| b.size.width)
             .filter(|w| *w > Pixels::ZERO);
-        self.strip.hold.set(width);
+        strip.hold.set(width);
     }
 
     /// The tabs take their normal widths again. Whether they were held.
     pub(super) fn release_tab_widths(&self) -> bool {
-        self.strip.hold.take().is_some()
+        let held = self.strips.each_ref().map(|strip| strip.hold.take());
+        held.iter().any(Option::is_some)
     }
 
     /// The pointer left the strip: the held widths go.
@@ -403,10 +468,11 @@ impl Workspace {
         }
     }
 
-    /// Whether tab `ix` on top shows its close button: it is the active tab, or the pointer rests
+    /// Whether tab `ix` on top shows its close button: it is the tab shown, or the pointer rests
     /// on it.
     pub(super) fn strip_close_shown(&self, ix: usize) -> bool {
-        ix == self.active || self.strip.hovered.get() == Some(ix)
+        let (strip, at) = self.strip_of(ix);
+        self.shown_on_strip(ix) || strip.hovered.get() == Some(at)
     }
 
     /// A click on the strip's top edge (maximized, tabs in the title bar): the tab under the
@@ -419,9 +485,10 @@ impl Workspace {
     ) {
         let places: Vec<(Pixels, Pixels)> = (0..self.tabs.len())
             .map(|ix| {
-                self.strip
+                let (strip, at) = self.strip_of(ix);
+                strip
                     .scroll
-                    .bounds_for_item(ix)
+                    .bounds_for_item(at)
                     .map_or((Pixels::ZERO, Pixels::ZERO), |b| (b.left(), b.right()))
             })
             .collect();
@@ -450,17 +517,17 @@ fn tab_in_column(places: &[(Pixels, Pixels)], x: Pixels) -> Option<usize> {
 impl Workspace {
     /// The strip's scroll offset (0 or less).
     pub(crate) fn strip_offset_for_test(&self) -> Pixels {
-        self.strip.scroll.offset().x
+        self.strips[0].scroll.offset().x
     }
 
     /// The strip's largest scroll offset.
     pub(crate) fn strip_max_offset_for_test(&self) -> Pixels {
-        self.strip.scroll.max_offset().x
+        self.strips[0].scroll.max_offset().x
     }
 
     /// Whether the strip's back and forward buttons work.
     pub(crate) fn strip_edges_for_test(&self) -> (bool, bool) {
-        let edges = StripEdges::of(&self.strip.scroll);
+        let edges = StripEdges::of(&self.strips[0].scroll);
         (edges.back, edges.forward)
     }
 }
@@ -534,31 +601,15 @@ mod tests {
     /// the space around them (132), the list button (32) and the drag area (160).
     #[test]
     fn the_title_row_keeps_its_drag_area() {
-        let fold = |row: f32, nav: f32| {
-            title_fold(px(row), px(132. + nav), px(24.), px(32.), px(32.), px(160.))
-        };
-        let all = TitleFold {
-            workspaces: true,
-            new_tab: true,
-        };
+        let fold =
+            |row: f32, nav: f32| title_fold(px(row), px(132. + nav), px(32.), px(32.), px(160.));
+        let all = TitleFold::KEPT;
         // Navigation in the sidebar: room for everything (the tabs shrink beside them).
         assert_eq!(fold(472., 0.), all);
-        // The navigation group in the title bar too (three buttons, 100 px): the Workspaces
-        // button goes into the list first, then "+".
-        assert_eq!(
-            fold(472., 100.),
-            TitleFold {
-                workspaces: false,
-                new_tab: true,
-            }
-        );
-        assert_eq!(
-            fold(472., 134.),
-            TitleFold {
-                workspaces: false,
-                new_tab: false,
-            }
-        );
+        // The navigation group in the title bar too (three buttons, 100 px) still leaves "+" its
+        // place; with a fourth button it goes into the list.
+        assert_eq!(fold(472., 100.), all);
+        assert_eq!(fold(472., 134.), TitleFold { new_tab: false });
         // A wide window keeps them; one not laid out yet too.
         assert_eq!(fold(1252., 134.), all);
         assert_eq!(fold(0., 134.), all);

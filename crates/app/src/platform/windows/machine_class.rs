@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Arke's COM class for programs running as administrator (#451, #629): the machine-wide
 //! registration (`arke_core::folder_handler::machine`) for every copy the installer didn't install
 //! for all users, written with administrator approval.
@@ -41,21 +45,35 @@ pub(crate) trait MachineClass: Send + Sync {
     fn change(&self, register: bool) -> bool;
 }
 
-/// The real thing: `HKEY_LOCAL_MACHINE`, changed by an elevated run of `exe`.
+/// The real thing: `HKEY_LOCAL_MACHINE`, changed by an elevated run of the exe.
 pub(crate) struct SystemMachine {
-    exe: PathBuf,
+    /// The exe; `None` for this one wherever it is now (`paths::own_exe`), so the resident Arke's
+    /// worker follows it when it is renamed or moved while it runs (`exe_follow.rs`).
+    exe: Option<PathBuf>,
 }
 
 impl SystemMachine {
     pub(crate) const fn new(exe: PathBuf) -> Self {
-        Self { exe }
+        Self { exe: Some(exe) }
+    }
+
+    /// For this exe, wherever it is now.
+    pub(crate) const fn this_exe() -> Self {
+        Self { exe: None }
+    }
+
+    fn exe(&self) -> PathBuf {
+        self.exe
+            .clone()
+            .or_else(|| crate::paths::own_exe().ok())
+            .unwrap_or_default()
     }
 }
 
 impl MachineClass for SystemMachine {
     fn status(&self) -> Machine {
         let exists = |path: &Path| path.exists();
-        machine::read(&super::registry::MachineRegistry, &self.exe, &exists)
+        machine::read(&super::registry::MachineRegistry, &self.exe(), &exists)
     }
 
     fn change(&self, register: bool) -> bool {
@@ -64,9 +82,10 @@ impl MachineClass for SystemMachine {
         } else {
             UNREGISTER_ARG
         };
+        let exe = self.exe();
         // A path can't hold a quote, so this one argument stays one.
-        let args = format!("{flag} \"{}\"", self.exe.display());
-        match super::run_elevated(&self.exe, &args) {
+        let args = format!("{flag} \"{}\"", exe.display());
+        match super::run_elevated(&exe, &args) {
             Ok(0) => {
                 log::info!("machine-wide COM class: {flag} done");
                 true
