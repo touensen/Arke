@@ -40,7 +40,7 @@ use super::cells::{
     lists_shares, location_box, name_cell, names_in, rename_box_h, row_wash, size_cell,
     video_badge,
 };
-use super::decor::Decoration;
+use super::decor::{Decoration, Marks};
 use super::name_text::NameText;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -1627,7 +1627,7 @@ impl Explorer {
         results: &arke_core::SearchResults,
         range: Range<usize>,
         cx: &mut Context<Self>,
-    ) -> Vec<Option<Arc<RenderImage>>> {
+    ) -> Vec<Option<ItemPicture>> {
         let thumb_px = self.display.show_thumbnails.then(|| self.thumbnail_px());
         let icon_px =
             crate::media::icon_source_px(f32::from(self.tile().icon), self.measured.ui_scale);
@@ -1664,7 +1664,7 @@ impl Explorer {
         self.media.update(cx, |m, cx| m.want(view, wanted, cx));
         let media = self.media.read(cx);
         keys.iter()
-            .map(|k| k.as_ref().and_then(|k| media.get_or_nearby(k)))
+            .map(|k| k.as_ref().and_then(|k| media.picture(k)))
             .collect()
     }
 
@@ -1738,7 +1738,7 @@ impl Explorer {
                         let is_cursor = cursor == Some(ix) && !(single && is_selected);
                         let decor = self.decoration(k, entry, &marks);
                         let play = self.play_mark(entry, decor.picture(), tile);
-                        let drops = (self.drop_dir(ix), self.drop_program(ix));
+                        let drops = (self.drop_dir(ix), self.drop_program(ix, cx));
                         let location = hit_location(base.as_deref(), hit);
                         let label = div()
                             .debug_selector({
@@ -1751,7 +1751,7 @@ impl Explorer {
                             .text_ellipsis()
                             .text_size(theme::fs_12())
                             .child(decor.name());
-                        Self::item_shell(ix, is_selected, is_cursor, focused, drops, cx)
+                        self.item_shell(ix, is_selected, is_cursor, focused, drops, cx)
                             .a11y_item(ix, is_selected, cursor == Some(ix), || {
                                 let modified = entry.modified.map(|t| shell.format_time(t));
                                 let content = hit.snippet.as_deref().map(|line| {
