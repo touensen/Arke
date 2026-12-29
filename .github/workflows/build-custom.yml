@@ -23,6 +23,8 @@ jobs:
         run: cargo test --profile release-fast --locked -p arke-platform --lib -- paths::tests
       - name: Test metadata search and cache
         run: cargo test --profile release-fast --locked -p arke-core --lib -- media_meta_text media_meta_cache content::tests index_query::tests search::tests::media_meta_cache
+      - name: Test sidebar tree watcher
+        run: cargo test --profile release-fast --locked -p arke-app --lib -- tree_watch::tests
       - name: Build arke.exe (release-fast)
         run: cargo build --profile release-fast --locked --bin arke
       - name: Upload arke.exe

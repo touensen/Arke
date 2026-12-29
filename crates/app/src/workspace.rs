@@ -418,6 +418,8 @@ pub(crate) struct Workspace {
     closed: Vec<tabs::ClosedTab>,
     /// The sidebar's own state: trees, menu, scrolling, keyboard, peek (`sidebar.rs` keeps it).
     sidebar: Entity<sidebar::Sidebar>,
+    /// Live directory watches for expanded local folders in the sidebar tree (active window only).
+    tree_watch: sidebar::TreeWatch,
     /// The window's small menu while open: a heading's or a bar's, a tab's, or the
     /// back or forward history. Drawn in a window of its own, which finds it here (`popup.rs`).
     menu: Option<sidebar::SidebarMenu>,
@@ -639,6 +641,7 @@ impl Workspace {
         // On window activation, recheck visible network folders once. No polling; watchers cover the rest.
         let activation = cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             if !window.is_window_active() {
+                this.set_tree_watch_active(false, cx);
                 // Told after the window taking over was activated: none of Arke's is active
                 // when another program came in front, and the session is saved then (not when
                 // moving between Arke's own windows).
@@ -647,6 +650,7 @@ impl Workspace {
                 }
                 return;
             }
+            this.set_tree_watch_active(true, cx);
             crate::session::activated(window.window_handle(), cx);
             crate::platform::sys::sync_ui_settings(cx);
             // A package manager may have upgraded Arke while it ran in the background (#1920).
@@ -717,6 +721,7 @@ impl Workspace {
             sides: None,
             parted: None,
             sidebar,
+            tree_watch: sidebar::TreeWatch::new(window.is_window_active()),
             menu: None,
             sub_menu: None,
             place_menu: None,

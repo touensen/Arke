@@ -197,6 +197,20 @@ impl Tree {
         self.open_in(favorite).contains(path)
     }
 
+    /// All folders currently expanded under This PC, Network, or Favorites.
+    pub(super) fn open_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs: Vec<PathBuf> = self.open.union(&self.fav_open).cloned().collect();
+        dirs.sort();
+        dirs
+    }
+
+    /// Test helper: marks `dir` open with the listed subfolders `children`.
+    #[cfg(test)]
+    pub(super) fn open_for_test(&mut self, dir: &Path, children: Vec<PathBuf>) {
+        self.open.insert(dir.to_path_buf());
+        self.children.insert(dir.to_path_buf(), Some(children.into()));
+    }
+
     /// The subfolders listed for `path`: `None` if it was never listed, `Some(None)` while it is.
     pub(crate) fn children(&self, path: &Path) -> Option<&TreeChildren> {
         self.children.get(path)
@@ -253,7 +267,8 @@ impl Tree {
     }
 
     /// `dir`'s subfolders arrived. What was known of the ones not looked into yet stays until they
-    /// are, so listing a folder again doesn't make their chevrons come and go.
+    /// are, so listing a folder again doesn't make their chevrons come and go. Previously listed
+    /// children that are no longer present are pruned from open subtrees as well.
     fn listed(&mut self, dir: PathBuf, listed: Subfolders) {
         let Subfolders {
             dirs,
@@ -261,6 +276,20 @@ impl Tree {
             leaves,
             local,
         } = listed;
+        let gone: Vec<PathBuf> = match self.children.get(&dir) {
+            Some(Some(prev)) => {
+                let keep: HashSet<&Path> = dirs.iter().map(PathBuf::as_path).collect();
+                prev.iter()
+                    .filter(|p| !keep.contains(p.as_path()))
+                    .cloned()
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        if !gone.is_empty() {
+            let gone_refs: HashSet<&Path> = gone.iter().map(PathBuf::as_path).collect();
+            self.forget_all(&gone_refs);
+        }
         self.checked.retain(|p| p.parent() != Some(&*dir));
         if local {
             self.local.insert(dir.clone());
@@ -1662,9 +1691,11 @@ impl Workspace {
             .sidebar
             .update(cx, |s, _| s.toggle_folder(&path, favorite))
         {
+            self.sync_tree_watches(cx);
             cx.notify();
             return;
         }
+        self.sync_tree_watches(cx);
         self.list_tree_node(path, true, cx);
     }
 
@@ -1690,6 +1721,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.sidebar.update(cx, |s, _| s.folders_changed(gone, new)) {
+            self.sync_tree_watches(cx);
             cx.notify();
         }
     }
@@ -1754,7 +1786,7 @@ impl Workspace {
 
     /// Lists the subfolders of the node `path` on a background thread. When its drive can't be
     /// connected, the active pane says why if the user expanded it (`asked`).
-    fn list_tree_node(&mut self, path: PathBuf, asked: bool, cx: &mut Context<Self>) {
+    pub(super) fn list_tree_node(&mut self, path: PathBuf, asked: bool, cx: &mut Context<Self>) {
         let fs = Arc::clone(&self.services.fs);
         let shell = Arc::clone(&self.services.shell);
         let hiding = Hiding::of(&SettingsStore::global(cx).read(cx).settings);
@@ -1816,12 +1848,14 @@ impl Workspace {
             Ok(listed) => listed,
             Err(refused) => {
                 self.sidebar.update(cx, |s, _| s.tree.unlisted(dir));
+                self.sync_tree_watches(cx);
                 return Some(refused);
             }
         };
         if Hiding::of(&SettingsStore::global(cx).read(cx).settings) == hiding {
             self.sidebar
                 .update(cx, |s, _| s.tree.listed(dir.to_path_buf(), listed));
+            self.sync_tree_watches(cx);
         }
         None
     }
@@ -1866,6 +1900,7 @@ impl Workspace {
         let Some(to_list) = self.sidebar.update(cx, |s, _| s.follow(here, &places, off)) else {
             return;
         };
+        self.sync_tree_watches(cx);
         cx.notify();
         if to_list.is_empty() {
             return;

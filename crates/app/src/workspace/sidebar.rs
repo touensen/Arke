@@ -60,6 +60,7 @@ mod tabs;
 mod tiles;
 mod tree;
 mod tree_run;
+mod tree_watch;
 
 pub(super) use favorites::{favorite_label, home_favorites, recycle_menu};
 pub(super) use foot::{Place as DrawnAt, Shape, noting};
@@ -71,6 +72,7 @@ pub(super) use tabs::tab_layout_button;
 pub(super) use tiles::TILE_LIFT;
 pub(super) use tree::{in_network_section, in_this_pc, place_default_name};
 pub(super) use tree_run::Run;
+pub(in crate::workspace) use tree_watch::TreeWatch;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SidebarAction {
