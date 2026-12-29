@@ -1620,17 +1620,15 @@ impl Explorer {
         let count = len.div_ceil(cols);
         let items = count + tail_items(tile.h);
         self.measured.laid_items = items;
-        let list = uniform_list(
+        let list = item_list(
             "search-grid",
             items,
+            &self.search.scroll,
             cx.processor(move |this, range: Range<usize>, _window, cx| {
                 this.render_search_grid_rows(range, focused, cx)
             }),
         )
-        .track_scroll(&self.search.scroll)
-        .map(sideways_is_not_down)
-        .pt(theme::s_4())
-        .flex_1();
+        .pt(theme::s_4());
         self.with_scrollbar(list, &self.search.scroll)
     }
 
@@ -1686,7 +1684,13 @@ impl Explorer {
                             .text_ellipsis()
                             .text_size(theme::fs_12())
                             .child(decor.name());
-                        self.item_shell(ix, is_selected, is_cursor, focused, drops, cx)
+                        self.item_shell(
+                            ix,
+                            (tile.w, tile.h),
+                            (is_selected, is_cursor, focused),
+                            drops,
+                            cx,
+                        )
                             .a11y_item(ix, is_selected, cursor == Some(ix), || {
                                 let modified = entry.modified.map(|t| shell.format_time(t));
                                 let content = hit.snippet.as_deref().map(|line| {
@@ -1702,7 +1706,6 @@ impl Explorer {
                                 )
                             })
                             .relative()
-                            .group(Self::check_group(ix))
                             .w(tile.w)
                             .h(tile.h)
                             .flex_none()
