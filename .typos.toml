@@ -47,7 +47,12 @@ SEGMEN = "SEGMEN"
 # The 8.3 short name a change notification may name a folder by (PROJEC~1)
 PROJEC = "PROJEC"
 
+# Stylus source files (a file type)
+styl = "styl"
+
 [default.extend-identifiers]
+# The record of a DNG's private data that holds the camera maker's notes
+MakN = "MakN"
 # "PNGs" is split as PN + Gs
 PNGs = "PNGs"
 # Plug and Play device ids (MTP devices), split as Pn + P

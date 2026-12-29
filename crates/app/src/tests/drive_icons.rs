@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use super::kit::drawn;
 use super::*;
 use crate::drive_looks::DriveLook;
 use crate::shell::{Place, PlaceKind};
@@ -17,10 +18,6 @@ fn drive(label: &str, root: &str, remote: bool, space: Option<(u64, u64)>) -> Pl
         path: PathBuf::from(root),
         kind: PlaceKind::Drive { remote, space },
     }
-}
-
-fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
-    cx.debug_bounds(selector).is_some()
 }
 
 /// The list is in first; what each drive is comes after it, and the sidebar and Home both follow.

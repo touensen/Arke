@@ -14,7 +14,6 @@ use arke_core::archive::{Unchangeable, zip_method_name};
 use arke_core::archive_fs::{FolderFacts, ItemFacts};
 use arke_core::archive_path::ArchivePath;
 use arke_core::dirsize::{Space, Usage};
-use rust_i18n::t;
 
 use super::{InfoRow, Loaded, Properties, Row};
 use crate::explorer::Services;

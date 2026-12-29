@@ -22,14 +22,14 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, SharedString,
-    Window, anchored, deferred, div, point, prelude::*, px, svg,
+    Window, anchored, deferred, div, prelude::*, px, svg,
 };
-use rust_i18n::t;
 
 use super::toolbar::{Choice, Mark, ToolbarStop as _, ViewSwitch};
 use super::{Explorer, IconSize, ViewColumns, ViewDetails, ViewList, ViewMode, ViewPhotos};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::components::click_away;
 use crate::settings::{Density, Settings};
 use crate::theme;
 use crate::workspace::TooltipBelowExt as _;
@@ -215,24 +215,11 @@ impl Explorer {
         let mut root = div().relative().flex_none().child(button);
         if open {
             let viewport = window.viewport_size();
-            let scrim = deferred(
-                anchored().position(point(px(0.), px(0.))).child(
-                    div()
-                        .id("view-options-scrim")
-                        .w(viewport.width)
-                        .h(viewport.height)
-                        .occlude()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                                cx.stop_propagation();
-                                this.close_view_options(cx);
-                                this.flyout_return("view-options", window, cx);
-                            }),
-                        ),
-                ),
-            )
-            .with_priority(1);
+            let close = cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                this.close_view_options(cx);
+                this.flyout_return("view-options", window, cx);
+            });
+            let scrim = click_away("view-options-scrim", viewport, close).with_priority(1);
             let panel = crate::motion::appear(
                 div().child(self.view_options_panel(window, cx)),
                 "view-options-appear",

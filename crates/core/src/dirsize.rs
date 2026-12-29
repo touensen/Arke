@@ -360,7 +360,8 @@ impl Space {
 const ATTR_SPARSE_OR_COMPRESSED: u32 = 0x200 | 0x800;
 /// `FILE_ATTRIBUTE_REPARSE_POINT`: a file compressed by Windows itself (`compact /exe`, "Compress
 /// this drive's OS files") is a reparse point whose data lives in a hidden compressed stream, with
-/// no compressed attribute.
+/// no compressed attribute. Only the file table tells so: from a listing Windows hides the bit,
+/// and [`Entry::packed`] tells.
 const ATTR_REPARSE_POINT: u32 = 0x400;
 /// `FILE_ATTRIBUTE_PINNED` and `FILE_ATTRIBUTE_UNPINNED`: set on files of a cloud sync folder,
 /// which are reparse points that are not compressed.
@@ -371,7 +372,8 @@ const ATTR_CLOUD_PIN: u32 = 0x8_0000 | 0x10_0000;
 /// asking could be a download, and it takes nothing anyway.
 fn takes_less_than_its_size(entry: &Entry) -> bool {
     !entry.is_cloud_placeholder()
-        && (entry.attributes & ATTR_SPARSE_OR_COMPRESSED != 0
+        && (entry.packed
+            || entry.attributes & ATTR_SPARSE_OR_COMPRESSED != 0
             || entry.attributes & (ATTR_REPARSE_POINT | ATTR_CLOUD_PIN) == ATTR_REPARSE_POINT)
 }
 
@@ -1666,6 +1668,46 @@ mod tests {
         });
         assert_eq!(walked.map(|s| s.bytes), Some(1));
         assert_eq!(fs.read_dir_calls(), reads + 1);
+    }
+
+    /// Files Windows compressed itself look like any other in a listing but for what is stored for
+    /// them, and count as what they take. The others are not asked about.
+    #[test]
+    #[cfg(windows)]
+    fn files_windows_compressed_itself_count_as_what_they_take() {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let root = tmp_dir.path();
+        let text = b"the same line again and again ".repeat(20_000);
+        for name in ["plain.bin", "packed.bin"] {
+            std::fs::write(root.join(name), &text).unwrap();
+        }
+        std::fs::write(root.join("tiny.bin"), b"a few bytes").unwrap();
+        let compact = std::process::Command::new("compact.exe")
+            .args(["/c", "/exe:xpress4k"])
+            .arg(root.join("packed.bin"))
+            .output()
+            .unwrap();
+        assert!(compact.status.success(), "{compact:?}");
+        let listed: Vec<Entry> = crate::fs::RealFs
+            .read_dir(root)
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let packed: Vec<&str> = listed
+            .iter()
+            .filter(|e| e.packed)
+            .map(|e| &*e.name)
+            .collect();
+        assert_eq!(packed, ["packed.bin"]);
+        let cluster = 4096;
+        let stored = stored_on_disk(&root.join("packed.bin"), cluster).unwrap();
+        let whole = round_to_clusters(text.len() as u64, cluster);
+        assert!(stored < whole / 2, "{stored} of {whole}");
+        let mut total = Usage::default();
+        for entry in &listed {
+            count_file_in(&mut total, entry, root, cluster);
+        }
+        assert_eq!(total.on_disk, whole + stored + cluster);
     }
 
     /// The real file system's own directory read counts the same as listing entries, and reports

@@ -20,7 +20,6 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Pixels, Point, ScrollHandle, Window, canvas, div, point,
     prelude::*, px, svg,
 };
-use rust_i18n::t;
 
 use super::Workspace;
 use crate::a11y::A11yExt as _;

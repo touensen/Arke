@@ -7,7 +7,7 @@
 //! the plain system queries are here.
 
 pub mod app_id;
-pub(crate) mod assoc;
+pub mod assoc;
 pub(crate) mod bin_evict;
 pub(crate) mod bin_usage;
 pub mod bitlocker;
@@ -778,6 +778,26 @@ pub fn drives_now() -> Option<Vec<(PathBuf, u32)>> {
         })
         .collect();
     (!drives.is_empty()).then_some(drives)
+}
+
+/// The folder Windows keeps the user's network locations in, each a folder shortcut in it: known
+/// for as long as Arke runs. A shell call the first time; background thread.
+pub fn network_locations_folder() -> Option<&'static Path> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_NetHood, KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath};
+    static FOLDER: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    FOLDER
+        .get_or_init(|| {
+            // SAFETY: a plain call with a constant id; the string it returns is freed below.
+            let raw = unsafe { SHGetKnownFolderPath(&FOLDERID_NetHood, KF_FLAG_DONT_VERIFY, None) }
+                .ok()?;
+            // SAFETY: a NUL-terminated string the shell just returned, not yet freed.
+            let path = unsafe { raw.to_string() }.ok().map(PathBuf::from);
+            // SAFETY: allocated by the shell with the COM task allocator; freed once, here.
+            unsafe { CoTaskMemFree(Some(raw.0 as *const _)) };
+            path
+        })
+        .as_deref()
 }
 
 /// Fixed drive roots (`C:\`). Only asks for the drive type, no disk access; fine on the UI thread.

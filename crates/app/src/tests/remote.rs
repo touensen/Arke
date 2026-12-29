@@ -82,15 +82,7 @@ fn host_key(cx: &mut VisualTestContext) -> Option<(String, String)> {
 }
 
 fn wait(cx: &mut VisualTestContext, what: &str, done: &dyn Fn(&mut VisualTestContext) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        cx.run_until_parked();
-        if done(cx) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    super::wait(cx, what, done);
 }
 
 /// The app's shell is the local one wrapped for remote locations: what Windows says about Quick
@@ -426,6 +418,82 @@ fn an_ftp_address_typed_with_its_password_signs_in_with_it(cx: &mut TestAppConte
     let crumbs = super::path_bar::crumbs(cx).join(" ");
     for text in [path, bar, crumbs] {
         assert!(!text.contains(PASSWORD), "the password shows: {text}");
+    }
+}
+
+/// A file on an FTP server whose listing gives times to the minute or the day, and which tells the
+/// second when asked about the file alone, is replaced when the user chose to; one that isn't the
+/// file they saw is left as it is.
+#[test]
+fn a_file_is_replaced_whatever_the_precision_of_the_servers_listing() {
+    use crate::shell::{Landing, OpOutcome, OpProgress, Placed, Seen, SettledOp};
+    use arke_core::failure::FailReason;
+    use arke_remote::testing_ftp::{FtpOptions, ListFormat, serve_ftp};
+    let (here, _guard) = temp_dir("ftp-replace-from");
+    let source = here.join("a.txt");
+    std::fs::write(&source, b"the new one").unwrap();
+    for (format, mdtm) in [
+        (ListFormat::Dos, "20240115154535"),
+        (ListFormat::Unix, "20240115102233"),
+    ] {
+        let (root, _guard) = temp_dir("ftp-replace");
+        std::fs::write(root.join("a.txt"), b"old").unwrap();
+        let server = serve_ftp(
+            root.clone(),
+            FtpOptions {
+                format,
+                mdtm: Some(mdtm),
+                ..FtpOptions::default()
+            },
+        );
+        let folder = PathBuf::from(format!("ftp://{USER}@127.0.0.1:{}", server.port));
+        let url = arke_core::remote::RemoteUrl::from_path(&folder).unwrap();
+        let remotes = crate::remote_shell::test_remotes();
+        remotes.use_typed_password(&url, PASSWORD.to_owned());
+        let shell = crate::remote_shell::RemoteShell::new(
+            Arc::new(FakeShell::default()),
+            Arc::clone(&remotes),
+        );
+        let listed = remotes.list(&url).unwrap().remove(0);
+        let target = folder.join("a.txt");
+        let asked = remotes.stat(&url.join("a.txt")).unwrap();
+        assert_ne!(asked.modified, listed.modified, "{format:?}: more precise");
+        let replace = |size: u64, modified: Option<std::time::SystemTime>| {
+            let op = SettledOp {
+                items: vec![Placed {
+                    source: source.clone(),
+                    folder: folder.clone(),
+                    landing: Landing::Replaces,
+                }],
+                replaced: vec![Seen {
+                    path: target.clone(),
+                    size,
+                    modified,
+                }],
+                ..SettledOp::plain(FileOp::Copy {
+                    sources: vec![source.clone()],
+                    dest: folder.clone(),
+                })
+            };
+            let progress = Arc::new(OpProgress::default());
+            shell.file_op_settled(&op, None, &progress).0
+        };
+        let hour = Duration::from_hours(1);
+        let changed = listed.modified.map(|time| time - hour);
+        for (size, modified) in [(listed.size + 1, listed.modified), (listed.size, changed)] {
+            let Err(ShellError::Items { failed }) = replace(size, modified) else {
+                panic!("{format:?}: another file than the one chosen");
+            };
+            assert_eq!(failed[0].reason, FailReason::NameTaken);
+            assert_eq!(std::fs::read(root.join("a.txt")).unwrap(), b"old");
+        }
+        let result = replace(listed.size, listed.modified);
+        assert!(
+            matches!(result, Ok(OpOutcome::Done)),
+            "{format:?}: {result:?}"
+        );
+        assert_eq!(std::fs::read(root.join("a.txt")).unwrap(), b"the new one");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1, "{format:?}");
     }
 }
 
@@ -813,6 +881,47 @@ fn a_folder_changed_outside_arke_is_relisted_where_it_shows(cx: &mut TestAppCont
     wait_until(cx, &view, "relisted", |v| {
         !names(v).contains(&"moved".to_owned())
     });
+}
+
+/// #2920: a program gets a copy of a server's file, which is told once in a run, one file or
+/// several; for a file on the disk nothing is.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_servers_file_is_told_to_open_as_a_copy(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 3)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\o");
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    let open = |cx: &mut VisualTestContext, paths: &[&str]| {
+        let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+        view.update(cx, |v, cx| {
+            v.notice.text = None;
+            v.open_files(paths.clone(), cx);
+        });
+        wait_until(cx, &view, "opened", |_| {
+            let opened = shell.opened.lock();
+            paths.iter().all(|path| opened.contains(path))
+        });
+    };
+    let told = t!("remote.opened_copy").into_owned();
+    // It would be told right after the file was handed over.
+    let not_told = |cx: &mut VisualTestContext| {
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(10));
+            cx.run_until_parked();
+        }
+        view.update(cx, |v, _| assert_ne!(v.notice.text.as_ref(), Some(&told)));
+    };
+    open(cx, &[r"C:\o\a.txt"]);
+    not_told(cx);
+    open(
+        cx,
+        &["sftp://me@nas/notes.txt", "sftp://me@nas/more notes.txt"],
+    );
+    wait_until(cx, &view, "told", |v| v.notice.text.as_ref() == Some(&told));
+    open(cx, &["sftp://me@nas/last.txt"]);
+    not_told(cx);
 }
 
 /// A remote file its server sends on to another server (#381, #1404) asks before going there:

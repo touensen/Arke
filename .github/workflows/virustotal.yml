@@ -93,6 +93,8 @@ jobs:
           - \`arke-$v.exe\`: portable. One exe that runs from any folder; nothing is installed, so it isn't in the Start menu or in Settings › Apps. To remove it: Settings › About › Remove Arke from this PC.
           - \`arke-$v-setup.exe\`: installer. Installs for your account (no administrator approval) or for all users in Program Files, and adds Arke to the Start menu and to Settings › Apps, where you can uninstall it.
           - \`-arm64\` in the name: the same for ARM64 PCs. \`.sha256\`: each file's checksum; \`.minisig\`: its signature. \`arke.exe\`, \`arke-setup.exe\` and their \`-arm64\` versions are the same files without the version in the name, with their own \`.sha256\` and \`.minisig\`.
+
+          [Code signing policy](https://github.com/$GH_REPO/blob/main/README.md#code-signing-policy)
           EOF
           fi
           if cmp -s notes.md before.md; then exit 0; fi

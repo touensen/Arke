@@ -11,6 +11,9 @@
 //! order of Settings › Context menu, "More options" or the Windows menu's items in its place, and
 //! the commands pinned from them.
 //!
+//! The menu of the items a page over the list shows (the Recycle Bin's; [`PageMenu`]) has only
+//! the page's rows, which the page runs. The list of the page's tab draws it.
+//!
 //! The window's other menus (a heading's, a bar's, a tab's) are its own
 //! (`workspace/sidebar/menu.rs`), a single level each. A submenu of one is a menu here whose first
 //! level is that one ([`SideMenu::parent`], drawn there) with one row, open: the level beside it
@@ -24,7 +27,7 @@ use std::sync::Arc;
 
 use arke_core::path::NameError;
 use arke_core::site::{Site, site_of};
-use gpui::{AnyElement, Bounds, Context, FocusHandle, Pixels, Point, SharedString, Window};
+use gpui::{AnyElement, App, Bounds, Context, FocusHandle, Pixels, Point, SharedString, Window};
 
 use super::access::Cues;
 use super::build::{add_custom_rows, as_set, more_options};
@@ -51,7 +54,42 @@ pub(crate) struct SideMenu {
     pub(crate) back: Rc<Cell<bool>>,
 }
 
-/// A row that the window runs.
+/// What runs Arke's rows of a menu.
+#[derive(Clone)]
+pub(super) enum RunBy {
+    /// The list, on what the menu was opened for.
+    List,
+    /// The window: the menu of a place outside the list ([`PlaceMenu`]).
+    Window,
+    /// A page over the list ([`PageMenu`]).
+    Page(PageRun),
+}
+
+impl RunBy {
+    /// Whether it isn't the list. Such a menu keeps its keys in the window, since this pane may be
+    /// under a page.
+    pub(super) const fn is_outside(&self) -> bool {
+        !matches!(self, Self::List)
+    }
+}
+
+/// Runs the row picked in a page's menu.
+pub(crate) type PageRun = Rc<dyn Fn(MenuCommand, &mut Window, &mut App)>;
+
+/// The menu of a page's items.
+pub(crate) struct PageMenu {
+    pub(crate) rows: Vec<SideRow>,
+    /// Run once the menu has closed, outside this list's update.
+    pub(crate) run: PageRun,
+    /// Opened from the keyboard: the access keys are underlined from the start.
+    pub(crate) by_key: bool,
+    /// Where it opens, in the window.
+    pub(crate) position: Point<Pixels>,
+    /// What gets the keyboard when it closes.
+    pub(crate) back: FocusHandle,
+}
+
+/// A row that the window or a page runs.
 pub(crate) struct SideRow {
     pub(crate) label: SharedString,
     /// The command of the file list's menus that does the same: the row's icon, its switch in
@@ -64,6 +102,8 @@ pub(crate) struct SideRow {
     pub(crate) icon: Option<Icon>,
     /// It shows a check.
     pub(crate) checked: bool,
+    /// It can't be undone: drawn in the danger color.
+    pub(crate) danger: bool,
     /// A line goes above it: it starts another group than the row above.
     pub(crate) line_before: bool,
     /// The key or click shown on its right ("Ctrl+click" for "Open in new tab").
@@ -93,6 +133,7 @@ fn entry_of(row: SideRow) -> MenuEntry {
             access: row.access,
             glyph: row.icon,
             checked: row.checked,
+            danger: row.danger,
             ..text_row(row.label, shortcut, row.command, true)
         });
     }
@@ -226,11 +267,9 @@ impl Explorer {
         self.cancel_early_menu();
         self.release_shell_menu();
         let mut entries: Vec<MenuEntry> = Vec::with_capacity(place.rows.len() * 2);
-        let mut icons = Vec::with_capacity(place.rows.len());
         let deletes = (place.rows.iter()).any(|row| row.command == MenuCommand::Delete);
         let mut buttons = Vec::new();
         for row in place.rows {
-            icons.push(row.icon);
             let button = BUTTONS.iter().find(|(command, _)| *command == row.command);
             if let Some(&(command, letter)) = button.filter(|_| deletes) {
                 buttons.push(action(lab(letter, row.label), command, true));
@@ -261,27 +300,48 @@ impl Explorer {
         let entries = as_set(entries, place.extended, place.keeps, cx);
         let entries = self.without_empty_more_options(entries, &targets);
         let mut menu = ContextMenu::new(place.position, entries, cx.focus_handle(), targets, None);
-        // A menu's icons go by command, which a row of the window's own has none of.
-        for entry in super::submenus::main_rows_mut(&mut menu.entries) {
-            let items = match entry {
-                MenuEntry::Item(item) => std::slice::from_mut(item),
-                MenuEntry::Actions(items) => items.as_mut_slice(),
-                _ => continue,
-            };
-            for item in items {
-                if let MenuCommand::Side(ix, _) = item.command {
-                    item.glyph = icons.get(ix).copied().flatten();
-                }
-            }
-        }
         menu.extended = place.extended;
         menu.covers = LEFT_OUT.to_vec();
-        menu.by_window = true;
+        menu.run_by = RunBy::Window;
         menu.back = place.back;
         menu.cues = Cues::opened(place.by_key, false);
         self.add_windows_menu(&mut menu, cx);
         window.focus(&menu.focus, cx);
         self.show_menu(menu, window, cx);
+    }
+
+    /// Opens the menu of the items a page over this list shows.
+    pub(crate) fn open_page_menu(
+        &mut self,
+        page: PageMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_early_menu();
+        self.release_shell_menu();
+        let entries = entries_of(page.rows);
+        let focus = cx.focus_handle();
+        let mut menu = ContextMenu::new(page.position, entries, focus, Vec::new(), None);
+        menu.run_by = RunBy::Page(page.run);
+        menu.back = Some(page.back);
+        menu.cues = Cues::opened(page.by_key, false);
+        window.focus(&menu.focus, cx);
+        self.show_menu(menu, window, cx);
+    }
+
+    /// Closes the menu of a page's items, as the page is gone. The keyboard is where the page's
+    /// closing put it.
+    pub(crate) fn drop_page_menu(&mut self, cx: &mut Context<Self>) {
+        if self.page_menu_open() {
+            self.context_menu.open = None;
+            cx.notify();
+        }
+    }
+
+    /// Whether the menu of a page's items is open here.
+    pub(crate) fn page_menu_open(&self) -> bool {
+        let menu = self.context_menu.open.as_ref();
+        menu.is_some_and(|menu| matches!(menu.run_by, RunBy::Page(_)))
     }
 
     /// Whether there is something to paste into the folder `dest` (a format check only), as

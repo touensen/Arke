@@ -59,18 +59,18 @@ use gpui::{
     MouseButton, MouseDownEvent, Pixels, SharedString, Stateful, WeakEntity, Window, div, point,
     prelude::*, px, size, svg,
 };
-use rust_i18n::t;
 
 use super::Workspace;
 use super::sidebar_keys::Part;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::key_reorder::KeyMove;
+use crate::keynav::step_around;
 use crate::layout::marks::{self, Mark, Marks};
 use crate::layout::{self, Item, Region, Snapshot};
 use crate::reorder::Reorder;
 use crate::settings::{NavPlace, Settings, SettingsStore, TabLayout, TabStripPlace};
-use crate::theme::{self, UiFont as _};
+use crate::theme;
 
 mod places;
 
@@ -268,12 +268,9 @@ impl Render for PieceGhost {
             .flex_none()
             .size(theme::icon())
             .text_color(theme::text());
-        let lifted = div()
-            .bg(theme::overlay())
+        let lifted = theme::lifted(div())
             .border_1()
-            .border_color(theme::signal_line())
-            .shadow(theme::elev_float())
-            .ui_font();
+            .border_color(theme::signal_line());
         if let Some(name) = self.row.clone() {
             lifted
                 .w(theme::sidebar_full_width() - theme::s_16())
@@ -2187,15 +2184,7 @@ impl Workspace {
     /// Tab, Right or Down (or `back`, Shift+Tab, Left or Up): the next stop, round from the last
     /// to the first.
     fn step_layout_cursor(&mut self, back: bool, cx: &mut Context<Self>) {
-        self.move_layout_cursor(
-            |at, count| match (at, back) {
-                (None, false) => 0,
-                (None, true) => count - 1,
-                (Some(at), false) => (at + 1) % count,
-                (Some(at), true) => (at + count - 1) % count,
-            },
-            cx,
-        );
+        self.move_layout_cursor(|at, count| step_around(at, count, !back), cx);
     }
 
     /// The keyboard goes to the stop `pick` chooses from its place and how many are drawn; a

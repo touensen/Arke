@@ -120,18 +120,9 @@ fn copy_cut_paste_through_clipboard(cx: &mut TestAppContext) {
     wait_shell("cut", || shell.clipboard().is_some_and(|c| c.cut));
     // The clipboard is written on its own thread; the faded marks follow once it reports back.
     let names: Vec<Arc<str>> = ["b.txt", "c.txt"].map(Arc::from).to_vec();
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        if view.update(cx, |v, cx| v.cut_flags(&names, cx)) == [false, true] {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for the cut marks"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, "the cut marks", |cx| {
+        view.update(cx, |v, cx| v.cut_flags(&names, cx)) == [false, true]
+    });
     cx.simulate_keystrokes("alt-right");
     wait_until(cx, &view, "to b", loaded(r"C:\b"));
     cx.simulate_keystrokes("ctrl-v");
@@ -400,18 +391,9 @@ fn copied_items_flash_and_cut_items_fade_in_the_parent_column(cx: &mut TestAppCo
 
     cx.simulate_keystrokes("down ctrl-x");
     wait_shell("cut", || shell.clipboard().is_some_and(|c| c.cut));
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        if view.update(cx, |v, cx| v.cut_flags(&names, cx)) == [false, false, true] {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for the cut marks"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, "the cut marks", |cx| {
+        view.update(cx, |v, cx| v.cut_flags(&names, cx)) == [false, false, true]
+    });
 
     // The column view, in the folder beside them: the parent column lists them, still faded.
     cx.dispatch_action(crate::explorer::ViewColumns);

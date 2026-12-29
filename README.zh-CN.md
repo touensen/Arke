@@ -5,6 +5,8 @@
 <p align="center"><b>永远不卡的 Windows 文件管理器。</b><br>
 GPU 渲染，用 Rust 写成，只有一个小小的 exe。</p>
 
+<p align="center"><a href="https://arke.page/zh-CN"><b>arke.page</b></a> · <a href="https://arke.page/zh-CN/docs">使用说明</a></p>
+
 <p align="center">
   <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=version&color=c2410c" alt="最新版本"></a>
   <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?style=flat&label=stars&color=c2410c" alt="GitHub 星标数"></a>
@@ -41,7 +43,7 @@ GPU 渲染，用 Rust 写成，只有一个小小的 exe。</p>
 </div>
 
 > [!IMPORTANT]
-> Arke 只在 [GitHub Releases](https://github.com/Koimsurai/Arke/releases) 和 [Scoop bucket](https://github.com/Koimsurai/scoop-bucket) 发布，[SourceForge](https://sourceforge.net/projects/arke/) 上有镜像。其他下载站都不是我经营的，上面的文件也和官方版本不一致；`arke-explorer.com` 和 `github.com/arke-file-explorer` [提供的文件带有木马](https://github.com/Koimsurai/Arke/issues/1034)。每个版本都附有 SHA-256 校验值可以核对；官方的 Arke 第一次启动时也不会要求管理员权限。
+> Arke 只在 [GitHub Releases](https://github.com/Koimsurai/Arke/releases) 和 [Scoop bucket](https://github.com/Koimsurai/scoop-bucket) 发布，[SourceForge](https://sourceforge.net/projects/arke/) 上有镜像。[arke.page](https://arke.page/zh-CN) 是官方网站，上面的下载按钮也是链接到 GitHub 上的同一份文件。其他网站都不是我经营的，上面的文件也和官方版本不一致；`arke-explorer.com` 和 `github.com/arke-file-explorer` [提供的文件带有木马](https://github.com/Koimsurai/Arke/issues/1034)。每个版本都附有 SHA-256 校验值可以核对；官方的 Arke 第一次启动时也不会要求管理员权限。
 
 <table align="center">
   <tr>
@@ -57,7 +59,7 @@ GPU 渲染，用 Rust 写成，只有一个小小的 exe。</p>
 - **不会卡住。** 列目录、排序、缩略图、搜索和文件操作全都不在界面线程上运行。离线的网络共享、十万个文件的文件夹，都不会让你滚动、打字或切换标签页时停住。
 - **处理文件也很快。** 复制时会同时处理好几个文件，整个文件夹不管有多少文件，都一次放进回收站。
 - **什么都找得到，而且马上。** Arke 为本地磁盘维护一份文件名索引，打开时就是最新的。
-- **同时开很多文件夹也顺手。** 标签页放在竖排侧边栏里，可以存成工作区；两个窗格能同步浏览，或比较两边的内容。
+- **同时开很多文件夹也顺手。** 标签页放在竖排侧边栏里，工作区点一下就能切换，两个文件夹也能左右并排。
 - **不乱动你的系统。** 你没要求就不会更改 Windows（[会改动什么、怎么还原](docs/system-changes.md)，英文）。其他程序的 Shell 扩展在独立进程里运行，出问题的扩展不会让 Arke 崩溃。
 
 如果 Arke 对你有帮助，在 GitHub 点个 ⭐，能让更多人找到它。
@@ -70,19 +72,27 @@ GPU 渲染，用 Rust 写成，只有一个小小的 exe。</p>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/photos-dark.webp"><img src=".github/assets/photos.webp" alt="滚动浏览照片视图，旁边标出月份和年份"></picture><br><b>照片视图</b><br>照片按原本的长宽比排列，不裁切，旁边标出月份和年份。</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/split-view-dark.webp"><img src=".github/assets/split-view.webp" alt="分成左右两个窗格的标签页，左边详细信息、右边图标"></picture><br><b>拆分视图</b><br>一个标签页里放两个窗格，同步浏览或比较两边的内容。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/split-view-dark.webp"><img src=".github/assets/split-view.webp" alt="左右并排的两个文件夹，左边详细信息、右边图标"></picture><br><b>拆分视图</b><br>两个文件夹左右并排，可以同步浏览或比较内容。标签页放在顶部时，左右两边各有自己的标签页。</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/quick-look-dark.webp"><img src=".github/assets/quick-look.webp" alt="快速预览 Markdown 文件"></picture><br><b>快速预览</b><br>按空格键就能查看图片、相机 RAW 文件、PDF、Office、Markdown、代码、压缩包、视频和音频。</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/context-menu-dark.webp"><img src=".github/assets/context-menu.webp" alt="Arke 的右键菜单"></picture><br><b>快速的右键菜单</b><br>Arke 自己的菜单；完整的 Windows 菜单也只差一次点击。</td>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/themes-dark.webp"><img src=".github/assets/themes.webp" alt="浅色与深色的主题和强调色设置"></picture><br><b>自己的配色</b><br>浅色、深色、深灰三种主题，可以换强调色、背景色调或背景图片。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tags-dark.webp"><img src=".github/assets/tags.webp" alt="鼠标停在标签上，有这个标签的文件就变得醒目"></picture><br><b>标签</b><br>一个文件或文件夹可以贴任意多个标签，拖上去或从右键菜单添加都行。鼠标停在标签上，就能看出哪些文件有它；也能用标签搜索。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/search-dark.webp"><img src=".github/assets/search.webp" alt="输入文件名时列出整台电脑的结果"></picture><br><b>搜索</b><br>边打边找，范围可以是文件夹或整台电脑，能按类型、大小、日期筛选，也能搜索文件内容（<a href="docs/search.md">搜索语法</a>，英文）。</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/shelf-dark.webp"><img src=".github/assets/shelf.webp" alt="把暂存架上的两个文件复制到打开的文件夹"></picture><br><b>暂存架</b><br>从不同文件夹收集文件，到了目的地一次放下。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/workspaces-dark.webp"><img src=".github/assets/workspaces.webp" alt="在侧边栏底部切换工作区"></picture><br><b>工作区</b><br>一组标签页存成一个图标，点一下就换一组。</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/context-menu-dark.webp"><img src=".github/assets/context-menu.webp" alt="Arke 的右键菜单"></picture><br><b>快速的右键菜单</b><br>顺序自己排，也能加入自己的程序和脚本。完整的 Windows 菜单再点一下就有。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/themes-dark.webp"><img src=".github/assets/themes.webp" alt="浅色与深色的主题和强调色设置"></picture><br><b>自己的配色</b><br>浅色、深色、深灰、纯黑四种主题，可以换强调色、背景色调或背景图片。</td>
   </tr>
 </table>
 
-- **搜索**：边打边找，范围可以是文件夹或整台电脑，能按类型、大小、日期筛选，也能搜索文件内容（[搜索语法](docs/search.md)，英文）。
+- **侧边栏**：收藏夹可以分组；标签页放在这里，或放在窗口顶部。
 - **视图**：详细信息、列表、图标、分栏和照片；每个文件夹会记住自己的视图、排序、分组和列。
-- **文件操作**：每个任务都能单独暂停，能撤销和重做；批量重命名；用暂存架收集文件。
-- **位置**：网络共享离线时马上告诉你，大量小文件会同时传输；也支持 OneDrive 状态、手机、SFTP 和 WebDAV（实验性），以及 zip、7z、tar、RAR 压缩包。
+- **文件操作**：每个任务都能单独暂停，能撤销和重做；批量重命名。
+- **位置**：网络共享离线时马上告诉你，大量小文件会同时传输；也支持 OneDrive 状态、手机、SFTP、WebDAV 和 FTP（实验性），以及 zip、7z、tar、RAR 压缩包。
 - **Windows 集成**：可以选择让文件夹改用 Arke 打开；启动器和脚本也能跟它交互（[集成说明](docs/integration.md)，英文）。
 - **键盘与屏幕阅读器**：所有操作都能用键盘完成，快捷键都能更改（[键盘指南](docs/keyboard.md)，英文）；支持屏幕阅读器，已用 NVDA 检查过。
 
@@ -133,7 +143,7 @@ scoop bucket add arke https://github.com/Koimsurai/scoop-bucket
 scoop install arke/arke
 ```
 
-Arke 大约每小时向 GitHub 检查一次新版本，而且只安装用自己密钥签名过的文件。exe 没有 Windows 的代码签名，第一次运行时 SmartScreen 可能会让你确认。
+Arke 大约每小时向 GitHub 检查一次新版本，而且只安装用自己密钥签名过的文件。exe 没有 Windows 的代码签名，第一次运行时 SmartScreen 可能会让你确认（[分步说明](https://arke.page/zh-CN/docs)）。
 
 ### Linux 预览版
 
@@ -210,10 +220,17 @@ cargo nextest run --workspace  # tests
 
 开发约定和发版流程见 [CONTRIBUTING.md](CONTRIBUTING.md)，代码结构见 [docs/architecture.md](docs/architecture.md)（均为英文）。
 
-## 代码签名政策
+## 代码签名政策（Code signing policy）
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
-[SignPath Foundation](https://signpath.org/)（由 SignPath.io 免费提供代码签名，证书由 SignPath Foundation 颁发）。提交、审查与批准：[Koimsurai](https://github.com/Koimsurai)。只有本仓库的 GitHub Actions 发版流程从 tag 构建出的 exe 会被签名，并且每个版本签名前都经过人工批准。
+Arke 正在向 SignPath Foundation 申请代码签名，目前发布的版本还没有签名。
+
+通过之后：Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/)（由 SignPath.io 免费提供代码签名，证书由 SignPath Foundation 颁发）。
+
+- 提交与审查：[Koimsurai](https://github.com/Koimsurai)
+- 批准：[Koimsurai](https://github.com/Koimsurai)
+
+只有本仓库的 GitHub Actions 发版流程从 tag 构建出的 exe 才会签名，每个版本签名前都由我亲自批准。
 
 ## 隐私
 

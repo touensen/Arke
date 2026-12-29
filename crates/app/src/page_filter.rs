@@ -19,13 +19,14 @@
 use std::sync::Arc;
 
 use arke_core::filter::{FieldMatch, filter_fields};
+use arke_core::name_words::NameWords;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, EventEmitter, Focusable as _, KeyBinding,
     SharedString, Subscription, Task, WeakEntity, Window, actions, div, prelude::*, svg,
 };
-use rust_i18n::t;
 
 use crate::assets::Icon;
+use crate::explorer::FILTER_PACE;
 use crate::explorer::scope::Scope;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
@@ -440,6 +441,12 @@ impl ItemFilter {
         !self.query.trim().is_empty()
     }
 
+    /// The words typed, to mark in the names they are found in. All of it is words: a page's box
+    /// has none of a folder's filters.
+    pub(crate) fn words(&self) -> Option<NameWords> {
+        NameWords::of(&self.query)
+    }
+
     /// The page's subscription to its box: what the box's events do on every such page.
     pub(crate) fn on_box_event<P: FilterItems>(
         page: &mut P,
@@ -491,8 +498,10 @@ impl ItemFilter {
             rows
         };
         let how = P::FIELDS;
-        if rows.len() <= crate::explorer::INLINE_FILTER_MAX {
-            let shown = filter_fields(&rows[..], how, &query).map(Arc::<[usize]>::from);
+        if FILTER_PACE.fits(rows.len()) {
+            let shown = FILTER_PACE
+                .time(rows.len(), || filter_fields(&rows[..], how, &query))
+                .map(Arc::<[usize]>::from);
             let filter = page.item_filter();
             filter.task = None;
             filter.shown_for = query;
@@ -503,7 +512,9 @@ impl ItemFilter {
             let matched = query.clone();
             let shown = cx
                 .background_executor()
-                .spawn(async move { filter_fields(&rows[..], how, &matched) })
+                .spawn(async move {
+                    FILTER_PACE.time(rows.len(), || filter_fields(&rows[..], how, &matched))
+                })
                 .await;
             let _ = this.update(cx, |page, cx| {
                 // Typed on meanwhile, or the items changed: match again.

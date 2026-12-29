@@ -8,6 +8,7 @@
 
 use std::sync::atomic::AtomicBool;
 
+use super::kit::drawn;
 use super::*;
 use crate::build_info::Channel;
 use crate::op_center::OpCenter;
@@ -173,10 +174,6 @@ fn download_ready(host: &FakeHost, cx: &mut VisualTestContext, version: &str) ->
     host.report(Report::Done(Ok(file.clone())));
     cx.run_until_parked();
     file
-}
-
-fn drawn(cx: &mut VisualTestContext, id: &'static str) -> bool {
-    cx.debug_bounds(id).is_some()
 }
 
 fn quit_as(cx: &mut VisualTestContext, reason: Option<QuitReason>) {
@@ -869,14 +866,7 @@ fn turning_automatic_updates_on_checks_right_away(cx: &mut TestAppContext) {
 
 /// Waits for the check thread to reach the fake host.
 fn wait_for_check(host: &FakeHost) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while host.checks.lock().is_empty() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "no check was asked for"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_shell("no check was asked for", || !host.checks.lock().is_empty());
 }
 
 /// In Settings the switch does it: pressing "Update automatically" on starts a check.

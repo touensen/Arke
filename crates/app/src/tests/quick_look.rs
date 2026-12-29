@@ -4,16 +4,10 @@
 
 //! GPUI tests for Quick Look's wheel and zoom, its folder list, its arrow keys and its size.
 
+use super::kit::previewed;
 use super::*;
 use crate::explorer::{PreviewBody, ViewMode};
 use gpui::{Modifiers, MouseButton, ScrollDelta, ScrollEvent, point, px};
-
-fn previewed(v: &Explorer, cx: &App) -> bool {
-    v.preview
-        .read(cx)
-        .shown()
-        .is_some_and(|p| !matches!(p.body, PreviewBody::Loading(_)))
-}
 
 /// A folder with a long text file and enough other items for the list to scroll.
 fn long_text_folder() -> Arc<FakeFs> {

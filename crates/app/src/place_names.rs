@@ -9,12 +9,11 @@
 //! touched. An empty name (or the default one) removes the entry and brings the default name back.
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path, Prefix};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use gpui::{AnyElement, Entity, MouseButton, div, prelude::*};
-use rust_i18n::t;
 
-use crate::settings::Settings;
+use crate::settings::{Settings, SettingsStore};
 use crate::shell::{Place, PlaceKind};
 use crate::text_input::TextInput;
 use crate::theme;
@@ -77,6 +76,14 @@ pub(crate) fn drive_letter(path: &Path) -> Option<char> {
     }
 }
 
+/// Whether `path`, listed with the mapped drives, is one of Windows' network locations: a shortcut
+/// to a share or a folder, with no letter to disconnect (#3074). A share the system mounted in a
+/// folder (Linux) is none.
+pub(crate) fn is_network_location(path: &Path) -> bool {
+    let starts_with = path.components().next();
+    matches!(starts_with, Some(Component::Prefix(_))) && drive_letter(path).is_none()
+}
+
 /// What to show for `path` when it is a place with a name of its own: the name given to it, for a
 /// drive root with the letter after it, like File Explorer shows a drive; a phone's name.
 pub(crate) fn shown_name(names: &Names, path: &Path) -> Option<String> {
@@ -109,6 +116,65 @@ pub(crate) fn share_label(share: &Path) -> String {
         }
         _ => s.into_owned(),
     }
+}
+
+/// The shares opened before (`opened`, the session's), with what each is called: all of them but
+/// those already among the `places`. Stored newest first (for eviction) but listed by name, so they
+/// don't jump around as shares are visited.
+pub(crate) fn opened_shares(
+    names: &Names,
+    opened: &[PathBuf],
+    places: &[Place],
+) -> Vec<(PathBuf, String)> {
+    let mut shares: Vec<&PathBuf> = opened.iter().filter(|s| !listed_among(places, s)).collect();
+    shares.sort_by_cached_key(|s| arke_core::sort::NameKey::new(&s.to_string_lossy()));
+    shares
+        .into_iter()
+        .map(|share| {
+            let label = shown_name(names, share).unwrap_or_else(|| share_label(share));
+            (share.clone(), label)
+        })
+        .collect()
+}
+
+/// What the sidebar lists under Network besides the `places` (the mapped drives), in its order: the
+/// shares opened before, then the saved SFTP, FTP and WebDAV locations. None is contacted until it
+/// is opened. The collapsed sidebar has the same (`rail.rs`, #2884).
+pub(crate) fn network_locations(store: &SettingsStore, places: &[Place]) -> Vec<(PathBuf, String)> {
+    let names = &store.settings.place_names;
+    let mut out = opened_shares(names, &store.state.get().net_places, places);
+    out.extend(store.settings.remote_places.iter().map(|p| {
+        let label = shown_name(names, &p.url).unwrap_or_else(|| remote_label(&p.url));
+        (p.url.clone(), label)
+    }));
+    out
+}
+
+/// A saved remote location's default name: the folder and its server, or just the server.
+pub(crate) fn remote_label(url: &Path) -> String {
+    let Some(url) = arke_core::remote::RemoteUrl::from_path(url) else {
+        return url.display().to_string();
+    };
+    match url.name() {
+        Some(name) => t!(
+            "sidebar.share_label",
+            share = name,
+            server = url.host_port()
+        )
+        .into_owned(),
+        None => url.host_port(),
+    }
+}
+
+/// The start of a place's name, for where there is no room for all of it: its first two letters, as
+/// they are read (one with its accent is one).
+pub(crate) fn short_name(label: &str) -> String {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    label
+        .graphemes(true)
+        .filter(|g| !g.trim().is_empty())
+        .take(2)
+        .collect()
 }
 
 /// A place's label with its custom name applied (mapped drives only; the rest keep theirs).
@@ -251,7 +317,16 @@ fn set_name(names: &mut Names, path: &Path, name: &str, default: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+
+    #[test]
+    fn a_short_name_is_the_first_two_letters() {
+        assert_eq!(short_name("Movies (nas)"), "Mo");
+        assert_eq!(short_name("照片 (nas)"), "照片");
+        assert_eq!(short_name("X files"), "Xf", "a space says nothing");
+        assert_eq!(short_name("e\u{301}te\u{301}"), "e\u{301}t");
+        assert_eq!(short_name("Q"), "Q");
+        assert_eq!(short_name(""), "");
+    }
 
     #[test]
     #[cfg_attr(not(windows), ignore = "Windows folder names ignore case")]

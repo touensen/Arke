@@ -54,7 +54,8 @@ use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     CMF_EXPLORE, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE, CMINVOKECOMMANDINFO,
     CMINVOKECOMMANDINFOEX, GCS_VERBW, IContextMenu, IContextMenu2, IContextMenu3, ILFindLastID,
-    ILFree, IShellExtInit, IShellFolder, SHBindToParent, SHGetDesktopFolder, SHParseDisplayName,
+    ILFree, IShellExtInit, IShellFolder, IShellItemArray, SHBindToParent,
+    SHCreateShellItemArrayFromIDLists, SHGetDesktopFolder, SHParseDisplayName,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
@@ -72,6 +73,8 @@ use crate::menu_handler::{HandlerKind, MenuHandler};
 use crate::types::Access;
 use crate::types::WindowRef;
 use crate::types::{ShellMenu, ShellMenuEntry, tidy_separators};
+use crate::windows::fileops::is_cancel;
+use crate::windows::viewsite;
 use arke_core::wide;
 
 /// Registry and packaged-app commands read on their own (#278).
@@ -186,7 +189,7 @@ struct Session {
     menu: IContextMenu,
     hmenu: HMENU,
     owner: HWND,
-    _pidls: Pidls,
+    pidls: Pidls,
     /// The folder the menu is for (the folder itself for its background, else the items'
     /// folder), NUL-terminated: passed when invoking, like File Explorer does. A command
     /// registered only for folder backgrounds (`Directory\Background\shell`, e.g. Everything's
@@ -963,6 +966,15 @@ impl Drop for Pidls {
     }
 }
 
+impl Pidls {
+    /// The items as one array, which keeps lists of its own.
+    fn items(&self) -> windows::core::Result<IShellItemArray> {
+        let ids: Vec<*const ITEMIDLIST> = self.0.iter().map(|p| p.cast_const()).collect();
+        // SAFETY: the lists are valid absolute ones, owned by `self` for the call.
+        unsafe { SHCreateShellItemArrayFromIDLists(&ids) }
+    }
+}
+
 /// Session ids, shared by whole menus and single extensions' menus.
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
@@ -1088,7 +1100,7 @@ fn fill_single(
         menu,
         hmenu,
         owner,
-        _pidls: pidls,
+        pidls,
         directory,
         lazy: Vec::new(),
     };
@@ -1133,7 +1145,7 @@ fn fill_timed(
         menu,
         hmenu,
         owner,
-        _pidls: pidls,
+        pidls,
         directory,
         lazy: Vec::new(),
     };
@@ -1318,7 +1330,7 @@ fn init_extension(
 /// menu is for: Windows' Sharing fills "Give access to" from it and leaves it empty without one.
 /// Gives the menu a stand-in view of `folder` (`windows/viewsite.rs`).
 fn set_background_site(menu: &IContextMenu, folder: &Path) {
-    let Some(site) = crate::windows::viewsite::background_site(folder) else {
+    let Some(site) = viewsite::background_site(folder) else {
         return;
     };
     if let Ok(with_site) = menu.cast::<IObjectWithSite>() {
@@ -1797,6 +1809,11 @@ fn invoke_in(
     let Some(verb) = (id as usize).checked_sub(1) else {
         return Ok(());
     };
+    if item_verb(&session.menu, id).is_some_and(|verb| viewsite::acts_on_selection(&verb))
+        && let Ok(items) = session.pidls.items()
+    {
+        viewsite::show_selection(&session.menu, items, owner);
+    }
     let info = CMINVOKECOMMANDINFOEX {
         cbSize: size_of::<CMINVOKECOMMANDINFOEX>() as u32,
         fMask: CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE,
@@ -1811,12 +1828,16 @@ fn invoke_in(
     };
     // SAFETY: info is a fully initialized CMINVOKECOMMANDINFOEX with correct cbSize, which may
     // be passed as CMINVOKECOMMANDINFO.
-    unsafe {
+    let ran = unsafe {
         session
             .menu
             .InvokeCommand((&raw const info).cast::<CMINVOKECOMMANDINFO>())
+    };
+    match ran {
+        // The command asked first ("Delete permanently", an administrator's prompt) and was told no.
+        Err(e) if is_cancel(e.code()) => Ok(()),
+        ran => ran.map_err(PlatformError::from),
     }
-    .map_err(PlatformError::from)
 }
 
 #[cfg(test)]

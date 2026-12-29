@@ -20,7 +20,6 @@ use std::time::Duration;
 use arke_core::Gen;
 use arke_core::fs::HeldUp;
 use gpui::{Context, Task};
-use rust_i18n::t;
 
 use super::{Explorer, spawn_thread};
 

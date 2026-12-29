@@ -12,6 +12,7 @@ use gpui::{
     div, point, px,
 };
 
+use super::kit::mouse_up_at as release;
 use super::*;
 use crate::prefs::Col;
 use crate::settings::SettingsStore;
@@ -55,11 +56,6 @@ fn drag_to(cx: &mut VisualTestContext, at: Point<Pixels>) {
 /// A move that finds the button up: it was released where the window didn't see it.
 fn move_released(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_move(at, None::<MouseButton>, Modifiers::none());
-    cx.run_until_parked();
-}
-
-fn release(cx: &mut VisualTestContext, at: Point<Pixels>) {
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
 }
 

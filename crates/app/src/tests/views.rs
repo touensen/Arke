@@ -8,15 +8,12 @@
 use gpui::{Modifiers, ScrollDelta, ScrollEvent, point, px};
 use std::sync::Arc;
 
+use super::kit::sep;
 use super::*;
 use crate::explorer::{IconSize, ViewMode};
 use crate::folder_views::FolderViewStore;
 use crate::media::MediaKey;
 use crate::settings::SettingsStore;
-
-fn sep(parts: &[&str]) -> String {
-    parts.join(&arke_core::tree::SEP.to_string())
-}
 
 fn icons_of(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> (ViewMode, IconSize) {
     view.update(cx, |v, _| (v.view_mode, v.icons.size))
@@ -301,14 +298,46 @@ fn setup_tree(
 
 /// Clicks the chevron of the folder row `name`, where it is drawn.
 fn click_chevron(cx: &mut VisualTestContext, name: &str) {
+    click_by_chevron(cx, name, gpui::Point::default());
+}
+
+/// Clicks `off` the middle of the chevron of the folder row `name`.
+fn click_by_chevron(cx: &mut VisualTestContext, name: &str, off: gpui::Point<gpui::Pixels>) {
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     let id: &'static str = Box::leak(format!("tree-chevron {name}").into_boxed_str());
     let chevron = cx
         .debug_bounds(id)
         .unwrap_or_else(|| panic!("{name}'s chevron should be drawn"));
-    cx.simulate_click(chevron.center(), Modifiers::none());
+    cx.simulate_click(chevron.center() + off, Modifiers::none());
     cx.run_until_parked();
+}
+
+/// A press beside a folder's chevron, anywhere in the row's height, is on the chevron too (#2739);
+/// on the folder's icon it selects the folder.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_chevron_is_pressed_over_its_rows_height(cx: &mut TestAppContext) {
+    use gpui::{point, px};
+    let (view, cx) = setup_tree(cx, tree_fs(), Arc::default());
+    let edge = view.update(cx, |v, _| v.row_height()) / 2. - px(2.);
+    let expanded = |v: &mut Explorer| view_names(v).len() == 5;
+    for off in [point(px(-12.), edge), point(px(10.), -edge)] {
+        click_by_chevron(cx, "alpha", off);
+        wait_until(cx, &view, "alpha listed", |v| view_names(v).len() == 5);
+        assert_eq!(view.update(cx, |v, _| selected_name(v)), None);
+        click_by_chevron(cx, "alpha", off);
+        assert!(!view.update(cx, |v, _| expanded(v)), "{off:?} collapses it");
+    }
+    click_by_chevron(cx, "alpha", point(px(20.), px(0.)));
+    assert!(
+        !view.update(cx, |v, _| expanded(v)),
+        "the icon expands nothing"
+    );
+    assert_eq!(
+        view.update(cx, |v, _| selected_name(v)).as_deref(),
+        Some("alpha")
+    );
 }
 
 /// → expands the cursor folder (listed off the UI thread), → again steps into it, ← goes back to
@@ -564,15 +593,9 @@ fn tree_rows_rename_and_setting_off(cx: &mut TestAppContext) {
     cx.simulate_input("renamed.txt");
     cx.simulate_keystrokes("enter");
     // The rename is handed to the shell asynchronously; slow CI runners need a moment.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while shell.ops().is_empty() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "rename never reached the shell"
-        );
-        cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    wait(cx, "rename never reached the shell", |_| {
+        !shell.ops().is_empty()
+    });
     assert_eq!(
         shell.ops(),
         [FileOp::Rename {
@@ -1186,15 +1209,9 @@ fn the_rename_box_under_an_icon_wraps_and_grows(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input(&long.replace("draft", "final"));
     cx.simulate_keystrokes("enter");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while shell.ops().is_empty() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "rename never reached the shell"
-        );
-        cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    wait(cx, "rename never reached the shell", |_| {
+        !shell.ops().is_empty()
+    });
     assert_eq!(
         shell.ops(),
         [FileOp::Rename {

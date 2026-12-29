@@ -18,7 +18,6 @@ pub(crate) mod placeholders;
 mod remote_clip;
 mod remote_drop;
 
-use rust_i18n::t;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -36,8 +35,8 @@ use windows::Win32::System::Time::{
     FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
 };
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_NetHood,
-    FOLDERID_Pictures, FOLDERID_Profile, FOLDERID_Programs, FOLDERID_Videos, KF_FLAG_DONT_VERIFY,
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
+    FOLDERID_Profile, FOLDERID_Programs, FOLDERID_Videos, KF_FLAG_DONT_VERIFY,
     SEE_MASK_FLAG_HINST_IS_SITE, SEE_MASK_FLAG_LOG_USAGE, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC,
     SHARD_PATHW, SHARD_PIDL, SHAddToRecentDocs, SHELLEXECUTEINFOW, SHGetKnownFolderPath,
     ShellExecuteExW,
@@ -1151,34 +1150,10 @@ fn note_archive_opened(path: &Path) {
 
 /// What Windows' association for `path`'s extension says about its default program (`what`).
 fn handler_string(path: &Path, what: windows::Win32::UI::Shell::ASSOCSTR) -> Option<String> {
-    use windows::Win32::UI::Shell::{ASSOCF_NONE, AssocQueryStringW};
-    use windows::core::PWSTR;
+    use windows::Win32::UI::Shell::ASSOCF_NONE;
     debug_assert!(!arke_core::fs::is_ui_thread());
-    let ext = path.extension()?;
-    let assoc = wide(std::ffi::OsString::from(format!(
-        ".{}",
-        ext.to_string_lossy()
-    )));
-    // A program's full path may be long.
-    let mut buffer = [0u16; 1024];
-    let mut len = 1024u32;
-    // SAFETY: `assoc` is NUL-terminated; the buffer holds `len` characters.
-    let asked = unsafe {
-        AssocQueryStringW(
-            ASSOCF_NONE,
-            what,
-            PCWSTR(assoc.as_ptr()),
-            PCWSTR::null(),
-            Some(PWSTR(buffer.as_mut_ptr())),
-            &raw mut len,
-        )
-    };
-    if asked.is_err() {
-        return None;
-    }
-    let end = (len as usize).saturating_sub(1).min(buffer.len());
-    let text = String::from_utf16_lossy(&buffer[..end]);
-    (!text.is_empty()).then_some(text)
+    let ext = path.extension()?.to_string_lossy();
+    arke_platform::windows::assoc::associated(&format!(".{ext}"), ASSOCF_NONE, what, None)
 }
 
 impl Shell for WinShell {
@@ -1187,7 +1162,19 @@ impl Shell for WinShell {
     }
 
     fn drives_now(&self) -> Option<Vec<(PathBuf, u32)>> {
-        arke_platform::windows::drives_now()
+        /// A network location, which has no letter to open.
+        const NO_ROOT: u32 = 1;
+        let mut drives = arke_platform::windows::drives_now()?;
+        let locations = arke_platform::windows::network_locations_folder()
+            .and_then(|root| std::fs::read_dir(root).ok());
+        drives.extend(
+            locations
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|location| (location.path(), NO_ROOT)),
+        );
+        Some(drives)
     }
 
     #[expect(
@@ -2419,6 +2406,11 @@ impl Shell for WinShell {
         net::is_unconnected(root)
     }
 
+    fn is_connection_lost(&self, root: &Path) -> bool {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        net::is_connection_lost(root)
+    }
+
     fn drive_fault(&self, root: &Path) -> Option<crate::shell::DriveFault> {
         debug_assert!(
             !arke_core::fs::is_ui_thread(),
@@ -2824,33 +2816,8 @@ impl Shell for WinShell {
     }
 
     fn default_app(&self, path: &Path) -> Option<String> {
-        use windows::Win32::UI::Shell::{ASSOCF_NONE, ASSOCSTR_FRIENDLYAPPNAME, AssocQueryStringW};
-        use windows::core::PWSTR;
-        debug_assert!(!arke_core::fs::is_ui_thread());
-        let ext = path.extension()?;
-        let assoc = wide(std::ffi::OsString::from(format!(
-            ".{}",
-            ext.to_string_lossy()
-        )));
-        let mut buffer = [0u16; 260];
-        let mut len = 260u32;
-        // SAFETY: `assoc` is NUL-terminated; the buffer holds `len` characters.
-        let asked = unsafe {
-            AssocQueryStringW(
-                ASSOCF_NONE,
-                ASSOCSTR_FRIENDLYAPPNAME,
-                PCWSTR(assoc.as_ptr()),
-                PCWSTR::null(),
-                Some(PWSTR(buffer.as_mut_ptr())),
-                &raw mut len,
-            )
-        };
-        if asked.is_err() {
-            return None;
-        }
-        let end = (len as usize).saturating_sub(1).min(buffer.len());
-        let name = String::from_utf16_lossy(&buffer[..end]);
-        (!name.is_empty()).then_some(name)
+        use windows::Win32::UI::Shell::ASSOCSTR_FRIENDLYAPPNAME;
+        handler_string(path, ASSOCSTR_FRIENDLYAPPNAME)
     }
 
     fn volume_info(&self, root: &Path) -> Option<crate::shell::VolumeInfo> {
@@ -3082,11 +3049,21 @@ impl Shell for WinShell {
 
     fn add_network_location(&self, share: &Path) -> Result<(), ShellError> {
         debug_assert!(!arke_core::fs::is_ui_thread());
-        let root = known_folder(&FOLDERID_NetHood).ok_or(ShellError::Unsupported)?;
-        make_network_location(&root, &network_location_name(share), share, |lnk, share| {
+        let root =
+            arke_platform::windows::network_locations_folder().ok_or(ShellError::Unsupported)?;
+        make_network_location(root, &network_location_name(share), share, |lnk, share| {
             write_share_link(lnk, share).map_err(|e| std::io::Error::other(e.to_string()))
         })?;
         Ok(())
+    }
+
+    fn network_locations_to(&self, target: &Path) -> Vec<PathBuf> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        network_locations()
+            .into_iter()
+            .filter(|(_, to)| arke_core::path::same(to, target))
+            .map(|(folder, _)| folder)
+            .collect()
     }
 
     fn map_drive_dialog(&self, owner: Option<WindowRef>) -> Result<bool, ShellError> {
@@ -4713,12 +4690,15 @@ mod shortcut_tests {
     }
 }
 
-/// Reads Windows Explorer's "Network locations" (`FOLDERID_NetHood`).
+/// Windows Explorer's "Network locations": the folder of each and where it leads.
+fn network_locations() -> Vec<(PathBuf, PathBuf)> {
+    arke_platform::windows::network_locations_folder()
+        .map_or_default(|root| read_network_locations(root, read_shortcut))
+}
+
+/// [`network_locations`] as places, by name.
 fn network_shortcuts() -> Vec<Place> {
-    let Some(root) = known_folder(&FOLDERID_NetHood) else {
-        return Vec::new();
-    };
-    read_network_shortcuts(&root, read_shortcut)
+    network_places(network_locations())
 }
 
 /// Makes the network location `name` for `share` in the network locations folder `root`, as File
@@ -4831,10 +4811,10 @@ fn network_location_name(share: &Path) -> String {
     text.into_owned()
 }
 
-fn read_network_shortcuts(
+fn read_network_locations(
     root: &Path,
     resolve: impl Fn(&Path) -> Option<(PathBuf, bool)>,
-) -> Vec<Place> {
+) -> Vec<(PathBuf, PathBuf)> {
     use std::io::Read as _;
 
     const MAX_INI: u64 = 64 * 1024;
@@ -4863,18 +4843,30 @@ fn read_network_shortcuts(
         let Some((target, _)) = resolve(&lnk) else {
             continue;
         };
-        let label = entry.file_name().to_string_lossy().into_owned();
-        found.push(Place {
-            label,
+        found.push((folder, target));
+    }
+    found
+}
+
+/// Network locations (each its folder and where it leads) as places, in the order of their names.
+fn network_places(locations: Vec<(PathBuf, PathBuf)>) -> Vec<Place> {
+    let mut places: Vec<Place> = locations
+        .into_iter()
+        .map(|(folder, target)| Place {
+            label: folder
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
             path: target,
             kind: PlaceKind::Drive {
                 remote: true,
                 space: None,
             },
-        });
-    }
-    found.sort_by_cached_key(|p| arke_core::sort::NameKey::new(&p.label));
-    found
+        })
+        .collect();
+    places.sort_by_cached_key(|p| arke_core::sort::NameKey::new(&p.label));
+    places
 }
 
 #[cfg(test)]
@@ -4918,10 +4910,12 @@ mod network_shortcut_tests {
         make_network_location(root, "media on nas", share, link).unwrap();
         make_network_location(root, "media on nas", share, link).unwrap();
         make_network_location(root, "a/b:c", Path::new(r"\\nas\other"), link).unwrap();
-        let places = read_network_shortcuts(root, |lnk| {
+        let locations = read_network_locations(root, |lnk| {
             let text = std::fs::read_to_string(lnk).ok()?;
             Some((PathBuf::from(text), true))
         });
+        assert!(locations.iter().all(|(folder, _)| folder.starts_with(root)));
+        let places = network_places(locations);
         let labels: Vec<&str> = places.iter().map(|p| p.label.as_str()).collect();
         assert_eq!(labels, ["a_b_c", "media on nas", "media on nas (2)"]);
         // As text: `\\nas` alone is no UNC prefix, so `Path::starts_with` would never match it.
@@ -4989,14 +4983,14 @@ mod network_shortcut_tests {
         // Plain file at root -> skipped.
         std::fs::write(root.join("stray.txt"), b"x").unwrap();
 
-        let places = read_network_shortcuts(root, |lnk| {
+        let places = network_places(read_network_locations(root, |lnk| {
             let folder = lnk.parent()?.file_name()?.to_str()?;
             match folder {
                 "NAS Share" => Some((PathBuf::from(r"\\nas\share"), true)),
                 "alpha Docs" => Some((PathBuf::from(r"\\server\docs"), true)),
                 _ => None,
             }
-        });
+        }));
 
         assert_eq!(places.len(), 2);
         assert_eq!(places[0].label, "alpha Docs");

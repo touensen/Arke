@@ -8,7 +8,9 @@
 
 use gpui::{Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent, point, px};
 
+use super::kit::{double_click_at as double_click, draw as redraw, mouse_up_at as release};
 use super::*;
+use crate::explorer::HoverList as _;
 use crate::prefs::ViewColumn;
 use crate::settings::{ColumnViewWidths, SettingsStore};
 
@@ -99,29 +101,6 @@ fn drag_by(cx: &mut VisualTestContext, at: Point<Pixels>, dx: Pixels) {
         Modifiers::none(),
     );
     cx.simulate_mouse_move(point(at.x + dx, at.y), MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
-}
-
-fn release(cx: &mut VisualTestContext, at: Point<Pixels>) {
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
-}
-
-fn double_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
-    cx.simulate_click(at, Modifiers::none());
-    cx.simulate_event(gpui::MouseDownEvent {
-        button: MouseButton::Left,
-        position: at,
-        modifiers: Modifiers::none(),
-        click_count: 2,
-        first_mouse: false,
-    });
-    cx.simulate_event(gpui::MouseUpEvent {
-        button: MouseButton::Left,
-        position: at,
-        modifiers: Modifiers::none(),
-        click_count: 2,
-    });
     cx.run_until_parked();
 }
 
@@ -702,12 +681,6 @@ fn a_pinned_tab_blocks_navigation_but_not_the_levels_list(cx: &mut TestAppContex
         Some(PathBuf::from(r"C:\m\one")),
         "and the folder stays"
     );
-}
-
-/// Draws the window again, so debug bounds follow the latest state.
-fn redraw(cx: &mut VisualTestContext) {
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
 }
 
 fn drive(label: &str, root: &str, remote: bool) -> Place {

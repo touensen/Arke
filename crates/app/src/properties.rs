@@ -31,7 +31,6 @@ use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyBinding, RenderImage, Subscription, Window,
     actions, prelude::*,
 };
-use rust_i18n::t;
 
 use crate::explorer::{Services, spawn_thread};
 use crate::settings::SettingsStore;

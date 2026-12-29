@@ -17,7 +17,6 @@
 use gpui::{
     AnyElement, ClickEvent, Context, FocusHandle, KeyDownEvent, ScrollHandle, Window, prelude::*,
 };
-use rust_i18n::t;
 
 use super::{Column, RecycleBin};
 use crate::a11y::A11yExt as _;

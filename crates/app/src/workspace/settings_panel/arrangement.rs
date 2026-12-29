@@ -9,7 +9,6 @@
 //! with a "Show" button (nothing is listed while nothing is hidden).
 
 use gpui::{AnyElement, ClickEvent, Context, SharedString, Window, div, prelude::*};
-use rust_i18n::t;
 
 use super::rows::{set, sub_row, sub_row_with, two_controls, under_title};
 use super::{Page, SettingsEvent, SettingsPanel};

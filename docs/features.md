@@ -50,8 +50,11 @@ used. Feedback in [issues](https://github.com/Koimsurai/Arke/issues) is welcome.
   lists the columns to group by instead of the sort's.
 - The Recycle Bin says how many of its items it couldn't read, when there are any.
 - The Recycle Bin shows Details or icons at any size, with thumbnails of what was deleted, and
-  remembers which; its Sort button sorts either, as a folder's does. An open Recycle Bin follows deletes and restores made anywhere (Arke, File
-  Explorer, other programs) on every drive, and Refresh lists it again.
+  remembers which; its Sort button sorts either, as a folder's does. Its items are selected, shown
+  and pointed at as a folder's: by keys, rectangles, check boxes or typing a name, at the row
+  density chosen, with a tip that says where an item was. An open Recycle Bin follows deletes and
+  restores made anywhere (Arke, File Explorer, other programs) on every drive, and Refresh lists it
+  again.
 - Dates follow Windows' regional format, and the Size column can show every size in KB, like
   File Explorer.
 - Workspaces: the open tabs under a name, an icon and a color, both panes and the pinned tabs with
@@ -174,8 +177,9 @@ used. Feedback in [issues](https://github.com/Koimsurai/Arke/issues) is welcome.
   everything back.
 - The sidebar can be made wider by dragging its edge and collapses to a column of icons (Ctrl+B,
   or its edge dragged most of the way in; the column's edge drags it open again), which can open
-  over the content when you rest the pointer at the window's left edge (off by default); the
-  column has the same places (drives, Linux distributions, phones, cloud folders), and a favorite's
+  over the content when you rest the pointer on it, or only at the window's left edge (off by
+  default); the column has the same places (drives, Linux distributions, phones, cloud folders, and the network
+  places with the first two letters of their names), and a favorite's
   button, the Recycle Bin's and the Shelf's have their right-click menus. Settings, the workspaces,
   the Shelf and the Recycle Bin are icons in one row at its foot, wherever the tabs are; the last two
   can be moved up into the list with "Edit layout" or from their menus. The Shelf's shows how many
@@ -272,7 +276,7 @@ used. Feedback in [issues](https://github.com/Koimsurai/Arke/issues) is welcome.
   the items below the folder shown.
   Pointing at a tag lights what has it, fades the rest, says on each folder how many are inside, and
   marks the places along the scrollbar; a click keeps it so while you go from folder to folder, and
-  "List all" finds them.
+  "List all" finds whatever has it on the whole computer, and says how many aren't there now.
 - Tags go along with what Arke renames, moves, copies, deletes and brings back. They are also kept
   with the file itself on NTFS drives and Linux file systems that can, without changing its date, so
   a file moved by another program is found again. Files that came with tags while Arke was closed,
@@ -459,8 +463,9 @@ used. Feedback in [issues](https://github.com/Koimsurai/Arke/issues) is welcome.
   screen reader reads each row's key as in the menus themselves. Add group makes a submenu of your
   own, named as you like and opening beside its row as it does in the menu: drag items onto it or
   between its rows, pinned commands of other programs too, and rename it or take it apart below it.
-  From the keyboard Right goes into it and Left back, Alt+Right puts a row into it, Alt+Left takes
-  it out and F2 renames it. A menu leaves out a group that has nothing for it. "More options" opens
+  A click on its row closes it, and the next opens it again.
+  From the keyboard Right goes into it, Left back and then closes it, Alt+Right puts a row into it,
+  Alt+Left takes it out and F2 renames it. A menu leaves out a group that has nothing for it. "More options" opens
   the same way with the items other programs last had in that kind of menu: a click on an item's
   pin, Enter on it or dragging it out pins it to the menu, and the same way back unpins it. The menus of
   tabs, the title bar, the sidebar's headings, the Recycle Bin page and the path bar keep their own

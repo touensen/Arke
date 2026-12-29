@@ -18,7 +18,7 @@ use std::time::Instant;
 use gpui::{App, Context, Global, WeakEntity};
 use parking_lot::Mutex;
 
-use super::{AppEvent, Explorer, spawn_thread};
+use super::{AppEvent, Explorer};
 use crate::shell::ClipboardFiles;
 
 /// The copies not on the clipboard yet, in every window, and the pastes waiting for them.
@@ -46,15 +46,13 @@ impl Explorer {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let copy = NEXT.fetch_add(1, Ordering::Relaxed);
         cx.default_global::<Copying>().running += 1;
-        let (done, finished) = flume::bounded(1);
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
-        spawn_thread("clipboard", move || {
+        let finished = crate::ask::on_thread("clipboard", move || {
             let mut newest = NEWEST.lock();
             if *newest > copy {
                 // Copied again since, and that is on the clipboard already.
-                let _ = done.send(true);
-                return;
+                return true;
             }
             *newest = copy;
             let started = Instant::now();
@@ -74,11 +72,11 @@ impl Explorer {
                 parent,
                 names,
             });
-            let _ = done.send(set);
+            set
         });
         // Not through the view's events: it may be closed before the copy is done.
         cx.spawn(async move |_, cx| {
-            let set = finished.recv_async().await.unwrap_or(false);
+            let set = finished.await.unwrap_or(false);
             cx.update(|cx| copy_finished(set, cx));
         })
         .detach();

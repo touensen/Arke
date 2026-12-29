@@ -16,7 +16,6 @@ use gpui::{
     KeyBinding, KeyDownEvent, MouseDownEvent, Pixels, SharedString, Subscription, Window, actions,
     div, point, prelude::*, svg,
 };
-use rust_i18n::t;
 
 use super::Workspace;
 use crate::a11y::A11yExt as _;

@@ -7,9 +7,10 @@
 //! space (after a short name, the empty part of the right-aligned Size cell) it draws a marquee,
 //! unless the row was selected already: a selected row drags from anywhere (#973).
 
+use super::kit::bounds as drawn;
 use super::*;
 use crate::prefs::Col;
-use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, point, px};
+use gpui::{Modifiers, MouseButton, Pixels, Point, point, px};
 
 const NAMES: [&str; 5] = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
 
@@ -30,11 +31,6 @@ fn open_rows(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestConte
     cx.simulate_resize(gpui::size(px(1400.), px(800.)));
     cx.run_until_parked();
     (view, cx)
-}
-
-fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} not drawn"))
 }
 
 /// The middle of list row `row` (counted from 0) at `x`.
@@ -179,6 +175,56 @@ fn a_marquee_box_stays_inside_the_list_once_it_scrolled(cx: &mut TestAppContext)
         Modifiers::none(),
     );
     cx.run_until_parked();
+}
+
+/// #2995: a box held still past the list's edge keeps scrolling the list and taking rows, until
+/// the button is let go.
+#[gpui::test]
+fn a_marquee_held_past_the_edge_keeps_scrolling(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\many",
+        (0..300)
+            .map(|i| Entry::new(format!("f{i:03}.txt").as_str(), EntryKind::File, 1, None, 0))
+            .collect(),
+    );
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::default(), r"C:\many");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\many"));
+    cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+    cx.run_until_parked();
+    let x = drawn(cx, "name:f000.txt").right() + px(40.);
+    let from = on_row(&view, cx, x, 2.);
+    let list = view.update(cx, |v, _| v.list_bounds_for_test());
+    let below = point(x, list.bottom() + px(20.));
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(below, Some(MouseButton::Left), Modifiers::none());
+    cx.run_until_parked();
+
+    let state = |cx: &mut VisualTestContext| {
+        view.update(cx, |v, _| {
+            (selected_names(v).len(), v.list_scroll_for_test().y)
+        })
+    };
+    let pass = |cx: &mut VisualTestContext| {
+        for _ in 0..5 {
+            cx.executor().advance_clock(Duration::from_millis(20));
+            cx.run_until_parked();
+        }
+    };
+    let (selected, top) = state(cx);
+    pass(cx);
+    let (more, lower) = state(cx);
+    assert!(
+        more > selected && lower < top,
+        "it went on: {selected} at {top:?}, then {more} at {lower:?}"
+    );
+
+    cx.simulate_mouse_up(below, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let released = state(cx);
+    pass(cx);
+    assert_eq!(state(cx), released, "nothing moves once let go");
 }
 
 #[gpui::test]

@@ -12,14 +12,14 @@ use std::borrow::Cow;
 
 use gpui::{
     AnyElement, ClickEvent, Context, Div, ElementId, MouseButton, MouseDownEvent, Pixels,
-    ScrollHandle, Stateful, Window, anchored, deferred, div, point, prelude::*, px, svg,
+    ScrollHandle, Stateful, Window, div, prelude::*, px, svg,
 };
-use rust_i18n::t;
 
 use super::Explorer;
 use super::toolbar::{Mark, ToolbarStop as _, step_through};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::components::click_away;
 use crate::motion::Leaving;
 use crate::theme;
 use crate::workspace::TooltipBelowExt as _;
@@ -222,23 +222,10 @@ pub(crate) fn sort_control<V: 'static>(
     let panel = div().child(panel);
     if open {
         let viewport = window.viewport_size();
-        let scrim = deferred(
-            anchored().position(point(px(0.), px(0.))).child(
-                div()
-                    .id("sort-options-scrim")
-                    .w(viewport.width)
-                    .h(viewport.height)
-                    .occlude()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            press(this, window, cx);
-                        }),
-                    ),
-            ),
-        )
-        .with_priority(1);
+        let close = cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+            press(this, window, cx);
+        });
+        let scrim = click_away("sort-options-scrim", viewport, close).with_priority(1);
         let panel = crate::motion::appear(panel, "sort-options-appear", 0., -crate::motion::NUDGE);
         root.child(scrim)
             .child(Explorer::view_options_flyout(panel))

@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 use arke_core::Entry;
 use gpui::{Context, RenderImage, SharedString, Task};
 
-use super::{Explorer, spawn_thread};
+use super::Explorer;
 use crate::shell::{MarkSource, MarksAnswer};
 use crate::theme;
 
@@ -260,12 +260,9 @@ impl Explorer {
 
     fn find_mark_programs(&self, cx: &Context<Self>) {
         let shell = Arc::clone(&self.services.shell);
-        let (tx, rx) = flume::bounded(1);
-        spawn_thread("program-marks-find", move || {
-            let _ = tx.send(shell.mark_sources());
-        });
+        let sources = crate::ask::on_thread("program-marks-find", move || shell.mark_sources());
         cx.spawn(async move |this, cx| {
-            let Ok(sources) = rx.recv_async().await else {
+            let Some(sources) = sources.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
@@ -280,18 +277,17 @@ impl Explorer {
     /// Hears what programs tell the shell of the items in `dir`.
     fn follow_marks(&self, dir: PathBuf, cx: &Context<Self>) {
         let shell = Arc::clone(&self.services.shell);
-        let (tx, rx) = flume::bounded(1);
         let (notice_tx, notice_rx) = flume::bounded(1);
         let asked = dir.clone();
-        spawn_thread("program-marks-follow", move || {
+        let followed = crate::ask::on_thread("program-marks-follow", move || {
             let heard = Box::new(move || {
                 // One waiting to be heard says as much as ten.
                 let _ = notice_tx.try_send(());
             });
-            let _ = tx.send(shell.follow_marks(&asked, heard));
+            shell.follow_marks(&asked, heard)
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Some(notices)) = rx.recv_async().await else {
+            let Some(Some(notices)) = followed.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
@@ -436,17 +432,15 @@ impl Explorer {
                 names: program.out.clone(),
             };
             let shell = Arc::clone(&self.services.shell);
-            let (tx, rx) = flume::bounded(1);
             let folder = dir.clone();
-            spawn_thread("program-marks", move || {
+            let timed = crate::ask::on_thread("program-marks", move || {
                 let started = Instant::now();
                 let answer = shell.marks_from(at, &folder, &items, px);
-                let _ = tx.send((answer, started.elapsed()));
+                (answer, started.elapsed())
             });
             cx.spawn(async move |this, cx| {
                 // Without an answer the thread failed, which says nothing about the program.
-                let (answer, took) = rx
-                    .recv_async()
+                let (answer, took) = timed
                     .await
                     .unwrap_or((MarksAnswer::Waiting(ASK_GAP), Duration::ZERO));
                 let _ = this.update(cx, |this, cx| {

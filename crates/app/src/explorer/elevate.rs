@@ -30,7 +30,6 @@ use std::path::{Path, PathBuf};
 use arke_core::failure::FailReason;
 use arke_core::format::format_count;
 use gpui::Context;
-use rust_i18n::t;
 
 use super::Explorer;
 use crate::op_center::{AdminAsk, AdminPhase, OpCenter};

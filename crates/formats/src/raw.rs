@@ -7,11 +7,13 @@
 //!
 //! - TIFF-structured files (Canon CR2, Nikon NEF, Sony ARW, Adobe DNG, Olympus ORF, Panasonic
 //!   RW2, Pentax PEF and the others below): the JPEGs the directories point to
-//!   ([`crate::exif::jpeg_candidates`]); the largest one an ordinary decoder can show is taken
+//!   ([`crate::exif::previews`]); the largest one an ordinary decoder can show is taken
 //!   (not the raw data some cameras keep in a lossless JPEG). IFD0's orientation says how to turn
 //!   it, its EXIF what the camera was. Olympus and OM System name their full-size preview in the
 //!   maker note instead (#2321), which is read the same way. Directories past [`HEAD`] (a DNG
-//!   carries the camera's maker data after the picture) are read where they lie.
+//!   carries the camera's maker data after the picture) are read where they lie. A DNG converted
+//!   without a JPEG preview shows the small uncompressed copy it has, or a Nikon's own JPEG from
+//!   the maker note it kept (#2980).
 //! - Fujifilm RAF: a whole JPEG, with its own EXIF, at an offset the header gives.
 //! - Canon CR3: the JPEG in its `PRVW` box; orientation and EXIF from its `CMT1`/`CMT2` boxes.
 //!
@@ -21,7 +23,7 @@
 
 use std::io::{Read, Seek, SeekFrom};
 
-use crate::exif::{self, PhotoInfo};
+use crate::exif::{self, PhotoInfo, PlainPicture};
 use crate::photo_header::{box_body, jpeg_info, read_at};
 
 /// Lowercase extensions of the raw files whose previews are read.
@@ -47,9 +49,9 @@ pub fn is_raw_extension(ext: &str) -> bool {
 /// A raw file's preview, and what the raw file says about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawPreview {
-    /// The JPEG, as stored.
-    pub jpeg: Vec<u8>,
-    /// How to turn it (EXIF orientation, 1 to 8), when the raw file says and the JPEG may not.
+    /// It as a picture file: the JPEG as stored, or an uncompressed one in a TIFF of its own.
+    pub picture: Vec<u8>,
+    /// How to turn it (EXIF orientation, 1 to 8), when the raw file says and the picture may not.
     pub orientation: Option<u16>,
     /// The raw picture's size as stored (before the orientation), when the file gives it.
     pub size: Option<(u32, u32)>,
@@ -74,10 +76,37 @@ fn u32_be(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
 }
 
-/// The largest viewable JPEG the directories point to.
+/// The largest viewable JPEG the directories point to, else the largest uncompressed small copy.
 fn tiff<R: Read + Seek + ?Sized>(r: &mut R, head: &[u8], len: u64) -> Option<RawPreview> {
     let summary = exif::summary(head)?;
-    let (offset, length) = exif::jpeg_candidates(r, head, len)
+    let previews = exif::previews(r, head, len);
+    let picture = match largest_jpeg(r, len, previews.jpegs) {
+        Some((offset, length)) => read_at(r, offset, length, len)?,
+        None => previews
+            .plain
+            .iter()
+            .filter_map(|plain| {
+                let bytes = plain_bytes(plain)?;
+                (bytes <= MAX_PREVIEW).then_some((bytes, plain))
+            })
+            .max_by_key(|&(bytes, _)| bytes)
+            .and_then(|(_, plain)| plain_file(r, len, plain))?,
+    };
+    Some(RawPreview {
+        picture,
+        orientation: summary.orientation,
+        size: summary.size,
+        info: exif::parse(head),
+    })
+}
+
+/// Where the largest of `candidates` an ordinary decoder can show lies.
+fn largest_jpeg<R: Read + Seek + ?Sized>(
+    r: &mut R,
+    len: u64,
+    candidates: Vec<(u64, u64)>,
+) -> Option<(u64, u64)> {
+    candidates
         .into_iter()
         .filter(|&(offset, length)| {
             (MIN_PREVIEW..=MAX_PREVIEW).contains(&length)
@@ -94,13 +123,63 @@ fn tiff<R: Read + Seek + ?Sized>(r: &mut R, head: &[u8], len: u64) -> Option<Raw
             })
         })
         .max_by_key(|&(area, _, length)| (area, length))
-        .map(|(_, offset, length)| (offset, length))?;
-    Some(RawPreview {
-        jpeg: read_at(r, offset, length, len)?,
-        orientation: summary.orientation,
-        size: summary.size,
-        info: exif::parse(head),
-    })
+        .map(|(_, offset, length)| (offset, length))
+}
+
+/// How many bytes the pixels of `plain` take.
+fn plain_bytes(plain: &PlainPicture) -> Option<u64> {
+    u64::from(plain.width)
+        .checked_mul(u64::from(plain.height))?
+        .checked_mul(3)
+        .filter(|&bytes| bytes > 0)
+}
+
+/// `plain` as a TIFF file of its own, its rows in one strip, for the decoder every picture goes
+/// through.
+fn plain_file<R: Read + Seek + ?Sized>(
+    r: &mut R,
+    len: u64,
+    plain: &PlainPicture,
+) -> Option<Vec<u8>> {
+    const SHORT: u16 = 3;
+    const LONG: u16 = 4;
+    const ENTRIES: u16 = 9;
+    let bytes = plain_bytes(plain)?;
+    // The directory at 8, its three sample sizes after it, then the pixels.
+    let sizes_at = 8 + 2 + u32::from(ENTRIES) * 12 + 4;
+    let pixels_at = sizes_at + 6;
+    let entries: [(u16, u16, u32, u32); ENTRIES as usize] = [
+        (0x0100, LONG, 1, plain.width),
+        (0x0101, LONG, 1, plain.height),
+        (0x0102, SHORT, 3, sizes_at),
+        (0x0103, SHORT, 1, 1),
+        (0x0106, SHORT, 1, 2),
+        (0x0111, LONG, 1, pixels_at),
+        (0x0115, SHORT, 1, 3),
+        (0x0116, LONG, 1, plain.height),
+        (0x0117, LONG, 1, u32::try_from(bytes).ok()?),
+    ];
+    let mut out = b"II*\0\x08\0\0\0".to_vec();
+    out.extend(ENTRIES.to_le_bytes());
+    for (tag, kind, count, value) in entries {
+        out.extend(tag.to_le_bytes());
+        out.extend(kind.to_le_bytes());
+        out.extend(count.to_le_bytes());
+        out.extend(value.to_le_bytes());
+    }
+    out.extend(0u32.to_le_bytes());
+    for _ in 0..3 {
+        out.extend(8u16.to_le_bytes());
+    }
+    let mut left = bytes;
+    for &(at, length) in &plain.strips {
+        // A strip may be longer than its rows, never the picture.
+        let take = length.min(left);
+        let strip = read_at(r, at, take, len).filter(|s| s.len() as u64 == take)?;
+        out.extend(strip);
+        left -= take;
+    }
+    (left == 0).then_some(out)
 }
 
 /// Fujifilm: the JPEG's offset and length are at 84 and 88 of the header, big-endian.
@@ -112,7 +191,7 @@ fn raf<R: Read + Seek + ?Sized>(r: &mut R, head: &[u8], len: u64) -> Option<RawP
     }
     jpeg_info(r, offset, offset + length).filter(super::photo_header::JpegInfo::viewable)?;
     Some(RawPreview {
-        jpeg: read_at(r, offset, length, len)?,
+        picture: read_at(r, offset, length, len)?,
         // The JPEG carries its own EXIF, orientation included.
         orientation: None,
         size: None,
@@ -144,7 +223,7 @@ fn cr3<R: Read + Seek + ?Sized>(r: &mut R, head: &[u8], len: u64) -> Option<RawP
         (camera, shot) => shot.or(camera),
     };
     Some(RawPreview {
-        jpeg: read_at(r, offset, length, len)?,
+        picture: read_at(r, offset, length, len)?,
         orientation: summary.orientation,
         size: summary.size,
         info,
@@ -345,6 +424,83 @@ pub mod fixtures {
         out
     }
 
+    /// A big-endian DNG as a converter writes it without a JPEG preview: IFD0 is a small copy of
+    /// the photo, `width` × `height` pixels of `rgb` in `strips` strips; with `nikon`, its private
+    /// data keeps a Nikon maker note that names that JPEG.
+    pub fn converted_dng(
+        orientation: u16,
+        (width, height): (u32, u32),
+        rgb: &[u8],
+        strips: usize,
+        nikon: Option<&[u8]>,
+    ) -> Vec<u8> {
+        let to32 = |n: usize| u32::try_from(n).unwrap_or(0);
+        // A SHORT value lies in the first two of the entry's four value bytes.
+        let short = |v: u16| u32::from(v) << 16;
+        let per = rgb.len().div_ceil(strips);
+        let entries: u16 = 12;
+        let sizes_at = 8 + 2 + usize::from(entries) * 12 + 4;
+        let offsets_at = sizes_at + 6;
+        let lengths_at = offsets_at + strips * 4;
+        let pixels_at = lengths_at + strips * 4;
+        let private_at = pixels_at + rgb.len();
+        let private = nikon.map_or_default(private_data);
+        let list = |at: usize, value: usize| to32(if strips == 1 { value } else { at });
+        let mut out = b"MM\0*\0\0\0\x08".to_vec();
+        out.extend(entries.to_be_bytes());
+        for (tag, kind, count, value) in [
+            (0x00FE, 4, 1, 1),
+            (0x0100, 4, 1, width),
+            (0x0101, 4, 1, height),
+            (0x0102, 3, 3, to32(sizes_at)),
+            (0x0103, 3, 1, short(1)),
+            (0x0106, 3, 1, short(2)),
+            (0x0111, 4, to32(strips), list(offsets_at, pixels_at)),
+            (0x0112, 3, 1, short(orientation)),
+            (0x0115, 3, 1, short(3)),
+            (0x0117, 4, to32(strips), list(lengths_at, rgb.len())),
+            (0x011C, 3, 1, short(1)),
+            (0xC634, 1, to32(private.len()), to32(private_at)),
+        ] {
+            entry(&mut out, false, (tag, kind, count, value));
+        }
+        out.extend([0; 4]);
+        out.extend([0, 8, 0, 8, 0, 8]);
+        for at in 0..strips {
+            out.extend(to32(pixels_at + at * per).to_be_bytes());
+        }
+        for strip in rgb.chunks(per) {
+            out.extend(to32(strip.len()).to_be_bytes());
+        }
+        out.extend(rgb);
+        out.extend(private);
+        out
+    }
+
+    /// The private data of a converted DNG: another record of an odd length, then the maker note
+    /// of a Nikon whose preview directory names `jpeg`.
+    fn private_data(jpeg: &[u8]) -> Vec<u8> {
+        let to32 = |n: usize| u32::try_from(n).unwrap_or(0);
+        // In the note's own TIFF block: header 8 | directory (1 entry) | preview directory (2).
+        let preview_dir = 8 + 2 + 12 + 4;
+        let jpeg_at = preview_dir + 2 + 2 * 12 + 4;
+        let mut note = b"II\0\0\0\0Nikon\0\x02\x10\0\0II*\0\x08\0\0\0".to_vec();
+        note.extend(1u16.to_le_bytes());
+        entry(&mut note, true, (0x0011, 4, 1, to32(preview_dir)));
+        note.extend([0; 4]);
+        note.extend(2u16.to_le_bytes());
+        entry(&mut note, true, (0x0201, 4, 1, to32(jpeg_at)));
+        entry(&mut note, true, (0x0202, 4, 1, to32(jpeg.len())));
+        note.extend([0; 4]);
+        note.extend(jpeg);
+        let mut out = b"Adobe\0".to_vec();
+        out.extend(b"SR2 \0\0\0\x03abc\0");
+        out.extend(b"MakN");
+        out.extend(to32(note.len()).to_be_bytes());
+        out.extend(note);
+        out
+    }
+
     /// A Fujifilm RAF: the header, then `jpeg` at the offset it names.
     pub fn raf(jpeg: &[u8]) -> Vec<u8> {
         let mut out = b"FUJIFILMCCD-RAW 0201FF383501".to_vec();
@@ -378,7 +534,7 @@ pub mod fixtures {
 
 #[cfg(test)]
 mod tests {
-    use super::fixtures::{MakerHeader, cr3, far_subifd, orf_raw, raf, tiff_raw};
+    use super::fixtures::{MakerHeader, converted_dng, cr3, far_subifd, orf_raw, raf, tiff_raw};
     use super::*;
     use crate::photo_header::fixtures::{jpeg_head, tiff_block};
     use std::io::Cursor;
@@ -404,7 +560,10 @@ mod tests {
         let preview = jpeg(1620, 1080);
         let file = tiff_raw(8, &jpeg(160, 120), &preview, &lossless(6000, 4000));
         let got = embedded_preview(&mut Cursor::new(file)).unwrap();
-        assert_eq!(got.jpeg, preview, "the bigger preview, not the sensor data");
+        assert_eq!(
+            got.picture, preview,
+            "the bigger preview, not the sensor data"
+        );
         assert_eq!(got.orientation, Some(8));
     }
 
@@ -412,7 +571,7 @@ mod tests {
     fn a_raf_gives_the_jpeg_its_header_names() {
         let preview = jpeg(1920, 1280);
         let got = embedded_preview(&mut Cursor::new(raf(&preview))).unwrap();
-        assert_eq!(got.jpeg, preview);
+        assert_eq!(got.picture, preview);
         assert_eq!(got.orientation, None);
     }
 
@@ -421,7 +580,7 @@ mod tests {
         let preview = jpeg(1620, 1080);
         let cmt1 = tiff_block(6000, 4000, 6, "2026:03:04 05:06:07");
         let got = embedded_preview(&mut Cursor::new(cr3(&cmt1, &preview))).unwrap();
-        assert_eq!(got.jpeg, preview);
+        assert_eq!(got.picture, preview);
         assert_eq!(got.orientation, Some(6));
         assert_eq!(got.size, Some((6000, 4000)));
     }
@@ -443,7 +602,7 @@ mod tests {
                 ] {
                     let file = orf_raw(header, file_little, maker_little, 0, &preview);
                     let got = embedded_preview(&mut Cursor::new(file)).unwrap();
-                    assert_eq!(got.jpeg, preview, "file little {file_little}");
+                    assert_eq!(got.picture, preview, "file little {file_little}");
                 }
             }
         }
@@ -456,11 +615,35 @@ mod tests {
         let far = far_subifd(head_len() + 4096, &preview);
         assert!(far.len() > head_len());
         let got = embedded_preview(&mut Cursor::new(far)).unwrap();
-        assert_eq!(got.jpeg, preview);
+        assert_eq!(got.picture, preview);
         for header in [MakerHeader::Olympus, MakerHeader::OmSystem] {
             let file = orf_raw(header, true, true, head_len() + 4096, &preview);
             let got = embedded_preview(&mut Cursor::new(file)).unwrap();
-            assert_eq!(got.jpeg, preview);
+            assert_eq!(got.picture, preview);
+        }
+    }
+
+    /// #2980: a DNG converted without a JPEG preview has the Nikon's from the note it keeps, else
+    /// its small uncompressed copy.
+    #[test]
+    fn a_converted_dng_gives_the_nikon_preview_or_its_small_copy() {
+        let rgb: Vec<u8> = (0..4 * 3 * 3).collect();
+        let preview = jpeg(640, 424);
+        let file = converted_dng(6, (4, 3), &rgb, 1, Some(&preview));
+        let got = embedded_preview(&mut Cursor::new(file.clone())).unwrap();
+        assert_eq!(got.picture, preview);
+        assert_eq!(got.orientation, Some(6));
+        for end in 0..file.len() {
+            let _ = embedded_preview(&mut Cursor::new(file[..end].to_vec()));
+        }
+
+        for strips in [1, 3] {
+            let file = converted_dng(6, (4, 3), &rgb, strips, None);
+            let got = embedded_preview(&mut Cursor::new(file.clone())).unwrap();
+            assert!(got.picture.starts_with(b"II*\0") && got.picture.ends_with(&rgb));
+            assert_eq!(got.orientation, Some(6), "{strips} strips");
+            let short = file[..file.len() - 1].to_vec();
+            assert_eq!(embedded_preview(&mut Cursor::new(short)), None);
         }
     }
 

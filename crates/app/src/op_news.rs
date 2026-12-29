@@ -14,8 +14,6 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use rust_i18n::t;
-
 use crate::op_center::{Job, JobState};
 
 /// A job shorter than this isn't read out: its files show up in the list by then.

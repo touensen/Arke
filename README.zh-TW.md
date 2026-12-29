@@ -5,6 +5,8 @@
 <p align="center"><b>永遠不卡的 Windows 檔案總管。</b><br>
 GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
 
+<p align="center"><a href="https://arke.page/zh-TW"><b>arke.page</b></a> · <a href="https://arke.page/zh-TW/docs">使用說明</a></p>
+
 <p align="center">
   <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=version&color=c2410c" alt="最新版本"></a>
   <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?style=flat&label=stars&color=c2410c" alt="GitHub 星星數"></a>
@@ -41,7 +43,7 @@ GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
 </div>
 
 > [!IMPORTANT]
-> Arke 只在 [GitHub Releases](https://github.com/Koimsurai/Arke/releases) 和 [Scoop bucket](https://github.com/Koimsurai/scoop-bucket) 發布，[SourceForge](https://sourceforge.net/projects/arke/) 上有鏡像。其他下載站都不是我經營的，上面的檔案也和官方版本不一致；`arke-explorer.com` 和 `github.com/arke-file-explorer` [提供的檔案帶有木馬](https://github.com/Koimsurai/Arke/issues/1034)。每個版本都附有 SHA-256 校驗值可以核對；官方的 Arke 第一次啟動時也不會要求系統管理員權限。
+> Arke 只在 [GitHub Releases](https://github.com/Koimsurai/Arke/releases) 和 [Scoop bucket](https://github.com/Koimsurai/scoop-bucket) 發布，[SourceForge](https://sourceforge.net/projects/arke/) 上有鏡像。[arke.page](https://arke.page/zh-TW) 是官方網站，上面的下載按鈕也是連到 GitHub 的同一份檔案。其他網站都不是我經營的，上面的檔案也和官方版本不一致；`arke-explorer.com` 和 `github.com/arke-file-explorer` [提供的檔案帶有木馬](https://github.com/Koimsurai/Arke/issues/1034)。每個版本都附有 SHA-256 校驗值可以核對；官方的 Arke 第一次啟動時也不會要求系統管理員權限。
 
 <table align="center">
   <tr>
@@ -57,7 +59,7 @@ GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
 - **不會卡住。** 列目錄、排序、縮圖、搜尋和檔案操作全都在背景執行。離線的網路位置、十萬個檔案的資料夾，都不會讓你捲動、打字或切分頁時停住。
 - **處理檔案也很快。** 複製時會同時處理好幾個檔案，整個資料夾不管有多少檔案，都一次丟進資源回收筒。
 - **什麼都找得到，而且馬上。** Arke 替本機磁碟維護一份檔名索引，打開時就是最新的。
-- **同時開很多資料夾也順手。** 分頁放在直式側邊欄，可以存成工作區；兩個窗格能同步瀏覽，或比對兩邊的內容。
+- **同時開很多資料夾也順手。** 分頁放在直式側邊欄，工作區點一下就切換，兩個資料夾也能左右並排。
 - **不亂動你的系統。** 你沒要求就不會更動 Windows（[會動到什麼、怎麼還原](docs/system-changes.md)，英文）。其他程式的右鍵選單擴充在另一個行程執行，有問題也不會讓
   Arke 當掉。
 
@@ -71,19 +73,27 @@ GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/photos-dark.webp"><img src=".github/assets/photos.webp" alt="捲動相片檢視，旁邊標出月份和年份"></picture><br><b>相片檢視</b><br>照片照原本的長寬比排列，不裁切，旁邊標出月份和年份。</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/split-view-dark.webp"><img src=".github/assets/split-view.webp" alt="分成左右兩個窗格的分頁，左邊詳細資料、右邊圖示"></picture><br><b>分割檢視</b><br>一個分頁裡放兩個窗格，同步瀏覽或比對兩邊的內容。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/split-view-dark.webp"><img src=".github/assets/split-view.webp" alt="左右並排的兩個資料夾，左邊詳細資料、右邊圖示"></picture><br><b>分割檢視</b><br>兩個資料夾左右並排，可以同步瀏覽或比對內容。分頁放在上方時，左右兩邊各有自己的分頁。</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/quick-look-dark.webp"><img src=".github/assets/quick-look.webp" alt="快速預覽 Markdown 檔案"></picture><br><b>快速預覽</b><br>按空白鍵就能看圖片、相機 RAW 檔、PDF、Office、Markdown、程式碼、壓縮檔、影片和音訊。</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/context-menu-dark.webp"><img src=".github/assets/context-menu.webp" alt="Arke 的右鍵選單"></picture><br><b>快速的右鍵選單</b><br>Arke 自己的選單；完整的 Windows 選單也只差一下。</td>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/themes-dark.webp"><img src=".github/assets/themes.webp" alt="淺色與深色的主題和強調色設定"></picture><br><b>自己的配色</b><br>淺色、深色、深灰三種主題，可換強調色、背景色調或背景圖片。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tags-dark.webp"><img src=".github/assets/tags.webp" alt="滑鼠停在標籤上，有這個標籤的檔案就變明顯"></picture><br><b>標籤</b><br>一個檔案或資料夾可以貼好幾個，用拖的或從右鍵選單加上。滑鼠停在標籤上，就看得出哪些檔案有它；也能用標籤搜尋。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/search-dark.webp"><img src=".github/assets/search.webp" alt="輸入檔名時列出整台電腦的結果"></picture><br><b>搜尋</b><br>邊打邊找，範圍可以是資料夾或整台電腦，能依類型、大小、日期篩選，也能找檔案內容（<a href="docs/search.md">搜尋語法</a>，英文）。</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/shelf-dark.webp"><img src=".github/assets/shelf.webp" alt="把暫存架上的兩個檔案複製到開著的資料夾"></picture><br><b>暫存架</b><br>從不同資料夾收集檔案，到了目的地一次放下。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/workspaces-dark.webp"><img src=".github/assets/workspaces.webp" alt="在側邊欄底部切換工作區"></picture><br><b>工作區</b><br>一組分頁存成一個圖示，點一下就換一組。</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/context-menu-dark.webp"><img src=".github/assets/context-menu.webp" alt="Arke 的右鍵選單"></picture><br><b>快速的右鍵選單</b><br>順序自己排，也能加進自己的程式和腳本。完整的 Windows 選單再點一下就有。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/themes-dark.webp"><img src=".github/assets/themes.webp" alt="淺色與深色的主題和強調色設定"></picture><br><b>自己的配色</b><br>淺色、深色、深灰、純黑四種主題，可換強調色、背景色調或背景圖片。</td>
   </tr>
 </table>
 
-- **搜尋**：邊打邊找，範圍可以是資料夾或整台電腦，能依類型、大小、日期篩選，也能找檔案內容（[搜尋語法](docs/search.md)，英文）。
+- **側邊欄**：最愛可以分組；分頁放在這裡，或放在視窗上方。
 - **檢視**：詳細資料、清單、圖示、分欄和照片；每個資料夾會記住自己的檢視、排序、分組和欄位。
-- **檔案操作**：每件工作都能單獨暫停，能復原與重做；一次重新命名多個檔案；用暫存架收集檔案。
-- **位置**：網路位置離線時馬上告訴你，大量小檔案會同時傳送；也有 OneDrive 狀態、手機、SFTP 和 WebDAV（實驗性），以及
+- **檔案操作**：每件工作都能單獨暫停，能復原與重做；一次重新命名多個檔案。
+- **位置**：網路位置離線時馬上告訴你，大量小檔案會同時傳送；也有 OneDrive 狀態、手機、SFTP、WebDAV 和 FTP（實驗性），以及
   zip、7z、tar、RAR 壓縮檔。
 - **Windows 整合**：可以選擇讓資料夾改用 Arke 開啟；啟動器和腳本也能跟它溝通（[整合說明](docs/integration.md)，英文）。
 - **鍵盤與螢幕閱讀器**：全部都能用鍵盤操作，快速鍵都能改（[鍵盤指南](docs/keyboard.md)，英文）；支援螢幕閱讀器，已用 NVDA 檢查過。
@@ -136,7 +146,7 @@ scoop install arke/arke
 ```
 
 Arke 大約每小時向 GitHub 檢查一次新版本，而且只安裝用自己金鑰簽過的檔案。執行檔沒有 Windows 的程式碼簽章，第一次執行時
-SmartScreen 可能會要你確認。
+SmartScreen 可能會要你確認（[照著做](https://arke.page/zh-TW/docs)）。
 
 ### Linux 預覽版
 
@@ -220,10 +230,17 @@ cargo nextest run --workspace  # 測試
 
 開發慣例與發版流程見 [CONTRIBUTING.md](CONTRIBUTING.md)，程式架構見 [docs/architecture.md](docs/architecture.md)（皆為英文）。
 
-## 程式碼簽章政策
+## 程式碼簽章政策（Code signing policy）
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
-[SignPath Foundation](https://signpath.org/)（由 SignPath.io 免費提供程式碼簽章，憑證由 SignPath Foundation 核發）。提交、審查與核准：[Koimsurai](https://github.com/Koimsurai)。只有本 repo 的 GitHub Actions 發版流程從 tag 建置出的 exe 會被簽章，而且每個版本簽章前都經過人工核准。
+Arke 正在向 SignPath Foundation 申請程式碼簽章，目前發布的版本還沒有簽章。
+
+通過之後：Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/)（由 SignPath.io 免費提供程式碼簽章，憑證由 SignPath Foundation 核發）。
+
+- 提交與審查：[Koimsurai](https://github.com/Koimsurai)
+- 核准：[Koimsurai](https://github.com/Koimsurai)
+
+只有本 repo 的 GitHub Actions 發版流程從 tag 建置出的 exe 才會簽章，每個版本簽章前都由我親自核准。
 
 ## 隱私
 

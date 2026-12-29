@@ -9,7 +9,6 @@
 //! everything once this one is gone and shows the summary (`uninstall.rs`).
 
 use gpui::{App, ClickEvent, Context, FocusHandle, KeyBinding, Window, actions, div, prelude::*};
-use rust_i18n::t;
 
 use super::settings_panel::{SettingsPanel, card};
 use crate::a11y::A11yExt as _;
@@ -67,12 +66,10 @@ impl SettingsPanel {
             error: None,
             focus,
         });
-        let (tx, rx) = flume::bounded(1);
-        crate::explorer::spawn_thread("uninstall-service-check", move || {
-            let _ = tx.send(arke_indexd::client::installed());
-        });
+        let checked =
+            crate::ask::on_thread("uninstall-service-check", arke_indexd::client::installed);
         cx.spawn(async move |this, cx| {
-            if let Ok(installed) = rx.recv_async().await {
+            if let Some(installed) = checked.await {
                 let _ = this.update(cx, |this, cx| {
                     if let Some(ask) = this.uninstall.as_mut() {
                         ask.service = Some(installed);

@@ -11,7 +11,6 @@
 use std::sync::Arc;
 
 use arke_platform::linux::file_ops::{self, Trash, Words};
-use rust_i18n::t;
 
 use crate::shell::{FileOp, OpOutcome, OpProgress, SettledOp, ShellError, Undo};
 

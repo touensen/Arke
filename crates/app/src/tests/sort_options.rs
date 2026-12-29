@@ -7,6 +7,7 @@
 
 use gpui::{Bounds, Modifiers, Pixels, px};
 
+use super::kit::{change as change_settings, draw_and_click as click};
 use super::*;
 use crate::explorer::ViewMode;
 use crate::folder_views::FolderViewStore;
@@ -25,16 +26,6 @@ fn sized_folder(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestCo
         ["a.txt", "b.txt", "c.jpg"]
     );
     (view, cx)
-}
-
-fn click(cx: &mut VisualTestContext, id: &'static str) {
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
-    let bounds = cx
-        .debug_bounds(id)
-        .unwrap_or_else(|| panic!("{id} should be drawn"));
-    cx.simulate_click(bounds.center(), Modifiers::none());
-    cx.run_until_parked();
 }
 
 fn is_open(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> bool {
@@ -197,7 +188,7 @@ fn the_background_menu_sorts_the_list(cx: &mut TestAppContext) {
                 t!("col.size").into_owned(),
                 t!("col.created").into_owned(),
                 t!("col.extension").into_owned(),
-                crate::prefs::attributes_title().into_owned(),
+                crate::prefs::Col::Attributes.label().into_owned(),
                 t!("col.dimensions").into_owned(),
                 t!("preview.duration").into_owned(),
                 t!("preview.bitrate").into_owned(),
@@ -376,13 +367,6 @@ fn folder_order_is_picked_per_folder(cx: &mut TestAppContext) {
     );
 }
 
-fn change_settings(cx: &mut VisualTestContext, f: impl FnOnce(&mut crate::settings::Settings)) {
-    cx.update(|_, cx| {
-        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx));
-    });
-    cx.run_until_parked();
-}
-
 fn open_folder(view: &Entity<Explorer>, cx: &mut VisualTestContext, path: &'static str) {
     view.update(cx, |v, cx| {
         v.navigate(PathBuf::from(path), NavKind::New, cx);
@@ -396,12 +380,11 @@ fn open_folder(view: &Entity<Explorer>, cx: &mut VisualTestContext, path: &'stat
 #[gpui::test]
 fn the_default_grouping_reaches_every_view(cx: &mut TestAppContext) {
     use crate::explorer::groups::{Grouping, Row};
-    use crate::settings::SortBy;
     let (view, cx) = folder_with_dirs(cx);
     assert!(!view.update(cx, |v, _| v.group_choice().on));
     change_settings(cx, |s| {
         s.group_rows = true;
-        s.group_by = Some(SortBy::Type);
+        s.group_by = Some(SortColumn::Type);
     });
     let by_type = Grouping {
         on: true,
@@ -557,11 +540,10 @@ fn folders_as_their_own_group_is_grey_where_it_does_nothing(cx: &mut TestAppCont
 #[gpui::test]
 fn a_folder_with_its_own_grouping_keeps_it(cx: &mut TestAppContext) {
     use crate::explorer::groups::Grouping;
-    use crate::settings::SortBy;
     let (view, cx) = folder_with_dirs(cx);
     change_settings(cx, |s| {
         s.group_rows = true;
-        s.group_by = Some(SortBy::Type);
+        s.group_by = Some(SortColumn::Type);
     });
     click(cx, "sort-options");
     click(cx, "group-off");
@@ -571,7 +553,7 @@ fn a_folder_with_its_own_grouping_keeps_it(cx: &mut TestAppContext) {
         "its own: none"
     );
 
-    change_settings(cx, |s| s.group_by = Some(SortBy::Size));
+    change_settings(cx, |s| s.group_by = Some(SortColumn::Size));
     assert!(
         !view.update(cx, |v, _| v.group_choice().on),
         "the default changed, its own stays"
@@ -596,10 +578,9 @@ fn a_folder_with_its_own_grouping_keeps_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_new_folder_takes_the_default_sort_and_grouping(cx: &mut TestAppContext) {
     use crate::explorer::groups::Grouping;
-    use crate::settings::SortBy;
     let (view, cx) = folder_with_dirs(cx);
     change_settings(cx, |s| {
-        s.sort_by = SortBy::Size;
+        s.sort_by = SortColumn::Size;
         s.group_rows = true;
     });
     open_folder(&view, cx, r"C:\other");

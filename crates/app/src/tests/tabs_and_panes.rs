@@ -468,7 +468,7 @@ fn home_and_settings_live_in_tabs(cx: &mut TestAppContext) {
         ws.open_tab(PathBuf::from(r"C:\t\one"), 1, true, window, cx);
     });
     cx.run_until_parked();
-    let home = rust_i18n::t!("home.title").into_owned();
+    let home = t!("home.title").into_owned();
     assert_eq!(titles(cx)[0], home);
     assert_eq!(shown(cx), None, "folder tab should not show home");
     // Back to the first tab: home is still there.
@@ -479,7 +479,7 @@ fn home_and_settings_live_in_tabs(cx: &mut TestAppContext) {
     // Settings opens in a new tab; closing settings closes that tab.
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    let settings = rust_i18n::t!("settings.title").into_owned();
+    let settings = t!("settings.title").into_owned();
     assert_eq!(titles(cx).len(), 3);
     assert_eq!(shown(cx).as_deref(), Some(settings.as_str()));
     close_settings(cx);

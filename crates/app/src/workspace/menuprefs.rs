@@ -17,11 +17,11 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FocusHandle, KeyBinding, SharedString, Window,
     actions, div, prelude::*,
 };
-use rust_i18n::t;
 
 use super::settings_panel::{Browse, SettingsEvent, SettingsPanel};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::menu_entries::{EntryDef, entry_def};
 use crate::settings::{Settings, SettingsStore};
 use crate::text_input::TextInput;
 use crate::theme;
@@ -146,123 +146,10 @@ fn remove_row(
     window.focus(next.as_ref().unwrap_or(page), cx);
 }
 
-/// One of Arke's menu entries: its key, icon and the menu's own words for it.
-pub(crate) struct MenuPref {
-    /// Its key (`menu_layout::ENTRIES`).
-    pub(crate) key: &'static str,
-    icon: Icon,
-    /// Locale keys of the menu's own labels for this entry, joined with " / " when one entry
-    /// covers several rows of the menu (#655): the name reads as the menu does.
-    label: &'static [&'static str],
-}
-
-/// The locale key of the menu's row that shows an item in the system's file manager, as
-/// `explorer::menu::reveal_in_file_manager_label` picks it: File Explorer's name on Windows.
-const REVEAL: &str = if cfg!(target_os = "linux") {
-    "menu.reveal_in_file_manager"
-} else {
-    "menu.reveal_in_explorer"
-};
-
-const fn entry(key: &'static str, icon: Icon, label: &'static [&'static str]) -> MenuPref {
-    MenuPref { key, icon, label }
-}
-
-/// The entries, in `menu_layout::ENTRIES`' order.
-pub(crate) const MENU_PREFS: &[MenuPref] = &[
-    entry("open", Icon::Open, &["menu.open"]),
-    entry("open_as_folder", Icon::Folder, &["menu.open_as_folder"]),
-    entry("new_tab", Icon::TabOpen, &["menu.open_in_new_tab"]),
-    entry("new_folder", Icon::FolderPlus, &["menu.new_folder"]),
-    entry("new", Icon::Plus, &["menu.new"]),
-    entry("paste", Icon::Paste, &["menu.paste"]),
-    entry("paste_shortcut", Icon::External, &["menu.paste_shortcut"]),
-    entry("undo", Icon::Undo, &["menu.undo"]),
-    entry(
-        "view",
-        Icon::ViewList,
-        &["menu.view", "settings.sort_by", "menu.refresh"],
-    ),
-    entry("search_folder", Icon::Search, &["menu.search_in_folder"]),
-    entry(
-        "pin",
-        Icon::Pin,
-        &["sidebar.add_favorite", "sidebar.remove_favorite"],
-    ),
-    entry(
-        "move_place",
-        Icon::ViewList,
-        &["sidebar.move_to_list", "sidebar.move_to_tiles"],
-    ),
-    entry("move_group", Icon::Folder, &["sidebar.move_to_group"]),
-    entry(
-        "rename_place",
-        Icon::Rename,
-        &["menu.rename", "sidebar.change_icon"],
-    ),
-    entry("hide_place", Icon::EyeOff, &["sidebar.hide_place"]),
-    entry("disconnect", Icon::Power, &["sidebar.disconnect_drive"]),
-    entry("eject", Icon::ArrowUp, &["sidebar.eject"]),
-    entry("format", Icon::Drive, &["menu.format_drive"]),
-    entry("cleanup", Icon::Trash, &["menu.disk_cleanup"]),
-    entry(
-        "search_network",
-        Icon::Search,
-        &["sidebar.search_network", "sidebar.unsearch_network"],
-    ),
-    entry("forget", Icon::Close, &["sidebar.forget_share"]),
-    entry("secure", Icon::Globe, &["sidebar.require_secure"]),
-    entry("terminal", Icon::Terminal, &["menu.open_terminal"]),
-    entry("extract", Icon::Zip, &["menu.extract_here"]),
-    entry("archive", Icon::Zip, &["menu.compress"]),
-    entry("set_background", Icon::Image, &["menu.set_background"]),
-    entry("import_settings", Icon::Settings, &["menu.import_settings"]),
-    entry(
-        "move_new_folder",
-        Icon::FolderPlus,
-        &["menu.move_to_new_folder"],
-    ),
-    entry(
-        "panes",
-        Icon::Copy,
-        &["menu.copy_to_other_pane", "menu.move_to_other_pane"],
-    ),
-    entry("new_window", Icon::External, &["menu.open_new_window"]),
-    entry("open_split", Icon::Split, &["menu.open_in_split"]),
-    entry("paste_into", Icon::Paste, &["menu.paste_into"]),
-    entry(
-        "target",
-        Icon::Folder,
-        &["menu.go_to_link_target", "menu.open_file_location"],
-    ),
-    entry("open_with", Icon::OpenWith, &["menu.open_with_menu"]),
-    entry("tags", Icon::Tag, &["tag.list"]),
-    entry("shelf", Icon::Shelf, &["menu.add_to_shelf"]),
-    entry(
-        "cloud",
-        Icon::Cloud,
-        &["menu.keep_on_device", "menu.free_up_space"],
-    ),
-    entry("copy_path", Icon::CopyPath, &["menu.copy_path"]),
-    entry(
-        "relative_path",
-        Icon::CopyPath,
-        &["menu.copy_relative_path"],
-    ),
-    entry("reveal", Icon::Explorer, &[REVEAL]),
-    entry("properties", Icon::Info, &["menu.properties"]),
-    entry("more_options", Icon::Menu, &["menu.more_options"]),
-    entry("remove_recent", Icon::Close, &["menu.remove_recent"]),
-    entry("cut", Icon::Cut, &["menu.cut"]),
-    entry("copy", Icon::Copy, &["menu.copy"]),
-    entry("rename", Icon::Rename, &["menu.rename"]),
-    entry("delete", Icon::Trash, &["menu.delete"]),
-];
-
 /// The icon and name of entry `key`, as the menu names it.
 pub(crate) fn entry_name(key: &str) -> Option<(Icon, String)> {
-    let pref = MENU_PREFS.iter().find(|p| p.key == key)?;
-    Some((pref.icon, label(pref)))
+    let entry = entry_def(key)?;
+    Some((entry.icon, label_in(entry, &rust_i18n::locale())))
 }
 
 /// Context menu section: the extra "Open with" programs (the order of the menus is arranged on a
@@ -414,22 +301,15 @@ fn menu_label(key: &str, locale: &str) -> String {
 }
 
 /// The entry's name: the menu's own words (#655).
-fn label_in(pref: &MenuPref, locale: &str) -> String {
-    pref.label
-        .iter()
+fn label_in(entry: &EntryDef, locale: &str) -> String {
+    (entry.labels.iter())
         .map(|key| menu_label(key, locale))
         .collect::<Vec<_>>()
         .join(" / ")
 }
 
-fn label(pref: &MenuPref) -> String {
-    label_in(pref, &rust_i18n::locale())
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::menu_layout::ENTRIES;
-
     /// Each entry's name is made of labels the real menu builds with the same keys, so the names
     /// and the menu can't drift apart (#655), and reads as them in every language.
     #[test]
@@ -446,9 +326,9 @@ mod tests {
             include_str!("sidebar/menu.rs"),
         ]
         .concat();
-        for pref in super::MENU_PREFS {
-            assert!(!pref.label.is_empty(), "{}", pref.key);
-            for key in pref.label {
+        for pref in crate::menu_entries::ENTRY_DEFS {
+            assert!(!pref.labels.is_empty(), "{}", pref.key);
+            for key in pref.labels {
                 // "Paste into folder" only names the entry: the row reads "Paste", as the empty
                 // space's does, which this name tells apart from it.
                 assert!(
@@ -459,7 +339,7 @@ mod tests {
             }
             for locale in arke_lang::codes() {
                 let parts: Vec<String> = pref
-                    .label
+                    .labels
                     .iter()
                     .map(|key| super::menu_label(key, locale))
                     .collect();
@@ -478,12 +358,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    /// Every entry of the layout has its name, in the layout's order.
-    #[test]
-    fn every_entry_has_its_name() {
-        let keys: Vec<&str> = super::MENU_PREFS.iter().map(|p| p.key).collect();
-        assert_eq!(keys, ENTRIES);
     }
 }

@@ -255,10 +255,7 @@ fn space_opens_quick_look_with_text_preview(cx: &mut TestAppContext) {
     wait_until_app(cx, &view, "Markdown preview", |v, cx| {
         matches!(
             v.preview.read(cx).shown().map(|p| &p.body),
-            Some(PreviewBody::Markdown(doc, _)) if matches!(
-                doc.blocks.first(),
-                Some(arke_core::markdown::Block::Heading { level: 1, text }) if text.text == "Title"
-            )
+            Some(PreviewBody::Markdown(view)) if view.text_for_test() == "Title\r\nitem"
         )
     });
     cx.simulate_keystrokes("up");
@@ -305,15 +302,12 @@ fn markdown_preview_draws_pictures_from_its_own_folder_only(cx: &mut TestAppCont
     });
     cx.simulate_keystrokes("down");
     let pictures = |v: &Explorer, cx: &App| match v.preview.read(cx).shown().map(|p| &p.body) {
-        Some(PreviewBody::Markdown(_, images)) => {
-            let mut keys: Vec<_> = images.keys().cloned().collect();
-            keys.sort();
-            keys
-        }
+        Some(PreviewBody::Markdown(view)) => view.pictures_for_test(),
         _ => Vec::new(),
     };
+    // They are asked for as they are drawn.
     wait_until_app(cx, &view, "pictures decoded", |v, cx| {
-        !pictures(v, cx).is_empty()
+        pictures(v, cx).len() >= 2
     });
     assert_eq!(
         view.update(cx, |v, cx| pictures(v, cx)),

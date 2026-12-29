@@ -5,7 +5,6 @@
 //! Where a tab is: going to a folder (or a page), pinned tabs, discs and retries after a
 //! failure, back and forward through history, up, refresh and reload.
 
-use rust_i18n::t;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -226,8 +225,7 @@ impl Explorer {
         let fs = Arc::clone(&self.services.fs);
         let shell = Arc::clone(&self.services.shell);
         let probe = path.clone();
-        let (tx, rx) = flume::bounded(1);
-        spawn_thread("locked-nav-probe", move || {
+        let probed = crate::ask::on_thread("locked-nav-probe", move || {
             let (stat_tx, stat_rx) = flume::bounded(1);
             spawn_thread("locked-nav-stat", move || {
                 // Written with a separator at its end, an archive is a folder to the new tab.
@@ -238,10 +236,10 @@ impl Explorer {
                     .filter(|_| is_file && super::enter::opens_here(&*shell, &probe));
                 let _ = stat_tx.send((is_file, folder));
             });
-            let _ = tx.send(stat_rx.recv_timeout(LOCKED_PROBE_WAIT).unwrap_or_default());
+            stat_rx.recv_timeout(LOCKED_PROBE_WAIT).unwrap_or_default()
         });
         cx.spawn(async move |this, cx| {
-            let (is_file, folder) = rx.recv_async().await.unwrap_or_default();
+            let (is_file, folder) = probed.await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| match folder {
                 Some(path) => cx.emit(ExplorerEvent::LockedNav { path, select }),
                 None => this.finish_locked_nav(path, select, is_file, cx),
@@ -360,7 +358,7 @@ impl Explorer {
             folder_view,
             fresh: false,
         });
-        self.typeahead.reset();
+        self.typing.reset();
         self.loading_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(LOADING_DELAY).await;
             let _ = this.update(cx, |this, cx| {
@@ -387,17 +385,17 @@ impl Explorer {
         }
         let shell = Arc::clone(&self.services.shell);
         let root = path.to_path_buf();
-        let (tx, rx) = flume::bounded(1);
         let asked = root.clone();
-        spawn_thread("disc-probe", move || {
-            let _ = tx.send(shell.disc_media(&asked));
-        });
+        let media = crate::ask::on_thread("disc-probe", move || shell.disc_media(&asked));
         cx.spawn(async move |this, cx| {
-            let media = rx.recv_async().await.unwrap_or_default();
+            let media = media.await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
-                let target = this.pending.as_ref().map(|p| p.path.as_path());
-                let here = target.or_else(|| this.current_path()) == Some(root.as_path());
-                let blank = here && media == crate::shell::DiscMedia::Blank;
+                // An answer about a drive left meanwhile says nothing of the one shown now, and
+                // the drive's page counts as showing it: listing the disc may have failed first.
+                if this.display_path() != Some(root.as_path()) {
+                    return;
+                }
+                let blank = media == crate::shell::DiscMedia::Blank;
                 if this.blank_disc.is_some() != blank {
                     this.blank_disc = blank.then_some(root);
                     cx.notify();
@@ -407,13 +405,17 @@ impl Explorer {
         .detach();
     }
 
-    /// Open the blank disc's drive in File Explorer, which burns through its own staging area. The
+    /// [`Self::disc_in_file_explorer`] for the blank disc shown.
+    pub(crate) fn burn_in_file_explorer(&self) {
+        if let Some(root) = self.blank_disc.clone() {
+            self.disc_in_file_explorer(root);
+        }
+    }
+
+    /// Open the disc drive `root` in File Explorer, which burns through its own staging area. The
     /// drive stays with File Explorer while it burns: the windows it opens on it on the way aren't
     /// taken back (#470).
-    pub(crate) fn burn_in_file_explorer(&self) {
-        let Some(root) = self.blank_disc.clone() else {
-            return;
-        };
+    pub(super) fn disc_in_file_explorer(&self, root: PathBuf) {
         let shell = Arc::clone(&self.services.shell);
         spawn_thread("burn-in-explorer", move || {
             shell.hand_drive_to_explorer(&root);
@@ -460,7 +462,9 @@ impl Explorer {
         };
         let shown = self.error.take();
         match action {
-            ErrorAction::Retry(path) | ErrorAction::BrokenDrive(path) => self.retry(path, cx),
+            ErrorAction::Retry(path)
+            | ErrorAction::BrokenDrive(path)
+            | ErrorAction::UnlistedDisc(path) => self.retry(path, cx),
             ErrorAction::RetryOp(op) => self.retry_op(*op, cx),
             ErrorAction::OpenDefault(path) => self.open_file(path, cx),
             ErrorAction::ArchivePassword(path) => self.give_password(path),
@@ -555,21 +559,19 @@ impl Explorer {
                 if !waiting {
                     return;
                 }
-                let (tx, rx) = flume::bounded(1);
                 let probe = Arc::clone(&probe);
                 let target = path.clone();
-                spawn_thread("net-retry-probe", move || {
-                    let up = probe
+                let up = crate::ask::on_thread("net-retry-probe", move || {
+                    probe
                         .unc(&target)
                         .and_then(|unc| arke_core::net::server_of(&unc))
                         .is_some_and(|server| {
                             // A server the probe misjudged (#1161) is tried again as it is.
                             !arke_core::net::probe_trusted(&server)
                                 || probe.reach(&server) == arke_core::net::Reach::Up
-                        });
-                    let _ = tx.send(up);
+                        })
                 });
-                if rx.recv_async().await.unwrap_or(false) {
+                if up.await.unwrap_or(false) {
                     let _ = this.update(cx, |this, cx| {
                         if this.retry_token == token
                             && this.error_action == Some(ErrorAction::Retry(path.clone()))
@@ -633,25 +635,32 @@ impl Explorer {
 
     /// Reads the network drives' free space for their usage bars (#939, #863), on a background
     /// thread that waits at most [`crate::net_space::WAIT`] for them: a server that doesn't
-    /// answer leaves its drive without a bar and holds up nothing else.
+    /// answer leaves its drive without a bar and holds up nothing else. Whether each is within
+    /// reach shows by the same question, whenever its answer comes (#3029).
     pub(crate) fn refresh_network_space(&self) {
         let roots = crate::net_space::network_drives(&self.places);
         if roots.is_empty() {
             return;
         }
         let shell = Arc::clone(&self.services.shell);
+        let tx = self.events_tx.clone();
+        let reached = tx.clone();
         let read: crate::net_space::ReadSpace = Arc::new(move |root: &std::path::Path| {
             // It has none to tell until it is connected, and the list is read again then.
             if shell.is_drive_unconnected(root) {
                 return None;
             }
-            shell
+            let space = shell
                 .disk_spaces(std::slice::from_ref(&root.to_path_buf()))
                 .into_iter()
                 .next()
-                .map(|(_, space)| space)
+                .map(|(_, space)| space);
+            let _ = reached.send(AppEvent::DriveReached {
+                root: root.to_path_buf(),
+                reached: space.is_some() || !shell.is_connection_lost(root),
+            });
+            space
         });
-        let tx = self.events_tx.clone();
         spawn_thread("net-space-wait", move || {
             let spaces = crate::net_space::read_all(&roots, &read, crate::net_space::WAIT);
             if !spaces.is_empty() {

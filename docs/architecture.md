@@ -63,6 +63,9 @@ On systems Arke isn't ported to, the facades take stand-ins by the same names fr
 the app builds there and shared code can't come to depend on Windows unnoticed. A port replaces
 them with a module of its own.
 
+A browser is such a port too (`platform/web.rs`), for the Arke on its website. Its code is behind
+`#[cfg(target_family = "wasm")]` and in no other build ([web/README.md](../web/README.md)).
+
 The title bar and frame Arke draws go through `arke_ui::chrome`: an element marks itself as a drag
 area or a caption button with `caption_area`, which on Windows answers the system's hit test and
 elsewhere moves, maximizes and closes the window from the mouse events; `resize_frame` gives a
@@ -93,6 +96,66 @@ Use these instead of writing another copy:
 - `arke_platform::spawn_thread(name, f)`: a named background thread whose spawn failure is logged.
 - `arke_platform::paths`: Arke's folders under `%APPDATA%` and `%LOCALAPPDATA%` (the XDG config,
   state and cache folders elsewhere).
+- `crate::ask::on_thread(name, work)` (the app): asks something that may block on a thread of its
+  own, and gives a future with the answer. Work that only computes goes to the background executor.
+- `arke_core::pace::Pace`: whether a list is short enough to work over at once on the UI thread,
+  by how long that work takes on this PC. Not a number of items.
+- `arke_core::recent::Recent`: a cache that lets go of what wasn't used lately, instead of being
+  emptied when it is full.
+- `t!`, `tn!` (the app): an interface text, and one that depends on a number. In scope everywhere;
+  `rust_i18n::t!` writes the whole lookup out at each place.
+- `arke_ui::keynav::step_around`: the row before or after in a list that goes round.
+- `arke_ui::components::click_away`: the layer under a flyout that closes it.
+- `arke_ui::theme::lifted`: the look of what is being dragged.
+- `crates/app/src/tests/kit.rs`: what the app's tests share (waiting, making folders and entries).
+
+## Lists of items
+
+A folder, search results, the Recycle Bin and the Shelf's card are lists of items, and a press, a
+key or a rectangle does the same in each. What does it is written once, and each list gives it its
+own items:
+
+- `arke_core::Selection`: what is selected, the cursor and where a range starts, told by a name
+  no other item of the list has. A folder's is the file name, a search hit's the path below the
+  folder searched, a bin item's where it is in the bin. Never a row: rows move.
+- `explorer/selection.rs`: `press_selection` and `release_selection`, what a press and its release
+  select.
+- `explorer/step.rs`: `bind_steps` and `on_steps`, the arrows and the like alone, with Shift and
+  with Ctrl, and `Lines`, the item each goes to.
+- `explorer/marquee.rs`: `MarqueeList`, the rectangle: a list says where it lies, and what the
+  rectangle reaches is selected with `select_hits`.
+- `explorer/typing.rs`: `TypedList`, typing a name to go to its item, by keys or an input method.
+- `explorer/header.rs`: `label_cell`, a column's header, and `ColumnList`, the dividers that size
+  the columns and fit them to their content. How the columns lie is each list's own: a folder's run
+  on from the left, the bin's lie against the right edge (`recycle_bin/columns.rs`).
+- `explorer/view/shells.rs`: `item_list` and `scrolled`, the list itself, and the row and the tile an
+  item is drawn in, with their sizes and washes. What is in them is each list's own.
+- `explorer/view/decor.rs`: `Decoration`, everything an item is marked with: its icon or picture,
+  its name with the words searched for, faded when it is cut.
+- `explorer/checks.rs`, `hover_info.rs`, `icons.rs` and `point.rs`: `CheckList`, `HoverList`,
+  `ZoomList` and `PointList`, the check boxes, the tip on an item, Ctrl+wheel and pointing to
+  select.
+- `explorer/menu/side.rs`: `PageMenu`, the menu of a page's items. The page says which rows it has
+  and what they run (`recycle_bin/menu.rs`); the list of the page's tab draws it as its own, with
+  its window, keys and access keys, and what a screen reader is told.
+
+A list too long to sort within a frame is sorted in the background, and the page goes on with the
+one it has (`arke_core::pace::Pace` says which).
+
+A page keeps what is its own: where its items come from, its buttons and dialogs. A new list uses
+these; a part that another file must draw for itself is listed with its reason in `LIST_PARTS`
+(`tests/source_checks.rs`).
+
+## Tables
+
+Some things the app has many of are listed in one place, and everything that needs them reads it
+there. A new one is a new row:
+
+- `commands.rs`: every command with its name and default keys.
+- `menu_entries.rs`: every entry of the context menus with its icon, texts and letters.
+- `prefs.rs`, `COLUMNS`: the columns of the file list.
+- `workspace/settings_panel/registry.rs`: every setting's row, for its page, Settings' search and
+  the report.
 
 ## Components
 
@@ -141,4 +204,5 @@ it can't be used; the others take `wash` under the pointer and `wash_strong` whi
   `arke-notes`, `arke-remote`, `arke-platform`, and `arke-ui` with GPUI's Linux platform) and the app are also checked on
   Linux, so Windows-only code can't slip into shared code unnoticed. The app builds there on the
   platform layer's stand-ins (`platform/unported.rs`), which answer "unsupported"; its build
-  script stops on other systems unless `ARKE_UNPORTED=1` is set.
+  script stops on other systems unless `ARKE_UNPORTED=1` is set. The app is also checked for
+  browsers, which the website builds each release for.

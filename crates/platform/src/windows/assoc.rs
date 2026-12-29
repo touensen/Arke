@@ -11,7 +11,7 @@ use windows::core::{PCWSTR, PWSTR};
 
 /// What is registered as `what` (with its `extra`: a verb, a `ShellEx` key name) for `assoc`, a
 /// type (`.txt`) or a class (`txtfile`); `None` for nothing.
-pub(crate) fn associated(
+pub fn associated(
     assoc: &str,
     flags: ASSOCF,
     what: ASSOCSTR,

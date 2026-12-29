@@ -11,11 +11,11 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AppContext as _, Context, Entity, Focusable as _, Subscription, Window};
+use gpui::{Context, Entity, Focusable as _, Subscription, Window};
 
 use super::Workspace;
 use crate::settings::SettingsStore;
-use crate::text_input::{InputEvent, TextInput};
+use crate::text_input::{RenameEnd, TextInput, rename_box};
 
 /// The place being renamed and the box it is typed in.
 pub(super) struct PlaceRename {
@@ -83,30 +83,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let input = cx.new(|cx| {
+        let field = |cx: &mut Context<TextInput>| {
             let mut input = TextInput::new("", cx);
             if folder {
                 input.set_max_len(arke_core::path::NAME_MAX);
             }
-            input.set_text(text, cx);
-            input.select_all_text(cx);
             input
-        });
-        let focus = input.read(cx).focus_handle(cx);
-        let subscriptions =
-            [
-                cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                    match event {
-                        InputEvent::Confirm => this.commit_place_rename(window, cx),
-                        InputEvent::Cancel => this.cancel_place_rename(window, cx),
-                        InputEvent::Changed => {}
-                    }
-                }),
+        };
+        let (input, subscriptions) =
+            rename_box(field, text, window, cx, |this, end, window, cx| match end {
+                RenameEnd::Escape => this.cancel_place_rename(window, cx),
                 // Clicking elsewhere keeps what was typed, like renaming a file.
-                cx.on_blur(&focus, window, |this, window, cx| {
-                    this.commit_place_rename(window, cx);
-                }),
-            ];
+                RenameEnd::Enter | RenameEnd::Blur => this.commit_place_rename(window, cx),
+            });
+        let focus = input.read(cx).focus_handle(cx);
         self.sidebar.update(cx, |s, _| {
             s.place_rename = Some(PlaceRename {
                 path: path.to_path_buf(),

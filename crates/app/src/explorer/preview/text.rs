@@ -7,15 +7,14 @@
 //!
 //! - The load reads the head of the file (64 KB) as before: decoded, highlighted, split into
 //!   lines ([`TextHead`]).
-//! - A local file longer than its head is indexed ([`arke_core::text_lines`]) on a background
-//!   thread once the view comes near the end of the head, so selecting a large file reads no more
-//!   than before. The same thread then reads blocks of [`BLOCK`] lines as they come into view and
-//!   decodes and highlights them. For code it also works out, block by block, whether each block
-//!   starts inside a comment or a string: until then blocks are shown plain, then read again.
+//! - A local file longer than its head, or one in an archive on this PC, is indexed
+//!   ([`arke_core::text_lines`]) on a background thread once the view comes near the end of the
+//!   head, so selecting a large file reads no more than before. The same thread then reads blocks
+//!   of [`BLOCK`] lines as they come into view and decodes and highlights them. For code it also
+//!   works out, block by block, whether each block starts inside a comment or a string: until then
+//!   blocks are shown plain, then read again.
 //! - Each surface (the pane, Quick Look) keeps its own [`TextLayout`]: how many rows each line
-//!   takes, estimated from its length until it has been laid out. The first line on screen and
-//!   the scroll range follow from it. When a line above the first one turns out taller or shorter
-//!   than estimated, the next frame scrolls by the difference, so what is on screen stays put.
+//!   takes, estimated from its length until it has been laid out ([`Heights`]).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -31,9 +30,10 @@ use arke_core::Fs;
 use arke_core::highlight::{Carry, Lang, Token, highlight_from};
 use arke_core::text::TextEncoding;
 use arke_core::text_lines::{LineIndex, read_lines};
-use gpui::{AnyElement, Pixels, ScrollHandle, SharedString, canvas, div, point, prelude::*, px};
+use gpui::{AnyElement, Pixels, ScrollHandle, SharedString, canvas, div, prelude::*, px};
 
 use super::super::{AppEvent, spawn_thread};
+use super::heights::{Edge, Heights, Plan, height_probe, placed};
 use super::select::{LAST_PIECE, Spot, TextSelect, select_highlights};
 use super::{CodeLine, lines_with_marks};
 use crate::shell::Shell;
@@ -41,8 +41,6 @@ use crate::theme;
 
 /// Lines per block read from the file.
 const BLOCK: usize = 64;
-/// Lines per run whose rows the layout model sums up.
-const LAYOUT_RUN: usize = 256;
 /// Most blocks kept decoded per document.
 const CACHE_BLOCKS: usize = 32;
 /// Most text kept decoded per document, in bytes (the blocks on screen are always kept).
@@ -52,13 +50,9 @@ const LINE_MAX: usize = 64 * 1024;
 /// Rows laid out above and below the screen.
 const OVERSCAN: u64 = 4;
 /// Rows laid out while the view's height isn't known yet (its first frame).
-const FIRST_ROWS: u64 = 60;
+pub(super) const FIRST_ROWS: u64 = 60;
 /// The file is indexed once the view comes this many lines near the end of the head.
 const INDEX_AHEAD: usize = 64;
-/// Lines whose laid-out height a view remembers; past that the ones far away are forgotten.
-const MEASURED_MAX: usize = 1 << 16;
-/// How far from the first line on screen remembered heights survive [`MEASURED_MAX`].
-const MEASURED_KEEP: usize = 4096;
 /// Block requests the reader serves when they pile up (fast scrolling): the newest.
 const QUEUE_KEEP: usize = 8;
 /// Line height in Quick Look, roomier like an editor (the pane keeps GPUI's default, phi).
@@ -76,6 +70,12 @@ const FIRST_PER_ROW: usize = 80;
 thread_local! {
     /// Line rows built since the last [`take_built_rows_for_test`]: every one is shaped.
     static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A row of text was built.
+#[cfg(test)]
+pub(super) fn note_built_row() {
+    BUILT.with(|built| built.set(built.get() + 1));
 }
 
 /// Tests: line rows built (and so shaped) since the last call.
@@ -432,8 +432,6 @@ pub(crate) struct CopyJob {
 }
 
 enum CopyPart {
-    /// Text as it goes on the clipboard (a document's selection)
-    Text(String),
     /// Lines in memory
     Lines(Vec<SharedString>),
     /// Lines to read from the file
@@ -514,16 +512,6 @@ fn push_read(parts: &mut Vec<CopyPart>, range: Range<usize>) {
 }
 
 impl CopyJob {
-    /// Text that goes on the clipboard as it is.
-    pub(crate) fn ready(text: String) -> Self {
-        Self {
-            from: Spot::default(),
-            to: Spot::default(),
-            parts: vec![CopyPart::Text(text)],
-            file: None,
-        }
-    }
-
     /// The text, lines ending in CRLF as Windows programs paste them; `None` when all of a file
     /// was asked for and it can't be had, rather than some of it. Background thread: it may read
     /// the file.
@@ -532,7 +520,6 @@ impl CopyJob {
         let mut ix = self.from.piece;
         for part in &self.parts {
             match part {
-                CopyPart::Text(text) => out.push_str(text),
                 CopyPart::Whole(file) => {
                     return file
                         .read()
@@ -682,6 +669,9 @@ impl Indexed {
     }
 }
 
+/// A file opened to be read here and there.
+type Opened = Box<dyn arke_core::fs::ReadSeek>;
+
 /// A document's reader thread: indexes the file, then reads blocks as asked.
 struct ReadJob {
     source: TextSource,
@@ -703,15 +693,21 @@ impl ReadJob {
     fn run(&self, requests: &flume::Receiver<usize>) {
         let index = self.fs.open(&self.source.path).and_then(|mut file| {
             file.seek(SeekFrom::Start(self.source.first))?;
-            LineIndex::build(
+            let index = LineIndex::build(
                 &mut *file,
                 self.source.first,
                 self.source.encoding,
                 &self.cancel,
-            )
+            )?;
+            Ok(index.map(|index| (index, file)))
         });
-        let index = match index {
-            Ok(Some(index)) => Arc::new(index),
+        let (index, mut kept) = match index {
+            // One in an archive is kept open: opening it again would unpack it again. One on the
+            // disk isn't, so that it is in nobody's way.
+            Ok(Some((index, file))) => (
+                Arc::new(index),
+                arke_core::site::off_disk(&self.source.path).then_some(file),
+            ),
             Ok(None) => return,
             Err(err) => {
                 log::warn!("preview: couldn't index the text: {err}");
@@ -726,7 +722,7 @@ impl ReadJob {
         );
         self.send(TextUpdate::Index(Arc::clone(&index)));
         let carries = if let Some(lang) = self.source.lang {
-            let Some(carries) = self.carries(&index, lang, requests) else {
+            let Some(carries) = self.carries(&index, lang, requests, &mut kept) else {
                 return;
             };
             carries
@@ -736,8 +732,16 @@ impl ReadJob {
         while let Ok(first) = requests.recv() {
             let mut batch = vec![first];
             batch.extend(requests.try_iter());
-            self.serve(&index, batch, &carries);
+            self.serve(&index, batch, &carries, &mut kept);
         }
+    }
+
+    /// Opens the file, unless it was `kept` open.
+    fn opened(&self, kept: Option<&Opened>) -> Option<Opened> {
+        if kept.is_some() {
+            return None;
+        }
+        self.fs.open(&self.source.path).ok()
     }
 
     /// Where each block starts for the highlighter, worked out block by block from the top.
@@ -747,22 +751,24 @@ impl ReadJob {
         index: &LineIndex,
         lang: &'static Lang,
         requests: &flume::Receiver<usize>,
+        kept: &mut Option<Opened>,
     ) -> Option<Vec<Carry>> {
         let blocks = index.len().div_ceil(BLOCK);
         let mut carries = Vec::with_capacity(blocks);
         let mut carry = Carry::Code;
-        let mut file = self.fs.open(&self.source.path).ok();
+        let mut opened = self.opened(kept.as_ref());
         for block in 0..blocks {
             if self.cancel.load(Ordering::Relaxed) || requests.is_disconnected() {
                 return None;
             }
             let batch: Vec<usize> = requests.try_iter().collect();
             if !batch.is_empty() {
-                self.serve(index, batch, &carries);
+                self.serve(index, batch, &carries, kept);
             }
             carries.push(carry);
-            carry = file
+            carry = kept
                 .as_mut()
+                .or(opened.as_mut())
                 .and_then(|file| self.read(&mut **file, index, block).ok())
                 .map_or(Carry::Code, |texts| {
                     highlight_from(&texts.join("\n"), lang, carry).1
@@ -773,7 +779,13 @@ impl ReadJob {
     }
 
     /// Reads the asked blocks, the newest first; when many piled up, only the newest few.
-    fn serve(&self, index: &LineIndex, batch: Vec<usize>, carries: &[Carry]) {
+    fn serve(
+        &self,
+        index: &LineIndex,
+        batch: Vec<usize>,
+        carries: &[Carry],
+        kept: &mut Option<Opened>,
+    ) {
         let mut newest: Vec<usize> = Vec::new();
         for block in batch.into_iter().rev() {
             if !newest.contains(&block) {
@@ -784,10 +796,11 @@ impl ReadJob {
         if !skipped.is_empty() {
             self.send(TextUpdate::Skipped(skipped));
         }
-        let mut file = self.fs.open(&self.source.path).ok();
+        let mut opened = self.opened(kept.as_ref());
         for block in newest {
-            let texts = file
+            let texts = kept
                 .as_mut()
+                .or(opened.as_mut())
                 .and_then(|file| self.read(&mut **file, index, block).ok())
                 .unwrap_or_default();
             let carry = self.source.lang.zip(carries.get(block).copied());
@@ -847,199 +860,52 @@ struct LayoutKey {
     count: usize,
 }
 
-/// A view's model of its lines' heights, in rows.
+/// A view's model of its lines' heights, in rows ([`Heights`]).
 #[derive(Default)]
 pub(crate) struct TextLayout {
     key: Option<LayoutKey>,
     /// Characters per row for the estimates; 0 while unknown (one row a line)
     per_row: usize,
-    /// Rows of the lines laid out so far, where they differ from the estimate
-    measured: HashMap<usize, u32>,
-    /// Rows of each run of [`LAYOUT_RUN`] lines: estimates, corrected by `measured`
-    runs: Vec<u64>,
-    /// First line on screen at the last frame
-    anchor: usize,
-    /// Rows to scroll by at the next frame, so the first line on screen stays where it is
-    shift: i64,
+    heights: Heights,
     /// Without wrapping: the widest text laid out, so the sideways range only grows
     widest: Pixels,
     /// Long lines laid out at this width: their text and where its rows start
     long: HashMap<usize, (SharedString, Rc<[usize]>)>,
 }
 
-/// The lines a frame lays out.
-struct Plan {
-    /// First line laid out (above the screen)
-    start: usize,
-    /// First line on screen and the row it starts at
-    anchor: usize,
-    anchor_y: u64,
-    /// After the last line laid out
-    end: usize,
-    /// Rows of the whole text
-    total: u64,
-    /// The rows on screen, and a few around them
-    seen: Range<u64>,
+/// Estimated rows of a line `len` bytes long, `per_row` characters to a row (0: not known).
+fn estimated_rows(per_row: usize, len: impl FnOnce() -> usize) -> u32 {
+    if per_row == 0 {
+        1
+    } else {
+        len().div_ceil(per_row).max(1) as u32
+    }
 }
 
 impl TextLayout {
-    /// Estimated rows of a line `len` bytes long.
-    fn est(&self, len: usize) -> u32 {
-        if self.per_row == 0 {
-            1
-        } else {
-            len.div_ceil(self.per_row).max(1) as u32
-        }
-    }
-
-    fn rows(&self, ix: usize, len: &dyn Fn(usize) -> usize) -> u32 {
-        self.measured
-            .get(&ix)
-            .copied()
-            .unwrap_or_else(|| self.est(len(ix)))
-    }
-
-    /// Row line `ix` starts at.
-    fn y_of(&self, ix: usize, len: &dyn Fn(usize) -> usize) -> u64 {
-        let run = ix / LAYOUT_RUN;
-        let before: u64 = self.runs.iter().take(run).sum();
-        before
-            + (run * LAYOUT_RUN..ix)
-                .map(|j| u64::from(self.rows(j, len)))
-                .sum::<u64>()
-    }
-
     /// Makes the model fit `key`, keeping the first line on screen where it is.
     fn prepare(&mut self, key: LayoutKey, per_row: usize, len: &dyn Fn(usize) -> usize) {
         if self.key == Some(key) {
             return;
         }
-        let was = self.key.map(|_| self.y_of(self.anchor, len));
+        let before = self.per_row;
+        let was = self.key.map(|_| {
+            let est = |ix| estimated_rows(before, || len(ix));
+            self.heights.anchor_top(&est)
+        });
         // Text is as wide at any view width; only a new text size changes it.
         if self.key.is_none_or(|old| old.line_h != key.line_h) {
             self.widest = Pixels::ZERO;
         }
         self.key = Some(key);
         self.per_row = if key.wrap { per_row } else { 0 };
-        self.measured.clear();
         self.long.clear();
         // Unwrapped (or before the width is known) every line is one row: no need to look at
         // each line's length. Wrapped, this goes through every line once per width.
-        self.runs = (0..key.count.div_ceil(LAYOUT_RUN))
-            .map(|run| {
-                let lines = run * LAYOUT_RUN..((run + 1) * LAYOUT_RUN).min(key.count);
-                if self.per_row == 0 {
-                    lines.len() as u64
-                } else {
-                    lines.map(|ix| u64::from(self.est(len(ix)))).sum()
-                }
-            })
-            .collect();
-        self.anchor = self.anchor.min(key.count.saturating_sub(1));
-        if let Some(was) = was {
-            self.shift += rows_between(was, self.y_of(self.anchor, len));
-        }
-    }
-
-    /// Forgets the heights of lines far from the screen once too many are remembered.
-    fn forget_far(&mut self, len: &dyn Fn(usize) -> usize) {
-        if self.measured.len() <= MEASURED_MAX {
-            return;
-        }
-        let anchor = self.anchor;
-        let far: Vec<(usize, u32)> = self
-            .measured
-            .iter()
-            .filter(|&(&ix, _)| ix.abs_diff(anchor) > MEASURED_KEEP)
-            .map(|(&ix, &rows)| (ix, rows))
-            .collect();
-        for (ix, rows) in far {
-            self.measured.remove(&ix);
-            let delta = i64::from(self.est(len(ix))) - i64::from(rows);
-            self.adjust(ix, delta);
-        }
-    }
-
-    /// Line `ix` takes `delta` rows more than the model had.
-    fn adjust(&mut self, ix: usize, delta: i64) {
-        if let Some(run) = self.runs.get_mut(ix / LAYOUT_RUN) {
-            *run = run.saturating_add_signed(delta);
-        }
-        if ix < self.anchor {
-            self.shift += delta;
-        }
-    }
-
-    /// Line `ix` was laid out `rows` rows tall; `est` is what the model had for it unmeasured.
-    fn record(&mut self, ix: usize, rows: u32, est: u32) {
-        let old = self.measured.get(&ix).copied().unwrap_or(est);
-        if old == rows {
-            return;
-        }
-        if rows == est {
-            self.measured.remove(&ix);
-        } else {
-            self.measured.insert(ix, rows);
-        }
-        self.adjust(ix, i64::from(rows) - i64::from(old));
-    }
-
-    /// The lines to lay out for a view whose top is at row `row_at`, `view_rows` tall.
-    fn plan(
-        &mut self,
-        count: usize,
-        row_at: u64,
-        view_rows: u64,
-        len: &dyn Fn(usize) -> usize,
-    ) -> Plan {
-        let total: u64 = self.runs.iter().sum();
-        // The line holding row `row_at`: whole runs first, then line by line.
-        let mut y = 0;
-        let mut anchor = 0;
-        for (run, &rows) in self.runs.iter().enumerate() {
-            if y + rows > row_at {
-                anchor = run * LAYOUT_RUN;
-                break;
-            }
-            y += rows;
-            anchor = ((run + 1) * LAYOUT_RUN).min(count);
-        }
-        while anchor + 1 < count {
-            let rows = u64::from(self.rows(anchor, len));
-            if y + rows > row_at {
-                break;
-            }
-            y += rows;
-            anchor += 1;
-        }
-        if anchor >= count {
-            anchor = count.saturating_sub(1);
-            y = self.y_of(anchor, len);
-        }
-        self.anchor = anchor;
-        // Down to the bottom of the screen, then a few rows more.
-        let need = row_at.saturating_sub(y) + view_rows;
-        let mut end = anchor;
-        let mut rows = 0;
-        while end < count && rows < need + OVERSCAN {
-            rows += u64::from(self.rows(end, len));
-            end += 1;
-        }
-        // A few rows above it, so a line scrolled into view from above is laid out already.
-        let mut start = anchor;
-        let mut above = 0;
-        while start > 0 && above < OVERSCAN {
-            start -= 1;
-            above += u64::from(self.rows(start, len));
-        }
-        Plan {
-            start,
-            anchor,
-            anchor_y: y,
-            end,
-            total,
-            seen: row_at.saturating_sub(OVERSCAN)..row_at + view_rows + OVERSCAN,
-        }
+        let now = self.per_row;
+        let same = (now == 0).then_some(1);
+        let est = |ix| estimated_rows(now, || len(ix));
+        self.heights.restart(key.count, was, same, &est);
     }
 
     /// Where the rows of long line `ix` start ([`row_starts`]), worked out once per width.
@@ -1062,11 +928,6 @@ impl TextLayout {
         self.long.insert(ix, (line.clone(), Rc::clone(&starts)));
         starts
     }
-}
-
-/// Rows from `from` to `to`, negative going up.
-fn rows_between(from: u64, to: u64) -> i64 {
-    i64::try_from(i128::from(to) - i128::from(from)).unwrap_or(0)
 }
 
 /// What the rows of a view look like.
@@ -1110,10 +971,10 @@ fn row_starts(text: &str, per_row: usize) -> Vec<usize> {
 }
 
 /// `marks` (in order, apart) within `row`, counted from its start.
-fn marks_in(
-    marks: &[(Range<usize>, gpui::HighlightStyle)],
+pub(super) fn marks_in<T: Copy>(
+    marks: &[(Range<usize>, T)],
     row: &Range<usize>,
-) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
+) -> Vec<(Range<usize>, T)> {
     let first = marks.partition_point(|(range, _)| range.end <= row.start);
     marks[first..]
         .iter()
@@ -1166,19 +1027,19 @@ fn long_line(
 }
 
 /// One line's row: its number, and its text (empty while its block is read), which can be
-/// selected on `select`'s surface. `model_rows` is what the model has for it, `est` its estimate;
-/// `seen` the rows of it on screen, for a long line.
+/// selected on `select`'s surface. `model_rows` is what the model has for it; `seen` the rows of
+/// it on screen, for a long line.
 fn line_row(
     ix: usize,
     line: Option<Line>,
     look: RowLook,
     layout: &Rc<RefCell<TextLayout>>,
-    (model_rows, est): (u32, u32),
+    model_rows: u32,
     seen: Range<usize>,
     select: &TextSelect,
-) -> AnyElement {
+) -> gpui::Div {
     #[cfg(test)]
-    BUILT.with(|built| built.set(built.get() + 1));
+    note_built_row();
     let pending = line.is_none();
     let number = div()
         .flex_none()
@@ -1252,10 +1113,6 @@ fn line_row(
         .debug_selector(move || format!("preview-line-{ix}"))
         // A line still being read keeps the room it will take.
         .when(pending, |d| d.min_h(look.line_h * model_rows as f32))
-        .when(look.wrap && !pending, |d| {
-            d.child(rows_probe(Rc::clone(layout), ix, est, look.line_h))
-        })
-        .into_any_element()
 }
 
 /// Records how many rows the row it fills was laid out in.
@@ -1264,18 +1121,12 @@ fn rows_probe(
     ix: usize,
     est: u32,
     line_h: Pixels,
+    edge: Option<Edge>,
 ) -> impl IntoElement {
-    canvas(
-        move |bounds, _, _| {
-            let rows = (bounds.size.height / line_h).round().max(1.) as u32;
-            layout.borrow_mut().record(ix, rows, est);
-        },
-        |_, (), _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    height_probe(edge, move |height| {
+        let rows = (height / line_h).round().max(1.) as u32;
+        layout.borrow_mut().heights.record(ix, rows, est)
+    })
 }
 
 /// Records the width of the unwrapped text it fills.
@@ -1328,7 +1179,12 @@ pub(super) fn code_view(
         line_h,
     };
     let layout = Rc::clone(doc.layout(large));
-    let (plan, sizes, widest) = plan_frame(doc, &layout, look, font, scroll);
+    let Frame {
+        plan,
+        seen,
+        sizes,
+        widest,
+    } = plan_frame(doc, &layout, look, font, scroll);
     doc.want(plan.start..plan.end);
     // The row each line laid out starts at.
     let above: u64 = sizes[..plan.anchor - plan.start]
@@ -1349,13 +1205,21 @@ pub(super) fn code_view(
             .map(|ix| {
                 let at = ix - plan.start;
                 let within = |row: u64| row.saturating_sub(tops[at]) as usize;
-                let seen = within(plan.seen.start)..within(plan.seen.end);
-                line_row(ix, doc.line(ix), look, &layout, sizes[at], seen, select)
+                let seen = within(seen.start)..within(seen.end);
+                let line = doc.line(ix);
+                let read = line.is_some();
+                let (rows, est) = sizes[at];
+                line_row(ix, line, look, &layout, rows, seen, select)
+                    .when(wrap && read, |d| {
+                        let edge = Edge::of(ix, &plan, count, scroll);
+                        d.child(rows_probe(Rc::clone(&layout), ix, est, line_h, edge))
+                    })
+                    .into_any_element()
             })
             .collect()
     };
     let content = if wrap {
-        wrapped_lines(&plan, line_h, rows)
+        placed(&plan, line_h, rows)
     } else {
         let below = line_h * count.saturating_sub(plan.end) as f32;
         unwrapped_lines(&plan, look, below, widest, rows)
@@ -1381,42 +1245,6 @@ pub(super) fn code_view(
         .into_any_element()
 }
 
-/// Wrapped lines: those from the first on screen down are placed from its row, the ones above it
-/// stacked up from there, so neither moves the line on screen when it turns out taller or shorter
-/// than estimated.
-fn wrapped_lines(
-    plan: &Plan,
-    line_h: Pixels,
-    rows: impl Fn(Range<usize>) -> Vec<AnyElement>,
-) -> gpui::Div {
-    let total = line_h * plan.total as f32;
-    let top = line_h * plan.anchor_y as f32;
-    div()
-        .relative()
-        .w_full()
-        .h(total)
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(total - top)
-                .flex()
-                .flex_col()
-                .children(rows(plan.start..plan.anchor)),
-        )
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .top(top)
-                .flex()
-                .flex_col()
-                .children(rows(plan.anchor..plan.end)),
-        )
-}
-
 /// Unwrapped lines, each one row: blank room above the lines laid out and `below` them. The lines
 /// set the width, which may pass the frame's; it only grows while scrolling (`widest`).
 fn unwrapped_lines(
@@ -1437,15 +1265,25 @@ fn unwrapped_lines(
         .child(div().h(px(0.)).w(look.gutter() + widest))
 }
 
-/// Brings `layout` up to date for this frame and picks the lines to lay out; with each line's
-/// rows in the model and its estimate, and the widest unwrapped text so far.
+/// What a frame lays out.
+struct Frame {
+    plan: Plan,
+    /// The rows on screen, and a few around them
+    seen: Range<u64>,
+    /// Each line's rows in the model, and its estimate
+    sizes: Vec<(u32, u32)>,
+    /// The widest unwrapped text so far
+    widest: Pixels,
+}
+
+/// Brings `layout` up to date for this frame and picks the lines to lay out.
 fn plan_frame(
     doc: &TextDoc,
     layout: &RefCell<TextLayout>,
     look: RowLook,
     font: Pixels,
     scroll: &ScrollHandle,
-) -> (Plan, Vec<(u32, u32)>, Pixels) {
+) -> Frame {
     let count = doc.count();
     // The view's own padding, and everything beside the text across.
     let (pad, chrome) = if look.large {
@@ -1470,24 +1308,26 @@ fn plan_frame(
         count,
     };
     lay.prepare(key, per_row, &len);
-    lay.forget_far(&len);
-    let mut top = -scroll.offset().y;
-    if lay.shift != 0 {
-        top = (top + look.line_h * lay.shift as f32).max(Pixels::ZERO);
-        scroll.set_offset(point(scroll.offset().x, -top));
-        lay.shift = 0;
-    }
+    let per_row = lay.per_row;
+    let est = |ix| estimated_rows(per_row, || len(ix));
+    lay.heights.forget_far(&est);
+    let top = lay.heights.scrolled(scroll, look.line_h);
     let row_at = ((top - pad).max(Pixels::ZERO) / look.line_h).floor() as u64;
     let view_rows = if view.height > Pixels::ZERO {
         (view.height / look.line_h).ceil() as u64 + 1
     } else {
         FIRST_ROWS
     };
-    let plan = lay.plan(count, row_at, view_rows, &len);
+    let plan = lay.heights.plan(row_at, view_rows, OVERSCAN, &est);
     let sizes = (plan.start..plan.end)
-        .map(|ix| (lay.rows(ix, &len), lay.est(len(ix))))
+        .map(|ix| (lay.heights.of(ix, &est), est(ix)))
         .collect();
-    (plan, sizes, lay.widest)
+    Frame {
+        plan,
+        seen: row_at.saturating_sub(OVERSCAN)..row_at + view_rows + OVERSCAN,
+        sizes,
+        widest: lay.widest,
+    }
 }
 
 #[cfg(test)]
@@ -1533,58 +1373,28 @@ mod tests {
         assert!(part(15..20).is_empty());
     }
 
-    /// A line above the screen laid out taller than estimated scrolls the next frame by the
-    /// difference, so the screen doesn't move; one below changes nothing above it.
+    /// A narrower view wraps every line into more rows, by the lines' own lengths; before the
+    /// width is known, and without wrapping, each is one row.
     #[test]
-    fn heights_learned_above_the_screen_keep_it_still() {
-        let len = |_: usize| 10;
-        let mut layout = TextLayout::default();
-        let key = LayoutKey {
-            line_h: px(10.),
-            text_w: px(100.),
-            wrap: true,
-            count: 1000,
-        };
-        layout.prepare(key, 20, &len);
-        let plan = layout.plan(1000, 500, 30, &len);
-        assert_eq!((plan.anchor, plan.anchor_y, plan.total), (500, 500, 1000));
-        assert!(plan.start < 500 && plan.end > 530);
-        layout.record(498, 3, 1);
-        assert_eq!(layout.shift, 2);
-        assert_eq!(layout.y_of(500, &len), 502);
-        layout.record(510, 2, 1);
-        assert_eq!(layout.shift, 2);
-        // Back to its estimate.
-        layout.record(498, 1, 1);
-        assert_eq!(layout.shift, 0);
-        assert_eq!(layout.y_of(500, &len), 500);
-    }
-
-    /// A narrower view wraps every line into more rows; the first line on screen stays first.
-    /// Scrolled past the end, the last line is the one shown.
-    #[test]
-    fn a_new_width_keeps_the_first_line_on_screen() {
+    fn a_new_width_wraps_the_lines_again() {
         let len = |_: usize| 50;
         let mut layout = TextLayout::default();
-        let key = LayoutKey {
+        let key = |text_w: f32, wrap: bool| LayoutKey {
             line_h: px(10.),
-            text_w: px(500.),
-            wrap: true,
+            text_w: px(text_w),
+            wrap,
             count: 100,
         };
-        layout.prepare(key, 100, &len);
-        layout.plan(100, 40, 10, &len);
-        assert_eq!(layout.anchor, 40);
-        layout.prepare(
-            LayoutKey {
-                text_w: px(250.),
-                ..key
-            },
-            25,
-            &len,
-        );
-        assert_eq!(layout.shift, 40, "line 40 now starts at row 80");
-        let plan = layout.plan(100, 10_000, 10, &len);
-        assert_eq!((plan.anchor, plan.end), (99, 100));
+        let total = |layout: &mut TextLayout| {
+            let per_row = layout.per_row;
+            let est = |ix| estimated_rows(per_row, || len(ix));
+            layout.heights.plan(0, 10, OVERSCAN, &est).total
+        };
+        layout.prepare(key(0., true), 0, &len);
+        assert_eq!(total(&mut layout), 100);
+        layout.prepare(key(250., true), 25, &len);
+        assert_eq!(total(&mut layout), 200);
+        layout.prepare(key(250., false), 25, &len);
+        assert_eq!(total(&mut layout), 100);
     }
 }

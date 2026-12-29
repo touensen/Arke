@@ -15,6 +15,16 @@ sha2.workspace = true
 rust-i18n.workspace = true
 # Names on FTP servers that aren't UTF-8 (the same encoding_rs the platform crate has; no new crate in the build)
 encoding_rs.workspace = true
+tokio = { version = "1", features = ["rt", "time", "sync", "io-util", "macros"] }
+# PROPFIND responses
+roxmltree = "0.21"
+percent-encoding.workspace = true
+jiff.workspace = true
+base64.workspace = true
+flume.workspace = true
+
+# A page in a browser can't open connections of its own (`sftp_web.rs`).
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 # SSH/SFTP in pure Rust (Apache-2.0). `ring` instead of the default aws-lc-rs (no C toolchain
 # needed). `rsa` checks the signature of a server that has only an RSA host key (#2465); it brings
 # the rsa crate, whose timing leak (RUSTSEC-2023-0071) is fixed since 0.10.0, the oldest version
@@ -24,13 +34,7 @@ russh = { version = "0.65", default-features = false, features = ["ring", "flate
 ring = "0.17"
 num-bigint = "0.5"
 russh-sftp = "3"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
-# PROPFIND responses
-roxmltree = "0.21"
-percent-encoding.workspace = true
-jiff.workspace = true
-base64.workspace = true
-flume.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 
 [target.'cfg(windows)'.dependencies.windows]
 workspace = true
@@ -40,6 +44,7 @@ features = [
     "Win32_Networking_WinHttp",
     "Win32_Networking_WinSock",
     "Win32_Security_Credentials",
+    "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",

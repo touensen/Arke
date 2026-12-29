@@ -6,7 +6,6 @@
 //! its menu, for the desktops that show them. `platform/tray.rs` has what shared code needs of it.
 
 use arke_platform::linux::tray as icon;
-use rust_i18n::t;
 
 use crate::platform::tray::TrayCommand;
 

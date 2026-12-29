@@ -6,9 +6,10 @@
 //! the command palette and shortcuts, the form in Settings › Context menu, and settings brought in
 //! from a file.
 
+use super::kit::{change, draw_and_click as click};
 use super::*;
 use crate::custom_commands::CustomCommand;
-use crate::settings::{Settings, SettingsStore};
+use crate::settings::Settings;
 
 fn command(id: &str, name: &str, run: &str) -> CustomCommand {
     CustomCommand {
@@ -19,28 +20,12 @@ fn command(id: &str, name: &str, run: &str) -> CustomCommand {
     }
 }
 
-fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut Settings)) {
-    cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx)));
-    cx.run_until_parked();
-}
-
 /// Waits for the `n`th program started, and gives what ran.
 fn run_number(cx: &mut VisualTestContext, shell: &FakeShell, n: usize) -> (PathBuf, String) {
     wait_shell_in(cx, "the program to start", || {
         shell.program_runs.lock().len() >= n
     });
     shell.program_runs.lock()[n - 1].clone()
-}
-
-fn click(cx: &mut VisualTestContext, selector: &str) {
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
-    let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
-    let bounds = cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} should be drawn"));
-    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
 }
 
 /// A command is in the menus of what it is for, runs the program on the items in their folder,
@@ -333,12 +318,7 @@ fn imported_commands_wait_for_a_yes(cx: &mut TestAppContext) {
     settings_category(cx, &t!("settings.page_general"));
     expand_card(cx, &t!("backup.title"));
     settings_page::browse_to_import(cx, &shell, path);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !settings(cx).show_hidden {
-        assert!(Instant::now() < deadline, "never imported");
-        std::thread::sleep(Duration::from_millis(5));
-        cx.run_until_parked();
-    }
+    wait(cx, "never imported", |cx| settings(cx).show_hidden);
     let mine = vec![mine];
     assert_eq!(settings(cx).commands, mine, "nothing added yet");
     // Only the one that isn't here is offered.
@@ -396,12 +376,7 @@ fn imported_programs_wait_for_a_yes(cx: &mut TestAppContext) {
     settings_category(cx, &t!("settings.page_general"));
     expand_card(cx, &t!("backup.title"));
     settings_page::browse_to_import(cx, &shell, path);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !settings(cx).show_hidden {
-        assert!(Instant::now() < deadline, "never imported");
-        std::thread::sleep(Duration::from_millis(5));
-        cx.run_until_parked();
-    }
+    wait(cx, "never imported", |cx| settings(cx).show_hidden);
     let imported = settings(cx);
     assert!(imported.external_copy.is_empty(), "turned off, as there");
     assert_eq!(

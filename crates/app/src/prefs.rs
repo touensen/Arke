@@ -14,6 +14,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use arke_core::SortColumn;
 use gpui::{App, Global, Pixels, px};
 use parking_lot::RwLock;
 
@@ -21,16 +22,8 @@ use crate::settings::Settings;
 use crate::theme;
 
 static FULL_DATES: AtomicBool = AtomicBool::new(false);
-static SHOW_MODIFIED: AtomicBool = AtomicBool::new(true);
-static SHOW_CREATED: AtomicBool = AtomicBool::new(false);
-static SHOW_TYPE: AtomicBool = AtomicBool::new(true);
-static SHOW_SIZE: AtomicBool = AtomicBool::new(true);
-static SHOW_EXTENSION: AtomicBool = AtomicBool::new(false);
-static SHOW_ATTRIBUTES: AtomicBool = AtomicBool::new(false);
-static SHOW_LINK_TARGET: AtomicBool = AtomicBool::new(false);
-static SHOW_DIMENSIONS: AtomicBool = AtomicBool::new(false);
-static SHOW_LENGTH: AtomicBool = AtomicBool::new(false);
-static SHOW_BITRATE: AtomicBool = AtomicBool::new(false);
+/// The columns switched on, a bit for each ([`Col::bit`]).
+static SHOWN: AtomicU32 = AtomicU32::new(shown_at_first());
 static SINGLE_CLICK: AtomicBool = AtomicBool::new(false);
 static POINT_TO_SELECT: AtomicBool = AtomicBool::new(true);
 static ARCHIVES_AS_FOLDERS: AtomicBool = AtomicBool::new(false);
@@ -68,7 +61,7 @@ fn note_change(cx: &mut App) {
     cx.set_global(Revision(next));
 }
 
-/// Columns in Details view.
+/// Columns in Details view. What is known of each is in its row of [`COLUMNS`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Col {
     /// The name column, always first. Its width covers the checkbox, the tree indent and the icon
@@ -100,41 +93,337 @@ pub(crate) enum Col {
     Ratio,
 }
 
+/// What a column shows that is read from the files themselves, in the background
+/// (`explorer/reads.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileValue {
+    /// A picture's or video's size in pixels.
+    Size,
+    /// A video's or audio file's media details.
+    Media,
+}
+
+/// A column, but for how its cells are drawn (`explorer/details.rs`) and compared
+/// (`arke_core::sort`).
+struct Column {
+    col: Col,
+    /// Key in `settings.json` (`column_order`, `column_widths`) and in the folder views file.
+    key: &'static str,
+    /// Locale key of the header label.
+    text: &'static str,
+    /// Its width until the user sizes it.
+    width: fn() -> Pixels,
+    /// Its cells read as numbers, at the right edge.
+    at_right: bool,
+    /// The sort order its header picks.
+    sort: Option<SortColumn>,
+    /// The setting that shows it; `None` for those that aren't switched on or off, nor moved.
+    switch: Option<Switch>,
+    reads: Option<FileValue>,
+}
+
+/// The setting that shows a column.
+struct Switch {
+    by_default: bool,
+    get: fn(&Settings) -> bool,
+    slot: fn(&mut Settings) -> &mut bool,
+}
+
+macro_rules! switch {
+    ($field:ident, $by_default:expr) => {
+        Some(Switch {
+            by_default: $by_default,
+            get: |settings| settings.$field,
+            slot: |settings| &mut settings.$field,
+        })
+    };
+}
+
+/// The columns, by `Col as usize`.
+static COLUMNS: [Column; Col::COUNT] = [
+    Column {
+        col: Col::Name,
+        key: "name",
+        text: "col.name",
+        width: theme::col_name_max,
+        at_right: false,
+        sort: Some(SortColumn::Name),
+        switch: None,
+        reads: None,
+    },
+    Column {
+        col: Col::Modified,
+        key: "modified",
+        text: "col.modified",
+        width: date_width,
+        at_right: false,
+        sort: Some(SortColumn::Modified),
+        switch: switch!(show_modified, true),
+        reads: None,
+    },
+    Column {
+        col: Col::Created,
+        key: "created",
+        text: "col.created",
+        width: date_width,
+        at_right: false,
+        sort: Some(SortColumn::Created),
+        switch: switch!(show_created, false),
+        reads: None,
+    },
+    Column {
+        col: Col::Type,
+        key: "type",
+        text: "col.type",
+        width: theme::col_type,
+        at_right: false,
+        sort: Some(SortColumn::Type),
+        switch: switch!(show_type, true),
+        reads: None,
+    },
+    Column {
+        col: Col::Size,
+        key: "size",
+        text: "col.size",
+        width: theme::col_size,
+        at_right: true,
+        sort: Some(SortColumn::Size),
+        switch: switch!(show_size, true),
+        reads: None,
+    },
+    Column {
+        col: Col::Extension,
+        key: "extension",
+        text: "col.extension",
+        width: theme::col_extension,
+        at_right: false,
+        sort: Some(SortColumn::Extension),
+        switch: switch!(show_extension, false),
+        reads: None,
+    },
+    Column {
+        col: Col::Attributes,
+        key: "attributes",
+        // On Unix it shows the permissions (`arke_core::Entry::attributes_shown`).
+        text: if cfg!(unix) {
+            "col.permissions"
+        } else {
+            "col.attributes"
+        },
+        width: attributes_width,
+        at_right: false,
+        sort: Some(SortColumn::Attributes),
+        switch: switch!(show_attributes, false),
+        reads: None,
+    },
+    Column {
+        col: Col::LinkTarget,
+        key: "link_target",
+        text: "col.link_target",
+        width: theme::col_link_target,
+        at_right: false,
+        // Its values are read in the background, so there's nothing to sort the listing by yet.
+        sort: None,
+        switch: switch!(show_link_target, false),
+        reads: None,
+    },
+    Column {
+        col: Col::Dimensions,
+        key: "dimensions",
+        text: "col.dimensions",
+        width: theme::col_dimensions,
+        at_right: false,
+        sort: Some(SortColumn::Dimensions),
+        switch: switch!(show_dimensions, false),
+        reads: Some(FileValue::Size),
+    },
+    Column {
+        col: Col::Length,
+        key: "length",
+        // The preview's "Length" row names it already.
+        text: "preview.duration",
+        width: theme::col_length,
+        at_right: false,
+        sort: Some(SortColumn::Length),
+        switch: switch!(show_length, false),
+        reads: Some(FileValue::Media),
+    },
+    Column {
+        col: Col::Bitrate,
+        key: "bitrate",
+        text: "preview.bitrate",
+        width: theme::col_bitrate,
+        at_right: true,
+        sort: Some(SortColumn::Bitrate),
+        switch: switch!(show_bitrate, false),
+        reads: Some(FileValue::Media),
+    },
+    Column {
+        col: Col::Location,
+        key: "location",
+        text: "col.location",
+        width: theme::col_location,
+        at_right: false,
+        sort: None,
+        switch: None,
+        reads: None,
+    },
+    Column {
+        col: Col::Packed,
+        key: "packed",
+        text: "col.packed",
+        width: theme::col_packed,
+        at_right: true,
+        sort: None,
+        switch: None,
+        reads: None,
+    },
+    Column {
+        col: Col::Ratio,
+        key: "ratio",
+        text: "col.ratio",
+        width: theme::col_ratio,
+        at_right: true,
+        sort: None,
+        switch: None,
+        reads: None,
+    },
+];
+
+/// Width of the date columns.
+fn date_width() -> Pixels {
+    if full_dates() {
+        // Full date-times are longer.
+        // Scaled like every other column: at 150 % a fixed width was too narrow (#1304).
+        theme::width_for_text(180.)
+    } else {
+        theme::col_modified()
+    }
+}
+
+fn attributes_width() -> Pixels {
+    if cfg!(unix) {
+        // `rwxr-xr-x` is longer than Windows' few letters.
+        theme::col_permissions()
+    } else {
+        theme::col_attributes()
+    }
+}
+
+/// How many columns have a sort order, a switch, and something read from the files.
+const fn counts() -> (usize, usize, usize) {
+    let (mut sorted, mut switched, mut read) = (0, 0, 0);
+    let mut at = 0;
+    while at < Col::COUNT {
+        let row = &COLUMNS[at];
+        if row.sort.is_some() {
+            sorted += 1;
+        }
+        if row.switch.is_some() {
+            switched += 1;
+        }
+        if row.reads.is_some() {
+            read += 1;
+        }
+        at += 1;
+    }
+    (sorted, switched, read)
+}
+
+/// What a list can be sorted by, in the order the sort flyout, the menus and Settings offer it:
+/// `SortColumn`'s own.
+pub(crate) const SORT_COLUMNS: [SortColumn; counts().0] = {
+    let mut out = [SortColumn::Name; counts().0];
+    let mut at = 0;
+    while at < Col::COUNT {
+        if let Some(sort) = COLUMNS[at].sort {
+            out[sort as usize] = sort;
+        }
+        at += 1;
+    }
+    out
+};
+
+/// The column of each of [`SORT_COLUMNS`].
+const SORTED: [Col; SORT_COLUMNS.len()] = {
+    let mut out = [Col::Name; SORT_COLUMNS.len()];
+    let mut at = 0;
+    while at < Col::COUNT {
+        if let Some(sort) = COLUMNS[at].sort {
+            out[sort as usize] = COLUMNS[at].col;
+        }
+        at += 1;
+    }
+    out
+};
+
+/// [`SHOWN`] before the settings are applied.
+const fn shown_at_first() -> u32 {
+    let mut shown = Col::Name.bit();
+    let mut at = 0;
+    while at < Col::COUNT {
+        let col = COLUMNS[at].col;
+        if col.shown_by_default() {
+            shown |= col.bit();
+        }
+        at += 1;
+    }
+    shown
+}
+
 impl Col {
+    pub(crate) const COUNT: usize = Self::Ratio as usize + 1;
+
     /// The columns only a zip has, after the others.
     pub(crate) const OF_ZIP: [Self; 2] = [Self::Packed, Self::Ratio];
 
-    pub(crate) const ALL: [Self; 14] = [
-        Self::Name,
-        Self::Modified,
-        Self::Created,
-        Self::Type,
-        Self::Size,
-        Self::Extension,
-        Self::Attributes,
-        Self::LinkTarget,
-        Self::Dimensions,
-        Self::Length,
-        Self::Bitrate,
-        Self::Location,
-        Self::Packed,
-        Self::Ratio,
-    ];
+    pub(crate) const ALL: [Self; Self::COUNT] = {
+        let mut out = [Self::Name; Self::COUNT];
+        let mut at = 0;
+        while at < Self::COUNT {
+            out[at] = COLUMNS[at].col;
+            at += 1;
+        }
+        out
+    };
 
     /// The columns after Name in their default order. Size comes last, where it has always been;
     /// the newer ones sit between Type and Size.
-    pub(crate) const MOVABLE: [Self; 10] = [
-        Self::Modified,
-        Self::Created,
-        Self::Type,
-        Self::Extension,
-        Self::Attributes,
-        Self::LinkTarget,
-        Self::Dimensions,
-        Self::Length,
-        Self::Bitrate,
-        Self::Size,
-    ];
+    pub(crate) const MOVABLE: [Self; counts().1] = {
+        let mut out = [Self::Size; counts().1];
+        let (mut at, mut next) = (0, 0);
+        while at < Self::COUNT {
+            let col = COLUMNS[at].col;
+            if col.movable() && !matches!(col, Self::Size) {
+                out[next] = col;
+                next += 1;
+            }
+            at += 1;
+        }
+        out
+    };
+
+    /// The columns that show something read from the files, and what.
+    pub(crate) const READ: [(Self, FileValue); counts().2] = {
+        let mut out = [(Self::Name, FileValue::Size); counts().2];
+        let (mut at, mut next) = (0, 0);
+        while at < Self::COUNT {
+            if let Some(reads) = COLUMNS[at].reads {
+                out[next] = (COLUMNS[at].col, reads);
+                next += 1;
+            }
+            at += 1;
+        }
+        out
+    };
+
+    const fn row(self) -> &'static Column {
+        &COLUMNS[self as usize]
+    }
+
+    const fn bit(self) -> u32 {
+        1 << self as u32
+    }
 
     fn slot(self) -> &'static AtomicU32 {
         &WIDTHS[self as usize]
@@ -142,22 +431,7 @@ impl Col {
 
     /// Key in `settings.json` (`column_order`).
     pub(crate) const fn key(self) -> &'static str {
-        match self {
-            Self::Name => "name",
-            Self::Modified => "modified",
-            Self::Created => "created",
-            Self::Type => "type",
-            Self::Size => "size",
-            Self::Extension => "extension",
-            Self::Attributes => "attributes",
-            Self::LinkTarget => "link_target",
-            Self::Dimensions => "dimensions",
-            Self::Length => "length",
-            Self::Bitrate => "bitrate",
-            Self::Location => "location",
-            Self::Packed => "packed",
-            Self::Ratio => "ratio",
-        }
+        self.row().key
     }
 
     pub(crate) fn from_key(key: &str) -> Option<Self> {
@@ -166,120 +440,63 @@ impl Col {
 
     /// Header label.
     pub(crate) fn label(self) -> std::borrow::Cow<'static, str> {
-        use rust_i18n::t;
-        match self {
-            Self::Name => t!("col.name"),
-            Self::Modified => t!("col.modified"),
-            Self::Created => t!("col.created"),
-            Self::Type => t!("col.type"),
-            Self::Size => t!("col.size"),
-            Self::Extension => t!("col.extension"),
-            Self::Attributes => attributes_title(),
-            Self::LinkTarget => t!("col.link_target"),
-            Self::Dimensions => t!("col.dimensions"),
-            // The preview's "Length" row names it already.
-            Self::Length => t!("preview.duration"),
-            Self::Bitrate => t!("preview.bitrate"),
-            Self::Location => t!("col.location"),
-            Self::Packed => t!("col.packed"),
-            Self::Ratio => t!("col.ratio"),
-        }
+        t!(self.row().text)
     }
 
-    /// The sort order this column's header picks; `None` for Link target (its values are read in
-    /// the background, so there's nothing to sort the listing by yet). Dimensions, Length and
-    /// Bitrate sort once every file has been read (`explorer/reads.rs`).
-    pub(crate) const fn sort_column(self) -> Option<arke_core::SortColumn> {
-        use arke_core::SortColumn as S;
-        Some(match self {
-            Self::Name => S::Name,
-            Self::Modified => S::Modified,
-            Self::Created => S::Created,
-            Self::Type => S::Type,
-            Self::Size => S::Size,
-            Self::Extension => S::Extension,
-            Self::Attributes => S::Attributes,
-            Self::Dimensions => S::Dimensions,
-            Self::Length => S::Length,
-            Self::Bitrate => S::Bitrate,
-            Self::LinkTarget | Self::Location | Self::Packed | Self::Ratio => return None,
-        })
+    /// Whether its cells read as numbers, at the right edge.
+    pub(crate) const fn at_right(self) -> bool {
+        self.row().at_right
+    }
+
+    /// Whether it can be moved, and switched on and off: not Name, nor what only search results
+    /// or a zip have.
+    pub(crate) const fn movable(self) -> bool {
+        self.row().switch.is_some()
+    }
+
+    /// The sort order this column's header picks, if any. Dimensions, Length and Bitrate sort
+    /// once every file has been read (`explorer/reads.rs`).
+    pub(crate) const fn sort_column(self) -> Option<SortColumn> {
+        self.row().sort
+    }
+
+    /// The column a list sorted by `sort` goes by.
+    pub(crate) const fn of_sort(sort: SortColumn) -> Self {
+        SORTED[sort as usize]
     }
 
     /// Whether the column is switched on (Settings or the header menu). Name always is.
     pub(crate) fn shown(self) -> bool {
-        match self {
-            Self::Name => true,
-            Self::Modified => show_modified(),
-            Self::Created => show_created(),
-            Self::Type => show_type(),
-            Self::Size => show_size(),
-            Self::Extension => SHOW_EXTENSION.load(Ordering::Relaxed),
-            Self::Attributes => SHOW_ATTRIBUTES.load(Ordering::Relaxed),
-            Self::LinkTarget => SHOW_LINK_TARGET.load(Ordering::Relaxed),
-            Self::Dimensions => SHOW_DIMENSIONS.load(Ordering::Relaxed),
-            Self::Length => SHOW_LENGTH.load(Ordering::Relaxed),
-            Self::Bitrate => SHOW_BITRATE.load(Ordering::Relaxed),
-            Self::Location | Self::Packed | Self::Ratio => false,
-        }
+        SHOWN.load(Ordering::Relaxed) & self.bit() != 0
+    }
+
+    /// The default of its setting.
+    pub(crate) const fn shown_by_default(self) -> bool {
+        matches!(
+            self.row().switch,
+            Some(Switch {
+                by_default: true,
+                ..
+            })
+        )
     }
 
     /// Whether `settings` switch the column on (what [`Self::shown`] reads once applied).
-    pub(crate) const fn enabled_in(self, settings: &Settings) -> bool {
-        match self {
-            Self::Name => true,
-            Self::Modified => settings.show_modified,
-            Self::Created => settings.show_created,
-            Self::Type => settings.show_type,
-            Self::Size => settings.show_size,
-            Self::Extension => settings.show_extension,
-            Self::Attributes => settings.show_attributes,
-            Self::LinkTarget => settings.show_link_target,
-            Self::Dimensions => settings.show_dimensions,
-            Self::Length => settings.show_length,
-            Self::Bitrate => settings.show_bitrate,
-            Self::Location | Self::Packed | Self::Ratio => false,
+    pub(crate) fn enabled_in(self, settings: &Settings) -> bool {
+        match &self.row().switch {
+            Some(switch) => (switch.get)(settings),
+            None => self == Self::Name,
         }
     }
 
-    /// The setting behind [`Self::shown`]; `None` for Name, which can't be hidden.
-    pub(crate) const fn setting(self, settings: &mut Settings) -> Option<&mut bool> {
-        Some(match self {
-            Self::Name | Self::Location | Self::Packed | Self::Ratio => return None,
-            Self::Modified => &mut settings.show_modified,
-            Self::Created => &mut settings.show_created,
-            Self::Type => &mut settings.show_type,
-            Self::Size => &mut settings.show_size,
-            Self::Extension => &mut settings.show_extension,
-            Self::Attributes => &mut settings.show_attributes,
-            Self::LinkTarget => &mut settings.show_link_target,
-            Self::Dimensions => &mut settings.show_dimensions,
-            Self::Length => &mut settings.show_length,
-            Self::Bitrate => &mut settings.show_bitrate,
-        })
+    /// The setting behind [`Self::shown`]; `None` for those that aren't switched.
+    pub(crate) fn setting(self, settings: &mut Settings) -> Option<&mut bool> {
+        let switch = self.row().switch.as_ref()?;
+        Some((switch.slot)(settings))
     }
 
     pub(crate) fn default_width(self) -> Pixels {
-        match self {
-            Self::Name => theme::col_name_max(),
-            // Full date-times are longer.
-            // Scaled like every other column: at 150 % a fixed width was too narrow (#1304).
-            Self::Modified | Self::Created if full_dates() => theme::width_for_text(180.),
-            Self::Modified | Self::Created => theme::col_modified(),
-            Self::Type => theme::col_type(),
-            Self::Size => theme::col_size(),
-            Self::Extension => theme::col_extension(),
-            // `rwxr-xr-x` is longer than Windows' few letters.
-            Self::Attributes if cfg!(unix) => theme::col_permissions(),
-            Self::Attributes => theme::col_attributes(),
-            Self::LinkTarget => theme::col_link_target(),
-            Self::Dimensions => theme::col_dimensions(),
-            Self::Length => theme::col_length(),
-            Self::Bitrate => theme::col_bitrate(),
-            Self::Location => theme::col_location(),
-            Self::Packed => theme::col_packed(),
-            Self::Ratio => theme::col_ratio(),
-        }
+        (self.row().width)()
     }
 
     /// Allowed width range
@@ -320,16 +537,16 @@ impl FolderColumns {
     /// Whether `col` is switched on. Name always is; Location only exists in search results, and
     /// a zip's columns only in one.
     pub(crate) const fn shown(&self, col: Col) -> bool {
-        match col {
-            Col::Name => true,
-            Col::Location | Col::Packed | Col::Ratio => false,
-            _ => self.shown[col as usize],
+        if col.movable() {
+            self.shown[col as usize]
+        } else {
+            matches!(col, Col::Name)
         }
     }
 
     /// Switches `col` on or off (those that aren't toggled stay as they are).
     pub(crate) const fn set_shown(&mut self, col: Col, on: bool) {
-        if !matches!(col, Col::Name | Col::Location | Col::Packed | Col::Ratio) {
+        if col.movable() {
             self.shown[col as usize] = on;
         }
     }
@@ -398,16 +615,6 @@ impl FolderColumns {
             }
         }
         out
-    }
-}
-
-/// The Attributes column's name: on Unix it shows the permissions
-/// ([`arke_core::Entry::attributes_shown`]).
-pub(crate) fn attributes_title() -> std::borrow::Cow<'static, str> {
-    if cfg!(unix) {
-        rust_i18n::t!("col.permissions")
-    } else {
-        rust_i18n::t!("col.attributes")
     }
 }
 
@@ -629,7 +836,7 @@ pub(crate) fn order() -> [Col; Col::MOVABLE.len()] {
 pub(crate) fn parse_order(keys: &[String]) -> [Col; Col::MOVABLE.len()] {
     let mut order: Vec<Col> = Vec::with_capacity(Col::MOVABLE.len());
     for col in keys.iter().filter_map(|k| Col::from_key(k)) {
-        if Col::MOVABLE.contains(&col) && !order.contains(&col) {
+        if col.movable() && !order.contains(&col) {
             order.push(col);
         }
     }
@@ -692,22 +899,13 @@ pub(crate) fn order_keys(order: &[Col]) -> Vec<String> {
 
 /// Apply settings; the views drawing from them redraw on change.
 pub(crate) fn apply(settings: &Settings, cx: &mut App) {
-    let mut changed = false;
-    for (slot, value) in [
-        (&FULL_DATES, settings.full_dates),
-        (&SHOW_MODIFIED, settings.show_modified),
-        (&SHOW_CREATED, settings.show_created),
-        (&SHOW_TYPE, settings.show_type),
-        (&SHOW_SIZE, settings.show_size),
-        (&SHOW_EXTENSION, settings.show_extension),
-        (&SHOW_ATTRIBUTES, settings.show_attributes),
-        (&SHOW_LINK_TARGET, settings.show_link_target),
-        (&SHOW_DIMENSIONS, settings.show_dimensions),
-        (&SHOW_LENGTH, settings.show_length),
-        (&SHOW_BITRATE, settings.show_bitrate),
-    ] {
-        changed |= slot.swap(value, Ordering::Relaxed) != value;
-    }
+    let full_dates = settings.full_dates;
+    let mut changed = FULL_DATES.swap(full_dates, Ordering::Relaxed) != full_dates;
+    let shown = Col::ALL
+        .into_iter()
+        .filter(|col| col.enabled_in(settings))
+        .fold(0, |shown, col| shown | col.bit());
+    changed |= SHOWN.swap(shown, Ordering::Relaxed) != shown;
     SINGLE_CLICK.store(settings.single_click, Ordering::Relaxed);
     POINT_TO_SELECT.store(settings.point_to_select, Ordering::Relaxed);
     ARCHIVES_AS_FOLDERS.store(settings.archives_as_folders, Ordering::Relaxed);
@@ -768,9 +966,9 @@ pub(crate) fn dates_label(full: bool) -> std::borrow::Cow<'static, str> {
     use crate::shell::Shell as _;
     let (shell, now) = (crate::platform::SystemShell, std::time::SystemTime::now());
     if full {
-        rust_i18n::t!("settings.dates_full", example = shell.format_time(now))
+        t!("settings.dates_full", example = shell.format_time(now))
     } else {
-        rust_i18n::t!(
+        t!(
             "settings.dates_short",
             example = shell.format_time_short(now)
         )
@@ -779,22 +977,6 @@ pub(crate) fn dates_label(full: bool) -> std::borrow::Cow<'static, str> {
 
 pub(crate) fn full_dates() -> bool {
     FULL_DATES.load(Ordering::Relaxed)
-}
-
-pub(crate) fn show_modified() -> bool {
-    SHOW_MODIFIED.load(Ordering::Relaxed)
-}
-
-pub(crate) fn show_created() -> bool {
-    SHOW_CREATED.load(Ordering::Relaxed)
-}
-
-pub(crate) fn show_type() -> bool {
-    SHOW_TYPE.load(Ordering::Relaxed)
-}
-
-pub(crate) fn show_size() -> bool {
-    SHOW_SIZE.load(Ordering::Relaxed)
 }
 
 /// Open on single click (on release; select with Ctrl/Shift click, marquee or keyboard).
@@ -827,6 +1009,22 @@ mod tests {
 
     fn keys(cols: &[&str]) -> Vec<String> {
         cols.iter().map(|&k| k.to_owned()).collect()
+    }
+
+    /// The table has each column once, in the order of the enum, which its rows are looked up by;
+    /// what is made from it agrees with core's list of the sorts whose values are read from files.
+    #[test]
+    fn the_table_has_every_column_in_order() {
+        for (at, row) in COLUMNS.iter().enumerate() {
+            assert_eq!(row.col as usize, at, "{:?}", row.col);
+            assert_eq!(Col::from_key(row.key), Some(row.col), "its key is its own");
+            assert_ne!(row.col.label(), row.text, "the locale files have it");
+            if let Some(sort) = row.sort {
+                assert_eq!(Col::of_sort(sort), row.col);
+                assert_eq!(SORT_COLUMNS[sort as usize], sort);
+                assert_eq!(sort.is_read(), row.reads.is_some(), "{sort:?}");
+            }
+        }
     }
 
     /// Saved orders load as saved; unknown keys, Name and repeats are dropped, and columns the file

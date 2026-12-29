@@ -13,18 +13,23 @@
 //! verbs "Open folders in Arke" registers for the user aren't asked and it never comes back to
 //! Arke (#913).
 
+use windows::Win32::Foundation::{E_FAIL, HWND};
 use windows::Win32::System::Com::{
-    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
+    CoInitializeEx, CoTaskMemFree, CoUninitialize, IServiceProvider,
 };
 use windows::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RegOpenKeyExW};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, IEnumShellItems, ILGetSize, IShellItem, SEE_MASK_CLASSKEY, SEE_MASK_FLAG_NO_UI,
-    SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHCreateItemFromIDList, SHELLEXECUTEINFOW,
-    SHGetIDListFromObject, SHParseDisplayName, SIGDN_DESKTOPABSOLUTEPARSING, ShellExecuteExW,
+    BHID_EnumItems, IEnumShellItems, ILGetSize, IShellBrowser, IShellItem, IShellWindows,
+    SBSP_DEFBROWSER, SEE_MASK_CLASSKEY, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC,
+    SHCreateItemFromIDList, SHELLEXECUTEINFOW, SHGetIDListFromObject, SHParseDisplayName,
+    SID_STopLevelBrowser, SIGDN_DESKTOPABSOLUTEPARSING, ShellExecuteExW, ShellWindows,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::{IUnknown, Owned, Param, w};
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetForegroundWindow, SW_SHOWNORMAL};
+use windows::core::{Error, IUnknown, Interface as _, Owned, Param, w};
+
+use super::takeover::{EXPLORER_CLASS, class_name, explorer_windows};
 
 /// An item of the shell's: its absolute ID list, which can be kept and sent between threads.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,7 +124,7 @@ impl ItemId {
     /// Opens the item in File Explorer, or wherever Windows shows it (some Control Panel pages are
     /// in Settings now). `false` when Windows can't.
     pub fn open(self) -> bool {
-        on_com_thread(move || self.run())
+        on_com_thread(move || self.run()).unwrap_or(false)
     }
 
     fn run(&self) -> bool {
@@ -155,6 +160,63 @@ impl ItemId {
     }
 }
 
+/// A File Explorer window something is opened in: what goes back to File Explorer is shown in that
+/// one, as without Arke, rather than in one more for each folder gone into (#3004).
+#[derive(Clone, Copy, Debug)]
+pub struct Window(isize);
+
+impl Window {
+    /// The window in front, when it is one of File Explorer's. What tells the folder verb where it
+    /// was called from can't be asked: Windows refuses that during the call, and File Explorer
+    /// takes it back right after.
+    pub fn in_front() -> Option<Self> {
+        // SAFETY: plain call; the handle is only compared and asked about.
+        let front = unsafe { GetForegroundWindow() };
+        (class_name(front) == EXPLORER_CLASS).then_some(Self(front.0 as isize))
+    }
+
+    /// Goes to `id` in the window, in the tab in front, or in a new window if that is what File
+    /// Explorer is set to do. An error when it can't.
+    pub fn browse(self, id: &ItemId) -> windows::core::Result<()> {
+        let id = id.clone();
+        // The windows are asked for their handles, which COM allows no other kind of thread.
+        on_com_thread(move || {
+            let browser = self.browser()?;
+            crate::windows::process::allow_foreground();
+            // SAFETY: a live object; the ID list, an absolute one, stays valid for the call.
+            unsafe { browser.BrowseObject(id.list(), SBSP_DEFBROWSER) }
+        })
+        .unwrap_or_else(|| Err(E_FAIL.into()))
+    }
+
+    /// What shows folders in the window: of the tab in front, where it has tabs.
+    fn browser(&self) -> windows::core::Result<IShellBrowser> {
+        let frame = HWND(self.0 as *mut _);
+        // Windows 11: each tab is a window of its own in the frame, the one in front first.
+        // SAFETY: takes any window handle, also one that is gone by now; the name is static.
+        let tab = unsafe { FindWindowExW(Some(frame), None, w!("ShellTabWindowClass"), None) };
+        // SAFETY: standard COM activation of the shell's window list in the user's own session.
+        let windows: IShellWindows =
+            unsafe { CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER) }?;
+        for (hwnd, app) in explorer_windows(&windows) {
+            if hwnd != self.0 {
+                continue;
+            }
+            let services: IServiceProvider = app.cast()?;
+            // SAFETY: a live object; the service is one that is known by this id.
+            let browser: IShellBrowser = unsafe { services.QueryService(&SID_STopLevelBrowser) }?;
+            let Ok(tab) = tab else {
+                return Ok(browser);
+            };
+            // SAFETY: a live object.
+            if unsafe { browser.GetWindow() }? == tab {
+                return Ok(browser);
+            }
+        }
+        Err(Error::new(E_FAIL, "not in the list of windows"))
+    }
+}
+
 /// Opens the place `name` names (`shell:::{CLSID}...`, `::{CLSID}...`) like [`ItemId::open`].
 /// `false` when the shell can't read the name or open the place.
 pub fn open_named(name: &str) -> bool {
@@ -164,10 +226,12 @@ pub fn open_named(name: &str) -> bool {
             .or_else(|| ItemId::listed(&name))
             .is_some_and(|id| id.run())
     })
+    .unwrap_or(false)
 }
 
-/// Runs `f` on a thread of its own with COM set up as the shell wants it, and waits for it.
-fn on_com_thread(f: impl FnOnce() -> bool + Send + 'static) -> bool {
+/// Runs `f` on a thread of its own with COM set up as the shell wants it, and waits for it. `None`
+/// when there was no thread, or it panicked.
+fn on_com_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     std::thread::Builder::new()
         .name("to-explorer".into())
         .spawn(move || {
@@ -181,7 +245,9 @@ fn on_com_thread(f: impl FnOnce() -> bool + Send + 'static) -> bool {
             }
             done
         })
-        .is_ok_and(|thread| thread.join().unwrap_or(false))
+        .ok()?
+        .join()
+        .ok()
 }
 
 #[cfg(test)]
@@ -191,18 +257,21 @@ mod tests {
     /// An item keeps its ID, and a name the shell can't read has none. Opens nothing.
     #[test]
     fn places_are_read_by_name() {
-        assert!(on_com_thread(|| {
-            let panel = ItemId::parse("shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}");
-            let same = ItemId::parse("::{26EE0668-A00A-44D7-9371-BEB064C98683}");
-            panel.is_some_and(|id| id.0.len() > 2) && same.is_some()
-        }));
+        let (panel, same) = on_com_thread(|| {
+            (
+                ItemId::parse("shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}"),
+                ItemId::parse("::{26EE0668-A00A-44D7-9371-BEB064C98683}"),
+            )
+        })
+        .unwrap();
+        assert!(panel.is_some_and(|id| id.0.len() > 2) && same.is_some());
         // Date and Time, found in the list of All Control Panel Items.
-        assert!(on_com_thread(|| {
+        let clock = on_com_thread(|| {
             ItemId::listed(
                 r"shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}\0\::{E2E7934B-DCE5-43C4-9576-7FE4F75E7480}",
             )
-            .is_some()
-        }));
+        });
+        assert!(clock.flatten().is_some());
         assert!(!open_named(
             r"::{26EE0668-A00A-44D7-9371-BEB064C98683}\0\arke-test-nowhere"
         ));

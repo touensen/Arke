@@ -6,13 +6,14 @@
 //! Keyboard shortcuts settings edit.
 //!
 //! Each command is an action that already exists, plus its name (a locale key), where its keys are
-//! bound and what they are by default. The defaults are still bound where the actions are declared
-//! (`explorer.rs`, `workspace.rs`, ...); a test checks that this list agrees with them.
+//! bound and what they are by default. This list is what the defaults are bound from; only keys
+//! that aren't a command's (the arrows, Escape, the dialogs' keys) are bound where their actions
+//! are declared (`explorer.rs`, `workspace.rs`, ...).
 //!
 //! Changed shortcuts are stored in `Settings::shortcuts` (only the changes). Whenever they change
-//! the key map is built again: the defaults of a changed command are dropped and its new keys are
-//! bound in the same places. Keys of text boxes are bound deeper than any command, so they keep
-//! working whatever is assigned.
+//! the key map is built again, with the new keys of a changed command in place of its defaults.
+//! Keys of text boxes are bound deeper than any command, so they keep working whatever is
+//! assigned.
 
 use std::collections::BTreeMap;
 
@@ -20,7 +21,6 @@ use gpui::{
     Action, App, Entity, Global, KeyBinding, KeyBindingContextPredicate, KeybindingKeystroke,
     Keystroke, OperatingSystem,
 };
-use rust_i18n::t;
 
 use crate::custom_commands::CustomCommand;
 use crate::settings::SettingsStore;
@@ -28,7 +28,8 @@ use crate::settings::SettingsStore;
 /// Where each kind of command is bound.
 const WORKSPACE: &[&str] = &["Workspace"];
 const EXPLORER: &[&str] = &["Explorer"];
-/// Also bound on the pages that cover a tab (`workspace.rs`).
+/// The folder keys also work on the pages that cover a tab (Home, Settings, the Recycle Bin,
+/// What's new), which step aside for the folder under them (#77).
 const EXPLORER_PAGES: &[&str] = &[
     "Explorer",
     "HomePage",
@@ -36,13 +37,46 @@ const EXPLORER_PAGES: &[&str] = &[
     "RecycleBin",
     "WhatsNewPage",
 ];
+/// Also where no file list has the keyboard but files can be deleted or restored; the window hands
+/// undo and redo to its active pane there (`workspace/render.rs`).
+const UNDO_CONTEXTS: &[&str] = &["Explorer", "Sidebar", "HomePage", "RecycleBin"];
+/// The views the Recycle Bin has too (#1042): it takes their default keys, as a folder does.
+const VIEW_DEFAULTS: &[&str] = &["Explorer", "RecycleBin"];
 const LIST: &[&str] = &["FileList"];
+/// Every list of items: the Recycle Bin's too.
+const LISTS: &[&str] = &["FileList", "RecycleItems"];
+/// A folder, and the items of the Recycle Bin, where deleting is for good and asks first (#2997).
+const DELETES: &[&str] = &["Explorer", "RecycleItems"];
 /// Where Tab walks the window's stops (`workspace/sidebar_keys.rs`).
 const TAB_STOPS: &[&str] = &[
     "FileList",
     "Sidebar",
     "HomePage",
     "Toolbar",
+    "PathBar",
+    "FilterBar",
+];
+/// Where Tab itself does. Anywhere else it keeps its own meaning: menus, dialogs, a rename box, the
+/// settings pages. The path bar and the search box use it themselves (completing a path, entering
+/// the search panel) and hand it on when they have nothing to do with it, so they only take
+/// Shift+Tab ([`PREV_STOP_DEFAULTS`]). A page's own search box (Home, the Recycle Bin) too: it has
+/// no use for Tab, and it isn't always drawn inside one of the others (not with the sidebar
+/// collapsed, #795).
+const NEXT_STOP_DEFAULTS: &[&str] = &[
+    "FileList",
+    "Sidebar",
+    "HomePage",
+    "RecycleBin",
+    "Toolbar",
+    "PageSearch",
+];
+const PREV_STOP_DEFAULTS: &[&str] = &[
+    "FileList",
+    "Sidebar",
+    "HomePage",
+    "RecycleBin",
+    "Toolbar",
+    "PageSearch",
     "PathBar",
     "FilterBar",
 ];
@@ -62,8 +96,11 @@ pub(crate) struct Command {
     contexts: &'static [&'static str],
     /// Default keys, the first one is shown.
     keys: &'static [&'static str],
-    /// Keys bound only in the list, left as they are when `keys` change.
-    also: &'static [&'static str],
+    /// Where the default keys are bound: `contexts`, except where a page has a use of its own for
+    /// one of them, or takes them but not the user's.
+    default_contexts: &'static [&'static str],
+    /// Keys that work in one place, each with it, left as they are when `keys` change.
+    also: &'static [(&'static str, &'static str)],
     /// Changes files (paste, delete, new folder, undo...), or ends Arke or changes what Windows
     /// opens folders with: never run through the integration API (`api.rs`), which only lists and
     /// runs the others. Mark new commands like these too.
@@ -117,6 +154,7 @@ impl Command {
             name: crate::custom_commands::intern(&own.name),
             contexts: EXPLORER,
             keys: &[],
+            default_contexts: &[],
             also: &[],
             changes_files: true,
             global: false,
@@ -130,19 +168,30 @@ impl Command {
     }
 
     #[cfg(test)]
-    pub(crate) const fn also_keys(&self) -> &'static [&'static str] {
-        self.also
+    pub(crate) fn also_keys(&self) -> impl Iterator<Item = &'static str> {
+        self.also.iter().map(|(key, _)| *key)
+    }
+
+    /// Every key bound for the command while the user hasn't changed it, with where.
+    #[cfg(test)]
+    pub(crate) fn default_bindings(&self) -> Vec<(&'static str, &'static str)> {
+        let keys = (self.keys.iter()).flat_map(|key| [Some(*key), with_alt_gr(key)]);
+        keys.flatten()
+            .flat_map(|key| self.default_contexts.iter().map(move |at| (key, *at)))
+            .chain(self.also.iter().copied())
+            .collect()
     }
 }
 
 macro_rules! command {
-    (@make $files:expr, $id:literal, $contexts:expr, [$($key:literal),*], also [$($also:literal),*], $action:expr) => {
+    (@make $files:expr, $id:literal, $contexts:expr, [$($key:literal),*], $defaults:expr, [$($also:expr),*], $action:expr) => {
         Command {
             id: $id,
             // Braces: the locale key check reads `t!(` at the end of `concat!(` as a lookup.
             name: concat! { "cmd.", $id },
             contexts: $contexts,
             keys: &[$($key),*],
+            default_contexts: $defaults,
             also: &[$($also),*],
             changes_files: $files,
             global: false,
@@ -151,13 +200,18 @@ macro_rules! command {
     };
     // A command that changes files (`Command::changes_files`).
     (files $id:literal, $contexts:expr, [$($key:literal),*], $action:expr) => {
-        command!(@make true, $id, $contexts, [$($key),*], also [], $action)
+        command!(@make true, $id, $contexts, [$($key),*], $contexts, [], $action)
     };
-    ($id:literal, $contexts:expr, [$($key:literal),*], also [$($also:literal),*], $action:expr) => {
-        command!(@make false, $id, $contexts, [$($key),*], also [$($also),*], $action)
+    // One with keys that work in one place (`Command::also`).
+    ($id:literal, $contexts:expr, [$($key:literal),*], also [$($also:expr),*], $action:expr) => {
+        command!(@make false, $id, $contexts, [$($key),*], $contexts, [$($also),*], $action)
+    };
+    // One whose default keys have places of their own (`Command::default_contexts`).
+    (defaults $defaults:expr, $id:literal, $contexts:expr, [$($key:literal),*], $action:expr) => {
+        command!(@make false, $id, $contexts, [$($key),*], $defaults, [], $action)
     };
     ($id:literal, $contexts:expr, [$($key:literal),*], $action:expr) => {
-        command!(@make false, $id, $contexts, [$($key),*], also [], $action)
+        command!(@make false, $id, $contexts, [$($key),*], $contexts, [], $action)
     };
 }
 
@@ -313,7 +367,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         "go_up",
         EXPLORER_PAGES,
         ["alt-up"],
-        also["backspace"],
+        also[("backspace", "FileList")],
         crate::explorer::GoUp
     ),
     // No key by default (#878): File Explorer on Windows 11 gives Alt+Home nothing, so neither
@@ -323,14 +377,15 @@ pub(crate) static COMMANDS: &[Command] = &[
         "go_back",
         EXPLORER_PAGES,
         ["alt-left"],
-        also["back"],
+        // The Browser Back / Forward keys, and what gesture software sends for them (#472).
+        also[("back", "Explorer")],
         crate::explorer::GoBack
     ),
     command!(
         "go_forward",
         EXPLORER_PAGES,
         ["alt-right"],
-        also["forward"],
+        also[("forward", "Explorer")],
         crate::explorer::GoForward
     ),
     command!(
@@ -364,6 +419,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         name: "cmd.global_search",
         contexts: &[],
         keys: &[],
+        default_contexts: &[],
         also: &[],
         changes_files: false,
         global: true,
@@ -449,14 +505,14 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         files "delete",
-        EXPLORER,
+        DELETES,
         // Ctrl+D as in File Explorer.
         ["delete", "ctrl-d"],
         crate::explorer::ops::DeleteFiles
     ),
     command!(
         files "delete_permanently",
-        EXPLORER,
+        DELETES,
         ["shift-delete"],
         crate::explorer::ops::DeletePermanently
     ),
@@ -475,41 +531,50 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         files "undo",
-        crate::explorer::ops::UNDO_CONTEXTS,
+        UNDO_CONTEXTS,
         ["ctrl-z"],
         crate::explorer::ops::UndoFileOp
     ),
     command!(
         files "redo",
-        crate::explorer::ops::UNDO_CONTEXTS,
+        UNDO_CONTEXTS,
         ["ctrl-y", "ctrl-shift-z"],
         crate::explorer::ops::RedoFileOp
     ),
+    // Same as Explorer: Ctrl+Shift+6 details, Ctrl+Shift+1/2/3/4 extra large, large, medium and
+    // small icons, Ctrl+Shift+5 list. The photo wall takes Ctrl+Shift+9, which Explorer leaves
+    // free (its 7 and 8 are views Arke doesn't have, and a press there shouldn't land on the
+    // wall).
     command!(
+        defaults VIEW_DEFAULTS,
         "view_details",
         EXPLORER,
         ["ctrl-shift-6"],
         crate::explorer::ViewDetails
     ),
     command!(
+        defaults VIEW_DEFAULTS,
         "view_icons_extra_large",
         EXPLORER,
         ["ctrl-shift-1"],
         crate::explorer::ViewIconsExtraLarge
     ),
     command!(
+        defaults VIEW_DEFAULTS,
         "view_icons",
         EXPLORER,
         ["ctrl-shift-2"],
         crate::explorer::ViewIcons
     ),
     command!(
+        defaults VIEW_DEFAULTS,
         "view_icons_medium",
         EXPLORER,
         ["ctrl-shift-3"],
         crate::explorer::ViewIconsMedium
     ),
     command!(
+        defaults VIEW_DEFAULTS,
         "view_icons_small",
         EXPLORER,
         ["ctrl-shift-4"],
@@ -529,12 +594,18 @@ pub(crate) static COMMANDS: &[Command] = &[
         crate::explorer::ViewPhotos
     ),
     command!("toggle_tree", EXPLORER, [], crate::explorer::ToggleTree),
-    command!("select_all", LIST, ["ctrl-a"], crate::explorer::SelectAll),
-    // Ctrl+numpad plus, as in Explorer: every Details column to fit its content.
-    command!("fit_columns", LIST, ["ctrl-+"], crate::explorer::FitColumns),
+    command!("select_all", LISTS, ["ctrl-a"], crate::explorer::SelectAll),
+    // Ctrl+numpad plus, as in Explorer: every Details column to fit its content. The numpad key
+    // reports "+", and so does Ctrl+Shift+= (the shift is taken up by producing the character).
+    command!(
+        "fit_columns",
+        LISTS,
+        ["ctrl-+"],
+        crate::explorer::FitColumns
+    ),
     command!(
         "invert_selection",
-        LIST,
+        LISTS,
         [],
         crate::explorer::InvertSelection
     ),
@@ -558,6 +629,7 @@ pub(crate) static COMMANDS: &[Command] = &[
         ["shift-enter"],
         crate::explorer::OpenLocation
     ),
+    // No key by default: Tab and Shift+Tab reach the other pane as the next and previous stop.
     command!(
         "focus_other_pane",
         LIST,
@@ -565,17 +637,21 @@ pub(crate) static COMMANDS: &[Command] = &[
         crate::explorer::FocusOtherPane
     ),
     command!(
+        defaults NEXT_STOP_DEFAULTS,
         "focus_next_stop",
         TAB_STOPS,
         ["tab"],
         crate::workspace::sidebar_keys::FocusNextStop
     ),
     command!(
+        defaults PREV_STOP_DEFAULTS,
         "focus_prev_stop",
         TAB_STOPS,
         ["shift-tab"],
         crate::workspace::sidebar_keys::FocusPrevStop
     ),
+    // Not F5 and F6, which some two-pane file managers use: F5 is refresh on Windows, and a slip
+    // would copy files. Without a split these keys fall through to other handlers.
     command!(
         files "copy_to_peer",
         LIST,
@@ -770,23 +846,6 @@ pub(crate) fn assignable(key: &Keystroke) -> bool {
     m.control || m.alt || m.platform || function_key || deleting || key.key == "tab"
 }
 
-/// Whether `binding` is a list-only key (`Command::also`) that another command has been given in
-/// Settings: Backspace goes up in the list unless it was given to something else (#881 #891).
-fn shadowed_also(binding: &KeyBinding, overrides: &Overrides) -> bool {
-    let [key] = binding.keystrokes() else {
-        return false;
-    };
-    let chord = key.unparse(OS);
-    // Arke's own only: the user's commands have no such keys.
-    COMMANDS.iter().any(|c| {
-        c.also
-            .iter()
-            .any(|a| canonical(a).as_deref() == Some(chord.as_str()))
-            && binding.action().partial_eq(&*c.action())
-            && holder(&chord, c.id, overrides).is_some()
-    })
-}
-
 /// [`assignable`], and for a command that works in every program also a key the system can
 /// register for it: with Control, Alt or Win, so it doesn't take a key from every text box.
 pub(crate) fn assignable_to(command: &Command, key: &Keystroke) -> bool {
@@ -921,8 +980,8 @@ pub(crate) fn palette_order(recent: &[String]) -> Vec<&'static Command> {
 
 // --- Key map ---
 
-/// Every default binding.
-pub(crate) fn bind_defaults(cx: &mut App) {
+/// The keys that aren't a command's: they are the same whatever the user changes.
+fn bind_fixed(cx: &mut App) {
     crate::text_input::bind_keys(cx);
     crate::explorer::bind_keys(cx);
     crate::workspace::bind_keys(cx);
@@ -931,71 +990,77 @@ pub(crate) fn bind_defaults(cx: &mut App) {
 
 /// What `key` is with the right Alt where that is AltGr, which presses Ctrl as well, if it is to
 /// work there too. Only Alt+Enter does in File Explorer; AltGr with a letter types a character.
-pub(crate) fn with_alt_gr(key: &str) -> Option<&'static str> {
+fn with_alt_gr(key: &str) -> Option<&'static str> {
     (key == "alt-enter").then_some("ctrl-alt-enter")
 }
 
-/// Whether `binding` is one of the default keys of `command`, which new keys replace.
-fn replaces(command: &Command, binding: &KeyBinding) -> bool {
-    let [key] = binding.keystrokes() else {
-        return false;
-    };
-    binding.action().partial_eq(&*command.action())
-        && command
-            .keys
-            .iter()
-            .flat_map(|k| [Some(*k), with_alt_gr(k)])
-            .any(|k| k.and_then(canonical).is_some_and(|k| k == key.unparse(OS)))
-}
-
-/// The key map with `overrides` applied: bindings of changed commands are replaced.
-fn rebuild(overrides: &Overrides, cx: &mut App) {
-    cx.clear_key_bindings();
-    bind_defaults(cx);
-    if overrides.is_empty() {
+/// Adds what binds `keys` to `command` in each of `contexts`.
+fn bind(
+    command: &Command,
+    keys: &[&str],
+    contexts: &[&str],
+    bindings: &mut Vec<KeyBinding>,
+    cx: &App,
+) {
+    if keys.is_empty() {
         return;
     }
-    let changed: Vec<&Command> = all()
-        .into_iter()
-        .filter(|c| overrides.contains_key(c.id))
-        .collect();
-    let map = cx.key_bindings();
-    let kept: Vec<KeyBinding> = map
-        .borrow()
-        .bindings()
-        .filter(|b| !changed.iter().any(|c| replaces(c, b)) && !shadowed_also(b, overrides))
-        .cloned()
-        .collect();
-    let mut bindings = Vec::new();
-    for command in &changed {
-        for context in command.contexts {
-            let Ok(predicate) = KeyBindingContextPredicate::parse(context) else {
-                continue;
-            };
-            let predicate = std::rc::Rc::new(predicate);
-            let keys = keys_of(command, overrides);
-            let alt_gr = keys.iter().filter_map(|key| with_alt_gr(key));
-            for key in keys.iter().map(String::as_str).chain(alt_gr) {
-                // `load` maps keys like Shift+2 the way the keyboard produces them.
-                if let Ok(binding) = KeyBinding::load(
-                    key,
-                    command.action(),
-                    Some(std::rc::Rc::clone(&predicate)),
-                    false,
-                    None,
-                    cx,
-                ) {
-                    bindings.push(binding);
-                }
+    for context in contexts {
+        let Ok(predicate) = KeyBindingContextPredicate::parse(context) else {
+            continue;
+        };
+        let predicate = std::rc::Rc::new(predicate);
+        let keys = keys.iter().flat_map(|key| [Some(*key), with_alt_gr(key)]);
+        for key in keys.flatten() {
+            // `load` maps keys like Shift+2 the way the keyboard produces them (@ on Windows);
+            // `KeyBinding::new` doesn't, and such a key would never match.
+            if let Ok(binding) = KeyBinding::load(
+                key,
+                command.action(),
+                Some(std::rc::Rc::clone(&predicate)),
+                false,
+                None,
+                cx,
+            ) {
+                bindings.push(binding);
             }
         }
     }
-    {
-        let mut map = map.borrow_mut();
-        map.clear();
-        map.add_bindings(kept);
+}
+
+/// The key map with `overrides` applied: a changed command has its new keys instead of its
+/// defaults.
+fn rebuild(overrides: &Overrides, cx: &mut App) {
+    cx.clear_key_bindings();
+    // The order among these and the defaults doesn't matter: no default key is also a fixed one in
+    // the same place (`every_default_key_runs_its_command` checks it).
+    bind_fixed(cx);
+    let mut bindings = Vec::new();
+    let mut changed = Vec::new();
+    for command in all() {
+        if let Some(keys) = overrides.get(command.id) {
+            let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+            bind(command, &keys, command.contexts, &mut changed, cx);
+        } else {
+            let places = command.default_contexts;
+            bind(command, command.keys, places, &mut bindings, cx);
+        }
+        for (key, place) in command.also {
+            // Backspace goes up in the list unless it was given to something else (#881 #891).
+            if overrides.is_empty() || holder(key, command.id, overrides).is_none() {
+                bind(command, &[*key], &[*place], &mut bindings, cx);
+            }
+        }
     }
+    // Last, so a key the user chose wins over one bound in the same place.
+    bindings.append(&mut changed);
     cx.bind_keys(bindings);
+}
+
+/// The key map as it is until the user changes a shortcut, without a [`SettingsStore`].
+#[cfg(test)]
+pub(crate) fn bind_defaults(cx: &mut App) {
+    rebuild(&Overrides::new(), cx);
 }
 
 /// The shortcuts last applied, and the user's commands they were applied with.

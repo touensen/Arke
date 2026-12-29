@@ -7,23 +7,13 @@
 
 use std::time::Duration;
 
-use gpui::{Bounds, Pixels, px};
+use gpui::px;
 
+use super::click_drawn as click;
+use super::kit::bounds;
 use super::*;
 use crate::op_center::{OpCenter, TOAST_DELAY};
 use crate::shell::OpProgress;
-
-fn bounds(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
-    let selector: &'static str = selector.to_owned().leak();
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} should be drawn"))
-}
-
-fn click(cx: &mut VisualTestContext, selector: &str) {
-    let at = bounds(cx, selector).center();
-    cx.simulate_click(at, gpui::Modifiers::none());
-    cx.run_until_parked();
-}
 
 /// The running paste's progress.
 fn running(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> Arc<OpProgress> {

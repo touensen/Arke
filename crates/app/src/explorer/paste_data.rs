@@ -4,7 +4,7 @@
 
 //! Paste with no files on the clipboard (#675): a picture becomes a `.png` and text a UTF-8
 //! `.txt` in the folder shown, named after the date and time. What is made here is only the
-//! name and the bytes; the file is created like any new file (`ops.rs`).
+//! name and the bytes; the file is created like any new file (`ops/clipboard.rs`).
 
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};

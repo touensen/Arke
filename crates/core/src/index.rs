@@ -756,7 +756,7 @@ fn budget_from(free: usize, replaced: usize) -> usize {
 
 /// Memory free now: the smaller of free physical memory and what can still be committed. 0 where
 /// it can't be read.
-fn free_memory() -> usize {
+pub(crate) fn free_memory() -> usize {
     #[cfg(windows)]
     {
         use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};

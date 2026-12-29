@@ -17,15 +17,37 @@ const ITEMS: usize = 4;
 
 /// `label` without what is in quotes, usually a file's name.
 pub(crate) fn without_quoted(label: &str) -> String {
-    let closing = |open| match open {
+    between(label, quote_end, |_| "").trim().to_owned()
+}
+
+/// The same with the type of a file named there: `Add to "….zip"`. Tells the commands of a program
+/// apart that make one kind of file each (#3054).
+pub(crate) fn without_quoted_but_type(label: &str) -> String {
+    between(label, quote_end, type_of).trim().to_owned()
+}
+
+/// What ends the quote that `open` starts, of those [`without_quoted`] knows.
+const fn quote_end(open: char) -> Option<char> {
+    match open {
         '"' => Some('"'),
         '“' => Some('”'),
         // CJK corner brackets, used in localized labels on zh/ja systems.
         '「' => Some('」'),
         '『' => Some('』'),
         _ => None,
+    }
+}
+
+/// The extension of the file `name`, with its dot; empty for a name that has none, or whose end
+/// only looks like one ("Version 1.2", "Dr. Who").
+fn type_of(name: &str) -> &str {
+    let Some(dot) = name.rfind('.') else {
+        return "";
     };
-    between(label, closing).trim().to_string()
+    let letters = &name[dot + 1..];
+    let is_type = letters.chars().all(|c| c.is_ascii_alphanumeric())
+        && letters.chars().any(|c| c.is_ascii_alphabetic());
+    if is_type { &name[dot..] } else { "" }
 }
 
 /// The same for the other quotes there are. Not part of [`without_quoted`], which the commands
@@ -40,36 +62,42 @@ fn without_other_quoted(label: &str) -> String {
     };
     // `'a.txt'`, but not the apostrophe in "Don't": only one that starts a word.
     let parts: Vec<&str> = label.split(" '").collect();
-    let mut out = between(parts[0], closing);
+    let mut out = between(parts[0], closing, |_| "");
     for part in &parts[1..] {
         out.push_str(" '");
         if let Some((_, rest)) = part.rsplit_once('\'') {
             out.push(CUT);
             out.push('\'');
-            out.push_str(&between(rest, closing));
+            out.push_str(&between(rest, closing, |_| ""));
         } else {
-            out.push_str(&between(part, closing));
+            out.push_str(&between(part, closing, |_| ""));
         }
     }
     out
 }
 
 /// `label` with [`CUT`] for what is between two marks, the second of which `closing` gives for the
-/// first.
-fn between(label: &str, closing: impl Fn(char) -> Option<char>) -> String {
+/// first, and after it what `kept` has of it.
+fn between(
+    label: &str,
+    closing: impl Fn(char) -> Option<char>,
+    kept: impl Fn(&str) -> &str,
+) -> String {
     let mut out = String::with_capacity(label.len());
-    let mut until: Option<char> = None;
-    for c in label.chars() {
-        match until {
-            Some(end) if c == end => {
+    // What ends the part we are in, and where that part starts.
+    let mut inside: Option<(char, usize)> = None;
+    for (at, c) in label.char_indices() {
+        match inside {
+            Some((end, start)) if c == end => {
+                out.push_str(kept(&label[start..at]));
                 out.push(c);
-                until = None;
+                inside = None;
             }
             Some(_) => {}
             None => {
                 out.push(c);
-                until = closing(c);
-                if until.is_some() {
+                inside = closing(c).map(|end| (end, at + c.len_utf8()));
+                if inside.is_some() {
                     out.push(CUT);
                 }
             }
@@ -185,6 +213,23 @@ mod tests {
             assert_eq!(cut(label, &[]), cut_to, "{label}");
         }
         assert_eq!(without_quoted("Mark 'it'"), "Mark 'it'", "pins stay");
+    }
+
+    /// Only a file's type stays of what is in quotes, nothing of its name.
+    #[test]
+    fn the_type_of_a_quoted_file_is_kept() {
+        for (label, kept) in [
+            ("Add to \"Argus_0.8.0_x64-setup.zip\"", "Add to \"….zip\""),
+            ("添加到 “報告.7z”", "添加到 “….7z”"),
+            ("Extract to \"photos\\\"", "Extract to \"…\""),
+            ("Open \"Version 1.2\"", "Open \"…\""),
+            ("Open \"Dr. Who\"", "Open \"…\""),
+            ("Open \"ends.\"", "Open \"…\""),
+            ("Properties", "Properties"),
+        ] {
+            assert_eq!(without_quoted_but_type(label), kept, "{label}");
+            assert_eq!(without_quoted(kept), without_quoted(label), "{label}");
+        }
     }
 
     /// A long name is often shortened in a label: nothing of it stays.

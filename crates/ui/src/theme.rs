@@ -1699,6 +1699,12 @@ pub fn list_selection(focused: bool) -> Rgba {
     }
 }
 
+/// What follows the pointer while something is dragged: the overlay, lifted off the page, in the
+/// interface's font.
+pub fn lifted<E: UiFont>(element: E) -> E {
+    element.bg(overlay()).shadow(elev_float()).ui_font()
+}
+
 /// Settings cards: on the paper, slightly lighter (like Windows 11 Settings cards). Border uses `line()`.
 /// The page a text, Markdown or document preview sits on in the preview pane: a card with a hairline
 /// edge, so it reads as a sheet rather than a hole in the pane.
@@ -1708,6 +1714,19 @@ pub fn preview_sheet<E: gpui::Styled>(element: E) -> E {
         .border_1()
         .border_color(line())
         .bg(card())
+}
+
+/// A part of a rounded frame that is drawn in several, one below the other: the sides, and the
+/// top and the bottom with their corners in its `first` and `last` part.
+pub fn framed_part<E: gpui::Styled>(element: E, first: bool, last: bool) -> E {
+    let mut part = element.border_x_1().border_color(line());
+    if first {
+        part = part.border_t_1().rounded_t(r_8());
+    }
+    if last {
+        part = part.border_b_1().rounded_b(r_8());
+    }
+    part
 }
 
 /// The fill of a card (a group of settings, a panel) on the paper.

@@ -11,7 +11,7 @@
 //!
 //! The same reader finds what the photo wall needs (#289: [`summary`], the shape and the day a
 //! picture was taken) and where a camera's raw file keeps its JPEG previews (#333,
-//! [`jpeg_candidates`]). Camera raw files are TIFF files with their own signatures (Olympus `IIRO`,
+//! [`previews`]). Camera raw files are TIFF files with their own signatures (Olympus `IIRO`,
 //! Panasonic `IIU`), which are read the same way.
 
 use std::borrow::Cow;
@@ -72,6 +72,18 @@ const CAMERA_SETTINGS: u16 = 0x2020;
 /// Where, and how long, the preview JPEG is, in those camera settings.
 const PREVIEW_IMAGE_START: u16 = 0x0101;
 const PREVIEW_IMAGE_LENGTH: u16 = 0x0102;
+/// What a directory's picture is: bit 0 marks a small copy of another one in the file.
+const SUBFILE_TYPE: u16 = 0x00FE;
+const BITS_PER_SAMPLE: u16 = 0x0102;
+/// How the numbers of a pixel are colours: 2 is red, green and blue.
+const PHOTOMETRIC: u16 = 0x0106;
+const SAMPLES_PER_PIXEL: u16 = 0x0115;
+/// Whether a pixel's numbers lie side by side (1) or each colour apart.
+const PLANAR: u16 = 0x011C;
+/// What the program that made a DNG keeps for itself: Adobe's keeps the camera's maker note.
+const DNG_PRIVATE: u16 = 0xC634;
+/// A Nikon maker note's preview directory.
+const NIKON_PREVIEW: u16 = 0x0011;
 /// How many directories a file's chain and sub-directories are followed through at most.
 const MAX_IFDS: usize = 16;
 
@@ -381,12 +393,12 @@ pub fn summary(raw: &[u8]) -> Option<Summary> {
 /// bounded read, so a file whose directories or maker note lie far into it (a DNG that carries
 /// the camera's maker data) is seen whole. Which candidate is a viewable preview (not the raw data
 /// in a lossless JPEG) is for the caller to check.
-pub fn jpeg_candidates<R: Read + Seek + ?Sized>(
-    r: &mut R,
-    head: &[u8],
-    len: u64,
-) -> Vec<(u64, u64)> {
-    let mut out = Vec::new();
+///
+/// A DNG converted from another raw file may have none of those (#2980): its preview is then an
+/// uncompressed picture in a directory, and a Nikon's own JPEG lies in the maker note the
+/// converter kept.
+pub fn previews<R: Read + Seek + ?Sized>(r: &mut R, head: &[u8], len: u64) -> Previews {
+    let mut out = Previews::default();
     let Some(tiff) = Tiff::open(head).filter(|_| !head.starts_with(b"Exif\0\0")) else {
         return out;
     };
@@ -408,7 +420,9 @@ pub fn jpeg_candidates<R: Read + Seek + ?Sized>(
         let Some(dir) = walk.dir(frame, at) else {
             continue;
         };
-        walk.jpeg_fields(&dir, &mut out);
+        walk.jpeg_fields(&dir, &mut out.jpegs);
+        out.jpegs.extend(walk.kept_nikon_preview(&dir));
+        out.plain.extend(walk.plain_picture(&dir));
         // The maker note lives in the Exif directory.
         if let Some(exif_at) = walk.pointer(&dir, EXIF_IFD)
             && !seen.contains(&exif_at)
@@ -418,13 +432,33 @@ pub fn jpeg_candidates<R: Read + Seek + ?Sized>(
             if let Some(exif) = walk.dir(frame, exif_at)
                 && let Some(found) = walk.maker_note_preview(&exif)
             {
-                out.push(found);
+                out.jpegs.push(found);
             }
         }
         queue.extend(walk.sub_ifds(&dir));
         queue.extend(dir.next);
     }
     out
+}
+
+/// The pictures a raw file's directories name ([`previews`]).
+#[derive(Debug, Default)]
+pub struct Previews {
+    /// Where JPEGs may be: (offset, length) in the file.
+    pub jpegs: Vec<(u64, u64)>,
+    /// Small copies stored uncompressed.
+    pub plain: Vec<PlainPicture>,
+}
+
+/// A small copy of the photo stored uncompressed: red, green and blue, a byte each, row by row.
+#[derive(Debug)]
+pub struct PlainPicture {
+    /// In pixels.
+    pub width: u32,
+    /// In pixels.
+    pub height: u32,
+    /// Its rows in order, in pieces: (offset, length) in the file.
+    pub strips: Vec<(u64, u64)>,
 }
 
 /// Where offsets inside a directory count from, and its byte order.
@@ -635,6 +669,112 @@ impl<'a, R: Read + Seek + ?Sized> Walk<'a, R> {
         if let Some(e) = dir.get(JPG_FROM_RAW).filter(|e| e.kind == 7 && e.count > 4) {
             out.push((e.value, u64::from(e.count)));
         }
+    }
+
+    /// The numbers of `dir`'s entry `tag`, a list of at most `most`; empty when it isn't one.
+    fn list(&mut self, dir: &Dir, tag: u16, most: u32) -> Vec<u64> {
+        let Some(e) = dir.get(tag).filter(|e| e.count <= most) else {
+            return Vec::new();
+        };
+        let width: usize = match e.kind {
+            3 => 2,
+            4 => 4,
+            _ => return Vec::new(),
+        };
+        let n = usize::try_from(e.count).unwrap_or(0);
+        let buf: Cow<'_, [u8]> = if e.inline {
+            Cow::Borrowed(&e.raw[..])
+        } else if let Some(b) = self.bytes(e.value, n as u64 * width as u64) {
+            b
+        } else {
+            return Vec::new();
+        };
+        (0..n)
+            .filter_map(|i| {
+                if width == 2 {
+                    read16(&buf, i * width, dir.frame.little).map(u64::from)
+                } else {
+                    read32(&buf, i * width, dir.frame.little).map(u64::from)
+                }
+            })
+            .collect()
+    }
+
+    /// The uncompressed small copy of the photo `dir` describes, if that is what it describes.
+    fn plain_picture(&mut self, dir: &Dir) -> Option<PlainPicture> {
+        let is = |found: Option<u64>, wanted: u64| found == Some(wanted);
+        let small_copy = self.tag(dir, SUBFILE_TYPE)? & 1 == 1;
+        let rgb = is(self.tag(dir, COMPRESSION), 1)
+            && is(self.tag(dir, PHOTOMETRIC), 2)
+            && is(self.tag(dir, SAMPLES_PER_PIXEL), 3)
+            && self.list(dir, BITS_PER_SAMPLE, 3) == [8, 8, 8]
+            // Left out, the three lie side by side too.
+            && self.tag(dir, PLANAR).is_none_or(|v| v == 1);
+        if !small_copy || !rgb {
+            return None;
+        }
+        let width = u32::try_from(self.tag(dir, IMAGE_WIDTH)?).ok()?;
+        let height = u32::try_from(self.tag(dir, IMAGE_LENGTH)?).ok()?;
+        // A strip is a row at least.
+        let offsets = self.list(dir, STRIP_OFFSETS, height);
+        let lengths = self.list(dir, STRIP_BYTE_COUNTS, height);
+        if offsets.is_empty() || offsets.len() != lengths.len() {
+            return None;
+        }
+        let strips = offsets
+            .into_iter()
+            .map(|at| dir.frame.base.checked_add(at))
+            .zip(lengths)
+            .map(|(at, len)| Some((at?, len)))
+            .collect::<Option<_>>()?;
+        Some(PlainPicture {
+            width,
+            height,
+            strips,
+        })
+    }
+
+    /// The preview a Nikon maker note names, in a DNG that keeps the note as its converter stored
+    /// it: the private data's `MakN` record.
+    fn kept_nikon_preview(&mut self, dir: &Dir) -> Option<(u64, u64)> {
+        let data = dir.get(DNG_PRIVATE).filter(|e| e.kind == 1 && !e.inline)?;
+        let end = data.value.checked_add(u64::from(data.count))?;
+        // `Adobe\0`, then records: a name, a big-endian length, and as much data.
+        if *self.bytes(data.value, 6)? != *b"Adobe\0" {
+            return None;
+        }
+        let mut at = data.value + 6;
+        let mut note = None;
+        for _ in 0..MAX_IFDS {
+            let record = self.bytes(at, 8).filter(|_| at + 8 <= end)?;
+            // The note's byte order and where it was in the camera's file come before it.
+            if record.starts_with(b"MakN") {
+                note = Some(at + 8 + 6);
+                break;
+            }
+            let length = u64::from(read32(&record, 4, false)?);
+            // Records start at even places.
+            at = at.checked_add(8 + length + length % 2)?;
+        }
+        let note = note?;
+        // `Nikon\0` and a version, then a TIFF block of its own.
+        let base = note + 10;
+        let header = self.bytes(note, 18)?;
+        let little = match header.get(10..14)? {
+            b"II*\0" => true,
+            b"MM\0*" => false,
+            _ => return None,
+        };
+        if !header.starts_with(b"Nikon\0") {
+            return None;
+        }
+        let frame = Frame { base, little };
+        let first = base.checked_add(u64::from(read32(&header, 14, little)?))?;
+        let maker = self.dir(frame, first)?;
+        let preview_at = self.pointer(&maker, NIKON_PREVIEW)?;
+        let preview = self.dir(frame, preview_at)?;
+        let offset = self.pointer(&preview, JPEG_OFFSET)?;
+        Some((offset, self.tag(&preview, JPEG_LENGTH)?))
     }
 
     /// The preview an Olympus or OM System maker note (the Exif directory's `MakerNote`) names in
@@ -850,7 +990,8 @@ mod tests {
         assert!(Tiff::open(b"IIU\0\x08\0\0\0").is_some());
         let nothing = b"nothing";
         let mut file = std::io::Cursor::new(&nothing[..]);
-        assert!(jpeg_candidates(&mut file, nothing, nothing.len() as u64).is_empty());
+        let found = previews(&mut file, nothing, nothing.len() as u64);
+        assert!(found.jpegs.is_empty() && found.plain.is_empty());
     }
 
     /// A TIFF block (with the `Exif\0\0` prefix) whose IFD0 holds one orientation field and whose

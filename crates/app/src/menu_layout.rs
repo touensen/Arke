@@ -29,7 +29,7 @@
 //!
 //! Rows can be put into submenus of the user's own (#218): `group:<id>:<name>` begins one, `/group`
 //! ends it, and what is between them is in it. They aren't nested, and what must always be shown
-//! ([`CORE`]), the icon row's buttons and "More options" are never in one ([`Token::goes_inside`]):
+//! ([`is_core`]), the icon row's buttons and "More options" are never in one ([`Token::goes_inside`]):
 //! [`resolve`] ends a submenu before such a token. A menu that has none of a submenu's rows
 //! doesn't have the submenu. A version that knows none of this has the rows in the same order
 //! without the submenus.
@@ -45,7 +45,9 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-/// Arke's own entries: each is a row of the menus (or a few rows that go together). No menu as
+use crate::menu_entries::{ENTRY_DEFS, entry_def, is_core};
+
+/// The keys of Arke's own entries (`menu_entries.rs`): each is a row of the menus (or a few rows that go together). No menu as
 /// built has rows of one in two places, which a layout couldn't draw: `extract` is "Extract to"
 /// and "Extract here" (`archive` is "Compress"), `panes` copying and moving to the other pane,
 /// `target` a link's target and a file's location. Every other row is an entry of its own, so
@@ -53,92 +55,24 @@ use std::rc::Rc;
 /// whole-PC search", `paste` and `undo` (Redo too) the rows of the folder's menu and the empty
 /// space's, which have them in other places, and `move_place` to `secure` and `remove_recent` the
 /// rows only a place's menu in the sidebar or on Home has.
-pub(crate) const ENTRIES: [&str; 47] = [
-    "open",
-    "open_as_folder",
-    "new_tab",
-    "new_folder",
-    "new",
-    "paste",
-    "paste_shortcut",
-    "undo",
-    "view",
-    "search_folder",
-    "pin",
-    "move_place",
-    "move_group",
-    "rename_place",
-    "hide_place",
-    "disconnect",
-    "eject",
-    "format",
-    "cleanup",
-    "search_network",
-    "forget",
-    "secure",
-    "terminal",
-    "extract",
-    "archive",
-    "set_background",
-    "import_settings",
-    "move_new_folder",
-    "panes",
-    "new_window",
-    "open_split",
-    "paste_into",
-    "target",
-    "open_with",
-    "tags",
-    "shelf",
-    "cloud",
-    "copy_path",
-    "relative_path",
-    "reveal",
-    "properties",
-    "more_options",
-    "remove_recent",
-    "cut",
-    "copy",
-    "rename",
-    "delete",
-];
+pub(crate) const ENTRIES: [&str; ENTRY_DEFS.len()] = {
+    let mut keys = [""; ENTRY_DEFS.len()];
+    let mut ix = 0;
+    while ix < keys.len() {
+        keys[ix] = ENTRY_DEFS[ix].key;
+        ix += 1;
+    }
+    keys
+};
 
 /// The entries that are buttons of the icon row as built, and can be rows instead. While the row has
 /// no other, its buttons have their names under them ([`Plan::names_buttons`]).
 pub(crate) const BUTTONS: [&str; 4] = ["cut", "copy", "rename", "delete"];
 
-/// The entries that are rows only: submenus, rows without an icon, and those of several rows that
-/// go together, which are no one button.
-const ROWS_ONLY: [&str; 20] = [
-    "new",
-    "view",
-    "move_place",
-    "move_group",
-    "rename_place",
-    "hide_place",
-    "disconnect",
-    "eject",
-    "format",
-    "cleanup",
-    "forget",
-    "secure",
-    "extract",
-    "panes",
-    "target",
-    "open_with",
-    "tags",
-    "cloud",
-    "more_options",
-    "remove_recent",
-];
-
 /// Whether the entry `key` can be a button of the icon row (#2350): one click, with an icon.
 pub(crate) fn can_be_button(key: &str) -> bool {
-    !is_submenu_key(key) && !ROWS_ONLY.contains(&key)
+    !is_submenu_key(key) && !entry_def(key).is_some_and(|def| def.row_only)
 }
-
-/// Entries that can be moved but not turned off.
-pub(crate) const CORE: [&str; 6] = ["open", "new", "cut", "copy", "rename", "delete"];
 
 /// A line between rows.
 pub(crate) const LINE: &str = "-";
@@ -360,7 +294,7 @@ impl Token {
     /// itself.
     pub(crate) fn goes_inside(&self) -> bool {
         match self {
-            Self::Entry(key) => !CORE.contains(key) && *key != "more_options",
+            Self::Entry(key) => !is_core(key) && *key != "more_options",
             Self::Pin(_) | Self::Line => true,
             Self::Icon(_) | Self::Submenu { .. } | Self::End => false,
         }

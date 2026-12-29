@@ -5,15 +5,12 @@
 //! GPUI tests: a tab keeps its search (#1174): after a restart, in a saved workspace and when a
 //! closed tab is reopened. It runs once the tab is shown, never before.
 
+use super::kit::p;
 use super::tabs::save_workspace;
 use super::*;
 use crate::explorer::scope::Scope;
 use crate::saved_workspaces::WorkspaceStore;
 use crate::settings::{Session, SessionSearch, SessionTab, SettingsStore};
-
-fn p(path: &str) -> PathBuf {
-    PathBuf::from(path)
-}
 
 /// `C:\a` with a report further down, `C:\b` with a picture, `C:\c` with a note at each level.
 fn fake_fs() -> Arc<FakeFs> {

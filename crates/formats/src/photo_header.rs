@@ -117,6 +117,14 @@ pub fn read<R: Read + Seek + ?Sized>(r: &mut R) -> Option<PhotoHeader> {
     }
 }
 
+/// Whether the JPEG XL picture `r` holds has an alpha channel (#3014); `None` for another file or
+/// one that doesn't say so at its start.
+pub fn jxl_has_alpha<R: Read + Seek + ?Sized>(r: &mut R) -> Option<bool> {
+    let len = r.seek(SeekFrom::End(0)).ok()?;
+    let first = read_at(r, 0, 96, len)?;
+    crate::jxl::has_alpha(r, &first, len)
+}
+
 /// Up to `n` bytes at `at` (fewer at the end of the file); `None` when reading fails.
 pub(crate) fn read_at<R: Read + Seek + ?Sized>(
     r: &mut R,

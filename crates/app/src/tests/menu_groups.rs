@@ -364,6 +364,75 @@ fn a_group_opens_for_a_click_and_for_a_drag_held_over_it(cx: &mut TestAppContext
     );
 }
 
+/// A click on the row of the open group closes it, the menu and the box staying where they are, and
+/// one more opens it again. While it is closed its keys are still there, "Add separator" puts none
+/// into it, and a drag held over it opens it. A screen reader closes and opens it too, the keyboard
+/// going to its row, and so does Left there.
+#[gpui::test]
+fn a_group_closes_for_a_second_click(cx: &mut TestAppContext) {
+    const GROUP: &str = "menu-editor entry group:1";
+    let cx = page_with_group(cx);
+    let places = |cx: &mut VisualTestContext| {
+        ["menu-editor-menu", "menu-editor-hidden", GROUP].map(|part| drawn(cx, part))
+    };
+    let open = |cx: &mut VisualTestContext| {
+        refresh(cx);
+        let is_open = cx.debug_bounds("menu-editor-group").is_some();
+        assert_eq!(
+            cx.debug_bounds("menu-editor-group-tools").is_some(),
+            is_open
+        );
+        let name = row_text("Tools", inside(&settings(cx), "group:1").len());
+        let told = screen::Screen::read(cx).named(&name).expanded();
+        assert_eq!(told, Some(is_open));
+        is_open
+    };
+    let at_first = places(cx);
+    assert!(open(cx), "from the start");
+    on_row(cx, GROUP);
+    assert!(!open(cx), "closed by a click");
+    assert_eq!(places(cx), at_first);
+    on_row(cx, GROUP);
+    assert!(open(cx), "and opened by the next");
+    assert_eq!(places(cx), at_first);
+
+    // Closed from inside it.
+    cx.simulate_keystrokes("right");
+    assert_eq!(reads(cx), Some(t!("menu.add_to_shelf").into_owned()));
+    screen::collapse(cx, &row_text("Tools", 2));
+    assert!(!open(cx));
+    assert_eq!(reads(cx), Some(row_text("Tools", 2)));
+    screen::expand(cx, &row_text("Tools", 2));
+    assert!(open(cx));
+    cx.simulate_keystrokes("left");
+    assert!(!open(cx));
+    let add = drawn(cx, "menu-editor-add-line");
+    cx.simulate_click(add.center(), Modifiers::none());
+    refresh(cx);
+    assert_eq!(inside(&settings(cx), "group:1"), ["shelf", "copy_path"]);
+
+    // The next row put into it opens it.
+    on_row(cx, "menu-editor entry pin");
+    cx.simulate_keystrokes("alt-right");
+    assert!(open(cx));
+    assert_eq!(
+        inside(&settings(cx), "group:1"),
+        ["shelf", "copy_path", "pin"]
+    );
+    on_row(cx, GROUP);
+    assert!(!open(cx));
+    let (from, to) = (drawn(cx, "menu-editor entry open_with"), drawn(cx, GROUP));
+    cx.simulate_mouse_down(from.center(), MouseButton::Left, Modifiers::none());
+    for at in [from.center() + point(px(8.), px(2.)), to.center()] {
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+        refresh(cx);
+    }
+    assert!(!open(cx));
+    cx.executor().advance_clock(crate::spring::SPRING_DELAY);
+    assert!(open(cx), "held over it");
+    cx.simulate_mouse_up(to.center(), MouseButton::Left, Modifiers::none());
+}
+
 /// The keyboard alone: Right goes into a group, the arrows along it, Alt with them moves the row,
 /// Left goes back; Alt+Right puts a row into the group and Alt+Left takes it out, the keyboard
 /// staying on it. A screen reader reads the group with how much is in it, whether it is open, and
@@ -377,6 +446,8 @@ fn groups_are_used_from_the_keyboard(cx: &mut TestAppContext) {
         t!("sidebar.add_favorite").into_owned(),
         t!("menu.open").into_owned(),
     );
+    // Closed, and open again.
+    on_row(cx, "menu-editor entry group:1");
     on_row(cx, "menu-editor entry group:1");
     assert_eq!(reads(cx), Some(row_text("Tools", 2)));
     let screen = screen::Screen::read(cx);
@@ -542,6 +613,8 @@ fn tab_goes_through_the_group_and_a_separator_goes_into_it(cx: &mut TestAppConte
 #[gpui::test]
 fn a_group_is_taken_apart_and_hidden_whole(cx: &mut TestAppContext) {
     let cx = page_with_group(cx);
+    // Closed, and open again.
+    on_row(cx, "menu-editor entry group:1");
     on_row(cx, "menu-editor entry group:1");
     cx.simulate_keystrokes("space");
     refresh(cx);

@@ -9,7 +9,6 @@
 use std::borrow::Cow;
 
 use gpui::{AnyElement, ClickEvent, Context, Entity, Focusable as _, Window, prelude::*};
-use rust_i18n::t;
 
 use super::rows::{
     card, choice, command_field, set, sub_row, sub_row_with, switch, text_button, two_controls,

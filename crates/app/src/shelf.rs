@@ -400,14 +400,13 @@ impl ShelfStore {
             return;
         }
         let paths: Vec<PathBuf> = self.shelf.items.iter().map(|i| i.path.clone()).collect();
-        let (tx, rx) = flume::bounded(1);
-        crate::explorer::spawn_thread("shelf-check", move || {
+        let looked = crate::ask::on_thread("shelf-check", move || {
             // The keys are made here too: they are string work, which the UI thread has no need
             // to do for every item (#1648).
-            let _ = tx.send(look_for(paths, &*fs));
+            look_for(paths, &*fs)
         });
         self.check_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(found) = rx.recv_async().await else {
+            let Some(found) = looked.await else {
                 return;
             };
             let _ = this.update(cx, |store, cx| {

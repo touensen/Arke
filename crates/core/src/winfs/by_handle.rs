@@ -21,7 +21,8 @@ use windows::Win32::Foundation::ERROR_NO_MORE_FILES;
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_INFO_BY_HANDLE_CLASS, FILE_LIST_DIRECTORY,
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileFullDirectoryInfo,
-    FileFullDirectoryRestartInfo, GetFileInformationByHandleEx, OPEN_EXISTING,
+    FileFullDirectoryRestartInfo, GetFileInformationByHandleEx, GetVolumeInformationByHandleW,
+    OPEN_EXISTING,
 };
 use windows::core::PCWSTR;
 
@@ -39,6 +40,8 @@ const CONVERTERS_FROM: usize = 4;
 const CONVERTERS: usize = 2;
 /// Most buffers on their way through the converters at once (half a megabyte).
 const AHEAD: usize = 8;
+/// `FILE_SUPPORTS_SPARSE_FILES`: the file system can store less for a file than its size.
+const FILE_SUPPORTS_SPARSE_FILES: u32 = 0x40;
 /// A read this long came from the disk, not from memory.
 const SLOW_READ: Duration = Duration::from_millis(5);
 
@@ -51,6 +54,9 @@ mod full {
     pub(super) const MODIFIED: usize = 24;
     pub(super) const CHANGED: usize = 32;
     pub(super) const SIZE: usize = 40;
+    /// What is stored for the file, in whole clusters. 0 for a file Windows compressed itself:
+    /// its data is in a stream of its own.
+    pub(super) const STORED: usize = 48;
     pub(super) const ATTRIBUTES: usize = 56;
     pub(super) const NAME_LENGTH: usize = 60;
     /// The size of the extended attributes, or the reparse tag of a reparse point.
@@ -107,6 +113,7 @@ pub(super) fn open(dir: &Path, pattern: &[u16]) -> Option<io::Result<HandleEntri
     let batch = buffer.entries(&mut text)?.into_iter();
     Some(Ok(HandleEntries {
         dir: Some(handle),
+        stores_less: None,
         spare: vec![buffer],
         batch,
         text,
@@ -135,6 +142,8 @@ fn on_a_drive(dir: &Path) -> bool {
 pub(super) struct HandleEntries {
     /// `None` once everything is read (or a read failed).
     dir: Option<Handle>,
+    /// What [`Self::stores_less`] found.
+    stores_less: Option<bool>,
     /// Buffers not in use.
     spare: Vec<Buffer>,
     /// Converted, not handed out yet.
@@ -184,11 +193,11 @@ impl HandleEntries {
             match buffer.fill(dir, FileFullDirectoryInfo) {
                 Ok(true) => {}
                 Ok(false) => {
-                    self.dir = None;
+                    self.finish();
                     continue;
                 }
                 Err(err) => {
-                    self.dir = None;
+                    self.finish();
                     self.failed = Some(err.into());
                     continue;
                 }
@@ -206,6 +215,30 @@ impl HandleEntries {
                 return Some(entries.ok_or_else(|| self.give_up()));
             }
         }
+    }
+
+    /// Whether this folder's file system can store less for a file than its size. The driver of a
+    /// virtual drive that can't may say nothing is stored for any file. Asked at the first file
+    /// it matters for, so most folders never ask.
+    fn stores_less(&mut self) -> bool {
+        let dir = self.dir.as_ref();
+        *self.stores_less.get_or_insert_with(|| {
+            let mut flags = 0u32;
+            // SAFETY: `dir` is an open folder; `flags` is valid for the call.
+            dir.is_some_and(|dir| unsafe {
+                GetVolumeInformationByHandleW(*dir.0, None, None, None, Some(&raw mut flags), None)
+                    .is_ok()
+            }) && flags & FILE_SUPPORTS_SPARSE_FILES != 0
+        })
+    }
+
+    /// Closes the folder: there is no more to read in it. What the converters still have may need
+    /// [`Self::stores_less`], which can't be asked after this.
+    fn finish(&mut self) {
+        if !self.waiting.is_empty() {
+            self.stores_less();
+        }
+        self.dir = None;
     }
 
     /// Ends the listing: the file system answered with something that isn't a list of records.
@@ -278,7 +311,8 @@ impl Iterator for HandleEntries {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            if let Some(entry) = self.batch.next() {
+            if let Some(mut entry) = self.batch.next() {
+                entry.packed = entry.packed && self.stores_less();
                 return Some(Ok(entry));
             }
             match self.next_batch()? {
@@ -344,11 +378,13 @@ impl Buffer {
             // In units: records and the name in them start at even bytes.
             let start = at / 2 + full::NAME / 2;
             let len = u32_at(head, full::NAME_LENGTH)? as usize / 2;
+            let size = u64_at(head, full::SIZE)?;
             let listed = Listed {
                 name: units.get(start..start + len)?,
                 attributes: u32_at(head, full::ATTRIBUTES)?,
                 reparse_tag: u32_at(head, full::REPARSE_TAG)?,
-                size: u64_at(head, full::SIZE)?,
+                size,
+                packed: u64_at(head, full::STORED)? < size,
                 modified: u64_at(head, full::MODIFIED)?,
                 created: u64_at(head, full::CREATED)?,
                 changed: u64_at(head, full::CHANGED)?,
@@ -411,6 +447,7 @@ mod tests {
             put(full::MODIFIED, &MODIFIED.to_le_bytes());
             put(full::CHANGED, &CHANGED.to_le_bytes());
             put(full::SIZE, &size.to_le_bytes());
+            put(full::STORED, &size.to_le_bytes());
             put(full::ATTRIBUTES, &attributes.to_le_bytes());
             put(full::NAME_LENGTH, &(name.len() as u32).to_le_bytes());
             put(full::REPARSE_TAG, &tag.to_le_bytes());
@@ -441,6 +478,7 @@ mod tests {
         assert_eq!(offset_of!(Info, LastWriteTime), full::MODIFIED);
         assert_eq!(offset_of!(Info, ChangeTime), full::CHANGED);
         assert_eq!(offset_of!(Info, EndOfFile), full::SIZE);
+        assert_eq!(offset_of!(Info, AllocationSize), full::STORED);
         assert_eq!(offset_of!(Info, FileAttributes), full::ATTRIBUTES);
         assert_eq!(offset_of!(Info, FileNameLength), full::NAME_LENGTH);
         assert_eq!(offset_of!(Info, EaSize), full::REPARSE_TAG);
@@ -550,6 +588,7 @@ mod tests {
     fn a_listing_that_breaks_off_says_so() {
         let broken = |waiting: VecDeque<flume::Receiver<Converted>>| HandleEntries {
             dir: None,
+            stores_less: None,
             spare: Vec::new(),
             batch: Vec::new().into_iter(),
             text: Vec::new(),

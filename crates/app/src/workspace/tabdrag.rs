@@ -27,7 +27,6 @@ use gpui::{
     AnyElement, App, Bounds, Context, DragMoveEvent, IntoElement, Pixels, Point, Styled, Window,
     div, prelude::*, svg,
 };
-use rust_i18n::t;
 
 use crate::assets::Icon;
 use crate::explorer::DropPlace;

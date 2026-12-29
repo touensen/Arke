@@ -32,7 +32,6 @@ use gpui::{
     KeyBinding, Pixels, ScrollHandle, SharedString, Subscription, UniformListScrollHandle,
     WeakEntity, Window, actions, div, point, prelude::*, px, svg,
 };
-use rust_i18n::t;
 
 use super::Workspace;
 use crate::a11y::A11yExt as _;
@@ -65,6 +64,8 @@ mod tabs_sidebar;
 mod tiles;
 
 use registry::{PAGES, PageDef};
+
+pub(in crate::workspace) use registry::report_summary;
 
 pub(crate) use rows::flyout_switch;
 // The About page's removal card is the only user outside; it is Windows-only.
@@ -99,7 +100,6 @@ fn page_max_w() -> gpui::Pixels {
 
 pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("ctrl-,", OpenSettings, Some("Workspace")),
         KeyBinding::new("escape", CloseSettings, Some("SettingsPage")),
         KeyBinding::new("up", DropdownUp, Some("SettingsPage")),
         KeyBinding::new("down", DropdownDown, Some("SettingsPage")),
@@ -977,13 +977,11 @@ impl SettingsPanel {
         self.font_weights = (family.clone(), Rc::default());
         let shell = Arc::clone(&self.shell);
         let locale = rust_i18n::locale().to_string();
-        let (tx, rx) = flume::bounded(1);
         let asked = family.clone();
-        crate::explorer::spawn_thread("font-weights", move || {
-            let _ = tx.send(shell.font_weights(&asked, &locale));
-        });
+        let weights =
+            crate::ask::on_thread("font-weights", move || shell.font_weights(&asked, &locale));
         cx.spawn(async move |this, cx| {
-            let Ok(weights) = rx.recv_async().await else {
+            let Some(weights) = weights.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {

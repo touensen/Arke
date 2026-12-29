@@ -467,6 +467,37 @@ pub fn is_unconnected(root: &Path) -> bool {
     unavailable_drive(root).is_some()
 }
 
+/// Whether Windows has the connection of the mapped drive `root` (`Z:\`) down as lost. It has that
+/// too of one it closed itself for not being used, which the next access opens again: only a drive
+/// that also didn't answer is out of reach. From Windows' own record, for its own file sharing;
+/// false for the drives of other network clients. No network access.
+pub fn is_connection_lost(root: &Path) -> bool {
+    use windows::Win32::NetworkManagement::NetManagement::{
+        NetApiBufferFree, NetUseGetInfo, USE_INFO_1, USE_OK,
+    };
+    const NERR_SUCCESS: u32 = 0;
+    let Some((letter, _)) = drive_letter(root) else {
+        return false;
+    };
+    // Both functions are in netapi32.dll, which a stripped Windows can lack.
+    if !crate::windows::dll::system_dll("netapi32.dll") {
+        return false;
+    }
+    let name = wide(format!("{letter}:"));
+    let mut buf: *mut u8 = std::ptr::null_mut();
+    // SAFETY: name is NUL-terminated and outlives the call; buf is a valid out pointer.
+    let status =
+        unsafe { NetUseGetInfo(PCWSTR::null(), PCWSTR(name.as_ptr()), 1, Some(&raw mut buf)) };
+    if status != NERR_SUCCESS || buf.is_null() {
+        return false;
+    }
+    // SAFETY: the call succeeded, so buf holds a USE_INFO_1, which has no invalid values.
+    let state = unsafe { buf.cast::<USE_INFO_1>().read_unaligned() }.ui1_status;
+    // SAFETY: buf was allocated by NetUseGetInfo and is not used after this.
+    unsafe { NetApiBufferFree(Some(buf.cast())) };
+    state != USE_OK
+}
+
 /// The drive letter of `path` if it's on a mapped drive Windows remembers but hasn't connected:
 /// after a restart, a mapped drive stays "unavailable" until something reconnects it (File
 /// Explorer does when it's opened). No network access.

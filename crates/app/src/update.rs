@@ -24,7 +24,6 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use gpui::{App, Global};
-use rust_i18n::t;
 use sha2::{Digest, Sha256};
 
 use crate::build_info::{self, Channel};
@@ -1370,13 +1369,10 @@ pub(crate) fn start_check(channel: Channel, cx: &mut App) {
         return;
     }
     UpdateState::set(cx, UpdateState::Checking);
-    let (tx, rx) = flume::bounded(1);
     let host = crate::update_quiet::host(cx);
-    crate::explorer::spawn_thread("update-check", move || {
-        let _ = tx.send(host.check(channel));
-    });
+    let asked = crate::ask::on_thread("update-check", move || host.check(channel));
     cx.spawn(async move |cx| {
-        let Ok(result) = rx.recv_async().await else {
+        let Some(result) = asked.await else {
             return;
         };
         cx.update(|cx| checked(channel, result, cx));
@@ -1623,16 +1619,14 @@ fn run_setup(exe: &Path, cx: &mut App) {
     let per_user = crate::update_quiet::RealHost.installs_silently();
     let exe = exe.to_path_buf();
     // Checking reads the whole installer: not on the UI thread.
-    let (tx, rx) = flume::bounded(1);
-    crate::explorer::spawn_thread("update-setup-start", move || {
-        let started = check_download(&exe).and_then(|checked| {
+    let starting = crate::ask::on_thread("update-setup-start", move || {
+        check_download(&exe).and_then(|checked| {
             let child = setup_command(&exe, per_user).arg(SETUP_LAUNCH).spawn()?;
             Ok((child, checked))
-        });
-        let _ = tx.send(started);
+        })
     });
     cx.spawn(async move |cx| {
-        let Ok(started) = rx.recv_async().await else {
+        let Some(started) = starting.await else {
             return;
         };
         cx.update(|cx| match started {
@@ -1930,13 +1924,12 @@ pub(crate) fn landed_while_resident(cx: &mut App) {
     let Some(exe) = crate::platform::sys::replaced_program() else {
         return;
     };
-    let (tx, rx) = flume::bounded(1);
-    crate::explorer::spawn_thread("update-replaced", move || {
+    let asked = crate::ask::on_thread("update-replaced", move || {
         let version = program_version(&exe);
-        let _ = tx.send((exe, version));
+        (exe, version)
     });
     cx.spawn(async move |cx| {
-        let Ok((exe, version)) = rx.recv_async().await else {
+        let Some((exe, version)) = asked.await else {
             return;
         };
         cx.update(|cx| {

@@ -529,16 +529,10 @@ fn folders_open_and_lead_back_out(cx: &mut TestAppContext) {
 
 /// Waits until a tab behind or in front shows `place`.
 fn wait_tab(ws: &Entity<Workspace>, cx: &mut VisualTestContext, what: &str, place: &str) {
-    let deadline = Instant::now() + Duration::from_secs(20);
     let place = Some(PathBuf::from(place));
-    loop {
-        cx.run_until_parked();
-        if ws.update(cx, |ws, cx| tab_paths(ws, cx)).contains(&place) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, what, |cx| {
+        ws.update(cx, |ws, cx| tab_paths(ws, cx)).contains(&place)
+    });
 }
 
 /// Enter, Open and a path typed go into an archive the system shows as a folder itself, and hand
@@ -632,12 +626,9 @@ fn archives_open_in_tabs_and_the_other_pane(cx: &mut TestAppContext) {
 
     click_drawn(cx, "name:pack.zip");
     cx.dispatch_action(crate::explorer::OpenInSplit);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while ws.update(cx, |ws, _| ws.pane_views().len()) < 2 {
-        assert!(Instant::now() < deadline, "no second pane");
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, "no second pane", |cx| {
+        ws.update(cx, |ws, _| ws.pane_views().len()) >= 2
+    });
     let panes = ws.update(cx, |ws, _| ws.pane_views());
     let pane = panes.iter().find(|pane| **pane != view).unwrap();
     wait_until(cx, pane, "in the other pane", loaded(ROOTS[0]));

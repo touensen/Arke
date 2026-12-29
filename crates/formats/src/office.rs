@@ -120,6 +120,10 @@ impl<R: Read + Seek> Package<R> {
         if len > MAX_FILE {
             return Err(OfficeError::TooLarge);
         }
+        Self::open_any_size(reader)
+    }
+
+    fn open_any_size(mut reader: R) -> Result<Self, OfficeError> {
         reader.seek(SeekFrom::Start(0))?;
         let mut magic = [0_u8; 8];
         let mut got = 0;
@@ -2712,9 +2716,10 @@ fn rel_attr(e: &BytesStart) -> Option<String> {
 
 // ───────────────────────── Text search ─────────────────────────
 
-/// Decompressed bytes a text search reads from one package, over all its parts.
+/// Decompressed bytes a quick text search reads from one package, over all its parts.
 const SEARCH_BUDGET: u64 = 64 * 1024 * 1024;
-/// Decompressed bytes a text search reads from one part.
+/// Decompressed bytes a quick text search reads from one part; any search, for one tag or run of
+/// text, which is held in memory (a cell holds 32,767 characters).
 const SEARCH_PART: u64 = 16 * 1024 * 1024;
 /// Bytes a line of text grows to before it is checked in pieces.
 const SEARCH_LINE: usize = 64 * 1024;
@@ -2768,20 +2773,47 @@ const CELL_TEXT: TextSpec = TextSpec {
     shared_index: true,
 };
 
+/// What a search of a document's text came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Searched<T> {
+    /// What the search was for.
+    Found(T),
+    /// All of the text was read, without it.
+    Nothing,
+    /// It ended before the text did, as it was told to or at the cap of a quick search.
+    Cut,
+    /// Some of the text can't be read; it isn't in the rest.
+    Broken,
+}
+
+impl<T> Searched<T> {
+    /// What was found.
+    pub fn line(self) -> Option<T> {
+        match self {
+            Self::Found(line) => Some(line),
+            Self::Nothing | Self::Cut | Self::Broken => None,
+        }
+    }
+}
+
 /// Searches the text of an Office Open XML file: a document's paragraphs and table cells (and
 /// its headers, footers and notes), a workbook's shared strings and the values of every sheet,
 /// a presentation's slides in show order. `found` gets each line until it returns `Some`;
-/// `stop` is polled while reading and ends the search with `None`.
+/// `stop` is polled while reading and ends the search.
 ///
-/// Parts are streamed, never held whole, and each part and all of them together are
-/// decompressed only up to a cap, so a zip bomb costs a bounded amount of time and memory.
+/// Parts are streamed, never held whole. A quick search decompresses each part and all of them
+/// together only up to a cap; a `whole` one reads them to their end. Either way a zip bomb costs a
+/// bounded amount of memory, and no more time than the file's own size can unpack to: parts that
+/// share their compressed bytes, which make a small file unpack without end, end the search.
 pub fn search_text<T>(
-    reader: impl Read + Seek,
+    mut reader: impl Read + Seek,
     kind: OfficeKind,
+    whole: bool,
     stop: &mut dyn FnMut() -> bool,
     found: &mut dyn FnMut(&str) -> Option<T>,
-) -> Result<Option<T>, OfficeError> {
-    let mut pkg = Package::open(reader)?;
+) -> Result<Searched<T>, OfficeError> {
+    let len = reader.seek(SeekFrom::End(0))?;
+    let mut pkg = Package::open_any_size(reader)?;
     let parts: Vec<(String, &TextSpec)> = match kind {
         OfficeKind::Document => {
             let main = pkg.main_part("word/document.xml")?;
@@ -2823,42 +2855,66 @@ pub fn search_text<T>(
             let rels = pkg.rels(&main)?;
             ids.iter()
                 .filter_map(|id| rels.iter().find(|r| r.id == *id))
-                .take(MAX_SLIDES)
                 .map(|r| (r.target.clone(), &SLIDE_TEXT))
                 .collect()
         }
     };
     let mut budget = SEARCH_BUDGET;
+    let mut broken = false;
+    let mut cut = false;
+    // The parts of a file lie one after another in it: together they take no more than it has.
+    let mut packed = 0_u64;
+    let mut read = BTreeSet::new();
     for (part, spec) in parts {
-        if budget == 0 || stop() {
-            return Ok(None);
+        if stop() || (!whole && budget == 0) {
+            return Ok(Searched::Cut);
         }
-        let Some(ix) = pkg.find(&part) else {
+        let Some(ix) = pkg.find(&part).filter(|ix| read.insert(*ix)) else {
             continue;
         };
         let Ok(file) = pkg.zip.by_index(ix) else {
+            broken = true;
             continue;
         };
+        packed = packed.saturating_add(file.compressed_size());
+        if packed > len {
+            return Ok(Searched::Broken);
+        }
         let cap = budget.min(SEARCH_PART);
         let mut limited = file.take(cap);
-        let hit = scan_text(io::BufReader::new(&mut limited), spec, stop, found);
-        budget -= cap - limited.limit();
-        if hit.is_some() {
-            return Ok(hit);
+        let searched = scan_text(&mut limited, spec, whole, stop, found);
+        let at_cap = limited.limit() == 0;
+        if !whole {
+            budget -= cap - limited.limit();
+        }
+        match searched {
+            Searched::Found(hit) => return Ok(Searched::Found(hit)),
+            Searched::Cut => return Ok(Searched::Cut),
+            // The rest is past the cap: there to be read by a search of the whole.
+            _ if at_cap && !whole => cut = true,
+            Searched::Broken => broken = true,
+            Searched::Nothing => {}
         }
     }
-    Ok(None)
+    Ok(if cut {
+        Searched::Cut
+    } else if broken {
+        Searched::Broken
+    } else {
+        Searched::Nothing
+    })
 }
 
-/// Streams one part's lines of text to `found`. A syntax error (or the budget cutting the part
-/// short) ends the part.
+/// Streams one part's lines of text to `found`. A syntax error ends the part, as does the limit
+/// of `src`: that is for all of it, or when `whole`, for each tag and run of text.
 fn scan_text<T>(
-    src: impl io::BufRead,
+    src: &mut io::Take<impl Read>,
     spec: &TextSpec,
+    whole: bool,
     stop: &mut dyn FnMut() -> bool,
     found: &mut dyn FnMut(&str) -> Option<T>,
-) -> Option<T> {
-    let mut reader = Reader::from_reader(src);
+) -> Searched<T> {
+    let mut reader = Reader::from_reader(io::BufReader::new(src));
     let mut buf = Vec::new();
     let mut line = String::new();
     // Paragraphs nest (a text box inside a paragraph): the inner one is its own line.
@@ -2867,15 +2923,22 @@ fn scan_text<T>(
     let mut skip = 0_usize;
     let mut shared_index = false;
     let mut events = 0_u32;
-    loop {
+    // Text longer than the limit: the parser takes where it ends for the end of the part.
+    let mut too_long = false;
+    let broken = loop {
         buf.clear();
+        if whole {
+            too_long |= reader.get_ref().get_ref().limit() == 0;
+            reader.get_mut().get_mut().set_limit(SEARCH_PART);
+        }
         let event = match reader.read_event_into(&mut buf) {
-            Ok(Event::Eof) | Err(_) => break,
+            Ok(Event::Eof) => break too_long,
+            Err(_) => break true,
             Ok(event) => event,
         };
         events = events.wrapping_add(1);
         if events.is_multiple_of(STOP_EVERY) && stop() {
-            return None;
+            return Searched::Cut;
         }
         if skip > 0 {
             match event {
@@ -2893,7 +2956,7 @@ fn scan_text<T>(
                     skip = 1;
                 } else if name == spec.line {
                     if let Some(hit) = flush_line(&mut line, found) {
-                        return Some(hit);
+                        return Searched::Found(hit);
                     }
                     line_depth += 1;
                     shared_index = spec.shared_index && attr(e, "t").as_deref() == Some("s");
@@ -2911,7 +2974,7 @@ fn scan_text<T>(
                 let name = name.as_ref();
                 if name == spec.line {
                     if let Some(hit) = flush_line(&mut line, found) {
-                        return Some(hit);
+                        return Searched::Found(hit);
                     }
                     line_depth = line_depth.saturating_sub(1);
                     shared_index = false;
@@ -2925,7 +2988,7 @@ fn scan_text<T>(
                     if line.len() > SEARCH_LINE {
                         // A huge paragraph: check it so far, keep a tail for a match across the cut.
                         if let Some(hit) = found(&line) {
-                            return Some(hit);
+                            return Searched::Found(hit);
                         }
                         let mut cut = line.len() - 1024;
                         while !line.is_char_boundary(cut) {
@@ -2937,8 +3000,12 @@ fn scan_text<T>(
             }
             _ => {}
         }
+    };
+    match flush_line(&mut line, found) {
+        Some(hit) => Searched::Found(hit),
+        None if broken => Searched::Broken,
+        None => Searched::Nothing,
     }
-    flush_line(&mut line, found)
 }
 
 /// Hands a finished line to `found` and clears it.
@@ -3928,12 +3995,15 @@ mod tests {
     /// Every line a text search sees, in order.
     fn search_lines(bytes: Vec<u8>, kind: OfficeKind) -> Vec<String> {
         let mut lines = Vec::new();
-        let hit: Option<()> = search_text(Cursor::new(bytes), kind, &mut || false, &mut |line| {
-            lines.push(line.to_owned());
-            None
-        })
-        .unwrap();
-        assert!(hit.is_none());
+        for whole in [false, true] {
+            lines.clear();
+            let bytes = Cursor::new(bytes.as_slice());
+            let searched = search_text::<()>(bytes, kind, whole, &mut || false, &mut |line| {
+                lines.push(line.to_owned());
+                None
+            });
+            assert_eq!(searched.unwrap(), Searched::Nothing);
+        }
         lines
     }
 
@@ -4003,6 +4073,59 @@ mod tests {
         );
     }
 
+    /// What a search for `needle` comes to.
+    fn needle(bytes: &[u8], kind: OfficeKind, whole: bool) -> Searched<()> {
+        search_text(
+            Cursor::new(bytes),
+            kind,
+            whole,
+            &mut || false,
+            &mut |line| line.contains("needle").then_some(()),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_search_of_the_whole_reads_past_the_caps_of_a_quick_one() {
+        // A sheet of many cells, longer than one part's cap.
+        let mut rows = String::from(r#"<row r="1">"#);
+        while rows.len() as u64 <= SEARCH_PART {
+            rows.push_str(r#"<c r="A1" t="str"><v>another cell with some text in it</v></c>"#);
+        }
+        rows.push_str(r#"<c r="A1" t="str"><v>needle</v></c></row>"#);
+        let book = fixtures::xlsx(&[("One", &rows)], &[], "");
+        assert_eq!(needle(&book, OfficeKind::Workbook, false), Searched::Cut);
+        assert_eq!(
+            needle(&book, OfficeKind::Workbook, true),
+            Searched::Found(())
+        );
+
+        // Slides past the ones a preview shows.
+        let mut slides: Vec<(&str, &[&str])> = vec![("Slide", &["text"]); MAX_SLIDES];
+        slides.push(("Last", &["needle"]));
+        let deck = fixtures::pptx(&slides, None);
+        for whole in [false, true] {
+            assert_eq!(
+                needle(&deck, OfficeKind::Presentation, whole),
+                Searched::Found(())
+            );
+        }
+    }
+
+    #[test]
+    fn a_part_that_ends_early_is_told_from_one_without_the_text() {
+        let cut_off = fixtures::package(&[(
+            "word/document.xml",
+            br#"<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>text</w:t></w:r></w:p><w:p <"#,
+        )]);
+        for whole in [false, true] {
+            assert_eq!(
+                needle(&cut_off, OfficeKind::Document, whole),
+                Searched::Broken
+            );
+        }
+    }
+
     #[test]
     fn search_stops_on_a_hit_on_stop_and_at_the_budget() {
         let deck = fixtures::pptx(&[("Intro", &["hello"]), ("Second", &["world"])], None);
@@ -4010,6 +4133,7 @@ mod tests {
         let hit = search_text(
             Cursor::new(deck.clone()),
             OfficeKind::Presentation,
+            false,
             &mut || false,
             &mut |line| {
                 seen += 1;
@@ -4017,28 +4141,24 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!((hit, seen), (Some(5), 2));
-        let stopped: Option<()> = search_text(
+        assert_eq!((hit, seen), (Searched::Found(5), 2));
+        let stopped = search_text(
             Cursor::new(deck),
             OfficeKind::Presentation,
+            true,
             &mut || true,
             &mut |_| Some(()),
         )
         .unwrap();
-        assert_eq!(stopped, None);
-        // A zip bomb: 80 MB of one paragraph inside a small file ends at the part cap.
+        assert_eq!(stopped, Searched::Cut);
+        // A zip bomb: 80 MB of one paragraph inside a small file ends at the part cap, which is
+        // also the most of one run of text a search of the whole holds.
         let mut huge = br#"<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>"#.to_vec();
         huge.resize(80 * 1024 * 1024, b'a');
         huge.extend_from_slice(b"needle</w:t></w:r></w:p></w:body></w:document>");
         let bomb = fixtures::package(&[("word/document.xml", &huge)]);
-        let hit = search_text(
-            Cursor::new(bomb),
-            OfficeKind::Document,
-            &mut || false,
-            &mut |line| line.contains("needle").then_some(()),
-        )
-        .unwrap();
-        assert_eq!(hit, None, "the end is past the cap");
+        assert_eq!(needle(&bomb, OfficeKind::Document, false), Searched::Cut);
+        assert_eq!(needle(&bomb, OfficeKind::Document, true), Searched::Broken);
         // Encrypted packages and broken files are errors.
         let mut ole = OLE_MAGIC.to_vec();
         ole.resize(4096, 0);
@@ -4046,6 +4166,7 @@ mod tests {
             search_text::<()>(
                 Cursor::new(ole),
                 OfficeKind::Document,
+                false,
                 &mut || false,
                 &mut |_| None
             ),

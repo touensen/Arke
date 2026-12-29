@@ -9,12 +9,9 @@ use std::time::{Duration, Instant};
 
 use gpui::TestAppContext;
 
+use super::kit::in_w as p;
 use super::*;
 use crate::settings::{Settings, SettingsStore};
-
-fn p(name: &str) -> PathBuf {
-    PathBuf::from(r"C:\w").join(name)
-}
 
 fn current(cx: &mut TestAppContext) -> Settings {
     cx.update(|cx| SettingsStore::global(cx).read(cx).settings.clone())

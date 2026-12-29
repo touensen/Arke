@@ -6,7 +6,6 @@
 //! and what a typed letter comes to.
 
 use gpui::SharedString;
-use rust_i18n::t;
 
 use super::{MenuCommand, MenuEntry};
 use crate::shell::Access;
@@ -431,30 +430,19 @@ mod access_tests {
         ("recycle", "restore open_from purge"),
     ];
 
-    /// The `access.*` key of each row and the `menu.*`-style key of the label it comes with.
-    const LABELS: &str = "open=menu.open open_tab=menu.open_in_new_tab new=menu.new new_folder=menu.new_folder \
+    /// Of the rows that aren't those of the entries' commands ([`labels`]): the `access.*` key of
+    /// each and the `menu.*`-style key of the label it comes with.
+    const LABELS: &str = "new=menu.new \
          new_sub_folder=menu.new_sub_folder new_shortcut=menu.new_shortcut \
          new_text=menu.new_text_file new_file_in=menu.new_file_in \
-         new_folder_in=menu.new_folder_in search_folder=menu.search_in_folder \
+         new_folder_in=menu.new_folder_in \
          fav_add=sidebar.add_favorite fav_remove=sidebar.remove_favorite \
          fav_file_add=sidebar.add_favorite fav_file_remove=sidebar.remove_favorite \
-         terminal=menu.open_terminal extract_to=menu.extract_to extract_each=menu.extract_each \
-         extract_here=menu.extract_here set_bg=menu.set_background \
-         import=menu.import_settings compress=menu.compress move_new=menu.move_to_new_folder \
-         new_window=menu.open_new_window link=menu.go_to_link_target \
-         file_location=menu.open_file_location choose_app=menu.open_with_menu \
+         extract_each=menu.extract_each choose_app=menu.open_with_menu \
          choose_other=menu.choose_another_app \
-         tags=tag.list tags_off=tag.turn_off tags_on=tag.turn_on shelf=menu.add_to_shelf copy_path=menu.copy_path copy_rel=menu.copy_relative_path \
-         reveal=menu.reveal_in_explorer props=menu.properties more=menu.more_options \
-         keep=menu.keep_on_device free=menu.free_up_space cut=menu.cut copy=menu.copy \
-         copy_item=menu.copy \
-         rename=menu.rename delete=menu.delete paste=menu.paste \
-         paste_shortcut=menu.paste_shortcut undo=menu.undo \
-         undo_op=menu.undo_op redo_op=menu.redo_op refresh=menu.refresh \
-         open_explorer=menu.open_in_explorer view=menu.view view_details=menu.view_details \
-         view_list=view.list view_icons=view.icons view_columns=settings.view_columns \
-         view_photos=view.photos \
-         sort_by=settings.sort_by \
+         tags=tag.list tags_off=tag.turn_off tags_on=tag.turn_on more=menu.more_options \
+         copy_item=menu.copy undo_op=menu.undo_op redo_op=menu.redo_op \
+         open_explorer=menu.open_in_explorer view=menu.view sort_by=settings.sort_by \
          asc=settings.ascending desc=settings.descending copy_address=menu.copy_address \
          copy_as_path=menu.copy_as_path edit_address=menu.edit_address \
          clear_history=menu.clear_history reset_cols=menu.reset_column_order \
@@ -514,14 +502,19 @@ mod access_tests {
         text.chars().next().filter(|c| c.is_alphanumeric())
     }
 
-    /// Row `name`'s label key from [`LABELS`] (`label_key`), or on Linux the file manager rows'
-    /// own words ([`access_key`]).
-    fn label_of(name: &str, label_key: &'static str) -> &'static str {
-        match name {
-            "reveal" if cfg!(target_os = "linux") => "menu.reveal_in_file_manager",
-            "open_explorer" if cfg!(target_os = "linux") => "menu.open_in_file_manager",
-            _ => label_key,
-        }
+    /// The `access.*` key of every row and the key of its label: those of the entries' commands
+    /// (`menu_entries.rs`), and [`LABELS`], on Linux with the file manager row's own words
+    /// ([`access_key`]).
+    fn labels() -> impl Iterator<Item = (&'static str, &'static str)> {
+        let commands = crate::menu_entries::COMMAND_DEFS.iter();
+        let commands = commands.filter_map(|def| Some((def.access?, def.label)));
+        commands.chain(LABELS.split_whitespace().map(|pair| {
+            let (name, label_key) = pair.split_once('=').expect("name=key");
+            match name {
+                "open_explorer" if cfg!(target_os = "linux") => (name, "menu.open_in_file_manager"),
+                _ => (name, label_key),
+            }
+        }))
     }
 
     /// On Linux, "Show in File Manager" in the languages where a row of the file menus has every
@@ -589,8 +582,7 @@ mod access_tests {
             .filter(|lang| !lang.keys_after_text())
         {
             let locale = lang.code;
-            for pair in LABELS.split_whitespace() {
-                let (name, label_key) = pair.split_once('=').expect("name=key");
+            for (name, label_key) in labels() {
                 let Some(letter) = letter(locale, name) else {
                     continue;
                 };
@@ -599,7 +591,6 @@ mod access_tests {
                 {
                     continue;
                 }
-                let label_key = label_of(name, label_key);
                 let label = t!(label_key, locale = locale, name = "", dest = "", op = "");
                 let access = access_in(locale, name, &label, None).expect("a letter");
                 assert!(
@@ -656,9 +647,7 @@ mod access_tests {
             .filter(|lang| lang.keys_after_text())
         {
             let locale = lang.code;
-            for pair in LABELS.split_whitespace() {
-                let (name, label_key) = pair.split_once('=').expect("name=key");
-                let label_key = label_of(name, label_key);
+            for (name, label_key) in labels() {
                 let label = t!(label_key, locale = locale, name = "", dest = "", op = "");
                 let access = access_in(locale, name, &label, None).expect("a letter");
                 assert_eq!(access.at, None, "{locale}: {name}");

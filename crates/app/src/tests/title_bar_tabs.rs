@@ -9,8 +9,9 @@
 
 use std::sync::Arc;
 
-use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, px, size};
+use gpui::{Modifiers, MouseButton, Pixels, Point, px, size};
 
+use super::kit::{bounds, drawn, searching, settle};
 use super::*;
 use crate::settings::{NavPlace, TabLayout, TabStripPlace};
 use crate::theme;
@@ -18,22 +19,6 @@ use gpui::Focusable as _;
 
 const DEEP: &str = r"C:\top1\projects\clients\acme\reports";
 const OTHER: &str = r"C:\other";
-
-fn settle(cx: &mut VisualTestContext) {
-    for _ in 0..4 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
-}
-
-fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} drawn"))
-}
-
-fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
-    cx.debug_bounds(selector).is_some()
-}
 
 fn near(a: Pixels, b: Pixels, within: f32) -> bool {
     (a - b).abs() <= px(within)
@@ -90,17 +75,6 @@ fn open_in_title(
     let (ws, view, cx) = open(cx, width);
     place(cx, TabLayout::Horizontal, TabStripPlace::TitleBar, nav);
     (ws, view, cx)
-}
-
-/// Whether `view`'s search box has the keyboard.
-fn searching(cx: &mut VisualTestContext, view: &Entity<Explorer>) -> bool {
-    cx.update(|window, cx| {
-        view.read(cx)
-            .filter_input_for_test()
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window)
-    })
 }
 
 /// Whether `view`'s path box is being typed in.

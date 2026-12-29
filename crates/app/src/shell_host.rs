@@ -70,7 +70,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
-use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
 use crate::host_pipe::{self, Out, start_writer, wait_written};

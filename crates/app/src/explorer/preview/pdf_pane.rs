@@ -19,7 +19,6 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, Context, Pixels, UniformListScrollHandle, div, prelude::*, px, uniform_list,
 };
-use rust_i18n::t;
 
 use super::super::{AppEvent, spawn_thread};
 use super::pane::PreviewPane;

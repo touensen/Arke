@@ -27,7 +27,7 @@ use gpui::{
 use crate::theme;
 
 /// The name as shown, and the bytes of it to mark.
-pub(in crate::explorer) struct NameText {
+pub(crate) struct NameText {
     name: SharedString,
     found: Vec<Range<usize>>,
     wash: gpui::Rgba,

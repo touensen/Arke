@@ -42,7 +42,6 @@ use gpui::{
     KeyBinding, MouseDownEvent, Pixels, SharedString, Window, actions, anchored, canvas, deferred,
     div, point, prelude::*, px, svg,
 };
-use rust_i18n::t;
 
 use super::drop_policy::{Role, Target as DropTarget};
 use super::{
@@ -52,6 +51,7 @@ use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::components::MenuRow;
 use crate::folder_icon::folder_icon;
+use crate::keynav::step_around;
 use crate::shell::Place;
 use crate::text_input::TextInput;
 use crate::theme::{self, UiFont as _};
@@ -687,20 +687,14 @@ impl Explorer {
             });
         }
         // Network: the shares opened before, by name, as the sidebar's Network lists them.
-        let mut shares: Vec<std::path::PathBuf> = crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .state
-            .get()
-            .net_places
-            .iter()
-            .filter(|s| !crate::place_names::listed_among(&self.places, s))
-            .cloned()
-            .collect();
-        shares.sort_by_cached_key(|s| arke_core::sort::NameKey::new(&s.to_string_lossy()));
+        let store = crate::settings::SettingsStore::global(cx).read(cx);
+        let shares = crate::place_names::opened_shares(
+            &self.display.place_names,
+            &store.state.get().net_places,
+            &self.places,
+        );
         let mut group = true;
-        for share in shares {
-            let name = crate::place_names::shown_name(&self.display.place_names, &share)
-                .unwrap_or_else(|| crate::place_names::share_label(&share));
+        for (share, name) in shares {
             items.push(PopupItem {
                 icon: Some(Icon::NetDrive),
                 group: std::mem::take(&mut group),
@@ -948,12 +942,7 @@ impl Explorer {
         if len == 0 {
             return;
         }
-        let next = match (current, forward) {
-            (None, true) => 0,
-            (None, false) => len - 1,
-            (Some(i), true) => (i + 1) % len,
-            (Some(i), false) => (i + len - 1) % len,
-        };
+        let next = step_around(current, len, forward);
         match self.path_bar.popup.as_mut() {
             Some(p) => {
                 p.highlighted = Some(next);

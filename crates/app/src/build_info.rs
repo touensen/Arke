@@ -58,9 +58,9 @@ pub(crate) enum Channel {
 impl Channel {
     pub(crate) fn label(self) -> std::borrow::Cow<'static, str> {
         match self {
-            Self::Stable => rust_i18n::t!("channel.stable"),
-            Self::Rc => rust_i18n::t!("channel.rc"),
-            Self::Nightly => rust_i18n::t!("channel.nightly"),
+            Self::Stable => t!("channel.stable"),
+            Self::Rc => t!("channel.rc"),
+            Self::Nightly => t!("channel.nightly"),
         }
     }
 }
@@ -77,7 +77,7 @@ pub(crate) fn built_channel() -> Option<Channel> {
 
 /// One line for the About page: `0.2.0-rc.1 · RC · 1a2b3c4d` (dev builds say so instead).
 pub(crate) fn describe() -> String {
-    let channel = built_channel().map_or_else(|| rust_i18n::t!("channel.dev"), Channel::label);
+    let channel = built_channel().map_or_else(|| t!("channel.dev"), Channel::label);
     let mut parts = vec![VERSION.to_string(), channel.into_owned()];
     if !COMMIT.is_empty() {
         parts.push(COMMIT.to_string());

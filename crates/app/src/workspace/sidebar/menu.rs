@@ -15,7 +15,6 @@ use gpui::{
     AnimationExt, AnyElement, App, ClickEvent, Context, KeyDownEvent, MouseDownEvent,
     MouseMoveEvent, Pixels, Point, SharedString, Window, canvas, div, prelude::*, px, svg,
 };
-use rust_i18n::t;
 
 use super::submenu::{HoverWait, RowBounds, opens_submenu};
 use super::tree::place_default_name;
@@ -26,6 +25,7 @@ use crate::explorer::{
     Cues, MenuCommand, MenuConfirm, MenuDismiss, MenuDown, MenuEnd, MenuHome, MenuLeft, MenuRight,
     MenuUp, access_key_text, access_text, assign_access, fixed_by_path, glyph_for, submenu_chevron,
 };
+use crate::keynav::step_around;
 use crate::settings::{FAVORITES_MAX, Settings, SettingsStore};
 use crate::shell::{Access, Place, PlaceKind};
 use crate::theme::{self, UiFont as _};
@@ -829,7 +829,8 @@ impl Workspace {
             let mapped = matches!(kind, Some(PlaceKind::Drive { remote: true, .. }));
             let drive = matches!(kind, Some(PlaceKind::Drive { remote: false, .. }));
             let net_place = shares.iter().any(|p| p == path);
-            if mapped {
+            let location = mapped && crate::place_names::is_network_location(path);
+            if mapped && !location {
                 items.push(row(
                     t!("sidebar.disconnect_drive"),
                     SidebarAction::DisconnectDrive(place.clone()),
@@ -864,7 +865,7 @@ impl Workspace {
                     SidebarAction::ToggleSearchNetwork(place.clone()),
                 ));
             }
-            if net_place {
+            if net_place || location {
                 items.push(row(
                     t!("sidebar.forget_share"),
                     SidebarAction::ForgetShare(place.clone()),
@@ -1196,12 +1197,7 @@ impl Workspace {
         if count == 0 {
             return;
         }
-        menu.highlighted = Some(match (menu.highlighted, forward) {
-            (None, true) => 0,
-            (None, false) => count - 1,
-            (Some(ix), true) => (ix + 1) % count,
-            (Some(ix), false) => (ix + count - 1) % count,
-        });
+        menu.highlighted = Some(step_around(menu.highlighted, count, forward));
         cx.notify();
     }
 

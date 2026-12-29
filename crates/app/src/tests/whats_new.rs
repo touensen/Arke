@@ -7,15 +7,11 @@
 
 use gpui::Modifiers;
 
+pub(super) use super::kit::change;
 use super::*;
 use crate::build_info::Channel;
 use crate::settings::SettingsStore;
 use crate::update::{Release, Stopped, UpdateState};
-
-pub(super) fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut crate::settings::Settings)) {
-    cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx)));
-    cx.run_until_parked();
-}
 
 /// Starts over as a release build of `version` (what a restart after an update does), with the
 /// settings the previous version left.
@@ -659,14 +655,13 @@ pub(super) fn picture() -> Vec<u8> {
 
 /// Four cards with pictures on a wide page: the first across it, the second tall beside the third
 /// and fourth, each picture the whole card. Narrower, the first stays so and the others are a row
-/// with their text under the picture; narrow, the first's text goes under its picture too. The
-/// layout editor's card opens it.
+/// with their text under the picture; narrow, the first's text goes under its picture too.
 #[gpui::test]
 fn cards_with_pictures_follow_the_width(cx: &mut TestAppContext) {
     crate::whats_new::set_changelog_for_test(Some(
-        "# Changelog\n\n## 0.5.0 (2026-12-10)\n\n### Highlights\n\n- **One**: First (#1) <!-- media: layout-editor -->\n- **Two**: Second <!-- media: two -->\n- **Three**: Third <!-- media: three -->\n- **Four**: Fourth <!-- media: four -->\n\n### Features\n\n- First (#1)\n- Second\n- Third\n- Fourth\n",
+        "# Changelog\n\n## 0.5.0 (2026-12-10)\n\n### Highlights\n\n- **One**: First (#1) <!-- media: one -->\n- **Two**: Second <!-- media: two -->\n- **Three**: Third <!-- media: three -->\n- **Four**: Fourth <!-- media: four -->\n\n### Features\n\n- First (#1)\n- Second\n- Third\n- Fourth\n",
     ));
-    for name in ["layout-editor", "two", "three", "four"] {
+    for name in ["one", "two", "three", "four"] {
         crate::whats_new::set_media_for_test(name, picture(), picture());
     }
     let fs = FakeFs::new();
@@ -731,14 +726,6 @@ fn cards_with_pictures_follow_the_width(cx: &mut TestAppContext) {
         "{four:?}"
     );
 
-    press_as(cx, "Button", &t!("layout.edit"));
-    cx.run_until_parked();
-    assert!(
-        cx.debug_bounds("layout-editor").is_some(),
-        "the layout editor is open"
-    );
-    assert_eq!(shown_page(cx), None, "over the folder, with its pane bar");
-    assert_eq!(tab_names(cx).len(), 2, "What's new stays open");
     crate::whats_new::set_changelog_for_test(None);
 }
 
@@ -1158,18 +1145,12 @@ fn an_installer_that_stops_early_leaves_arke_open(cx: &mut TestAppContext) {
         .spawn()
         .unwrap();
     cx.update(|_, cx| crate::update::watch_setup(child, None, cx));
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !matches!(
-        cx.update(|_, cx| UpdateState::get(cx)),
-        UpdateState::Failed(_)
-    ) {
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for the installer to exit"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-        cx.run_until_parked();
-    }
+    wait(cx, "the installer to exit", |cx| {
+        matches!(
+            cx.update(|_, cx| UpdateState::get(cx)),
+            UpdateState::Failed(_)
+        )
+    });
     match cx.update(|_, cx| UpdateState::get(cx)) {
         UpdateState::Failed(message) => assert!(message.contains("installer"), "{message}"),
         other => panic!("{other:?}"),
@@ -1195,18 +1176,12 @@ fn a_declined_installer_keeps_the_notice_with_a_retry(cx: &mut TestAppContext) {
         .spawn()
         .unwrap();
     cx.update(|_, cx| crate::update::watch_setup(child, None, cx));
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !matches!(
-        cx.update(|_, cx| UpdateState::get(cx)),
-        UpdateState::Canceled(..)
-    ) {
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for the installer"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-        cx.run_until_parked();
-    }
+    wait(cx, "the installer", |cx| {
+        matches!(
+            cx.update(|_, cx| UpdateState::get(cx)),
+            UpdateState::Canceled(..)
+        )
+    });
     match cx.update(|_, cx| UpdateState::get(cx)) {
         UpdateState::Canceled(r, exe, why) => {
             assert_eq!((r.version.as_str(), exe), ("0.4.0", installer));

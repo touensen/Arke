@@ -185,6 +185,9 @@ fn pictures(manifest: &Path, channel: &str) {
         println!("cargo:rerun-if-changed={}", watched.display());
     }
     let mut highlights = Pictures::new();
+    // The web build shows neither What's new nor the tour, and every byte is a download there.
+    let on_web = std::env::var("CARGO_CFG_TARGET_FAMILY").is_ok_and(|family| family == "wasm");
+    let [released, tour] = [released, tour].map(|dir| if on_web { PathBuf::new() } else { dir });
     read_pictures(&released, &mut highlights);
     if matches!(channel, "rc" | "nightly") {
         // Watched with the changesets (`pending_changesets`).

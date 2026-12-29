@@ -115,24 +115,6 @@ ctx.new_folder:
   uk: Нова папка
   sk: Nový priečinok
   cs: Nová složka
-ctx.new_folder_tip:
-  en: New folder
-  zh-TW: 新增資料夾
-  zh-CN: 新建文件夹
-  de: Neuer Ordner
-  es: Nueva carpeta
-  pt-BR: Nova pasta
-  ja: 新しいフォルダー
-  ru: "Новая папка"
-  fr: "Nouveau dossier"
-  ko: "새 폴더"
-  th: "โฟลเดอร์ใหม่"
-  vi: Thư mục mới
-  it: Nuova cartella
-  pl: Nowy folder
-  uk: Нова папка
-  sk: Nový priečinok
-  cs: Nová složka
 ctx.view_details:
   en: Details
   zh-TW: 詳細資料
@@ -174,7 +156,7 @@ ctx.view_icons_xl:
   zh-TW: 超大圖示
   zh-CN: 超大图标
   de: Extragroße Symbole
-  es: Iconos extragrandes
+  es: Iconos muy grandes
   pt-BR: Ícones extragrandes
   ja: 特大アイコン
   ru: "Огромные значки"
@@ -822,7 +804,7 @@ owncmd.no_name:
   zh-TW: "請輸入命令的名稱。"
   zh-CN: "请输入命令的名称。"
   de: "Geben Sie dem Befehl einen Namen."
-  es: "Asigna un nombre al comando."
+  es: "Asigne un nombre al comando."
   pt-BR: "Dê um nome ao comando."
   ja: "コマンドの名前を入力してください。"
   ru: "Укажите название команды."
@@ -840,7 +822,7 @@ owncmd.no_program:
   zh-TW: "請輸入要執行的程式。"
   zh-CN: "请输入要运行的程序。"
   de: "Geben Sie das auszuführende Programm ein."
-  es: "Escribe el programa que se ejecutará."
+  es: "Escriba el programa que se ejecutará."
   pt-BR: "Informe o programa a executar."
   ja: "実行するプログラムを入力してください。"
   ru: "Укажите программу для запуска."
@@ -858,7 +840,7 @@ owncmd.nowhere:
   zh-TW: "請至少選擇一種要顯示的地方。"
   zh-CN: "请至少选择一种要显示的地方。"
   de: "Wählen Sie mindestens eine Stelle, an der er angezeigt wird."
-  es: "Elige al menos un lugar donde mostrarlo."
+  es: "Elija al menos un lugar donde mostrarlo."
   pt-BR: "Escolha pelo menos um lugar onde mostrá-lo."
   ja: "表示する対象を 1 つ以上選んでください。"
   ru: "Выберите, для чего её показывать."
@@ -876,7 +858,7 @@ owncmd.unknown:
   zh-TW: "沒有 {%{name}} 這個代號。要輸入大括號本身，請連打兩個。"
   zh-CN: "没有 {%{name}} 这个占位符。要输入大括号本身，请连写两个。"
   de: "{%{name}} ist kein Platzhalter. Für eine geschweifte Klammer selbst schreiben Sie sie doppelt."
-  es: "{%{name}} no es un marcador. Para una llave literal, escríbela dos veces."
+  es: "{%{name}} no es un marcador. Para una llave literal, escríbala dos veces."
   pt-BR: "{%{name}} não é um marcador. Para usar a própria chave, escreva-a duas vezes."
   ja: "{%{name}} という置き換え記号はありません。波かっこそのものは 2 つ続けて書きます。"
   ru: "Нет подстановки {%{name}}. Саму фигурную скобку пишите дважды."
@@ -894,7 +876,7 @@ owncmd.braces:
   zh-TW: "大括號沒有成對。要輸入大括號本身，請連打兩個。"
   zh-CN: "大括号没有成对。要输入大括号本身，请连写两个。"
   de: "Eine geschweifte Klammer hat kein Gegenstück. Für die Klammer selbst schreiben Sie sie doppelt."
-  es: "Falta la pareja de una llave. Para una llave literal, escríbela dos veces."
+  es: "Falta la pareja de una llave. Para una llave literal, escríbala dos veces."
   pt-BR: "Uma chave está sem par. Para usar a própria chave, escreva-a duas vezes."
   ja: "波かっこが対になっていません。波かっこそのものは 2 つ続けて書きます。"
   ru: "У фигурной скобки нет пары. Саму скобку пишите дважды."
@@ -966,7 +948,7 @@ owncmd.import_title:
   zh-TW: "這個檔案還帶有下列命令。每個命令都會在這台電腦執行程式，信任檔案來源再加入。"
   zh-CN: "此文件还带有下列命令。每个命令都会在这台电脑上运行程序，信任文件来源后再添加。"
   de: "Die Datei enthält auch diese Befehle. Jeder führt ein Programm auf diesem PC aus. Fügen Sie sie nur hinzu, wenn Sie der Datei vertrauen."
-  es: "El archivo también incluye estos comandos. Cada uno ejecuta un programa en este equipo: agrégalos solo si confías en el archivo."
+  es: "El archivo también incluye estos comandos. Cada uno ejecuta un programa en este equipo: agréguelos solo si confía en el archivo."
   pt-BR: "O arquivo também tem estes comandos. Cada um executa um programa neste PC; adicione-os somente se confiar no arquivo."
   ja: "このファイルには次のコマンドも含まれています。どれもこの PC でプログラムを実行するので、信頼できるファイルの場合だけ追加してください。"
   ru: "В файле есть и эти команды. Каждая запускает программу на этом компьютере: добавляйте их, только если доверяете файлу."
@@ -1508,7 +1490,7 @@ menu.view_icons_xl:
   zh-TW: 超大圖示
   zh-CN: 超大图标
   de: Extragroße Symbole
-  es: Iconos extragrandes
+  es: Iconos muy grandes
   pt-BR: Ícones extragrandes
   ja: 特大アイコン
   ru: "Огромные значки"
@@ -2212,7 +2194,7 @@ menu.pin_hint:
   zh-TW: 按命令旁的圖釘可固定到主選單
   zh-CN: 点命令旁的图钉可固定到主菜单
   de: Mit der Stecknadel bleibt ein Befehl im Menü
-  es: Fija un comando con su chincheta
+  es: Ancle un comando con su chincheta
   pt-BR: Fixe um comando com o alfinete
   ja: ピンでメイン メニューに固定できます
   ru: "Щелкните булавку команды, чтобы оставить ее в меню"
@@ -2230,7 +2212,7 @@ menu.pin_tip:
   zh-TW: 按圖釘，這個指令會排到最上面，而且不用等讀取
   zh-CN: 点图钉，这个命令会排到最上面，而且不用等待读取
   de: Mit der Stecknadel steht ein Befehl oben, ohne Wartezeit
-  es: Fija un comando para tenerlo arriba, sin esperar
+  es: Ancle un comando para tenerlo siempre arriba, sin esperas
   pt-BR: Fixe um comando para deixá-lo no topo, sem esperar
   ja: ピンで先頭に固定すると、待たずに使えます
   ru: "Закрепите команду, чтобы она была вверху и сразу под рукой"
@@ -2806,7 +2788,7 @@ menu.add_to_start:
   zh-TW: 加到開始功能表
   zh-CN: 添加到“开始”菜单
   de: Zum Startmenü hinzufügen
-  es: Añadir al menú Inicio
+  es: Agregar al menú Inicio
   pt-BR: Adicionar ao menu Iniciar
   ja: スタート メニューに追加
   ru: Добавить в меню «Пуск»
@@ -2824,7 +2806,7 @@ menu.added_to_start:
   zh-TW: 已在開始功能表的「所有應用程式」清單裡，要釘選請在那裡按右鍵
   zh-CN: 已在“开始”菜单的“所有应用”列表里，要固定请在那里右键单击
   de: "Es steht jetzt im Startmenü in der Liste aller Apps. Zum Anheften dort mit der rechten Maustaste klicken."
-  es: "Ya está en el menú Inicio, en la lista de todas las aplicaciones. Para anclarlo, haz clic derecho en él."
+  es: "Ya está en el menú Inicio, en la lista de todas las aplicaciones. Para anclarlo, haga clic derecho en él."
   pt-BR: "Agora está no menu Iniciar, na lista de todos os aplicativos. Para fixar, clique nele com o botão direito."
   ja: スタート メニューの「すべてのアプリ」に入りました。ピン留めするには、そこで右クリックします
   ru: "Теперь это в меню «Пуск», в списке всех приложений. Чтобы закрепить, щёлкните там правой кнопкой мыши."
@@ -3131,7 +3113,7 @@ dnd.archive_fixed:
   zh-TW: 無法更動這個壓縮檔
   zh-CN: 无法更改此压缩文件
   de: Dieses Archiv kann nicht geändert werden
-  es: Este archivo no se puede modificar
+  es: Este archivo comprimido no se puede modificar
   pt-BR: Este arquivo não pode ser alterado
   ja: このアーカイブは変更できません
   ru: "Этот архив нельзя изменить"
@@ -3345,7 +3327,7 @@ menu.add_to_shelf:
   it: Aggiungi allo scaffale
   pl: Dodaj do półki
   uk: Додати на полицю
-  sk: Pridať na odkladaciu políciu
+  sk: Pridať na odkladaciu policu
   cs: Přidat do odkládací police
 # ─── Access keys of Arke's own context menus: the letter only, in every language. The key is the
 # first such letter in the matching menu.* label (the key names are in the access_tests of

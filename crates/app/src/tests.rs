@@ -18,8 +18,8 @@ use arke_core::path::NameError;
 use arke_core::{Entry, EntryKind, NavKind, SortColumn, SortSpec};
 use gpui::{App, Entity, TestAppContext, VisualTestContext};
 use parking_lot::Mutex;
-use rust_i18n::t;
 
+use self::kit::{wait, wait as wait_screen};
 use crate::explorer::MenuCommand;
 use crate::explorer::{
     DeleteFiles, Explorer, ExplorerEvent, FocusFilter, FocusPathBar, FocusSearch, OpenInNewTab,
@@ -74,10 +74,12 @@ mod item_decoration;
 mod kept_files;
 mod kept_search;
 mod keyboard_reach;
+mod kit;
 mod known_folder_icons;
 mod layout_entry;
 mod lazy_submenus;
 mod list_inset;
+mod list_parity;
 mod list_view;
 #[cfg(windows)]
 mod live_preview_save;
@@ -106,6 +108,7 @@ mod place_menus;
 mod place_names;
 mod popup_menus;
 mod preview_info;
+mod preview_markdown;
 mod preview_media;
 mod preview_resave;
 mod preview_select;
@@ -509,6 +512,8 @@ struct FakeShell {
     net_connects: Mutex<Vec<crate::shell::NetConnect>>,
     /// The shares `add_network_location` was asked for (#1291).
     network_locations: Mutex<Vec<PathBuf>>,
+    /// The system's network locations: the folder of each and where it leads (#3074).
+    location_folders: Mutex<Vec<(PathBuf, PathBuf)>>,
     /// Network drives that were disconnected.
     net_disconnects: Mutex<Vec<PathBuf>>,
     /// Item the drag-out image was built for, and the item count.
@@ -644,6 +649,8 @@ struct FakeShell {
     native_properties: Mutex<Vec<Vec<PathBuf>>>,
     /// Drives holding a blank disc.
     blank_discs: Mutex<Vec<PathBuf>>,
+    /// While set, the question asked as a drive is opened (`probe_disc`) waits for a message on it.
+    disc_gate: Mutex<Option<flume::Receiver<()>>>,
     /// Disc drives whose default command runs a program, as an `autorun.inf` makes it
     /// (`run_disc_default`, #2316).
     autorun_discs: Mutex<Vec<PathBuf>>,
@@ -656,6 +663,8 @@ struct FakeShell {
     pub(crate) locked_drives: Mutex<Vec<PathBuf>>,
     /// Mapped drives that are remembered but not connected (#1972).
     unconnected_drives: Mutex<Vec<PathBuf>>,
+    /// Mapped drives whose connection the system has down as lost (#3029).
+    lost_connections: Mutex<Vec<PathBuf>>,
     /// What drives are, but for the plain ones (#2421).
     drive_looks: Mutex<Vec<(PathBuf, crate::drive_looks::DriveLook)>>,
     /// The icons drives were given in Windows (#1882).
@@ -1266,6 +1275,16 @@ impl Shell for FakeShell {
         assert!(!arke_core::fs::is_ui_thread());
         self.network_locations.lock().push(share.to_path_buf());
         Ok(())
+    }
+
+    fn network_locations_to(&self, target: &Path) -> Vec<PathBuf> {
+        assert!(!arke_core::fs::is_ui_thread());
+        self.location_folders
+            .lock()
+            .iter()
+            .filter(|(_, to)| to == target)
+            .map(|(folder, _)| folder.clone())
+            .collect()
     }
 
     fn drag_out(
@@ -2153,6 +2172,11 @@ impl Shell for FakeShell {
         self.unconnected_drives.lock().iter().any(|d| d == root)
     }
 
+    fn is_connection_lost(&self, root: &Path) -> bool {
+        assert!(!arke_core::fs::is_ui_thread());
+        self.lost_connections.lock().iter().any(|d| d == root)
+    }
+
     fn drive_fault(&self, root: &Path) -> Option<crate::shell::DriveFault> {
         assert!(!arke_core::fs::is_ui_thread());
         self.broken_drives
@@ -2223,6 +2247,12 @@ impl Shell for FakeShell {
 
     fn disc_media(&self, root: &Path) -> crate::shell::DiscMedia {
         assert!(!arke_core::fs::is_ui_thread());
+        let gate = self.disc_gate.lock().clone();
+        if let Some(gate) = gate
+            && std::thread::current().name() == Some("disc-probe")
+        {
+            let _ = gate.recv_timeout(Duration::from_secs(20));
+        }
         if self.blank_discs.lock().iter().any(|d| d == root) {
             crate::shell::DiscMedia::Blank
         } else {
@@ -2812,12 +2842,7 @@ fn setup<'a>(
     rust_i18n::set_locale("en");
     // Background results wake the foreground task through channels, so the scheduler may park.
     cx.executor().allow_parking();
-    cx.update(|cx| {
-        crate::text_input::bind_keys(cx);
-        crate::explorer::bind_keys(cx);
-        crate::workspace::bind_keys(cx);
-        crate::palette::bind_keys(cx);
-    });
+    cx.update(crate::commands::bind_defaults);
     let services = Services {
         fs,
         shell,
@@ -2873,15 +2898,7 @@ fn wait_until(
     what: &str,
     pred: impl Fn(&Explorer) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        if view.update(cx, |v, _| pred(v)) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, what, |cx| view.update(cx, |v, _| pred(v)));
 }
 
 /// Like [`wait_until`] for a predicate that reads more than the pane: its preview is an entity of
@@ -2892,15 +2909,7 @@ fn wait_until_app(
     what: &str,
     pred: impl Fn(&Explorer, &App) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        if view.update(cx, |v, cx| pred(v, cx)) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, what, |cx| view.update(cx, |v, cx| pred(v, cx)));
 }
 
 /// Like [`wait_until`] for work that streams its results on a timer (content search): the test
@@ -2911,16 +2920,13 @@ fn wait_until_ticking(
     what: &str,
     pred: impl Fn(&Explorer) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        if view.update(cx, |v, _| pred(v)) {
-            return;
+    wait(cx, what, |cx| {
+        let done = view.update(cx, |v, _| pred(v));
+        if !done {
+            cx.executor().advance_clock(Duration::from_millis(100));
         }
-        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
-        cx.executor().advance_clock(Duration::from_millis(100));
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        done
+    });
 }
 
 fn loaded(path: &str) -> impl Fn(&Explorer) -> bool + '_ {
@@ -3229,23 +3235,6 @@ fn open_recycle_page<'a>(
     (ws, cx)
 }
 
-/// Waits until `done` holds for what the window shows.
-fn wait_screen(
-    cx: &mut VisualTestContext,
-    what: &str,
-    done: impl Fn(&mut VisualTestContext) -> bool,
-) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        if done(cx) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
 fn click_drawn(cx: &mut VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
     let bounds = cx
@@ -3275,19 +3264,12 @@ fn purge_job(cx: &mut VisualTestContext) -> Option<(crate::op_center::JobState, 
 
 /// Waits for the background drag image.
 fn wait_for_drag_image(cx: &mut VisualTestContext) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        let ready = cx.update(|_, cx| {
+    wait(cx, "the drag image", |cx| {
+        cx.update(|_, cx| {
             cx.try_global::<crate::explorer::PendingDragOut>()
                 .is_some_and(|p| p.image.is_some())
-        });
-        if ready {
-            return;
-        }
-        assert!(Instant::now() < deadline, "drag image was not built");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        })
+    });
 }
 
 fn wait_watcher(fs: &FakeFs, dir: &Path) {
@@ -3309,15 +3291,7 @@ fn wait_shell(what: &str, pred: impl Fn() -> bool) {
 /// Like [`wait_shell`] for shell calls the UI starts: keeps the UI going while it waits, since a
 /// busy machine may not have reached the call yet.
 fn wait_shell_in(cx: &mut VisualTestContext, what: &str, pred: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        if pred() {
-            return;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, what, |_| pred());
 }
 
 /// A folder listed a moment ago (a tree folder expanded to create in it) is watched from a
@@ -3559,11 +3533,7 @@ fn cold_window(
     arke_core::fs::mark_ui_thread();
     rust_i18n::set_locale("en");
     cx.executor().allow_parking();
-    cx.update(|cx| {
-        crate::text_input::bind_keys(cx);
-        crate::explorer::bind_keys(cx);
-        crate::workspace::bind_keys(cx);
-    });
+    cx.update(crate::commands::bind_defaults);
     // Set once per process: a test that set it earlier keeps its time.
     crate::explorer::mark_process_start(started_at);
     let services = Services {

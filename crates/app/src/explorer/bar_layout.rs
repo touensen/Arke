@@ -14,7 +14,6 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, Window, div,
     prelude::*,
 };
-use rust_i18n::t;
 
 use super::view::buttons::{ghost_button, ghost_button_signal};
 use super::{Explorer, ExplorerEvent, GoBack, GoForward, Refresh};

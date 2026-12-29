@@ -14,7 +14,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, StyledText, UnderlineStyle, WeakEntity, Window, canvas,
     div, img, prelude::FluentBuilder, px, svg,
 };
-use rust_i18n::t;
 
 use super::access::{Cues, button_key, button_text_access, click_command, drawn_text};
 use super::{ContextMenu, LEVEL_STRIDE, LevelPopup, MenuCommand, MenuEntry, MenuItem};
@@ -163,30 +162,28 @@ impl Explorer {
     /// While a menu is open, what stays in its own window: its keys and focus, and closing on a
     /// press anywhere in the window. Its levels are drawn in windows of their own
     /// (`render_menu_popup`), opened from here as levels open. The menu of a place outside the
-    /// list, and a submenu of one of the window's own menus, are drawn by the window instead
-    /// (`render_window_menu`, `render_side_menu`).
+    /// list or of a page's items, and a submenu of one of the window's own menus, are drawn by the
+    /// window instead (`render_window_menu`, `render_side_menu`).
     pub(in crate::explorer) fn render_context_menu(
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let side = (self.context_menu.open.as_ref())
-            .is_some_and(|menu| menu.side.is_some() || menu.by_window);
+            .is_some_and(|menu| menu.side.is_some() || menu.run_by.is_outside());
         (!side).then(|| self.render_menu_keys(cx)).flatten()
     }
 
-    /// What the open menu of a place outside the list (`open_place_menu`) keeps in the window,
-    /// drawn by the window: this pane may be under a page.
+    /// What the open menu of a place outside the list (`open_place_menu`) or of a page's items
+    /// (`open_page_menu`) keeps in the window, drawn by the window: this pane may be under a page.
     pub(crate) fn render_window_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.context_menu
-            .open
-            .as_ref()
-            .filter(|menu| menu.by_window)?;
-        self.render_menu_keys(cx)
+        self.window_menu_open()
+            .then(|| self.render_menu_keys(cx))
+            .flatten()
     }
 
-    /// Whether the menu of a place outside the list is open here.
+    /// Whether a menu the window draws is open here.
     pub(crate) fn window_menu_open(&self) -> bool {
-        (self.context_menu.open.as_ref()).is_some_and(|menu| menu.by_window)
+        (self.context_menu.open.as_ref()).is_some_and(|menu| menu.run_by.is_outside())
     }
 
     /// The open menu's element in its window: its keys, focus and rows for a screen reader.

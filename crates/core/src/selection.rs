@@ -10,9 +10,10 @@
 //!
 //! Index arguments are positions in the list the caller currently shows (possibly filtered).
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use hashbrown::{HashMap, HashSet};
 
 use crate::entry::Entry;
 
@@ -24,14 +25,17 @@ static REVISIONS: AtomicU64 = AtomicU64::new(1);
 /// Selected names plus keyboard cursor and range anchor (see the module docs).
 #[derive(Debug, Default, Clone)]
 pub struct Selection {
-    names: HashSet<Arc<str>>,
+    /// Shared, so that a clone for a background thread costs nothing however many there are.
+    names: Arc<HashSet<Arc<str>>>,
     cursor: Option<Arc<str>>,
     anchor: Option<Arc<str>>,
     /// See [`Self::revision`]; 0 for a new, empty selection.
     revision: u64,
 }
 
-fn position(entries: &[Entry], name: &str, hint: Option<usize>) -> Option<usize> {
+/// Where the entry named `name` is in `entries`. `hint` is where it was last, looked at before a
+/// scan.
+pub fn position(entries: &[Entry], name: &str, hint: Option<usize>) -> Option<usize> {
     if let Some(ix) = hint
         && entries.get(ix).is_some_and(|e| &*e.name == name)
     {
@@ -40,10 +44,10 @@ fn position(entries: &[Entry], name: &str, hint: Option<usize>) -> Option<usize>
     entries.iter().position(|e| &*e.name == name)
 }
 
-fn same_ignoring_case(a: &str, b: &str) -> bool {
-    a.chars()
-        .flat_map(char::to_lowercase)
-        .eq(b.chars().flat_map(char::to_lowercase))
+/// `name` in lower case, into `out`.
+fn lower_into(name: &str, out: &mut String) {
+    out.clear();
+    out.extend(name.chars().flat_map(char::to_lowercase));
 }
 
 impl Selection {
@@ -90,15 +94,19 @@ impl Selection {
         if self.names.is_empty() && self.anchor.is_none() {
             return;
         }
-        self.names.clear();
+        self.names = Arc::default();
         self.anchor = None;
         self.bump_revision();
     }
 
+    /// Selects `names` and nothing else.
+    fn replace(&mut self, names: impl IntoIterator<Item = Arc<str>>) {
+        self.names = Arc::new(names.into_iter().collect());
+    }
+
     /// Selects only this name (e.g. the folder we just came up from; it may not be loaded yet).
     pub fn select_name(&mut self, name: Arc<str>) {
-        self.names.clear();
-        self.names.insert(Arc::clone(&name));
+        self.replace([Arc::clone(&name)]);
         self.cursor = Some(Arc::clone(&name));
         self.anchor = Some(name);
         self.bump_revision();
@@ -106,8 +114,7 @@ impl Selection {
 
     /// Selects several names (e.g. pasted items), cursor on the first.
     pub fn select_names(&mut self, names: impl IntoIterator<Item = Arc<str>>) {
-        self.names.clear();
-        self.names.extend(names);
+        self.replace(names);
         let first = self.names.iter().next().cloned();
         self.anchor.clone_from(&first);
         self.cursor = first;
@@ -118,38 +125,41 @@ impl Selection {
     /// spelling. Windows names ignore case, and a name taken from a typed path or one another
     /// program passed may not match the folder's (#7). Returns whether anything changed.
     pub fn adopt_case(&mut self, entries: &[Entry]) -> bool {
-        let respell = |name: &Arc<str>| -> Option<Arc<str>> {
-            if entries.iter().any(|e| e.name == *name) {
-                return None;
+        // One pass over the entries for all the names, not one for each: many can be pasted into
+        // a big folder.
+        let mut missing: HashSet<Arc<str>> = self.names.iter().cloned().collect();
+        missing.extend(self.cursor.iter().chain(&self.anchor).cloned());
+        for entry in entries {
+            if missing.is_empty() {
+                break;
             }
-            entries
-                .iter()
-                .find(|e| same_ignoring_case(&e.name, name))
-                .map(|e| Arc::clone(&e.name))
-        };
-        let mut changed = false;
-        let names: Vec<Arc<str>> = self.names.drain().collect();
-        for name in names {
-            match respell(&name) {
-                Some(entry) => {
-                    changed = true;
-                    self.names.insert(entry);
-                }
-                None => {
-                    self.names.insert(name);
-                }
-            }
+            missing.remove(&entry.name);
         }
-        for slot in [&mut self.cursor, &mut self.anchor] {
-            if let Some(entry) = slot.as_ref().and_then(respell) {
-                *slot = Some(entry);
-                changed = true;
+        let mut lower = String::new();
+        let mut wanted: HashMap<String, Vec<Arc<str>>> = HashMap::new();
+        for name in missing {
+            lower_into(&name, &mut lower);
+            wanted.entry(lower.clone()).or_default().push(name);
+        }
+        let mut listed_as: HashMap<Arc<str>, Arc<str>> = HashMap::new();
+        for entry in entries {
+            if wanted.is_empty() {
+                break;
+            }
+            lower_into(&entry.name, &mut lower);
+            for name in wanted.remove(&lower).unwrap_or_default() {
+                listed_as.insert(name, Arc::clone(&entry.name));
             }
         }
-        if changed {
-            self.bump_revision();
+        if listed_as.is_empty() {
+            return false;
         }
-        changed
+        let respell = |name: &Arc<str>| Arc::clone(listed_as.get(name).unwrap_or(name));
+        self.names = Arc::new(self.names.iter().map(respell).collect());
+        self.cursor = self.cursor.as_ref().map(respell);
+        self.anchor = self.anchor.as_ref().map(respell);
+        self.bump_revision();
+        true
     }
 
     /// Sets cursor and anchor without changing the selection (e.g. pre-pointing at a folder after
@@ -182,8 +192,7 @@ impl Selection {
     /// Click / arrow key: select just this item.
     pub fn select_only(&mut self, entries: &[Entry], ix: usize) {
         let Some(entry) = entries.get(ix) else { return };
-        self.names.clear();
-        self.names.insert(Arc::clone(&entry.name));
+        self.replace([Arc::clone(&entry.name)]);
         self.cursor = Some(Arc::clone(&entry.name));
         self.anchor = Some(Arc::clone(&entry.name));
         self.bump_revision();
@@ -192,8 +201,9 @@ impl Selection {
     /// Ctrl+click / Ctrl+Space: toggle this item and make it the new anchor.
     pub fn toggle(&mut self, entries: &[Entry], ix: usize) {
         let Some(entry) = entries.get(ix) else { return };
-        if !self.names.remove(&entry.name) {
-            self.names.insert(Arc::clone(&entry.name));
+        let names = Arc::make_mut(&mut self.names);
+        if !names.remove(&entry.name) {
+            names.insert(Arc::clone(&entry.name));
         }
         self.cursor = Some(Arc::clone(&entry.name));
         self.anchor = Some(Arc::clone(&entry.name));
@@ -217,12 +227,13 @@ impl Selection {
             .as_deref()
             .and_then(|a| position(entries, a, None))
             .unwrap_or(ix);
-        if !additive {
-            self.names.clear();
-        }
         let (lo, hi) = (anchor_ix.min(ix), anchor_ix.max(ix));
-        self.names
-            .extend(entries[lo..=hi].iter().map(|e| Arc::clone(&e.name)));
+        let range = entries[lo..=hi].iter().map(|e| Arc::clone(&e.name));
+        if additive {
+            Arc::make_mut(&mut self.names).extend(range);
+        } else {
+            self.replace(range);
+        }
         if self.anchor.is_none() {
             self.anchor = Some(Arc::clone(&entry.name));
         }
@@ -232,36 +243,37 @@ impl Selection {
 
     /// Ctrl+A. A few ms for 100k items (only Arc clones and hashing).
     pub fn select_all(&mut self, entries: &[Entry]) {
-        self.names.clear();
-        self.names
-            .extend(entries.iter().map(|e| Arc::clone(&e.name)));
+        self.replace(entries.iter().map(|e| Arc::clone(&e.name)));
         self.bump_revision();
     }
 
     /// "Invert selection" (#879): selects the items of `entries` that aren't selected and
     /// deselects the ones that are. The cursor and anchor stay.
     pub fn invert(&mut self, entries: &[Entry]) {
-        let rest: HashSet<Arc<str>> = entries
-            .iter()
-            .filter(|e| !self.names.contains(&e.name))
-            .map(|e| Arc::clone(&e.name))
-            .collect();
-        self.names = rest;
+        let rest = entries.iter().filter(|e| !self.names.contains(&e.name));
+        self.names = Arc::new(rest.map(|e| Arc::clone(&e.name)).collect());
         self.bump_revision();
     }
 
     /// After a full content replacement, drops names that no longer exist.
     pub fn retain_existing(&mut self, entries: &[Entry]) {
-        if self.names.is_empty() {
-            return;
-        }
-        let present: HashSet<&str> = entries.iter().map(|e| &*e.name).collect();
-        let before = self.names.len();
-        self.names.retain(|n| present.contains(&**n));
-        // Only removes: the count tells whether anything changed.
-        if self.names.len() != before {
+        if self.keep_listed(entries) {
             self.bump_revision();
         }
+    }
+
+    /// Drops the selected names that aren't in `entries`; whether there were any. Looks at each
+    /// entry once, without making a set of them all.
+    fn keep_listed(&mut self, entries: &[Entry]) -> bool {
+        if self.names.is_empty() {
+            return false;
+        }
+        let listed = || entries.iter().filter(|e| self.names.contains(&e.name));
+        if listed().count() == self.names.len() {
+            return false;
+        }
+        self.names = Arc::new(listed().map(|e| Arc::clone(&e.name)).collect());
+        true
     }
 
     /// Keeps only items in `entries` (the list on screen, e.g. after a filter), dropping the cursor
@@ -271,17 +283,15 @@ impl Selection {
         if self.names.is_empty() && self.cursor.is_none() && self.anchor.is_none() {
             return;
         }
-        let present: HashSet<&str> = entries.iter().map(|e| &*e.name).collect();
-        let before = self.names.len();
-        self.names.retain(|n| present.contains(&**n));
-        let mut changed = self.names.len() != before;
-        if self.cursor.as_deref().is_some_and(|c| !present.contains(c)) {
-            self.cursor = None;
-            changed = true;
-        }
-        if self.anchor.as_deref().is_some_and(|a| !present.contains(a)) {
-            self.anchor = None;
-            changed = true;
+        let mut changed = self.keep_listed(entries);
+        for slot in [&mut self.cursor, &mut self.anchor] {
+            if slot
+                .as_deref()
+                .is_some_and(|name| position(entries, name, None).is_none())
+            {
+                *slot = None;
+                changed = true;
+            }
         }
         if changed {
             self.bump_revision();
@@ -290,11 +300,11 @@ impl Selection {
 
     /// Drops names reported deleted by the watcher, without scanning the list.
     pub fn remove_names(&mut self, removed: &[Arc<str>]) {
-        let mut changed = false;
-        for name in removed {
-            changed |= self.names.remove(name);
-        }
-        if changed {
+        if removed.iter().any(|name| self.names.contains(name)) {
+            let names = Arc::make_mut(&mut self.names);
+            for name in removed {
+                names.remove(name);
+            }
             self.bump_revision();
         }
     }
@@ -458,7 +468,7 @@ mod tests {
         let mut sel = Selection::default();
         sel.select_only(&list, 1);
         sel.toggle(&list, 3);
-        sel.names.insert("gone".into());
+        Arc::make_mut(&mut sel.names).insert("gone".into());
         let before = sel.revision();
         sel.invert(&list);
         assert_eq!(selected(&sel, &list), ["a", "c"]);

@@ -21,7 +21,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::Context;
-use rust_i18n::t;
 
 use super::access::own_access;
 use super::{

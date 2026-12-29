@@ -45,7 +45,6 @@ use gpui::{
     ElementId, FontWeight, Pixels, ScrollHandle, Stateful, Task, Window, canvas, div, prelude::*,
     px, svg,
 };
-use rust_i18n::t;
 
 use super::Explorer;
 use super::sort_flyout::{
@@ -56,6 +55,7 @@ use super::sort_flyout::{
 use super::toolbar::{Choice, Mark};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::prefs::{Col, SORT_COLUMNS};
 use crate::settings::FolderOrder;
 use crate::theme;
 
@@ -101,52 +101,14 @@ const fn folder_order_key(order: FolderOrder) -> &'static str {
     }
 }
 
-/// The columns offered, in the order of the Files app's menu and then the extra ones. Link target
-/// has nothing to sort by (see `Col::sort_column`).
-pub(crate) const SORT_COLUMNS: [SortColumn; 10] = [
-    SortColumn::Name,
-    SortColumn::Modified,
-    SortColumn::Type,
-    SortColumn::Size,
-    SortColumn::Created,
-    SortColumn::Extension,
-    SortColumn::Attributes,
-    SortColumn::Dimensions,
-    SortColumn::Length,
-    SortColumn::Bitrate,
-];
-
 /// The column's name, as its Details header shows it.
 pub(super) fn column_label(column: SortColumn) -> Cow<'static, str> {
-    match column {
-        SortColumn::Name => t!("col.name"),
-        SortColumn::Modified => t!("col.modified"),
-        SortColumn::Type => t!("col.type"),
-        SortColumn::Size => t!("col.size"),
-        SortColumn::Created => t!("col.created"),
-        SortColumn::Extension => t!("col.extension"),
-        SortColumn::Attributes => crate::prefs::attributes_title(),
-        SortColumn::Dimensions => t!("col.dimensions"),
-        // The preview's "Length" row names it already.
-        SortColumn::Length => t!("preview.duration"),
-        SortColumn::Bitrate => t!("preview.bitrate"),
-    }
+    Col::of_sort(column).label()
 }
 
 /// Short stable name, for test selectors.
 const fn column_key(column: SortColumn) -> &'static str {
-    match column {
-        SortColumn::Name => "name",
-        SortColumn::Modified => "modified",
-        SortColumn::Type => "type",
-        SortColumn::Size => "size",
-        SortColumn::Created => "created",
-        SortColumn::Extension => "extension",
-        SortColumn::Attributes => "attributes",
-        SortColumn::Dimensions => "dimensions",
-        SortColumn::Length => "length",
-        SortColumn::Bitrate => "bitrate",
-    }
+    Col::of_sort(column).key()
 }
 
 /// One entry of the "Group by" list (#402, #995). The flyout, its keyboard order and Settings'
@@ -395,14 +357,7 @@ impl Explorer {
 
     /// Whether the folder can be sorted by `column` (see [`Self::sort_columns`]).
     pub(super) fn sort_offered(&self, column: SortColumn) -> bool {
-        !(self.off_disk()
-            && matches!(
-                column,
-                SortColumn::Created
-                    | SortColumn::Dimensions
-                    | SortColumn::Length
-                    | SortColumn::Bitrate
-            ))
+        !(self.off_disk() && (column == SortColumn::Created || column.is_read()))
     }
 
     /// Opens or closes the flyout from the keyboard or a screen reader: open, it takes the focus

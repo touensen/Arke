@@ -13,7 +13,6 @@ use gpui::{
     Focusable as _, MouseButton, MouseDownEvent, Pixels, SharedString, Subscription, Window, div,
     prelude::*, svg,
 };
-use rust_i18n::t;
 
 use super::pin_drag::start_pin_drag;
 use super::sections::{section_id, section_rule};
@@ -27,7 +26,7 @@ use crate::explorer::enter::into_zip;
 use crate::explorer::{Added, DropPlace, Edges, Look, TakesDrops as _};
 use crate::settings::{PinSlot, SettingsStore, SidebarSection};
 use crate::shell::Place;
-use crate::text_input::{InputEvent, TextInput};
+use crate::text_input::{RenameEnd, TextInput, rename_box};
 use crate::theme;
 use crate::workspace::pindrop::{self, PinArea, PinDrops as _};
 use crate::workspace::tabdrag::PlaceRow;
@@ -382,7 +381,7 @@ impl Sidebar {
         let customs = self.favorite_icons(paths.iter().map(PathBuf::as_path), theme::icon(), cx);
         self.keys.nest.set(usize::from(title.is_some()));
         let mut rows = Vec::new();
-        let mut keys: Vec<PlaceRow> = Vec::new();
+        let mut keys: Vec<(usize, PlaceRow)> = Vec::new();
         for (ix, ((path, (label, icon, file, slot)), custom)) in
             (first..).zip(paths.iter().zip(looks).zip(customs))
         {
@@ -413,15 +412,15 @@ impl Sidebar {
                 row_at,
                 self.pin_list_row(ix, slot, path, (label, file), row, cx),
             );
-            keys.extend((0..rows.len() - row_at).map(|n| PlaceRow::Pinned(path.clone(), n)));
+            keys.extend((0..rows.len() - row_at).map(|n| (ix, PlaceRow::Pinned(path.clone(), n))));
         }
         self.keys.nest.set(0);
-        // A parent for each row, so a folder pinned and also shown under This PC doesn't repeat an
-        // element id (the screen reader tree needs them unique).
+        // A parent for each favorite, so a folder pinned and also shown under This PC doesn't
+        // repeat an element id (the screen reader tree needs them unique). Not one for each row:
+        // a row stays the same one when the items under the favorite are parted otherwise.
         rows.into_iter()
             .zip(keys)
-            .enumerate()
-            .map(|(ix, (row, key))| {
+            .map(|(row, (ix, key))| {
                 self.favorite_drag.rows.item(
                     key,
                     div()
@@ -882,27 +881,14 @@ impl Workspace {
         // The box is drawn in the full sidebar, so it has to show: collapsed, it opens over the
         // content for the rename (Rename in Home's menu, #795).
         let peek = self.sidebar_is_rail() && !self.sidebar.read(cx).peek.is_open();
-        let input = cx.new(|cx| {
-            let mut input = TextInput::new("", cx);
-            input.set_text(text, cx);
-            input.select_all_text(cx);
-            input
-        });
-        let focus = input.read(cx).focus_handle(cx);
-        let subscriptions =
-            [
-                cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                    match event {
-                        InputEvent::Confirm => this.commit_favorite_rename(window, cx),
-                        InputEvent::Cancel => this.cancel_favorite_rename(window, cx),
-                        InputEvent::Changed => {}
-                    }
-                }),
+        let field = |cx: &mut Context<TextInput>| TextInput::new("", cx);
+        let (input, subscriptions) =
+            rename_box(field, text, window, cx, |this, end, window, cx| match end {
+                RenameEnd::Escape => this.cancel_favorite_rename(window, cx),
                 // Clicking elsewhere keeps what was typed, like renaming a file.
-                cx.on_blur(&focus, window, |this, window, cx| {
-                    this.commit_favorite_rename(window, cx);
-                }),
-            ];
+                RenameEnd::Enter | RenameEnd::Blur => this.commit_favorite_rename(window, cx),
+            });
+        let focus = input.read(cx).focus_handle(cx);
         self.sidebar.update(cx, |s, _| {
             s.favorite_rename = Some(FavoriteRename {
                 what,

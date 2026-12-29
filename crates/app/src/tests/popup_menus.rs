@@ -9,6 +9,7 @@
 
 use gpui::{AnyWindowHandle, Bounds, Modifiers, MouseButton, point, px, size};
 
+use super::kit::{click_at as press, right_click_at as right_press};
 use super::*;
 use crate::popup::{Monitor, ScreenRect};
 
@@ -67,12 +68,6 @@ fn open_menu_at(
     at: gpui::Point<gpui::Pixels>,
 ) {
     cx.update(|window, cx| view.update(cx, |v, cx| v.open_context_menu(at, window, cx)));
-    cx.run_until_parked();
-}
-
-fn press(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
-    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
 }
 
@@ -1804,13 +1799,6 @@ fn six_rows(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestContex
         "rows too narrow: {width:?}"
     );
     (view, cx, rows)
-}
-
-/// A right press and release at `at` in the main window.
-fn right_press(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
-    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
-    cx.run_until_parked();
 }
 
 /// The names of the selected rows.

@@ -12,7 +12,6 @@ use gpui::{
     AnimationExt, AnyElement, App, ClickEvent, Context, Div, MouseButton, MouseDownEvent,
     SharedString, Stateful, div, prelude::*, px, svg,
 };
-use rust_i18n::t;
 
 use super::{Sidebar, SidebarAction, SidebarEvent, SidebarRow, row};
 use crate::a11y::A11yExt as _;

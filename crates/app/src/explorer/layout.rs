@@ -56,7 +56,7 @@ pub(super) fn row_pad_r() -> Pixels {
     theme::s_16()
 }
 /// Gap between Details columns. A column's divider sits in the middle of the gap after it.
-pub(super) fn col_gap() -> Pixels {
+pub(crate) fn col_gap() -> Pixels {
     theme::s_12()
 }
 /// Blank strip right of the columns, even when they fill the pane or scroll: there's always empty

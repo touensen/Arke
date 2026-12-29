@@ -6,16 +6,13 @@
 //! second `arke.exe` ask for (`open_request.rs`), and the last session saving and restoring
 //! every window (`session.rs`).
 
+use super::kit::p;
 use super::*;
 use crate::instance::OpenRequest;
 use crate::session_state::SessionState;
 use crate::settings::{
     Session, SessionTab, SessionWindow, SettingsStore, StartLocation, WindowPlace,
 };
-
-fn p(path: &str) -> PathBuf {
-    PathBuf::from(path)
-}
 
 fn services(fs: &Arc<FakeFs>) -> Services {
     Services {
@@ -133,11 +130,7 @@ fn no_window_yet(cx: &mut TestAppContext) {
     arke_core::fs::mark_ui_thread();
     rust_i18n::set_locale("en");
     cx.executor().allow_parking();
-    cx.update(|cx| {
-        crate::text_input::bind_keys(cx);
-        crate::explorer::bind_keys(cx);
-        crate::workspace::bind_keys(cx);
-    });
+    cx.update(crate::commands::bind_defaults);
 }
 
 /// Past the moment the windows opened behind the front one are up and it came forward again.
@@ -275,6 +268,51 @@ fn single_window_mode_opens_what_comes_from_outside_as_tabs(cx: &mut TestAppCont
         .map(|w| tabs_of(w, cx).len())
         .sum();
     assert_eq!(shown, 5, "a tab in the window used last");
+}
+
+/// "Show in folder" for a folder an older window shows too: what is selected is in the tab the
+/// request just opened, and the other window stays where it is (#3065).
+#[gpui::test]
+fn show_in_folder_selects_where_the_folder_opened(cx: &mut TestAppContext) {
+    let fs = fake_fs();
+    let (ws, vcx) = setup_workspace(cx, Arc::clone(&fs), r"C:\a");
+    let first = ws.update(vcx, |ws, _| ws.active_view().clone());
+    wait_until(vcx, &first, "a", loaded(r"C:\a"));
+    let cx = &mut vcx.cx;
+    settings(cx, |s| s.start_location = StartLocation::HomePage);
+    let services = services(&fs);
+    let used = workspaces(cx)[0];
+    let open = |cx: &mut TestAppContext, new_window| {
+        let asked = request(Some(r"C:\b"), new_window);
+        cx.update(|cx| crate::open_request::handle_open(cx, &services, asked, Instant::now()))
+    };
+    let selected = |cx: &mut TestAppContext, window: gpui::WindowHandle<Workspace>| {
+        cx.update(|cx| {
+            let ws = window.read(cx).unwrap();
+            selected_name(ws.active_view().read(cx))
+        })
+    };
+
+    // The newest window shows the folder; the older one was used last.
+    assert!(open(cx, true));
+    cx.run_until_parked();
+    let other = workspaces(cx)[1];
+    cx.update(|cx| crate::session::activated(used.into(), cx));
+    assert!(open(cx, false));
+    assert_eq!(active_tab(used, cx), Some(p(r"C:\b")), "a tab there");
+    let item = p(r"C:\b").join("file_000000.txt");
+    let done = cx
+        .update(|cx| crate::open_request::select_items(cx, &services, Path::new(r"C:\b"), &[item]));
+    assert!(done);
+    let mut shown = VisualTestContext::from_window(used.into(), cx);
+    let view = used
+        .update(cx, |ws, _, _| ws.active_view().clone())
+        .unwrap();
+    wait_until(&mut shown, &view, "selected", |v| {
+        selected_name(v).as_deref() == Some("file_000000.txt")
+    });
+    assert_eq!(selected(cx, other), None, "nothing in the other window");
+    assert_eq!(workspaces(cx).len(), 2);
 }
 
 /// Single window mode off: as before, each folder from outside gets a window of its own.
@@ -606,11 +644,7 @@ fn last_tabs_restores_every_window(cx: &mut TestAppContext) {
     arke_core::fs::mark_ui_thread();
     rust_i18n::set_locale("en");
     cx.executor().allow_parking();
-    cx.update(|cx| {
-        crate::text_input::bind_keys(cx);
-        crate::explorer::bind_keys(cx);
-        crate::workspace::bind_keys(cx);
-    });
+    cx.update(crate::commands::bind_defaults);
     let place = WindowPlace {
         x: 40.,
         y: 50.,
@@ -662,11 +696,7 @@ fn last_tabs_restores_every_window_when_settings_arrive_late(cx: &mut TestAppCon
         arke_core::fs::mark_ui_thread();
         rust_i18n::set_locale("en");
         cx.executor().allow_parking();
-        cx.update(|cx| {
-            crate::text_input::bind_keys(cx);
-            crate::explorer::bind_keys(cx);
-            crate::workspace::bind_keys(cx);
-        });
+        cx.update(crate::commands::bind_defaults);
         let services = services(&fs);
         cx.add_window_view(move |window, cx| {
             Workspace::new(
@@ -899,6 +929,69 @@ fn win_e_with_no_window_open_brings_back_the_last_session(cx: &mut TestAppContex
     assert_eq!(tabs_of(front, cx), [Some(p(r"C:\a")), Some(p(r"C:\b"))]);
     assert_eq!(page_of(front, cx), None);
     assert_eq!(saved_firsts(cx), [p(r"C:\a"), p(r"C:\c")]);
+}
+
+/// #2953: a window with a pinned tab is closed while another is open, then that one: the pinned tab
+/// comes back at the next start, in front of what the last window had. Unpinned there, it is gone
+/// for good.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_pinned_tab_outlives_its_window(cx: &mut TestAppContext) {
+    let fs = fake_fs();
+    no_window_yet(cx);
+    last_session(cx, |s| {
+        s.session_windows = vec![
+            saved_window(&[r"C:\c", r"C:\d"], None),
+            saved_window_with_pins(&[r"C:\a", r"C:\b"], &[r"C:\a"]),
+        ];
+        s.session_windows[0].session.active = 1;
+    });
+    settings(cx, |s| s.start_location = StartLocation::LastSession);
+    let services = services(&fs);
+    let start = |cx: &mut TestAppContext| {
+        let opened = cx.update(|cx| {
+            crate::app_windows::open_explorer(cx, &services, None, None, Instant::now())
+        });
+        assert!(opened);
+        settle(cx);
+    };
+    let close = |window: gpui::WindowHandle<Workspace>, cx: &mut TestAppContext| {
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+    };
+    let pins = |cx: &mut TestAppContext| -> Vec<(PathBuf, bool)> {
+        let windows = saved_windows(cx);
+        assert_eq!(windows.len(), 1);
+        let tabs = windows[0].session.tabs.iter();
+        tabs.map(|t| (t.panes[0].clone(), t.pinned)).collect()
+    };
+    start(cx);
+    assert_eq!(workspaces(cx).len(), 2);
+
+    close(window_on(cx, r"C:\a"), cx);
+    let kept = [(p(r"C:\a"), true), (p(r"C:\c"), false), (p(r"C:\d"), false)];
+    assert_eq!(pins(cx), kept);
+    assert_eq!(saved_windows(cx)[0].session.active, 2, "the tab shown");
+    let last = workspaces(cx)[0];
+    assert_eq!(
+        tabs_of(last, cx),
+        [Some(p(r"C:\c")), Some(p(r"C:\d"))],
+        "the window still open is left alone"
+    );
+    close(last, cx);
+    assert_eq!(pins(cx), kept);
+
+    start(cx);
+    let window = workspaces(cx)[0];
+    let all = [Some(p(r"C:\a")), Some(p(r"C:\c")), Some(p(r"C:\d"))];
+    assert_eq!(tabs_of(window, cx), all);
+    assert_eq!(active_tab(window, cx), Some(p(r"C:\d")));
+    window.update(cx, |ws, _, cx| ws.toggle_pin(0, cx)).unwrap();
+    cx.run_until_parked();
+    close(window, cx);
+    assert!(pins(cx).iter().all(|(_, pinned)| !pinned));
 }
 
 /// The "Search this PC" key with no window open, new windows opening to Home: the window opens on

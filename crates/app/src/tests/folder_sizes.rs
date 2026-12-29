@@ -139,11 +139,7 @@ fn recent_folder_sizes_are_reused_instead_of_walking_again(cx: &mut TestAppConte
     });
     wait_until(cx, &view, "big again", loaded(r"C:\z\big"));
     let big = Path::new(r"C:\z\big");
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while fs.watcher_count(big) == 0 {
-        assert!(Instant::now() < deadline, "watcher did not start");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_watcher(&fs, big);
     fs.add_file(big, "more", 5000);
     fs.emit_changed(big, &["more"]);
     wait_until(cx, &view, "new file listed", |v| {
@@ -228,11 +224,7 @@ fn going_up_in_a_size_sorted_folder_keeps_the_folder_on_screen(cx: &mut TestAppC
         v.navigate(inside.to_path_buf(), NavKind::New, cx);
     });
     wait_until(cx, &view, "inside", loaded(r"C:\s\f40"));
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while fs.watcher_count(inside) == 0 {
-        assert!(Instant::now() < deadline, "watcher did not start");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_watcher(&fs, inside);
     fs.add_file(inside, "y", 1);
     fs.emit_changed(inside, &["y"]);
     wait_until(cx, &view, "change seen", |v| names(v).len() == 2);
@@ -405,11 +397,7 @@ fn sorting_by_size_uses_folder_sizes(cx: &mut TestAppContext) {
 
     // List changed (one more folder): others stay sorted by size; the new one counts as 0 until
     // computed.
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while fs.watcher_count(root) == 0 {
-        assert!(Instant::now() < deadline, "watcher did not start");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_watcher(&fs, root);
     fs.insert_dir(r"C:\q\d-new", vec![]);
     fs.add_entry(root, dir("d-new"));
     fs.emit_changed(root, &["d-new"]);
@@ -600,11 +588,7 @@ fn a_relisting_while_sizes_compute_keeps_the_size_order(cx: &mut TestAppContext)
     wait_until(cx, &view, "sized", |v| {
         !v.folder_sizes_computing() && names(v) == by_size
     });
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while fs.watcher_count(root) == 0 {
-        assert!(Instant::now() < deadline, "watcher did not start");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_watcher(&fs, root);
     // A new folder whose size takes a while.
     fs.insert_dir(root.join("g"), vec![file("x", 1)]);
     fs.hang(root.join("g"));

@@ -69,21 +69,12 @@ fn an_idle_window_asks_for_no_redraws(cx: &mut TestAppContext) {
     // pass first would end the settling before they answered, and the answers would count as
     // redraws of an idle window. Wait for them instead.
     let media = view.update(cx, |v, _| v.media.clone());
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
+    wait(cx, "the drive check and the folder sizes", |cx| {
         // Only the foreground changes what the check found, so once it says yes, the redraw it
         // asked for has been drawn and has handed the folders to the size worker.
         let drive_known = media.update(cx, |m, _| m.media_allowed(Path::new(r"C:\idle")));
-        if drive_known && !view.update(cx, |v, _| v.folder_sizes_computing()) {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for the drive check and the folder sizes"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        drive_known && !view.update(cx, |v, _| v.folder_sizes_computing())
+    });
     let_time_pass(cx, Duration::from_secs(2));
 
     let redraws = Rc::new(Cell::new(0));
@@ -94,6 +85,7 @@ fn an_idle_window_asks_for_no_redraws(cx: &mut TestAppContext) {
     let _sidebar = count_notifies(cx, &sidebar, &redraws);
     // Other real threads (the places list, the drives' free space) answer in their own time too:
     // let a stretch of real time go by without a redraw before counting.
+    let deadline = Instant::now() + Duration::from_secs(20);
     let mut quiet = 0;
     while quiet < 10 {
         let before = redraws.get();

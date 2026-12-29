@@ -96,7 +96,44 @@ fn language(locale: &str) -> Option<&'static [&'static str]> {
     Some(TABLES[at].get_or_init(|| table(LANGUAGES[at].1)))
 }
 
-/// The interface texts, for `t!`.
+/// The text of a key in the language shown: `t!("menu.open")`, or with what it leaves open filled
+/// in, `t!("sel.count", count = 3)`. `locale = "de"` asks in that language instead.
+///
+/// In place of `rust_i18n::t!`, which writes the whole lookup out at each of the two thousand
+/// places that ask for a text: here each is one call.
+macro_rules! t {
+    ($key:expr $(,)?) => {
+        $crate::texts::text(&$key)
+    };
+    ($key:expr, $($name:ident = $value:expr),+ $(,)?) => {
+        $crate::texts::text_with(&$key, &[$((stringify!($name), &$value)),+])
+    };
+}
+
+/// The text of `key` in the language shown, else in English, else the key (for `t!`).
+pub(crate) fn text(key: &str) -> Cow<'static, str> {
+    text_in(&rust_i18n::locale(), key)
+}
+
+/// [`text`] with each `%{name}` replaced (for `t!`).
+pub(crate) fn text_with(key: &str, parts: &[(&str, &dyn std::fmt::Display)]) -> Cow<'static, str> {
+    let names: Vec<&str> = parts.iter().map(|(name, _)| *name).collect();
+    let values: Vec<String> = parts.iter().map(|(_, value)| value.to_string()).collect();
+    let asked = names.iter().position(|name| *name == "locale");
+    let text = asked.map_or_else(|| text(key), |at| text_in(&values[at], key));
+    Cow::Owned(rust_i18n::replace_patterns(&text, &names, &values))
+}
+
+fn text_in(locale: &str, key: &str) -> Cow<'static, str> {
+    let found = language(locale).and_then(|texts| shown(texts, *places().get(key)?));
+    found
+        .map(Cow::Borrowed)
+        // Another language's text, or none.
+        .or_else(|| crate::_rust_i18n_try_translate(locale, key))
+        .unwrap_or_else(|| Cow::Owned(key.to_owned()))
+}
+
+/// The interface texts, for [`text`] and what else asks `rust_i18n`.
 pub(crate) struct Packed;
 
 impl rust_i18n::Backend for Packed {

@@ -15,7 +15,6 @@ use gpui::{
     AnimationExt, AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, Global,
     Subscription, Window, div, prelude::*, svg,
 };
-use rust_i18n::t;
 
 use super::Workspace;
 use super::pages::Owner;

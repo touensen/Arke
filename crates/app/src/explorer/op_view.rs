@@ -13,14 +13,14 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, SharedString, Transformation,
-    Window, anchored, deferred, div, point, prelude::*, px, radians, svg,
+    AnyElement, ClickEvent, Context, MouseDownEvent, SharedString, Transformation, Window,
+    anchored, deferred, div, prelude::*, px, radians, svg,
 };
-use rust_i18n::t;
 
 use super::Explorer;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::components::click_away;
 use crate::op_center::{JobState, OpCenter, TitleParts};
 use crate::shell::OpProgress;
 use crate::theme;
@@ -294,23 +294,10 @@ impl Explorer {
             );
             return Some(Self::op_center_with(button, None, panel));
         }
-        let scrim = deferred(
-            anchored().position(point(px(0.), px(0.))).child(
-                div()
-                    .id("op-center-scrim")
-                    .w(viewport.width)
-                    .h(viewport.height)
-                    .occlude()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.close_ops(cx);
-                        }),
-                    ),
-            ),
-        )
-        .with_priority(1);
+        let close = cx.listener(|this, _: &MouseDownEvent, _, cx| {
+            this.close_ops(cx);
+        });
+        let scrim = click_away("op-center-scrim", viewport, close).with_priority(1);
         let panel = crate::motion::appear(
             panel(rows, max_h, cx),
             "op-center-appear",

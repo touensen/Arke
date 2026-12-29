@@ -1302,8 +1302,8 @@ impl Plan {
         let plain = state.plain.load(Ordering::Relaxed);
         if plain > 0 {
             log::info!(
-                "fast copy: {plain} folders made without their extended attributes, which the \
-                 destination doesn't keep"
+                "fast copy: {plain} folders made without their extended attributes, which one of \
+                 the drives doesn't handle"
             );
         }
         // On a full drive the engine would only fail again.
@@ -1318,13 +1318,13 @@ impl Plan {
         (failed, denied)
     }
 
-    /// What failed, for the engine to try when it was refused with "access denied", or for extended
-    /// attributes the destination doesn't keep. Not from WSL: the engine can't copy that.
+    /// What failed, for the engine to try when it was refused with "access denied", or for what
+    /// comes along with it ([`refuses_extras`]). Not from WSL: the engine can't copy that.
     fn denied(&self, fail: &Fail, sources: &[PathBuf]) -> Option<Denied> {
         use arke_core::failure::FailReason;
         let item = &self.items[fail.item];
         let given = sources.get(item.index)?;
-        let refused = fail.failure.reason == FailReason::AccessDenied || fail.no_eas;
+        let refused = fail.failure.reason == FailReason::AccessDenied || fail.extras;
         if !refused || from_wsl(given) {
             return None;
         }
@@ -1363,7 +1363,7 @@ impl Plan {
         }
         match create_folder(folder) {
             Ok(made) => {
-                if made == Made::WithoutEas {
+                if made == Made::WithoutExtras {
                     state.plain.fetch_add(1, Ordering::Relaxed);
                 }
                 state.ready[at].store(true, Ordering::Relaxed);
@@ -1429,8 +1429,8 @@ struct Fail {
     parent: Option<usize>,
     /// Its source, `\\?\`.
     src: PathBuf,
-    /// It was refused for its extended attributes ([`refuses_eas`]).
-    no_eas: bool,
+    /// It was refused for what comes along with it ([`refuses_extras`]).
+    extras: bool,
     failure: ItemFailure,
 }
 
@@ -1444,7 +1444,7 @@ struct State<'a> {
     full: AtomicBool,
     /// Flags the volumes copied between don't take.
     refused: Refused,
-    /// Folders made without their extended attributes, for the log.
+    /// Folders made [without extras](Made::WithoutExtras), for the log.
     plain: AtomicUsize,
 }
 
@@ -1481,7 +1481,7 @@ impl State<'_> {
             item,
             parent,
             src: path.to_path_buf(),
-            no_eas: refuses_eas(error),
+            extras: refuses_extras(error),
             failure,
         });
     }
@@ -1623,22 +1623,35 @@ fn refuse_flags_for_test(dst: &Path, flags: COPYFILE_FLAGS) -> windows::core::Re
 #[cfg(test)]
 pub(crate) const WITH_EAS: &str = "arke-with-eas";
 
+/// Part of a name that makes the folder one no other can be made like, in tests: as on a drive a
+/// cloud program provides.
 #[cfg(test)]
-fn refuse_eas_for_test(src: &Path) -> windows::core::Result<()> {
-    let refused = src
-        .file_name()
-        .is_some_and(|name| name.to_string_lossy().contains(WITH_EAS));
-    if refused {
-        return Err(windows::Win32::Foundation::ERROR_EAS_NOT_SUPPORTED
-            .to_hresult()
-            .into());
+const NO_TEMPLATE: &str = "arke-no-template";
+
+#[cfg(test)]
+fn refuse_extras_for_test(src: &Path) -> windows::core::Result<()> {
+    use windows::Win32::Foundation::{ERROR_EAS_NOT_SUPPORTED, ERROR_INVALID_PARAMETER};
+    let name = src.file_name().unwrap_or_default().to_string_lossy();
+    for (part, error) in [
+        (WITH_EAS, ERROR_EAS_NOT_SUPPORTED),
+        (NO_TEMPLATE, ERROR_INVALID_PARAMETER),
+    ] {
+        if name.contains(part) {
+            return Err(error.to_hresult().into());
+        }
     }
     Ok(())
 }
 
-/// Whether `error` says the destination keeps no extended attributes and the item has some.
-fn refuses_eas(error: &windows::core::Error) -> bool {
-    error.code() == windows::Win32::Foundation::ERROR_EAS_NOT_SUPPORTED.to_hresult()
+/// Whether `error` is about what comes along with an item rather than the item: the destination
+/// keeps no extended attributes and it has some, or one of the two file systems doesn't know what
+/// is asked of it (a drive a cloud program provides answers so when a folder is to be made like
+/// one of its own).
+fn refuses_extras(error: &windows::core::Error) -> bool {
+    use windows::Win32::Foundation::{ERROR_EAS_NOT_SUPPORTED, ERROR_INVALID_PARAMETER};
+    [ERROR_EAS_NOT_SUPPORTED, ERROR_INVALID_PARAMETER]
+        .iter()
+        .any(|about| error.code() == about.to_hresult())
 }
 
 /// The names of the alternate data streams of the file or folder at `path` (`\\?\`); none where
@@ -1692,8 +1705,8 @@ fn named_streams(path: &Path) -> windows::core::Result<Vec<String>> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Made {
     Whole,
-    /// Without its extended attributes, which the destination doesn't keep.
-    WithoutEas,
+    /// Without its extended attributes, which one of the drives doesn't handle.
+    WithoutExtras,
 }
 
 /// Makes the copy of `folder`, empty.
@@ -1708,11 +1721,11 @@ fn create_folder(folder: &Folder) -> windows::core::Result<Made> {
             // it is made without them, as File Explorer does. Only when that is all it loses: with
             // streams of its own, or encrypted, it goes to the engine ([`Plan::denied`]).
             Err(error)
-                if refuses_eas(&error)
+                if refuses_extras(&error)
                     && folder.attributes & ATTR_ENCRYPTED == 0
                     && named_streams(&folder.src).is_ok_and(|names| names.is_empty()) =>
             {
-                made = Made::WithoutEas;
+                made = Made::WithoutExtras;
             }
             Err(error) => return Err(error),
         }
@@ -1739,7 +1752,7 @@ fn create_folder(folder: &Folder) -> windows::core::Result<Made> {
 /// extended attributes come along.
 fn create_like(folder: &Folder) -> windows::core::Result<()> {
     #[cfg(test)]
-    refuse_eas_for_test(&folder.src)?;
+    refuse_extras_for_test(&folder.src)?;
     let src = HSTRING::from(folder.src.as_os_str());
     let dst = HSTRING::from(folder.dst.as_os_str());
     // SAFETY: both strings are NUL-terminated and outlive the call.
@@ -1909,7 +1922,7 @@ pub(crate) fn copy_one(
     refused: &Refused,
 ) -> windows::core::Result<()> {
     #[cfg(test)]
-    refuse_for_test(src).and_then(|()| refuse_eas_for_test(src))?;
+    refuse_for_test(src).and_then(|()| refuse_extras_for_test(src))?;
     let mut extra = with_compression(
         COPYFILE_FLAGS(0),
         compress,
@@ -2736,6 +2749,19 @@ mod tests {
                 .iter()
                 .all(|d| absent(&dst(d.source.strip_prefix(sb.0.join("src")).unwrap())))
         );
+    }
+
+    /// A folder on a drive that refuses to have another made like it is copied all the same, with
+    /// everything in it.
+    #[test]
+    fn a_folder_that_cant_be_a_template_is_copied() {
+        let sb = Scratch::new("template");
+        sb.file(&format!(r"{NO_TEMPLATE}\{NO_TEMPLATE}-in\a.txt"), b"a");
+        let (copied, _) = fast(&[sb.src(NO_TEMPLATE)], &sb.dst(""));
+        assert!(copied.failed.is_empty(), "{:?}", copied.failed);
+        assert!(copied.denied.is_empty());
+        let inner = sb.dst(NO_TEMPLATE).join(format!(r"{NO_TEMPLATE}-in\a.txt"));
+        assert_eq!(fs::read(inner).unwrap(), b"a");
     }
 
     #[test]

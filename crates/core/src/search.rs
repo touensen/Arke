@@ -48,7 +48,7 @@ use std::time::{Duration, Instant};
 use nucleo::pattern::{CaseMatching, Normalization};
 use nucleo::{Config, Injector, Nucleo, Utf32String};
 
-use crate::content::ContentMatcher;
+use crate::content::{ContentReader, Outcome};
 use crate::entry::{Entry, EntryKind};
 use crate::filter::entry_accepted;
 use crate::fs::Fs;
@@ -104,6 +104,12 @@ pub struct SearchResults {
     pub contents: bool,
     /// Files whose contents were read so far.
     pub read: u64,
+    /// Those of them that couldn't be searched ([`ContentReader::unread`]).
+    pub unread: u64,
+    /// Items of a list Arke keeps (those tagged) that the search could be for and that weren't
+    /// where they are listed: deleted, or on a drive or a server that isn't there now. Told with
+    /// the final results.
+    pub missing: usize,
     /// Hits at the end of `hits` that only match fuzzily, after the exact ones (with
     /// [`NameMatch::Similar`]; 0 otherwise).
     pub similar: usize,
@@ -359,6 +365,7 @@ impl Drop for Walk {
 struct Progress {
     scanned: AtomicU64,
     read: AtomicU64,
+    unread: AtomicU64,
     errors: AtomicU32,
     done: AtomicBool,
     truncated: AtomicBool,
@@ -725,6 +732,8 @@ fn snapshot(
         truncated: p.truncated.load(Ordering::Relaxed),
         contents: a.query.content_needle().is_some(),
         read: p.read.load(Ordering::Relaxed),
+        unread: p.unread.load(Ordering::Relaxed),
+        missing: 0,
         similar,
     }
 }
@@ -894,6 +903,35 @@ fn push_hit(sink: &Sink, progress: &Progress, kept: Kept, name: &str, rel: &str)
 /// entry.
 type ToRead = (String, usize, Entry);
 
+/// Counts a file a content search is done with, and adds it if it has the text.
+fn take_read(
+    reader: &ContentReader<ToRead>,
+    outcome: Outcome<ToRead>,
+    sink: &Sink,
+    progress: &Progress,
+) {
+    if matches!(outcome, Outcome::Later) {
+        return;
+    }
+    // Other threads count too: never back to an older number.
+    progress
+        .unread
+        .fetch_max(reader.unread(), Ordering::Relaxed);
+    progress.read.fetch_add(1, Ordering::Relaxed);
+    let Outcome::Match((rel, name_at, entry), line) = outcome else {
+        return;
+    };
+    let prefix = &rel[..name_at];
+    // A full store keeps the matches so far; nothing more can be kept.
+    match sink
+        .found
+        .keep_listed(prefix, &entry, Some(Arc::from(line)))
+    {
+        Some(kept) => push_hit(sink, progress, kept, &entry.name, &rel),
+        None => progress.truncated.store(true, Ordering::Relaxed),
+    }
+}
+
 /// Walks the tree; plain searches add every item passing the filters, content searches hand
 /// those files to reader threads, which add the matches.
 fn walk_tree(
@@ -921,7 +959,7 @@ fn walk_tree(
     // know which files are cloud placeholders, which the walk never reads (reading one downloads
     // it), and nothing else decides what's read.
     let index = spec.index.as_ref();
-    let Some(matcher) = spec.query.content_needle().and_then(ContentMatcher::new) else {
+    let Some(reader) = spec.query.content_needle().and_then(ContentReader::new) else {
         let mut buf = String::new();
         gather(
             fs,
@@ -948,37 +986,39 @@ fn walk_tree(
     std::thread::scope(|scope| {
         let (tx, rx) = flume::bounded::<ToRead>(4096);
         for _ in 0..read_threads {
-            let (rx, matcher) = (rx.clone(), &matcher);
+            let (rx, reader) = (rx.clone(), &reader);
             let meta_cache = spec.media_meta_cache.as_ref();
             scope.spawn(move || {
                 let mut cache_worker =
                     meta_cache.map(crate::media_meta_cache::MediaMetaCache::worker);
-                while let Ok((rel, name_at, entry)) = rx.recv() {
+                while let Ok(file) = rx.recv() {
                     if cancel.load(Ordering::Relaxed) {
                         return;
                     }
-                    let path = spec.root.join(&rel);
-                    let line =
-                        if let Some(kind) = crate::media_meta_text::media_meta_kind(&entry.name)
-                            && let Some(worker) = cache_worker.as_mut()
-                        {
-                            worker.search_file(&**fs, &path, &entry, kind, matcher, cancel)
-                        } else {
-                            matcher.find_in(&**fs, &path, cancel)
-                        };
-                    progress.read.fetch_add(1, Ordering::Relaxed);
-                    let Some(line) = line else {
-                        continue;
-                    };
-                    let prefix = &rel[..name_at];
-                    // A full store keeps the matches so far; nothing more can be kept.
-                    match sink
-                        .found
-                        .keep_listed(prefix, &entry, Some(Arc::from(line)))
+                    let path = spec.root.join(&file.0);
+                    let outcome = if let Some(kind) =
+                        crate::media_meta_text::media_meta_kind(&file.2.name)
+                        && let Some(worker) = cache_worker.as_mut()
                     {
-                        Some(kept) => push_hit(sink, progress, kept, &entry.name, &rel),
-                        None => progress.truncated.store(true, Ordering::Relaxed),
-                    }
+                        match worker.search_file(
+                            &**fs,
+                            &path,
+                            &file.2,
+                            kind,
+                            reader.matcher(),
+                            cancel,
+                        ) {
+                            Some(line) => Outcome::Match(file, line),
+                            None => Outcome::Done,
+                        }
+                    } else {
+                        let size = file.2.size;
+                        reader.read(&**fs, path, size, file, cancel)
+                    };
+                    take_read(reader, outcome, sink, progress);
+                }
+                while let Some(outcome) = reader.read_later(&**fs, cancel) {
+                    take_read(reader, outcome, sink, progress);
                 }
             });
         }
@@ -2279,7 +2319,7 @@ mod tests {
     fn content_search_reads_files_and_keeps_the_line() {
         let fs = FakeFs::new();
         let mut big = file("big.log");
-        big.size = crate::content::MAX_CONTENT_FILE + 1;
+        big.size = 1 << 40;
         let cloud = Entry::new("cloud.txt", EntryKind::File, 10, None, 0x40_0000);
         fs.insert_dir(
             r"C:\c",
@@ -2311,11 +2351,12 @@ mod tests {
             found,
             [
                 ("b.txt".to_string(), "Invoice 42 due".to_string()),
+                ("big.log".to_string(), "invoice".to_string()),
                 (r"sub\deep.md".to_string(), "see INVOICE list".to_string()),
             ],
-            "the big file and the cloud placeholder are never read"
+            "the cloud placeholder is never read"
         );
-        assert_eq!(r.read, 3);
+        assert_eq!((r.read, r.unread), (4, 0));
         // Name text narrows which files are opened.
         let g = svc.set_query("deep content:invoice", Clock::default());
         assert_eq!(rels(&settle(&rx, g)), [r"sub\deep.md"]);
@@ -2463,10 +2504,10 @@ mod tests {
                 format!("{words}\n{needle}\n").into_bytes(),
             );
         }
-        // One long PDF: 300 pages of text, the needle past the page cap.
+        // One long PDF: 300 pages of text, the needle on the one after.
         let page: Vec<String> = (0..50).map(|n| format!("{words} {n}")).collect();
         let page: Vec<&str> = page.iter().map(String::as_str).collect();
-        let mut pages: Vec<&[&str]> = vec![page.as_slice(); crate::pdf_text::MAX_PAGES];
+        let mut pages: Vec<&[&str]> = vec![page.as_slice(); 300];
         let tail: &[&str] = &["needle"];
         pages.push(tail);
         let long = pdf(&pages, true);
@@ -2520,11 +2561,8 @@ mod tests {
             let started = Instant::now();
             let runs = 20;
             for _ in 0..runs {
-                assert!(
-                    matcher
-                        .find_in(&crate::fs::RealFs, &path, &cancel)
-                        .is_none()
-                );
+                let searched = matcher.search_file(&crate::fs::RealFs, &path, true, &cancel);
+                assert_eq!(searched, crate::office::Searched::Nothing);
             }
             eprintln!(
                 "{name} ({size} bytes): {:?} per file",

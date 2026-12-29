@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use arke_core::archive_path::{ArchivePath, in_archive};
+use arke_core::site::off_disk;
 use gpui::{App, Context};
-use rust_i18n::t;
 
 use super::enter::{EnterIn, as_folder, opens_here};
 use super::preview::PreviewPane;
@@ -136,11 +136,7 @@ impl Explorer {
             }
             let result = copies.and_then(|copies| then(&*shell, &copies));
             match result {
-                Ok(()) => {
-                    if let Some(text) = say_once_that_copies_stay_copies() {
-                        let _ = tx.send(AppEvent::Notice(Ok(text)));
-                    }
-                }
+                Ok(()) => say_copies_stay_copies(&first, &tx),
                 Err(error) if error.is_cancelled() => {}
                 Err(error) => {
                     let _ = tx.send(AppEvent::OpenFailed { path: first, error });
@@ -201,9 +197,22 @@ pub(super) fn folder_on_disk(folder: &Path) -> PathBuf {
     file.parent().map_or_default(Path::to_path_buf)
 }
 
-/// What is said the first time in a run that a file in an archive is opened: changes to it don't
-/// end up in the archive.
-fn say_once_that_copies_stay_copies() -> Option<String> {
-    static SAID: AtomicBool = AtomicBool::new(false);
-    (!SAID.swap(true, Ordering::Relaxed)).then(|| t!("archive.opened_copy").into_owned())
+/// Says, the first time in a run that a file in an archive is opened and the first time one on a
+/// server or a phone is (#2920), that it is a copy: changes to it don't end up where `path` is.
+/// Nothing for a file on the disk.
+pub(super) fn say_copies_stay_copies(path: &Path, tx: &flume::Sender<AppEvent>) {
+    static SAID: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
+    if !off_disk(path) {
+        return;
+    }
+    let packed = in_archive(path);
+    if SAID[usize::from(packed)].swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let text = if packed {
+        t!("archive.opened_copy")
+    } else {
+        t!("remote.opened_copy")
+    };
+    let _ = tx.send(AppEvent::Notice(Ok(text.into_owned())));
 }

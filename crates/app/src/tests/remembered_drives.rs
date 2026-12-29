@@ -154,6 +154,46 @@ fn a_drive_that_isnt_connected_is_listed_as_such(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds(button).is_some(), "the column of icons");
 }
 
+/// #3029: a mapped drive whose server goes away while Arke runs is marked once the user comes back
+/// to Arke, and stays marked when the list is read again, until it answers. One whose connection
+/// Windows only let go for not being used isn't.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
+fn a_drive_whose_server_goes_away_is_marked(cx: &mut TestAppContext) {
+    fn come_back(cx: &mut VisualTestContext) {
+        cx.deactivate_window();
+        cx.run_until_parked();
+        cx.update(|window, _| window.activate_window());
+    }
+    let Window { shell, cx, .. } = window(cx);
+    let z = PathBuf::from(Z);
+    let space = (z.clone(), (1 << 30, 2 << 30));
+    shell.unconnected_drives.lock().clear();
+    shell.disk_free.lock().push(space.clone());
+    cx.cx.update(crate::workspace::reload_places_everywhere);
+    wait_for_mark(cx, false);
+
+    // Idle: it still answers.
+    shell.lost_connections.lock().push(z);
+    let answered = shell.disk_free.lock().len();
+    come_back(cx);
+    std::thread::sleep(Duration::from_millis(200));
+    wait_for_mark(cx, false);
+
+    shell.disk_free.lock().truncate(answered - 1);
+    come_back(cx);
+    wait_for_mark(cx, true);
+    cx.cx.update(crate::workspace::reload_places_everywhere);
+    std::thread::sleep(Duration::from_millis(200));
+    wait_for_mark(cx, true);
+    assert!(reads(cx, "TreeItem", &unconnected_name()), "the sidebar");
+
+    shell.lost_connections.lock().clear();
+    shell.disk_free.lock().push(space);
+    come_back(cx);
+    wait_for_mark(cx, false);
+}
+
 /// Expanding it in the sidebar connects it; it closes again when that fails, with its arrow, and
 /// the pane says why over the folder it shows.
 #[gpui::test]

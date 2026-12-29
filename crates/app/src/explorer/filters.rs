@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use arke_core::content::{ContentMatcher, worth_reading};
+use arke_core::content::{ContentReader, Outcome, worth_reading};
 use arke_core::filter::NameHits;
 use arke_core::index_query::{
     self as iq, DatePreset, Facet, FacetState, Query, SizePreset, TypeFilter,
@@ -34,7 +34,6 @@ use gpui::{
     AnimationExt as _, AnyElement, App, Bounds, ClickEvent, Context, Focusable as _, MouseButton,
     MouseDownEvent, Pixels, Task, Window, canvas, div, prelude::*, svg,
 };
-use rust_i18n::t;
 
 use super::scope::{PanelItem, Scope};
 use super::similar::SimilarRow;
@@ -141,6 +140,7 @@ pub(crate) struct ContentFilter {
     read: Arc<AtomicUsize>,
     /// Files to read (known once the reader has applied the other filters).
     total: Arc<AtomicUsize>,
+    reader: Arc<ContentReader<Match>>,
 }
 
 impl Drop for ContentFilter {
@@ -168,7 +168,8 @@ struct Match {
 /// What a content search's reader threads share.
 struct Reading {
     fs: Arc<dyn arke_core::Fs>,
-    matcher: ContentMatcher,
+    /// A file is the match it would be.
+    reader: Arc<ContentReader<Match>>,
     dir: PathBuf,
     meta_cache: Option<Arc<arke_core::media_meta_cache::MediaMetaCache>>,
     cancel: Arc<AtomicBool>,
@@ -960,12 +961,14 @@ impl Explorer {
         self.filter.content.is_some() && self.filter.inflight.is_some()
     }
 
-    /// Context bar text for a content search in this folder.
-    pub(super) fn content_info(&self) -> Option<String> {
-        let filter = self.filter.content.as_ref()?;
+    /// Context bar texts for a content search in this folder.
+    pub(super) fn content_info(&self) -> Vec<String> {
+        let Some(filter) = &self.filter.content else {
+            return Vec::new();
+        };
         let read = filter.read.load(Ordering::Relaxed);
         let total = filter.total.load(Ordering::Relaxed);
-        Some(if self.content_searching() {
+        let progress = if self.content_searching() {
             t!(
                 "info.content_reading",
                 read = arke_core::format::format_count(read),
@@ -974,7 +977,10 @@ impl Explorer {
             .into_owned()
         } else {
             tn!("info.content_read", total).into_owned()
-        })
+        };
+        std::iter::once(progress)
+            .chain(unread_info(filter.reader.unread()))
+            .collect()
     }
 
     /// The inputs of the filter of the list as it is now.
@@ -1017,8 +1023,8 @@ impl Explorer {
         among: Option<Among>,
         cx: &mut Context<Self>,
     ) {
-        let (Some(matcher), Some(dir)) = (
-            query.content_needle().and_then(ContentMatcher::new),
+        let (Some(reader), Some(dir)) = (
+            query.content_needle().and_then(ContentReader::new),
             self.model.as_ref().map(|m| m.path.clone()),
         ) else {
             return;
@@ -1036,11 +1042,12 @@ impl Explorer {
             cancel: Arc::new(AtomicBool::new(false)),
             read: Arc::new(AtomicUsize::new(0)),
             total: Arc::new(AtomicUsize::new(0)),
+            reader: Arc::new(reader),
         };
         let (tx, rx) = flume::unbounded::<Found>();
         let reading = Reading {
             fs: Arc::clone(&self.services.fs),
-            matcher,
+            reader: Arc::clone(&filter.reader),
             dir,
             meta_cache: super::media_meta_cache(),
             cancel: Arc::clone(&filter.cancel),
@@ -1101,11 +1108,16 @@ impl Reading {
     /// of the subfolders falls back to them).
     fn run(&self, entries: &[Entry], query: &Query, among: Option<&Among>, similar: bool) {
         let (names, mut others) = candidates(entries, query, among, similar);
-        let found = self.read_files(names, false) || self.cancel.load(Ordering::Relaxed);
+        let mut found = self.read_files(names, false);
+        if others.is_empty() {
+            found |= self.read_set_aside();
+        }
+        found |= self.cancel.load(Ordering::Relaxed);
         if !(found || similar) && others.is_empty() && iq::has_similar(&query.text) {
             others = candidates(entries, query, among, true).1;
         }
         self.read_files(others, true);
+        self.read_set_aside();
         if let Some(cache) = &self.meta_cache {
             cache.maybe_compact();
         }
@@ -1114,60 +1126,81 @@ impl Reading {
         }
     }
 
-    /// Reads those of `files` worth it, sending matches and progress. On a file server each file
-    /// waits on a round trip: several are read at once. Matches carry their place in the folder,
-    /// so the list keeps the folder's order. Whether there was a match.
+    /// Reads those of `files` worth it but the ones the reader sets aside, sending matches and
+    /// progress. Matches carry their place in the folder, so the list keeps the folder's order.
+    /// Whether there was a match.
     fn read_files(&self, files: Vec<Entry>, similar: bool) -> bool {
         let files: Vec<Entry> = files.into_iter().filter(worth_reading).collect();
         self.total.fetch_add(files.len(), Ordering::Relaxed);
         let _ = self.tx.send(Found::Progress);
+        let next = AtomicUsize::new(0);
+        self.on_readers(files.len(), |cache_worker| {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            let entry = files.get(at)?.clone();
+            if self.cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            let path = self.dir.join(&*entry.name);
+            if let Some(kind) = arke_core::media_meta_text::media_meta_kind(&entry.name)
+                && let Some(worker) = cache_worker.as_mut()
+            {
+                let hit = worker.search_file(
+                    &*self.fs,
+                    &path,
+                    &entry,
+                    kind,
+                    self.reader.matcher(),
+                    &self.cancel,
+                );
+                let file = Match { similar, at, entry };
+                return Some(match hit {
+                    Some(line) => Outcome::Match(file, line),
+                    None => Outcome::Done,
+                });
+            }
+            let size = entry.size;
+            let file = Match { similar, at, entry };
+            Some(self.reader.read(&*self.fs, path, size, file, &self.cancel))
+        })
+    }
+
+    /// Reads the files set aside: the big ones, and those that take long. Whether there was a
+    /// match.
+    fn read_set_aside(&self) -> bool {
+        self.on_readers(usize::MAX, |_| {
+            self.reader.read_later(&*self.fs, &self.cancel)
+        })
+    }
+
+    /// Calls `read` until it has no more, and passes on what it comes to. On a file server each
+    /// file waits on a round trip: several of the at most `files` are read at once.
+    fn on_readers(
+        &self,
+        files: usize,
+        read: impl Fn(&mut Option<arke_core::media_meta_cache::CacheWorker>) -> Option<Outcome<Match>>
+            + Sync,
+    ) -> bool {
         let readers = if arke_core::fs::is_network_path(&self.dir) {
             NET_READERS
         } else {
             4
         };
-        let next = AtomicUsize::new(0);
         let found = AtomicBool::new(false);
         std::thread::scope(|scope| {
-            for _ in 0..readers.min(files.len()) {
+            for _ in 0..readers.min(files) {
                 scope.spawn(|| {
                     let mut cache_worker = self
                         .meta_cache
                         .as_ref()
                         .map(arke_core::media_meta_cache::MediaMetaCache::worker);
                     let mut last = Instant::now();
-                    loop {
-                        let at = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(entry) = files.get(at) else {
-                            return;
-                        };
-                        if self.cancel.load(Ordering::Relaxed) {
-                            return;
+                    while let Some(outcome) = read(&mut cache_worker) {
+                        if !matches!(outcome, Outcome::Later) {
+                            self.read.fetch_add(1, Ordering::Relaxed);
                         }
-                        let path = self.dir.join(&*entry.name);
-                        let hit = if let Some(kind) =
-                            arke_core::media_meta_text::media_meta_kind(&entry.name)
-                            && let Some(worker) = cache_worker.as_mut()
-                        {
-                            worker.search_file(
-                                &*self.fs,
-                                &path,
-                                entry,
-                                kind,
-                                &self.matcher,
-                                &self.cancel,
-                            )
-                        } else {
-                            self.matcher.find_in(&*self.fs, &path, &self.cancel)
-                        };
-                        self.read.fetch_add(1, Ordering::Relaxed);
-                        if hit.is_some() {
+                        if let Outcome::Match(hit, _line) = outcome {
                             found.store(true, Ordering::Relaxed);
-                            let _ = self.tx.send(Found::Match(Match {
-                                similar,
-                                at,
-                                entry: entry.clone(),
-                            }));
+                            let _ = self.tx.send(Found::Match(hit));
                         } else if last.elapsed() >= STREAM_EVERY {
                             let _ = self.tx.send(Found::Progress);
                             last = Instant::now();
@@ -1178,6 +1211,12 @@ impl Reading {
         });
         found.into_inner()
     }
+}
+
+/// Context bar text for files a content search couldn't search.
+pub(super) fn unread_info(files: u64) -> Option<String> {
+    let files = usize::try_from(files).unwrap_or(usize::MAX);
+    (files > 0).then(|| tn!("info.unsearched", files).into_owned())
 }
 
 /// The entries `query`'s name text and conditions leave: those named as typed, and the similar

@@ -11,7 +11,6 @@
 //!
 //! Only `theme` tokens are allowed (enforced by `tests::ui_code_uses_theme_tokens`).
 
-use rust_i18n::t;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -25,7 +24,7 @@ use gpui::{
 use super::drop_policy::Role;
 use super::fold::RowLayout;
 use super::layout;
-use super::{DropPlace, TakesDrops as _};
+use super::{ColumnList as _, DropPlace, HoverList as _, TakesDrops as _};
 use super::{Explorer, ExplorerEvent, FocusOtherPane, GoBack, GoForward, ViewMode};
 use crate::a11y::A11yExt as _;
 use crate::theme::{self, UiFont as _};
@@ -39,14 +38,11 @@ pub(super) mod list;
 mod name_text;
 mod photo_scrubber;
 mod photos;
+pub(super) mod shells;
 pub(super) mod tag_marks;
 pub(super) mod toasts;
 
 pub(crate) use photo_scrubber::ScrubberState;
-
-/// Above this many selected items their totals aren't computed (total size, the preview's
-/// summary): only the count is shown
-pub(super) const SIZE_SUM_MAX: usize = 5_000;
 
 // ───────────────────────── Shared components ─────────────────────────
 
@@ -111,6 +107,8 @@ pub(crate) struct Measured {
     pub(super) pane_width: Pixels,
     /// Details (or search results) column geometry; `None` in the grid and the column view.
     pub(super) cols: Option<layout::Columns>,
+    /// Type is behind the other columns (`type_gives_way`).
+    pub(super) type_last: bool,
     /// Sideways scroll the header was drawn at in this render (`None`: no header), to redraw it
     /// if the list clamps its own.
     pub(super) header_x: Rc<Cell<Option<Pixels>>>,
@@ -141,6 +139,7 @@ impl Measured {
             fit: layout::Fit::default(),
             pane_width: theme::scaled_px(1000.),
             cols: None,
+            type_last: false,
             header_x: Rc::default(),
             ui_scale: 1.,
             grid_cols: 1,
@@ -269,6 +268,9 @@ impl Explorer {
             .holds_name()
             .then(|| self.measured.cols.map(|c| c.name))
             .flatten();
+        if held_name.is_none() {
+            self.measured.type_last = self.type_gives_way();
+        }
         self.measured.cols = self.compute_columns(held_name);
         self.measured.header_x.set(None);
         self.poll_pending_create(cx);
@@ -289,6 +291,7 @@ impl Explorer {
         self.sync_folder_sizes(cx);
         self.sync_status_total();
         self.sync_asked_sizes();
+        self.count_selection(cx);
         self.sync_cloud_states(window, cx);
         self.sync_version_marks(cx);
         self.sync_program_marks(cx);

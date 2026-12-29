@@ -314,12 +314,9 @@ fn the_drive_letter_is_chosen_in_a_dropdown(cx: &mut TestAppContext) {
     // It is the letter asked for.
     type_in(cx, &t!("net.folder"), r"\\nas\media");
     cx.simulate_keystrokes("enter");
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while ws.update(cx, |ws, _| ws.net_dialog_for_test()).is_some() {
-        cx.run_until_parked();
-        assert!(Instant::now() < deadline, "dialog did not close");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, "dialog did not close", |cx| {
+        ws.update(cx, |ws, _| ws.net_dialog_for_test()).is_none()
+    });
     assert_eq!(shell.net_connects.lock().last().unwrap().drive, Some('W'));
 }
 

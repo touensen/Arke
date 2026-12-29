@@ -497,7 +497,7 @@ toast.op_progress:
   zh-TW: "%{op}：已處理 %{done} 項"
   zh-CN: "%{op}：已处理 %{done} 项"
   de: "%{op}: %{done} erledigt"
-  es: "%{op}: %{done} completado"
+  es: "%{op}: completados: %{done}"
   pt-BR: "%{op}: %{done} concluídos"
   ja: "%{op}: %{done} 完了"
   ru: "%{op}: готово %{done}"
@@ -678,7 +678,7 @@ archive_password.intro:
   zh-TW: 「%{name}」有密碼保護。
   zh-CN: “%{name}”受密码保护。
   de: "„%{name}“ ist kennwortgeschützt."
-  es: "«%{name}» está protegido con contraseña."
+  es: "“%{name}” está protegido con contraseña."
   pt-BR: "“%{name}” é protegido por senha."
   ja: 「%{name}」はパスワードで保護されています。
   ru: "«%{name}» защищен паролем."
@@ -714,7 +714,7 @@ archive_password.wrong:
   zh-TW: 密碼不正確，請再試一次。
   zh-CN: 密码不正确，请重试。
   de: Das Kennwort ist falsch. Versuchen Sie es erneut.
-  es: La contraseña no es correcta. Inténtalo de nuevo.
+  es: La contraseña no es correcta. Inténtelo de nuevo.
   pt-BR: A senha está incorreta. Tente novamente.
   ja: パスワードが正しくありません。もう一度入力してください。
   ru: "Неверный пароль. Попробуйте еще раз."
@@ -1561,7 +1561,7 @@ fail.hint_permanent:
   zh-TW: "要永久刪除，請用「%{action}」。"
   zh-CN: "要永久删除，请用“%{action}”。"
   de: Zum endgültigen Löschen „%{action}“ verwenden.
-  es: "Para eliminarlo permanentemente, use «%{action}»."
+  es: "Para eliminarlo permanentemente, use “%{action}”."
   pt-BR: "Para excluir permanentemente, use “%{action}”."
   ja: "完全に削除するには「%{action}」を使います。"
   ru: "Чтобы удалить окончательно, используйте «%{action}»."
@@ -1903,7 +1903,7 @@ ops.lossy_skipped_one:
   zh-TW: "已略過「%{name}」：目的地無法保留它的屬性"
   zh-CN: "已跳过“%{name}”：目标位置无法保留它的属性"
   de: "„%{name}“ übersprungen: Das Ziel kann seine Eigenschaften nicht behalten"
-  es: "Se omitió «%{name}»: el destino no puede conservar sus propiedades"
+  es: "Se omitió “%{name}”: el destino no puede conservar sus propiedades"
   pt-BR: "“%{name}” ignorado: o destino não consegue manter as propriedades dele"
   ja: "「%{name}」をスキップしました: 宛先ではプロパティを保持できません"
   ru: "Пропущен «%{name}»: назначение не может сохранить его свойства"
@@ -2715,7 +2715,7 @@ ops.cancelled:
   zh-TW: 已取消%{op}
   zh-CN: 已取消%{op}
   de: "%{op} abgebrochen"
-  es: "%{op} cancelado"
+  es: "Cancelado: %{op}"
   pt-BR: "%{op} cancelado"
   ja: "%{op}をキャンセルしました"
   ru: "%{op}: отменено"
@@ -3401,7 +3401,7 @@ error.drive_locked:
   zh-TW: 這個磁碟機已被 BitLocker 鎖定。解除鎖定後才能看到裡面的內容。
   zh-CN: 此驱动器已被 BitLocker 锁定。解除锁定后才能查看其中的内容。
   de: "Dieses Laufwerk ist durch BitLocker gesperrt. Entsperren Sie es, um den Inhalt zu sehen."
-  es: "Esta unidad está bloqueada por BitLocker. Desbloquéala para ver su contenido."
+  es: "Esta unidad está bloqueada por BitLocker. Desbloquéela para ver su contenido."
   pt-BR: "Esta unidade está bloqueada pelo BitLocker. Desbloqueie-a para ver o conteúdo."
   ja: "このドライブは BitLocker でロックされています。ロックを解除すると中身を表示できます。"
   ru: "Этот диск заблокирован BitLocker. Разблокируйте его, чтобы увидеть содержимое."
@@ -3420,7 +3420,7 @@ error.drive_unformatted:
   zh-TW: Windows 讀不到這個磁碟機：它還沒格式化，或檔案系統是 Windows 不認得的。格式化後就能使用，但會清除上面所有資料。
   zh-CN: Windows 无法读取此驱动器：它尚未格式化，或文件系统是 Windows 不认识的。格式化后即可使用，但会清除其上的所有数据。
   de: "Windows kann dieses Laufwerk nicht lesen: Es ist nicht formatiert, oder sein Dateisystem ist Windows unbekannt. Durch Formatieren wird es nutzbar, dabei wird alles darauf gelöscht."
-  es: "Windows no puede leer esta unidad: no está formateada o su sistema de archivos no es uno que Windows conozca. Al formatearla se puede usar, pero se borra todo su contenido."
+  es: "Windows no puede leer esta unidad: no está formateada o Windows no reconoce su sistema de archivos. Si la formatea, podrá usarla, pero se borrará todo su contenido."
   pt-BR: "O Windows não consegue ler esta unidade: ela não está formatada ou seu sistema de arquivos é desconhecido para o Windows. Formatá-la a torna utilizável, mas apaga tudo o que há nela."
   ja: "Windows はこのドライブを読み取れません。フォーマットされていないか、Windows が認識できないファイルシステムです。フォーマットすると使えるようになりますが、中身はすべて消去されます。"
   ru: "Windows не может прочитать этот диск: он не отформатирован или его файловая система неизвестна Windows. После форматирования диск станет пригодным, но все данные на нём будут стёрты."
@@ -3451,6 +3451,25 @@ error.drive_unreadable:
   uk: Windows не може прочитати цей диск. Він може бути пошкоджений або погано підключений. (%{error})
   sk: Windows nemôže prečítať túto jednotku. Môže byť poškodená alebo zle pripojená. (%{error})
   cs: Windows nemůže tento disk přečíst. Může být poškozený nebo špatně připojený. (%{error})
+# A CD, DVD or Blu-ray drive that can't be listed; its page has a button for File Explorer.
+error.disc_unlisted:
+  en: "This disc can't be read. It may be blank or damaged, or there may be no disc in the drive. Discs are burnt with File Explorer."
+  zh-TW: 讀不到這張光碟。它可能是空白的或已損壞，也可能光碟機裡沒有光碟。燒錄光碟要用檔案總管。
+  zh-CN: 无法读取这张光盘。它可能是空白的或已损坏，也可能光驱里没有光盘。刻录光盘要用文件资源管理器。
+  de: "Diese Disc kann nicht gelesen werden. Sie ist möglicherweise leer oder beschädigt, oder es liegt keine Disc im Laufwerk. Discs werden mit dem Datei-Explorer gebrannt."
+  es: "No se puede leer este disco. Puede estar en blanco o dañado, o quizá no haya ningún disco en la unidad. Los discos se graban con el Explorador de archivos."
+  pt-BR: "Não é possível ler este disco. Ele pode estar em branco ou danificado, ou talvez não haja disco na unidade. Os discos são gravados com o Explorador de Arquivos."
+  ja: "このディスクを読み取れません。空白か破損している、またはドライブにディスクが入っていない可能性があります。ディスクへの書き込みはエクスプローラーで行います。"
+  ru: "Не удаётся прочитать этот диск. Возможно, он пуст или повреждён, либо в дисководе нет диска. Диски записываются с помощью Проводника."
+  fr: "Impossible de lire ce disque. Il est peut-être vierge ou endommagé, ou il n'y a pas de disque dans le lecteur. Les disques se gravent avec l'Explorateur de fichiers."
+  ko: "이 디스크를 읽을 수 없습니다. 비어 있거나 손상되었거나 드라이브에 디스크가 없을 수 있습니다. 디스크 쓰기는 파일 탐색기로 합니다."
+  th: "อ่านดิสก์นี้ไม่ได้ ดิสก์อาจว่างเปล่าหรือเสียหาย หรืออาจไม่มีดิสก์ในไดรฟ์ การเขียนดิสก์ทำได้ด้วย File Explorer"
+  vi: "Không đọc được đĩa này. Đĩa có thể trống hoặc bị hỏng, hoặc không có đĩa trong ổ. Việc ghi đĩa được thực hiện bằng File Explorer."
+  it: "Impossibile leggere questo disco. Potrebbe essere vuoto o danneggiato, oppure non c'è alcun disco nell'unità. I dischi si masterizzano con Esplora file."
+  pl: "Nie można odczytać tej płyty. Może być pusta lub uszkodzona albo w napędzie nie ma płyty. Płyty nagrywa się w Eksploratorze plików."
+  uk: "Не вдається прочитати цей диск. Можливо, він порожній або пошкоджений, або в дисководі немає диска. Диски записують у Провіднику."
+  sk: "Tento disk sa nedá prečítať. Môže byť prázdny alebo poškodený, alebo v jednotke nie je žiadny disk. Disky sa napaľujú v Prieskumníkovi."
+  cs: "Tento disk nelze přečíst. Může být prázdný nebo poškozený, nebo v jednotce žádný disk není. Disky se vypalují v Průzkumníku souborů."
 # A folder Windows keeps for itself, whose permissions refuse the user (System Volume
 # Information, WindowsApps, the Windows folder...): no access is offered (#1085).
 error.folder_protected:
@@ -3458,7 +3477,7 @@ error.folder_protected:
   zh-TW: "這是 Windows 自己的資料夾，你的帳號沒有權限開啟。"
   zh-CN: "这是 Windows 自己的文件夹，你的帐户没有权限打开。"
   de: "Dieser Ordner gehört zu Windows, und Ihr Konto hat keine Berechtigung, ihn zu öffnen."
-  es: "Esta carpeta es propia de Windows y tu cuenta no tiene permiso para abrirla."
+  es: "Esta carpeta es propia de Windows y su cuenta no tiene permiso para abrirla."
   pt-BR: "Esta pasta é do próprio Windows, e sua conta não tem permissão para abri-la."
   ja: "これは Windows 自身のフォルダーで、お使いのアカウントには開くアクセス許可がありません。"
   ru: "Это собственная папка Windows, и у вашей учётной записи нет разрешения её открыть."
@@ -3495,7 +3514,7 @@ error.auto_retry:
   zh-TW: " · 伺服器恢復連線後會自動開啟"
   zh-CN: " · 服务器恢复后会自动打开"
   de: " · Öffnet automatisch, sobald der Server wieder erreichbar ist"
-  es: " · Se abre automáticamente cuando el servidor vuelva"
+  es: " · Se abrirá automáticamente cuando el servidor vuelva a estar disponible"
   pt-BR: " · Abre automaticamente quando o servidor voltar"
   ja: " · サーバーが復旧すると自動的に開きます"
   ru: " · Откроется автоматически, когда сервер вернется"
@@ -4828,7 +4847,7 @@ ops.state_asking:
   zh-TW: "等待你的選擇"
   zh-CN: "等待你的选择"
   de: Wartet auf deine Auswahl
-  es: Esperando tu elección
+  es: Esperando su elección
   pt-BR: Aguardando sua escolha
   ja: 選択を待っています
   ru: "Ожидание вашего выбора"
@@ -5171,7 +5190,7 @@ version.added:
   zh-TW: "已加入，尚未提交"
   zh-CN: "已添加，尚未提交"
   de: Hinzugefügt, noch nicht committet
-  es: Añadido, sin confirmar
+  es: Agregado, sin confirmar
   pt-BR: Adicionado, ainda sem commit
   ja: 追加済み、未コミット
   ru: "Добавлено, ещё не зафиксировано"
@@ -5424,7 +5443,7 @@ shelf.put_all:
   zh-TW: "全部放到「%{name}」"
   zh-CN: "全部放到“%{name}”"
   de: "Alle in „%{name}“ ablegen"
-  es: "Llevar todo a «%{name}»"
+  es: "Llevar todo a “%{name}”"
   pt-BR: "Levar tudo para “%{name}”"
   ja: "すべてを「%{name}」へ"
   ru: "Всё — в «%{name}»"
@@ -5442,7 +5461,7 @@ shelf.put_picked_one:
   zh-TW: "把選取的 %{count} 個放到「%{name}」"
   zh-CN: "把选中的 %{count} 个放到“%{name}”"
   de: "Das ausgewählte Element in „%{name}“ ablegen"
-  es: "Llevar el elemento seleccionado a «%{name}»"
+  es: "Llevar el elemento seleccionado a “%{name}”"
   pt-BR: "Levar o item selecionado para “%{name}”"
   ja: "選択した %{count} 個を「%{name}」へ"
   ru: "Выбранный элемент — в «%{name}»"
@@ -5460,7 +5479,7 @@ shelf.put_picked_other:
   zh-TW: "把選取的 %{count} 個放到「%{name}」"
   zh-CN: "把选中的 %{count} 个放到“%{name}”"
   de: "Die %{count} ausgewählten in „%{name}“ ablegen"
-  es: "Llevar los %{count} seleccionados a «%{name}»"
+  es: "Llevar los %{count} seleccionados a “%{name}”"
   pt-BR: "Levar os %{count} selecionados para “%{name}”"
   ja: "選択した %{count} 個を「%{name}」へ"
   ru: "Выбранные (%{count}) — в «%{name}»"
@@ -5669,7 +5688,7 @@ shelf.clear:
   it: Svuota scaffale
   pl: Wyczyść półkę
   uk: Очистити полицю
-  sk: Vyprázdniť odkladaciu políciu
+  sk: Vyprázdniť odkladaciu policu
   cs: Vyprázdnit odkládací polici
 shelf.remove:
   en: Remove from shelf
@@ -5759,7 +5778,7 @@ shelf.added_one:
   it: 1 elemento aggiunto allo scaffale
   pl: Dodano 1 element do półki
   uk: На полицю додано 1 елемент
-  sk: Na odkladaciu políciu pridaná 1 položka
+  sk: Na odkladaciu policu pridaná 1 položka
   cs: Do odkládací police přidána 1 položka
 shelf.added_other:
   en: "Added %{count} items to the shelf"
@@ -5777,7 +5796,7 @@ shelf.added_other:
   it: "%{count} elementi aggiunti allo scaffale"
   pl: "Elementy dodane do półki: %{count}"
   uk: "На полицю додано елементів: %{count}"
-  sk: "Na odkladaciu políciu pridané položky: %{count}"
+  sk: "Na odkladaciu policu pridané položky: %{count}"
   cs: "Položky přidané do odkládací police: %{count}"
 shelf.already_one:
   en: "Already on the shelf"
@@ -6090,7 +6109,7 @@ conflict.said_all:
   zh-TW: "%{count} 項已設為「%{choice}」，按「%{go}」開始"
   zh-CN: "%{count} 项已设为“%{choice}”，按“%{go}”开始"
   de: "Auf „%{choice}“ gesetzt: %{count}. Zum Starten „%{go}“ drücken"
-  es: "Elegido «%{choice}»: %{count}. Pulse «%{go}» para empezar"
+  es: "Elegido “%{choice}”: %{count}. Presione “%{go}” para empezar"
   pt-BR: "Definido como “%{choice}”: %{count}. Pressione “%{go}” para começar"
   ja: "%{count} 項目を「%{choice}」に設定しました。「%{go}」を押すと始まります"
   ru: "Выбрано «%{choice}»: %{count}. Нажмите «%{go}», чтобы начать"
@@ -6607,3 +6626,39 @@ elevate.polkit_message:
   uk: Arke потрібен дозвіл адміністратора, щоб змінювати файли, які може змінювати лише адміністратор
   sk: Arke potrebuje oprávnenie správcu na zmenu súborov, ktoré môže meniť iba správca
   cs: Arke potřebuje oprávnění správce ke změně souborů, které může měnit pouze správce
+remote.opened_copy:
+  en: This is a copy. Changes to it aren't saved back where it came from.
+  zh-TW: 開啟的是副本，對它的變更不會存回原來的位置。
+  zh-CN: 打开的是副本，对它的更改不会保存回原来的位置。
+  de: Dies ist eine Kopie. Änderungen daran werden nicht am Ursprungsort gespeichert.
+  es: Esto es una copia. Los cambios no se guardan en la ubicación original.
+  pt-BR: Esta é uma cópia. As alterações não são salvas no local de origem.
+  ja: 開いたのはコピーです。変更は元の場所に保存されません。
+  ru: Открыта копия. Изменения в ней не сохраняются в исходном месте.
+  fr: Ceci est une copie. Les modifications ne sont pas enregistrées à l'emplacement d'origine.
+  ko: 복사본이 열렸습니다. 변경한 내용은 원래 위치에 저장되지 않습니다.
+  th: ไฟล์ที่เปิดเป็นสำเนา การเปลี่ยนแปลงจะไม่ถูกบันทึกกลับไปยังตำแหน่งเดิม
+  vi: Đây là một bản sao. Các thay đổi trên nó sẽ không được lưu lại vị trí ban đầu.
+  it: Questa è una copia. Le modifiche non vengono salvate nella posizione originale.
+  pl: To jest kopia. Zmiany w niej nie są zapisywane w pierwotnym miejscu.
+  uk: Це копія. Зміни в ній не зберігаються в початковому місці.
+  sk: Toto je kópia. Zmeny v nej sa neukladajú na pôvodné miesto.
+  cs: Toto je kopie. Změny v ní se neukládají na původní místo.
+error.menu_command_failed:
+  en: 'The command didn''t run: %{error}'
+  zh-TW: 這個指令沒有執行成功：%{error}
+  zh-CN: 这个命令没有执行成功：%{error}
+  de: 'Der Befehl wurde nicht ausgeführt: %{error}'
+  es: 'El comando no se ejecutó: %{error}'
+  pt-BR: 'O comando não foi executado: %{error}'
+  ja: 'コマンドを実行できませんでした: %{error}'
+  ru: 'Команда не выполнена: %{error}'
+  fr: 'La commande n''a pas été exécutée : %{error}'
+  ko: '명령을 실행하지 못했습니다: %{error}'
+  th: 'เรียกใช้คำสั่งไม่สำเร็จ: %{error}'
+  vi: 'Không thể chạy lệnh: %{error}'
+  it: 'Il comando non è stato eseguito: %{error}'
+  pl: 'Polecenie nie zostało wykonane: %{error}'
+  uk: 'Команду не виконано: %{error}'
+  sk: 'Príkaz sa nevykonal: %{error}'
+  cs: 'Příkaz se neprovedl: %{error}'

@@ -11,6 +11,7 @@ use super::favorites::{
     LONG, bounds, change, click, current, drag_to, drawn, p, pick_up, refresh, window,
     window_and_shell,
 };
+use super::kit::key;
 use super::*;
 use crate::a11y::item_label;
 use crate::settings::{FavoriteGroup, Settings};
@@ -395,11 +396,6 @@ fn groups_are_reordered_by_their_titles(cx: &mut TestAppContext) {
 
 fn cursor(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
     ws.update(cx, |ws, cx| ws.sidebar().read(cx).cursor())
-}
-
-fn key(cx: &mut VisualTestContext, keys: &str) {
-    cx.simulate_keystrokes(keys);
-    refresh(cx);
 }
 
 /// Walks down to the row `row` of the sidebar, where the keyboard is.

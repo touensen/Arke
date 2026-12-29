@@ -20,7 +20,6 @@ use std::sync::LazyLock;
 use arke_core::thumbs::Thumbnail;
 use gpui::Action;
 use parking_lot::Mutex;
-use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

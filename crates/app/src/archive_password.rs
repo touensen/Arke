@@ -15,7 +15,6 @@ use gpui::{
     App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
     Subscription, Window, actions, div, prelude::*,
 };
-use rust_i18n::t;
 
 use crate::a11y::A11yExt as _;
 use crate::net_dialog::{field, label};

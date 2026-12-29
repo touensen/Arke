@@ -314,6 +314,10 @@ pub(crate) fn init() {
             builder.target(env_logger::Target::Pipe(Box::new(Lines(tx))));
         }
     }
+    // In a browser the console already has the log.
+    if cfg!(target_family = "wasm") {
+        return;
+    }
     builder.init();
     log::info!(
         "main started ({} {})",

@@ -5,27 +5,26 @@
 //! What the list shows and in which order: sorting (inline, or in the background for large
 //! folders) and the filter box and search on top of it.
 
-use rust_i18n::t;
 use std::path::Path;
 use std::sync::Arc;
 
 use arke_core::index_query::Clock;
+use arke_core::pace::Pace;
 use arke_core::service::resort;
 use arke_core::{Entry, Gen, GroupKey, SortColumn, SortSpec};
 use gpui::{Context, Entity, Focusable, ScrollStrategy, Window};
 
 use super::filters::Filtered;
 use super::{
-    Explorer, FocusComputerSearch, FocusFilter, FocusSearch, INLINE_FILTER_MAX, SelectNext,
+    Explorer, FILTER_PACE, FocusComputerSearch, FocusFilter, FocusSearch, SelectNext,
     ToggleSearchMode, ViewMode, groups, scope,
 };
 use crate::settings::SettingsStore;
 use crate::shell::Shell;
 use crate::text_input::{InputEvent, TextInput};
 
-/// When only folder sizes changed and the list is this small, resort inline (about 10k comparisons,
-/// well under 1 ms).
-const INLINE_SORT_MAX: usize = 1_000;
+/// When only folder sizes changed, a list that fits is sorted on the UI thread.
+static SIZE_SORT_PACE: Pace = Pace::new(1_000);
 
 /// What a sort needs besides the entries: folder sizes (by name) for a size sort, pictures' pixel
 /// counts (by name) for a Dimensions sort, lengths in milliseconds (by name) for a Length sort and
@@ -245,9 +244,10 @@ impl Explorer {
         };
         let revs = (want, want_type, want_pixels, want_media);
         let (generation, version) = (model.generation, model.version);
-        if only_sizes && model.entries.len() <= INLINE_SORT_MAX {
-            // Small lists sort inline (under 1 ms) so a refresh doesn't briefly show name order.
-            let sorted = sort_entries(&model.entries, spec, &extras);
+        let count = model.entries.len();
+        if only_sizes && SIZE_SORT_PACE.fits(count) {
+            // Small lists sort inline so a refresh doesn't briefly show name order.
+            let sorted = SIZE_SORT_PACE.time(count, || sort_entries(&model.entries, spec, &extras));
             self.apply_sorted(sorted, spec, revs, cx);
             return;
         }
@@ -383,8 +383,10 @@ impl Explorer {
         }
         self.filter.content = None;
         let similar = key.4;
-        if entries.len() <= INLINE_FILTER_MAX {
-            let found = super::tagging::find(&entries, &query, among.as_ref(), similar);
+        if FILTER_PACE.fits(entries.len()) {
+            let found = FILTER_PACE.time(entries.len(), || {
+                super::tagging::find(&entries, &query, among.as_ref(), similar)
+            });
             self.filter.result = Some(Filtered::new(key, &query, found));
             self.filter.inflight = None;
             self.filter.task = None;
@@ -396,7 +398,9 @@ impl Explorer {
             let (query, found) = cx
                 .background_executor()
                 .spawn(async move {
-                    let found = super::tagging::find(&entries, &query, among.as_ref(), similar);
+                    let found = FILTER_PACE.time(entries.len(), || {
+                        super::tagging::find(&entries, &query, among.as_ref(), similar)
+                    });
                     (query, found)
                 })
                 .await;

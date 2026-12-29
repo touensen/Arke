@@ -47,7 +47,7 @@ Moving and selecting:
 | Shift+Up, Down, Page Up, Page Down, Home, End | Extend the selection |
 | Ctrl+Up, Ctrl+Down, Ctrl+Home, Ctrl+End | Move the cursor only, without changing what is selected. Then Ctrl+Space adds or removes the item under it, so items that aren't next to each other can be picked from the keyboard. In icon views Ctrl+Left and Ctrl+Right move sideways too. A screen reader announces the item under the cursor and whether it is selected |
 | Ctrl+A | Select all. In Quick Look on text or a document: all of its text, which Ctrl+C then copies |
-| Ctrl+numpad plus | Size every column of the Details view to fit its content |
+| Ctrl+numpad plus | Size every column of the Details view to fit its content, in the Recycle Bin too |
 | Ctrl+Space or Ctrl+Alt+Space | Add or remove the item under the cursor from the selection. Use Ctrl+Alt+Space where Ctrl+Space turns a Chinese input method on and off |
 | Type letters | Jump to the next item whose name starts with what you typed (type-to-jump). When no name does, Windows' default sound plays. Space is part of the name while you are typing. With a Chinese, Japanese or Korean input method, the jump comes when you commit what you composed; the composition shows in a small box under the selected item |
 | Esc | Close Quick look if it is open, otherwise clear the filter, otherwise clear the selection |
@@ -63,7 +63,7 @@ Opening and navigating:
 | Backspace or Alt+Up | Go up to the parent folder |
 | Alt+Left, Alt+Right · Browser Back, Browser Forward | Back, forward (the keys of a keyboard or gesture software) |
 | F5 or Ctrl+R | Refresh |
-| Space | Quick look (preview) of the selected item; press it again or Esc to close. Give Quick look another key and Space selects the item the keyboard is on, or the first one, as in File Explorer |
+| Space or Shift+Space | Quick look (preview) of the selected item; press it again or Esc to close. Give Quick look another key and Space selects the item the keyboard is on, or the first one, as in File Explorer |
 | K | In Quick Look on a video: play or pause |
 | Left, Right | In Quick Look on a video: back or forward 5 seconds. On a PDF or slides: turn pages in Details and Columns; in Icons, Photos and List, the previous or next file |
 | Page Up, Page Down | In Quick Look on a PDF or slides: turn pages |
@@ -80,6 +80,7 @@ Changing files:
 | Delete, Ctrl+D | Move to the Recycle Bin |
 | Shift+Delete | Delete permanently |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste |
+| Ctrl+Insert, Shift+Insert | Copy, paste, as in File Explorer |
 | Ctrl+Shift+C | Copy the path |
 | Ctrl+Shift+N | New folder |
 | Ctrl+Z | Undo the last file operation |
@@ -118,7 +119,7 @@ keyboard starts on Continue:
 | Keys | Action |
 | --- | --- |
 | Ctrl+Shift+6 | Details view |
-| Ctrl+Shift+1, 2, 3, 4 | Icons: extra large, large, medium, small |
+| Ctrl+Shift+1, Ctrl+Shift+2, Ctrl+Shift+3, Ctrl+Shift+4 | Icons: extra large, large, medium, small |
 | Ctrl+Shift+5 | List view |
 | Ctrl+Shift+9 | Photos: the photo wall |
 | Ctrl+= , Ctrl+- , Ctrl+0 | Zoom the list in, out, reset |
@@ -366,13 +367,15 @@ Sections that expand and dropdowns open with Enter, or with the screen reader's 
 | Ctrl+F | Filter the Recycle Bin by name or original location; on Home, search this PC |
 | Down, Enter | From the page's search box, into the list (Recycle Bin) |
 | Up, Down, Page Up, Page Down, Home, End | Move through the items (Recycle Bin); Left and Right too in its Icons view |
+| Shift+Up and the like · Ctrl+Up and the like · Ctrl+Space | Select as far as there · move without selecting · select the item the keyboard is on or take it out (Recycle Bin, as in a folder) |
+| Type letters · Space | Jump to the next item whose name starts so, with an input method too · select the item the keyboard is on (Recycle Bin, as in a folder) |
 | Ctrl+Shift+6 · Ctrl+Shift+1 to 4 · Ctrl+wheel | Details · the icon sizes · a size smaller or larger (Recycle Bin, as in a folder) |
 | Shift+Alt+Left, Right · Shift+Alt+Up, Down · Shift+Alt+Home, End | Move the favorite card the keyboard is on one place · a row up or down, where Up or Down goes · to the first or last place (Home) |
 | Ctrl+A | Select all the items shown (Recycle Bin) |
 | Enter | Confirm the highlighted choice |
 | Tab · Shift+Tab | Move between the controls of the Properties window: the name, the actions, the links, the check boxes and the buttons |
 | Space | Press the button or toggle the check box the keyboard is on (Properties) |
-| Delete, Shift+Delete | Delete the selected items permanently, after the confirmation (Recycle Bin) |
+| Delete, Ctrl+D, Shift+Delete | Delete the selected items permanently, after the confirmation (Recycle Bin; a folder's keys, also as changed in Settings) |
 | Enter, Shift+F10 or the Menu key | The menu of the item the keyboard is on (Recycle Bin): Restore, Open original location, Cut, Delete permanently, with access keys as in a folder's menu |
 | F5 | Reload (Recycle Bin) |
 | Esc | Close the dialog, clear the selection, then the Recycle Bin's filter, then close the page (also the Properties window and the network connection dialog) |

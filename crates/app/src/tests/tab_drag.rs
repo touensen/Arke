@@ -9,12 +9,9 @@
 
 use gpui::{ExternalPaths, FileDropEvent, Modifiers, MouseButton, Point, point, px, size};
 
+use super::kit::{open_tabs, p};
 use super::*;
 use crate::settings::{SettingsStore, TabLayout};
-
-fn p(path: &str) -> PathBuf {
-    PathBuf::from(path)
-}
 
 /// `name` in `C:\f`, as the list there joins it.
 fn in_f(name: &str) -> PathBuf {
@@ -45,18 +42,6 @@ fn with_settings(cx: &mut VisualTestContext, f: impl FnOnce(&mut crate::settings
         });
     });
     cx.run_until_parked();
-}
-
-/// Opens a tab on each of `paths` after the others and waits for it to list.
-fn open_tabs(ws: &Entity<Workspace>, cx: &mut VisualTestContext, paths: &[&str]) {
-    for path in paths {
-        ws.update_in(cx, |ws, window, cx| {
-            let at = ws.tab_views().count();
-            ws.open_tab(p(path), at, true, window, cx);
-        });
-        let view = ws.update(cx, |ws, _| ws.active_view().clone());
-        wait_until(cx, &view, path, loaded(path));
-    }
 }
 
 /// Presses at `at` and moves a little, so a drag starts.
@@ -616,12 +601,9 @@ fn folders_from_explorer_dropped_on_the_favorites_are_added(cx: &mut TestAppCont
     cx.simulate_event(FileDropEvent::Submit {
         position: slot + point(px(1.), px(0.)),
     });
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while favorites(cx).map_or(0, |f| f.len()) < 2 {
-        assert!(Instant::now() < deadline, "the folder should be added");
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, "the folder should be added", |cx| {
+        favorites(cx).map_or(0, |f| f.len()) >= 2
+    });
     assert_eq!(
         favorites(cx).and_then(|f| f.last().cloned()),
         Some(p(r"C:\f\two"))
@@ -693,20 +675,14 @@ fn explorer_move(cx: &mut VisualTestContext, at: Point<gpui::Pixels>) {
 /// Waits, without moving the drag, until the hover check has answered "no folders": the
 /// insertion mark and the "Add to favorites" slot are both gone.
 fn wait_for_no_mark(cx: &mut VisualTestContext) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        if cx.debug_bounds("pin-insertion-mark").is_none()
-            && cx.debug_bounds("tile-add-favorite").is_none()
-        {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the mark and the slot should go once no path is a folder"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(
+        cx,
+        "the mark and the slot should go once no path is a folder",
+        |cx| {
+            cx.debug_bounds("pin-insertion-mark").is_none()
+                && cx.debug_bounds("tile-add-favorite").is_none()
+        },
+    );
 }
 
 /// Files dragged in from Explorer are not favorites. Dropped on the edge of a tile they are moved
@@ -849,11 +825,9 @@ fn a_program_from_explorer_is_added_to_the_pinned_list(cx: &mut TestAppContext) 
             (s.pinned.clone(), s.favorite_files.clone())
         })
     };
-    while pinned(cx).0.len() < 2 {
-        assert!(Instant::now() < deadline, "the program should be added");
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, "the program should be added", |cx| {
+        pinned(cx).0.len() >= 2
+    });
     assert_eq!(
         pinned(cx),
         (
@@ -882,12 +856,9 @@ fn folders_from_explorer_dropped_on_a_tile_edge_are_still_added(cx: &mut TestApp
     with_settings(cx, |s| s.favorites = Some(vec![p(r"C:\a"), p(r"C:\b")]));
 
     let added = |cx: &mut VisualTestContext, n: usize| {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while favorites(cx).map_or(0, |f| f.len()) < n {
-            assert!(Instant::now() < deadline, "the folder should be added");
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait(cx, "the folder should be added", |cx| {
+            favorites(cx).map_or(0, |f| f.len()) >= n
+        });
     };
 
     // A folder: given time to be checked, the mark still shows.
@@ -1091,11 +1062,6 @@ fn folders_from_the_temp_folder_are_not_added(cx: &mut TestAppContext) {
     cx.simulate_event(FileDropEvent::Submit {
         position: head + point(px(1.), px(0.)),
     });
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while pinned(cx).len() < 2 {
-        assert!(Instant::now() < deadline, "the folder should be added");
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, "the folder should be added", |cx| pinned(cx).len() >= 2);
     assert_eq!(pinned(cx), [p(r"C:\f\two"), p(r"C:\p")]);
 }

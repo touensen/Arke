@@ -6,22 +6,12 @@
 //! on top get a strip per side, tabs go from one side to the other, and a window too narrow for
 //! two folders shows the side in use. With the tabs in the sidebar one tab holds both folders.
 
-use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, point, px, size};
+use gpui::{Modifiers, MouseButton, Pixels, Point, point, px, size};
 
+use super::kit::{bounds, come_to_rest, p, settle};
 use super::*;
-use crate::settings::{SettingsStore, TabLayout};
+use crate::settings::{SettingsStore, TabLayout, TabStripPlace};
 use crate::workspace::{SameFolderInOtherPane, SwapPanes, ToggleSplit};
-
-fn p(path: &str) -> PathBuf {
-    PathBuf::from(path)
-}
-
-fn settle(cx: &mut VisualTestContext) {
-    for _ in 0..4 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
-}
 
 fn layout(cx: &mut VisualTestContext, layout: TabLayout) {
     cx.update(|_, cx| {
@@ -137,11 +127,6 @@ fn go(ws: &Entity<Workspace>, cx: &mut VisualTestContext, path: &str) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     view.update(cx, |v, cx| v.navigate(p(path), NavKind::New, cx));
     wait_active(ws, cx, path);
-}
-
-fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} drawn"))
 }
 
 fn move_to(cx: &mut VisualTestContext, at: Point<Pixels>) {
@@ -343,6 +328,86 @@ fn a_tab_is_dragged_to_the_other_side(cx: &mut TestAppContext) {
     assert_eq!(after.right.len(), 2, "{after:?}");
     assert!(after.right.contains(&r"C:\a".to_owned()), "{after:?}");
     assert_eq!(active_folder(&ws, cx), r"C:\a", "shown where it went");
+}
+
+/// #3097: the place offered while a tab is dragged is the paper it goes to, with the preview shown
+/// beside the panes or not: it lay over the preview, and into the other side.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn the_place_offered_is_the_paper_the_tab_goes_to(cx: &mut TestAppContext) {
+    const WIDTH: f32 = 1600.;
+    let (ws, cx) = window(cx, ABC, WIDTH);
+    let over = point(px(WIDTH / 2.), px(400.));
+    // What is offered while tab `ix` is dragged.
+    let offered = |cx: &mut VisualTestContext, ix: usize| {
+        let tab: &'static str = Box::leak(format!("tab-{ix}").into_boxed_str());
+        let from = bounds(cx, tab).center();
+        start_drag(cx, from);
+        move_to(cx, over);
+        let zone = bounds(cx, "split-drop-zone");
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        release(cx, from);
+        zone
+    };
+    let same = |zone: gpui::Bounds<Pixels>, paper: gpui::Bounds<Pixels>, what: &str| {
+        let off = [
+            zone.left() - paper.left(),
+            zone.right() - paper.right(),
+            zone.top() - paper.top(),
+            zone.bottom() - paper.bottom(),
+        ];
+        assert!(
+            off.iter().all(|by| by.abs() < px(1.)),
+            "{what}: offered {zone:?}, the paper is {paper:?}"
+        );
+    };
+    let places = [
+        (TabLayout::Horizontal, TabStripPlace::OwnRow),
+        (TabLayout::Horizontal, TabStripPlace::TitleBar),
+        (TabLayout::Vertical, TabStripPlace::OwnRow),
+    ];
+    for (tabs, place) in places {
+        for preview in [false, true] {
+            let what = format!("{tabs:?}, {place:?}, preview {preview}");
+            super::kit::change(cx, |st| {
+                st.tab_layout = tabs;
+                st.tab_strip_place = place;
+                st.preview_pane = preview;
+            });
+            settle(cx);
+            activate(&ws, cx, 2);
+
+            // One side: where the tab is once it was dropped.
+            let from = bounds(cx, "tab-0").center();
+            start_drag(cx, from);
+            move_to(cx, over);
+            let zone = bounds(cx, "split-drop-zone");
+            let inside = point(zone.right() - px(40.), zone.center().y);
+            move_to(cx, inside);
+            release(cx, inside);
+            come_to_rest(cx);
+            assert_eq!(
+                cx.debug_bounds("shared-preview").is_some(),
+                preview,
+                "{what}"
+            );
+            let right = bounds(cx, "paper");
+            same(zone, right, &format!("one side, {what}"));
+
+            if tabs == TabLayout::Horizontal {
+                // Two sides: from the left one to the right one's paper, and back to the left's,
+                // which ends a gap before the right one's.
+                same(offered(cx, 0), right, &format!("to the right, {what}"));
+                let last = ws.update(cx, |ws, _| ws.tab_views().count() - 1);
+                let mut left = right;
+                left.origin.x = crate::theme::sidebar_width();
+                left.size.width = right.left() - crate::theme::paper_gap() - left.origin.x;
+                same(offered(cx, last), left, &format!("to the left, {what}"));
+            }
+            split_button(&ws, cx);
+        }
+    }
 }
 
 /// Nothing is drawn beside Settings, so dragging its tab, or another over it, offers no split,

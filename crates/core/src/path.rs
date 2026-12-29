@@ -299,6 +299,14 @@ pub fn over_max_path(path: &Path) -> bool {
         .is_some()
 }
 
+/// Looks like an 8.3 short name (`REPORT~1.DOC`), which can be another long name's second name
+/// on the drive.
+pub(crate) fn short_name_like(name: &str) -> bool {
+    name.as_bytes()
+        .windows(2)
+        .any(|pair| pair[0] == b'~' && pair[1].is_ascii_digit())
+}
+
 /// UNC path (network share).
 pub fn is_unc(path: &Path) -> bool {
     matches!(

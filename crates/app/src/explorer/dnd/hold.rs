@@ -23,7 +23,8 @@
 //! pause can't be told from the end), and then until nothing changed for a moment. What came into
 //! a dropped folder meanwhile is held as well. Files nobody writes to aren't waited for.
 //!
-//! Folders emptied by finished transfers are removed on the next such drop.
+//! Folders emptied by finished transfers are removed on a later such drop, once they are old
+//! enough that no transfer is about to use them.
 //!
 //! Virtual files (#206, `platform/src/windows/virtual_drop.rs`) are written to such a folder too, then moved.
 
@@ -91,18 +92,22 @@ pub(crate) fn in_drop_folder(path: &Path) -> bool {
 /// finished transfers emptied.
 pub(crate) fn new_drop_folder() -> std::io::Result<PathBuf> {
     let root = drops_root(&std::env::temp_dir());
-    prune(&root);
-    let dir = next_folder(&root);
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir)
+    prune(&root, GRACE);
+    next_folder(&root)
 }
 
-fn next_folder(root: &Path) -> PathBuf {
-    root.join(format!(
-        "{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
+/// Makes a folder in `root` that wasn't there: one that an earlier process of the same id left
+/// is not taken for it.
+fn next_folder(root: &Path) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(root)?;
+    let id = std::process::id();
+    loop {
+        let dir = root.join(format!("{id}-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+        match std::fs::create_dir(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            made => return made.map(|()| dir),
+        }
+    }
 }
 
 fn hold_in(paths: Vec<PathBuf>, temp: &Path, root: &Path) -> (Vec<PathBuf>, bool) {
@@ -110,12 +115,14 @@ fn hold_in(paths: Vec<PathBuf>, temp: &Path, root: &Path) -> (Vec<PathBuf>, bool
     if !paths.iter().any(|p| volatile(p)) {
         return (paths, false);
     }
-    prune(root);
-    let dir = next_folder(root);
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        log::warn!("can't hold dropped temp files in {}: {e}", dir.display());
-        return (paths, false);
-    }
+    prune(root, GRACE);
+    let dir = match next_folder(root) {
+        Ok(dir) => dir,
+        Err(e) => {
+            log::warn!("can't hold dropped temp files in {}: {e}", root.display());
+            return (paths, false);
+        }
+    };
     let mut dropped = Vec::new();
     let paths: Vec<PathBuf> = paths
         .into_iter()
@@ -309,11 +316,10 @@ fn keep_spare(items: &[Dropped]) -> Option<Spare> {
     if !items.iter().any(Dropped::is_held) {
         return None;
     }
-    let dir = next_folder(&drops_root(&std::env::temp_dir()));
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        log::info!("can't keep dropped files in {}: {e}", dir.display());
-        return None;
-    }
+    let root = drops_root(&std::env::temp_dir());
+    let dir = next_folder(&root)
+        .inspect_err(|e| log::info!("can't keep dropped files in {}: {e}", root.display()))
+        .ok()?;
     for item in items.iter().filter(|item| item.is_held()) {
         if let Some(name) = item.at.file_name()
             && let Err(e) = link_tree(&item.at, &dir.join(name))
@@ -399,14 +405,14 @@ fn remove_tree(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// How long another process's empty held-drop folder is left alone: it may be about to be
-/// filled (a drop in another Arke, or a test run beside this one).
-const OTHERS_GRACE: std::time::Duration = std::time::Duration::from_secs(600);
+/// How long an empty held-drop folder is left alone: it may be about to be filled, by another
+/// operation of this Arke (an archive taken out, a drop) as by another process.
+const GRACE: Duration = Duration::from_secs(600);
 
-/// Removes held-drop folders that finished transfers left empty (with empty folders inside).
-/// Anything still holding files stays: its transfer may still run, or have failed. Another
-/// process's folders go only once they are old, since an empty one may be a drop in progress.
-fn prune(root: &Path) {
+/// Removes held-drop folders that finished transfers left empty (with empty folders inside), once
+/// nothing was put in or taken out for `grace`. Anything still holding files stays: its transfer
+/// may still run, or have failed.
+fn prune(root: &Path, grace: Duration) {
     fn remove_if_empty(dir: &Path) -> bool {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return false;
@@ -424,18 +430,17 @@ fn prune(root: &Path) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
-    let own = format!("{}-", std::process::id());
     for entry in entries.flatten() {
         if !entry.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
-        let ours = entry.file_name().to_string_lossy().starts_with(&own);
-        let old = entry
-            .metadata()
+        // Asked now, not as the folder was listed with: another process may have made it anew.
+        let path = entry.path();
+        let old = std::fs::symlink_metadata(&path)
             .and_then(|m| m.modified())
-            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > OTHERS_GRACE));
-        if ours || old {
-            remove_if_empty(&entry.path());
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= grace));
+        if old {
+            remove_if_empty(&path);
         }
     }
 }
@@ -489,14 +494,33 @@ mod tests {
             b"beta"
         );
 
-        // A transfer moved them away: the next held drop clears the empty folder.
+        // A transfer moved them away. The next held drop leaves the empty folder alone: it can't
+        // tell it from one that another operation just made and is about to fill.
         std::fs::remove_file(&held[0]).unwrap();
         std::fs::remove_dir_all(&held[1]).unwrap();
         let first = held[0].parent().unwrap().to_path_buf();
         std::fs::write(temp.join("d.txt"), b"delta").unwrap();
         let (again, _) = hold_in(vec![temp.join("d.txt")], &temp, &root);
+        assert!(first.exists(), "it may be in use");
+        // Once it is old it goes, and what holds a file doesn't.
+        prune(&root, Duration::ZERO);
         assert!(!first.exists(), "emptied folder removed");
         assert!(again[0].exists());
+    }
+
+    /// A folder left by an earlier process of the same id isn't taken for a new one.
+    #[test]
+    fn a_new_folder_is_never_one_that_was_there() {
+        let (root, _guard) = scratch("next");
+        let next = NEXT.load(Ordering::Relaxed);
+        let id = std::process::id();
+        for n in next..next + 3 {
+            std::fs::create_dir(root.join(format!("{id}-{n}"))).unwrap();
+        }
+        let made = next_folder(&root).unwrap();
+        let first_free = root.join(format!("{id}-{}", next + 3));
+        assert_eq!(made, first_free);
+        assert!(made.is_dir());
     }
 
     /// #1656: a folder dropped while its files are still being written is held whole: what was

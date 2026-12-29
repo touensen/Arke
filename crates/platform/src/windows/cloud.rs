@@ -11,8 +11,8 @@
 //!   `FILE_FLAG_OPEN_REPARSE_POINT`, so the cloud filter never hydrates anything. Only local
 //!   placeholders are opened; online-only items are left alone.
 //!
-//! One `CreateFileW` and one call per item: a 10,000-item OneDrive folder takes a fraction of a
-//! second on a background thread, and the explorer caches the result per folder.
+//! One `CreateFileW` and one call per item, on a background thread; the explorer asks about the
+//! rows on screen and near it only, and caches the result per folder.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -42,9 +42,6 @@ const CLDAPI: &str = "cldapi.dll";
 pub fn available() -> bool {
     system_dll(CLDAPI)
 }
-
-/// Most items read per folder; past that the rest show their attribute state only.
-const MAX_ITEMS: usize = 20_000;
 
 /// Whether `dir` is inside a Cloud Files sync root.
 pub(crate) fn in_sync_root(dir: &Path) -> bool {
@@ -152,7 +149,6 @@ pub fn scan(dir: &Path, items: &[Arc<str>]) -> CloudScan {
     let mut buffer = vec![0_u64; 4096 / 8 + 8];
     let syncing = items
         .iter()
-        .take(MAX_ITEMS)
         .filter(|name| not_in_sync(&dir.join(&***name), &mut buffer) == Some(true))
         .cloned()
         .collect();
@@ -172,14 +168,8 @@ pub fn verify(dir: &Path, plain: Vec<Arc<str>>) -> (Vec<Arc<str>>, Vec<Arc<str>>
     }
     let mut buffer = vec![0_u64; 4096 / 8 + 8];
     let (mut not_synced, mut syncing) = (Vec::new(), Vec::new());
-    for (i, name) in plain.into_iter().enumerate() {
-        // Past the limit, as before: the attributes have it.
-        let state = if i < MAX_ITEMS {
-            not_in_sync(&dir.join(&*name), &mut buffer)
-        } else {
-            None
-        };
-        match state {
+    for name in plain {
+        match not_in_sync(&dir.join(&*name), &mut buffer) {
             // Not a placeholder (or it can't be asked): not synced, as the attributes said.
             None => not_synced.push(name),
             Some(true) => syncing.push(name),

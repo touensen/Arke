@@ -458,6 +458,15 @@ fn path_of(pidl: *const ITEMIDLIST) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_wide(&buf[..len])))
 }
 
+/// Whether `folder` is one of the user's network locations, which are listed with the drives: taken
+/// away or renamed in File Explorer, the lists are read again (#3074).
+fn is_network_location(folder: &Path) -> bool {
+    let kept_in = super::network_locations_folder();
+    folder
+        .parent()
+        .is_some_and(|parent| kept_in.is_some_and(|kept_in| arke_core::path::same(parent, kept_in)))
+}
+
 /// What a rename notice means: a folder that went into a drive's Recycle Bin was deleted, and no
 /// tab should follow it there.
 fn moved(from: PathBuf, to: PathBuf) -> DriveEvent {
@@ -533,6 +542,9 @@ fn on_shell_notice(wparam: WPARAM, lparam: LPARAM) {
     } else if !pidls.is_null() && event.cast_unsigned() == SHCNE_RMDIR.0 {
         // SAFETY: as above; for this one the first is the folder that was deleted.
         if let Some(folder) = path_of(unsafe { *pidls }) {
+            if is_network_location(&folder) {
+                tell(DriveEvent::MayHaveChanged);
+            }
             tell(DriveEvent::FolderGone(folder));
         }
     } else if !pidls.is_null() {
@@ -545,6 +557,9 @@ fn on_shell_notice(wparam: WPARAM, lparam: LPARAM) {
         let new = unsafe { *second };
         let (from, to) = (path_of(old), path_of(new));
         if let (Some(from), Some(to)) = (from, to) {
+            if is_network_location(&from) || is_network_location(&to) {
+                tell(DriveEvent::MayHaveChanged);
+            }
             tell(moved(from, to));
         }
     }

@@ -21,7 +21,6 @@ use gpui::{
     AnimationExt, AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, SharedString,
     Stateful, Window, div, prelude::*, svg,
 };
-use rust_i18n::t;
 
 use super::Workspace;
 use super::sidebar::{Sidebar, SidebarAction, section_menu};

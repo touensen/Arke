@@ -13,7 +13,6 @@
 //! no screen reader attached nothing happens.
 
 use gpui::{AnyElement, Context, Window, div, prelude::*};
-use rust_i18n::t;
 
 use super::{ReadStatusLine, Workspace};
 use crate::a11y::A11yExt as _;

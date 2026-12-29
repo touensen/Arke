@@ -5,6 +5,8 @@
 <p align="center"><b>A file explorer for Windows that never freezes.</b><br>
 GPU-rendered, written in Rust, one small exe.</p>
 
+<p align="center"><a href="https://arke.page"><b>arke.page</b></a> · <a href="https://arke.page/docs">Guides</a></p>
+
 <p align="center">
   <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=version&color=c2410c" alt="Latest release"></a>
   <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?style=flat&label=stars&color=c2410c" alt="GitHub stars"></a>
@@ -41,7 +43,7 @@ Not sure which one? Most PCs are x64. Needs Windows 10 version 1809, Windows Ser
 </div>
 
 > [!IMPORTANT]
-> Arke is published only here on [GitHub Releases](https://github.com/Koimsurai/Arke/releases) and through the [Scoop bucket](https://github.com/Koimsurai/scoop-bucket), with a mirror on [SourceForge](https://sourceforge.net/projects/arke/). Other download sites aren't run by me, and their files don't match the official releases; `arke-explorer.com` and `github.com/arke-file-explorer` [serve malware](https://github.com/Koimsurai/Arke/issues/1034). Every release lists SHA-256 checksums to check against, and Arke never asks for administrator rights when it first starts.
+> Arke is published only here on [GitHub Releases](https://github.com/Koimsurai/Arke/releases) and through the [Scoop bucket](https://github.com/Koimsurai/scoop-bucket), with a mirror on [SourceForge](https://sourceforge.net/projects/arke/). [arke.page](https://arke.page) is the official website, and its download buttons lead to those same GitHub releases. Other sites aren't run by me, and their files don't match the official releases; `arke-explorer.com` and `github.com/arke-file-explorer` [serve malware](https://github.com/Koimsurai/Arke/issues/1034). Every release lists SHA-256 checksums to check against, and Arke never asks for administrator rights when it first starts.
 
 <table align="center">
   <tr>
@@ -61,8 +63,8 @@ Not sure which one? Most PCs are x64. Needs Windows 10 version 1809, Windows Ser
   Recycle Bin in one step, however many files it holds.
 - **It finds anything, instantly.** Arke keeps a file name index of your local drives, current the
   moment you open it.
-- **It's built for many folders at once.** Tabs in a vertical sidebar, workspaces, and two panes that
-  browse in sync or compare their contents.
+- **It's built for many folders at once.** Tabs in a vertical sidebar, workspaces one click apart, and
+  two folders side by side.
 - **It's safe with your system.** Nothing in Windows changes unless you ask for it ([what can change,
   and how it is undone](docs/system-changes.md)). Shell extensions from other programs run in a
   separate process, so a buggy one can't take Arke down.
@@ -77,21 +79,27 @@ If Arke is useful to you, a ⭐ on GitHub helps other people find it.
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/photos-dark.webp"><img src=".github/assets/photos.webp" alt="Scrolling through the Photos view, the months and years beside it"></picture><br><b>Photos view</b><br>Pictures at their own shapes, none cropped, with the months and years beside them.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/split-view-dark.webp"><img src=".github/assets/split-view.webp" alt="A tab split into two panes, details on the left and icons on the right"></picture><br><b>Split view</b><br>Two panes in a tab that browse in sync or compare their contents.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/split-view-dark.webp"><img src=".github/assets/split-view.webp" alt="Two folders side by side, details on the left and icons on the right"></picture><br><b>Split view</b><br>Two folders side by side, browsed in sync or compared. With the tabs on top, each side has its own.</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/quick-look-dark.webp"><img src=".github/assets/quick-look.webp" alt="Quick Look showing a Markdown file"></picture><br><b>Quick Look</b><br>Space previews images, camera raw files, PDF, Office, Markdown, code, archives, videos and audio.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/context-menu-dark.webp"><img src=".github/assets/context-menu.webp" alt="Arke's context menu"></picture><br><b>A fast context menu</b><br>Arke's own, with the full Windows menu one click away.</td>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/themes-dark.webp"><img src=".github/assets/themes.webp" alt="Theme and accent color settings, light and dark"></picture><br><b>Your colors</b><br>Light, dark and dark gray themes, accent colors, and a background tint or image.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tags-dark.webp"><img src=".github/assets/tags.webp" alt="Pointing at a tag, and the files that have it stand out"></picture><br><b>Tags</b><br>Any number on a file or folder, by dragging or from the menu. Point at a tag to see what has it, or search for it.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/search-dark.webp"><img src=".github/assets/search.webp" alt="Results from the whole computer while typing a name"></picture><br><b>Search</b><br>As you type, in a folder or the whole computer, with filters for type, size and date, and inside files (<a href="docs/search.md">search syntax</a>).</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/shelf-dark.webp"><img src=".github/assets/shelf.webp" alt="Copying two files from the Shelf into the open folder"></picture><br><b>Shelf</b><br>Collect files from different folders, then drop them all where they belong.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/workspaces-dark.webp"><img src=".github/assets/workspaces.webp" alt="Switching between workspaces at the bottom of the sidebar"></picture><br><b>Workspaces</b><br>A set of tabs kept as one icon. Click to switch to another set.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/context-menu-dark.webp"><img src=".github/assets/context-menu.webp" alt="Arke's context menu"></picture><br><b>A fast context menu</b><br>In your order, with your own programs and scripts in it. The full Windows menu is one click away.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/themes-dark.webp"><img src=".github/assets/themes.webp" alt="Theme and accent color settings, light and dark"></picture><br><b>Your colors</b><br>Light, dark, dark gray and black themes, accent colors, and a background tint or image.</td>
   </tr>
 </table>
 
-- **Search**: as you type, in a folder or the whole computer, with filters for type, size and date, and
-  inside files ([search syntax](docs/search.md)).
+- **Sidebar**: favorites in groups, and your tabs, there or along the top.
 - **Views**: Details, List, icons, columns and Photos. Each folder remembers its view, sorting, grouping
   and columns.
-- **Files**: jobs you can pause one by one, undo and redo, batch rename, and a shelf for collecting
-  files.
+- **Files**: jobs you can pause one by one, undo and redo, and batch rename.
 - **Places**: network shares that fail fast when offline and take many small files at once, OneDrive
   status, phones, SFTP, WebDAV and FTP (experimental), and zip, 7z, tar and RAR archives.
 - **Windows**: optionally opens folders instead of File Explorer, and scripts and launchers can talk to
@@ -153,7 +161,8 @@ scoop install arke/arke
 ```
 
 Arke checks GitHub for a new version about once an hour and installs only files signed with its own
-key. The exes aren't code-signed for Windows, so SmartScreen may ask for confirmation the first time.
+key. The exes aren't code-signed for Windows, so SmartScreen may ask for confirmation the first time
+([step by step](https://arke.page/docs)).
 
 ### Linux preview
 
@@ -257,11 +266,16 @@ cargo nextest run --workspace  # tests
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
-[SignPath Foundation](https://signpath.org/). Committers, reviewers and approvers:
-[Koimsurai](https://github.com/Koimsurai). Only exes built by this repository's release workflow on
-GitHub Actions from a tagged commit are signed, and each release is approved by hand before it is
-signed.
+Arke is applying to SignPath Foundation for code signing. Releases aren't signed yet.
+
+Once approved: free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/).
+
+- Committers and reviewers: [Koimsurai](https://github.com/Koimsurai)
+- Approvers: [Koimsurai](https://github.com/Koimsurai)
+
+Only exes built by this repository's release workflow on GitHub Actions from a tagged commit will be
+signed, and I approve each release by hand before it is signed.
 
 ## Privacy
 

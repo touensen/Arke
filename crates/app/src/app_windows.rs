@@ -135,12 +135,21 @@ async fn next_turn() {
 
 /// The Arke window used last, else the newest; `None` when no window is open.
 pub(crate) fn last_window(cx: &App) -> Option<gpui::WindowHandle<Workspace>> {
-    let windows: Vec<_> = cx
+    windows_last_used_first(cx).into_iter().next()
+}
+
+/// Arke's windows: the one used last, then the others from the newest to the oldest.
+pub(crate) fn windows_last_used_first(cx: &App) -> Vec<gpui::WindowHandle<Workspace>> {
+    let last = last_active(cx);
+    let mut windows: Vec<_> = cx
         .windows()
         .into_iter()
+        .rev()
         .filter_map(|w| w.downcast::<Workspace>())
         .collect();
-    pick_tab_host(&windows, last_active(cx), |_| true)
+    // Stable: the others keep their order.
+    windows.sort_by_key(|&w| Some(w) != last);
+    windows
 }
 
 /// The Arke window a request from outside reuses (a folder from another program, Win+E, Arke
@@ -555,6 +564,10 @@ fn open_workspace_window(
     started_at: Instant,
     received: Option<Instant>,
 ) -> Option<gpui::WindowHandle<Workspace>> {
+    // A page has room for one.
+    if cfg!(target_family = "wasm") && last_window(cx).is_some() {
+        return None;
+    }
     // Opened from the tray or a hotkey, nothing has brought normal priority back yet.
     crate::resident::leave();
     // A benchmark measures the pane's own listing.

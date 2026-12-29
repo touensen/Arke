@@ -25,7 +25,6 @@ use std::sync::Arc;
 use arke_core::Fs;
 use arke_core::failure::FailReason;
 use gpui::{Context, ScrollStrategy, Window};
-use rust_i18n::t;
 
 use super::{JobEnv, OpFollowUp, RenameAgain, RenameInFlight, all_failed_for, still_busy};
 use crate::explorer::confirm::{ConfirmAction, item_name};

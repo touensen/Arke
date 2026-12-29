@@ -12,14 +12,13 @@ use std::rc::Rc;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, ClickEvent, Context, Entity, SharedString,
-    UniformListScrollHandle, WeakEntity, Window, anchored, canvas, deferred, div, point,
-    prelude::*, px, svg, uniform_list,
+    UniformListScrollHandle, WeakEntity, Window, canvas, div, prelude::*, px, svg, uniform_list,
 };
-use rust_i18n::t;
 
 use super::{SettingsPanel, reset, search};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::components::click_away;
 pub(super) use crate::components::dropdown::{max_h as dropdown_max_h, min_w as dropdown_min_w};
 use crate::keynav::KeyStop as _;
 use crate::settings::{Settings, SettingsStore};
@@ -804,19 +803,9 @@ pub(super) fn scrim(
     viewport: gpui::Size<gpui::Pixels>,
     view: WeakEntity<SettingsPanel>,
 ) -> AnyElement {
-    deferred(
-        anchored().position(point(px(0.), px(0.))).child(
-            div()
-                .id((id, usize::MAX))
-                .w(viewport.width)
-                .h(viewport.height)
-                .occlude()
-                .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
-                    cx.stop_propagation();
-                    set_dropdown(&view, None, cx);
-                }),
-        ),
-    )
+    click_away((id, usize::MAX), viewport, move |_, _, cx| {
+        set_dropdown(&view, None, cx);
+    })
     .with_priority(1)
     .into_any_element()
 }

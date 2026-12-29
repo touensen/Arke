@@ -13,7 +13,6 @@ use gpui::{
     AnyElement, Bounds, ClickEvent, Context, DragMoveEvent, ExternalPaths, MouseButton,
     MouseDownEvent, Pixels, SharedString, Window, div, prelude::*, px, svg,
 };
-use rust_i18n::t;
 
 use super::pin_drag::start_pin_drag;
 use super::tree::row_look;

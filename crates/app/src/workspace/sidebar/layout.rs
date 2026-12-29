@@ -14,7 +14,6 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
     ScrollHandle, SharedString, Stateful, div, prelude::*, px,
 };
-use rust_i18n::t;
 
 use super::Sidebar;
 use super::sections::{section_id, section_label, section_rule};
@@ -55,47 +54,87 @@ fn scrolling_over(
     scroll: &ScrollHandle,
     frame: Div,
 ) -> Div {
-    // Row positions are laid out unscrolled (from the last frame); the edges in those terms follow
-    // the current scroll. A row cut off at either edge fades by how much of it is hidden, so the
-    // top reads like the bottom instead of a hard cut.
+    let dimmed = cut_rows(scroll, items.len());
+    let items = items
+        .into_iter()
+        .zip(dimmed.clone())
+        .map(|(item, cut)| match cut {
+            Some(opacity) => div()
+                .debug_selector(|| "cut-row".to_owned())
+                .flex()
+                .flex_col()
+                .opacity(opacity)
+                .child(item)
+                .into_any_element(),
+            None => item,
+        });
+    // Dimmed by where the rows were last frame: with the window another height, or more or fewer
+    // rows, others are cut off now, so they are drawn once more. After the list, which it asks.
+    let check = {
+        let scroll = scroll.clone();
+        gpui::canvas(
+            move |_, window, _| {
+                if cut_rows(&scroll, dimmed.len()) != dimmed {
+                    window.request_animation_frame();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_0()
+    };
+    frame
+        .flex()
+        .flex_col()
+        .children(under)
+        .child(
+            list.flex_initial()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .children(items),
+        )
+        .child(check)
+}
+
+/// How each of the `count` rows of a scrolling list is dimmed, where it was laid out last
+/// ([`cut_opacity`]).
+fn cut_rows(scroll: &ScrollHandle, count: usize) -> Vec<Option<f32>> {
+    // Row positions are laid out unscrolled; the edges in those terms follow the current scroll. A
+    // row cut off at either edge fades by how much of it is hidden, so the top reads like the
+    // bottom instead of a hard cut.
     // The wheel may have pushed the offset past the ends; it is only brought back as the list is
-    // laid out, after this, and nothing draws again then (#1055).
+    // laid out (#1055).
     let offset = scroll.offset().y.clamp(-scroll.max_offset().y, px(0.));
-    let top = scroll.bounds().top() - offset;
-    let edge = scroll.bounds().bottom() - offset;
+    let view = (
+        scroll.bounds().top() - offset,
+        scroll.bounds().bottom() - offset,
+    );
     // Only rows: the tiles are one item, which would fade whole with a sliver of it cut off.
     let tallest = theme::h_row_side() * 1.6;
-    let items = items.into_iter().enumerate().map(|(ix, item)| {
-        let row = scroll.bounds_for_item(ix);
-        let cut = row.filter(|b| b.size.height <= tallest).and_then(|b| {
-            if b.top() < edge && b.bottom() > edge + px(0.5) {
-                Some((b.bottom() - edge) / b.size.height)
-            } else if b.bottom() > top && b.top() < top - px(0.5) {
-                Some((top - b.top()) / b.size.height)
-            } else {
-                None
-            }
-        });
-        match cut {
-            Some(hidden) => {
-                let hidden = hidden.clamp(0., 1.);
-                div()
-                    .flex()
-                    .flex_col()
-                    .opacity(CUT_ROW_OPACITY.0 + CUT_ROW_OPACITY.1 * (1. - hidden))
-                    .child(item)
-                    .into_any_element()
-            }
-            None => item,
-        }
-    });
-    frame.flex().flex_col().children(under).child(
-        list.flex_initial()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(scroll)
-            .children(items),
-    )
+    (0..count)
+        .map(|ix| {
+            scroll
+                .bounds_for_item(ix)
+                .filter(|b| b.size.height <= tallest)
+                .and_then(|b| cut_opacity((b.top(), b.size.height), view))
+        })
+        .collect()
+}
+
+/// The opacity of a row (its top and height) that an edge of the view (top and bottom) cuts off;
+/// `None` for one wholly in view or out of it.
+pub(super) fn cut_opacity(row: (Pixels, Pixels), view: (Pixels, Pixels)) -> Option<f32> {
+    let ((top, height), (above, below)) = (row, view);
+    let bottom = top + height;
+    let hidden = if top < below && bottom > below + px(0.5) {
+        (bottom - below) / height
+    } else if bottom > above && top < above - px(0.5) {
+        (above - top) / height
+    } else {
+        return None;
+    };
+    Some(CUT_ROW_OPACITY.0 + CUT_ROW_OPACITY.1 * (1. - hidden.clamp(0., 1.)))
 }
 
 /// Opacity of a row cut off at the bottom of a scrolling list: base plus this much times the

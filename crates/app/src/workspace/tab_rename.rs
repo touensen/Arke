@@ -6,10 +6,10 @@
 //! is shown instead of the folder's name, saved with the pin (`SessionTab::name`) and gone when the
 //! tab is unpinned. Typing nothing, or the folder's own name, brings the folder's name back.
 
-use gpui::{AppContext as _, Context, Entity, Focusable as _, Subscription, Window};
+use gpui::{Context, Entity, Focusable as _, Subscription, Window};
 
 use super::Workspace;
-use crate::text_input::{InputEvent, TextInput};
+use crate::text_input::{RenameEnd, TextInput, rename_box};
 
 /// The pinned tab being renamed and the box it is typed in.
 pub(super) struct TabRename {
@@ -43,27 +43,14 @@ impl Workspace {
         let id = tab.id;
         let default = tab.view().read(cx).tab_title().to_string();
         let text = tab.name.clone().unwrap_or_else(|| default.clone());
-        let input = cx.new(|cx| {
-            let mut input = TextInput::new("", cx);
-            input.set_text(text, cx);
-            input.select_all_text(cx);
-            input
-        });
-        let focus = input.read(cx).focus_handle(cx);
-        let subscriptions =
-            [
-                cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                    match event {
-                        InputEvent::Confirm => this.commit_tab_rename(window, cx),
-                        InputEvent::Cancel => this.cancel_tab_rename(window, cx),
-                        InputEvent::Changed => {}
-                    }
-                }),
+        let field = |cx: &mut Context<TextInput>| TextInput::new("", cx);
+        let (input, subscriptions) =
+            rename_box(field, text, window, cx, |this, end, window, cx| match end {
+                RenameEnd::Escape => this.cancel_tab_rename(window, cx),
                 // Clicking elsewhere keeps what was typed, like renaming a file.
-                cx.on_blur(&focus, window, |this, window, cx| {
-                    this.commit_tab_rename(window, cx);
-                }),
-            ];
+                RenameEnd::Enter | RenameEnd::Blur => this.commit_tab_rename(window, cx),
+            });
+        let focus = input.read(cx).focus_handle(cx);
         self.sidebar.update(cx, |s, _| {
             s.tab_rename = Some(TabRename {
                 id,

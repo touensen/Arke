@@ -34,7 +34,6 @@
 //!   bar), made as the list's are, and the submenus of the window's own menus;
 //! - `tags.rs`: "Tags", which puts tags on the items.
 
-use rust_i18n::t;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -48,6 +47,7 @@ use gpui::{
 
 use crate::assets::Icon;
 use crate::media::MenuIcon;
+use crate::menu_entries::command_def;
 use crate::shell::{Access, ShellMenuEntry};
 
 mod access;
@@ -91,7 +91,7 @@ pub(crate) use sample::{
     Inside, MenuKind, Owner as MenuOwner, Shown, ShownButton, ShownRow,
     built_layout as menu_built_layout, most_buttons,
 };
-pub(crate) use side::{PlaceMenu, SideMenu, SideRow};
+pub(crate) use side::{PageMenu, PlaceMenu, SideMenu, SideRow};
 #[cfg(test)]
 use windows_menu::entry_pin;
 pub(crate) use windows_menu::pin_is_submenu;
@@ -378,51 +378,7 @@ pub(crate) fn app_name(exe: &std::path::Path) -> String {
 /// Icons for Arke's own commands (every item has one, like the Windows 11 menu), in the menus
 /// outside the file list too.
 pub(crate) const fn glyph_for(command: MenuCommand) -> Option<Icon> {
-    use MenuCommand as C;
-    Some(match command {
-        C::Open => Icon::Open,
-        C::OpenInNewTab | C::OpenHitLocationInNewTab => Icon::TabOpen,
-        C::OpenInSplit => Icon::Split,
-        C::OpenInNewWindow | C::DropShortcut | C::NewShortcut | C::PasteShortcut => Icon::External,
-        C::Cut | C::DropMove | C::MoveToPeer => Icon::Cut,
-        C::Copy | C::CopyAddress | C::DropCopy | C::CopyToPeer | C::CopyText => Icon::Copy,
-        C::Paste | C::PasteInto => Icon::Paste,
-        C::Rename | C::EditAddress => Icon::Rename,
-        C::Delete | C::DeleteForever | C::ClearHistory | C::DropRecycle | C::DropDelete => {
-            Icon::Trash
-        }
-        C::CopyPath | C::CopyRelativePath => Icon::CopyPath,
-        C::NewFolder | C::NewFolderIn | C::MoveToNewFolder => Icon::FolderPlus,
-        C::Undo => Icon::Undo,
-        C::Redo => Icon::Redo,
-        C::OpenTerminal => Icon::Terminal,
-        C::Compress | C::ExtractAll | C::ExtractToPeer | C::CompressToPeer => Icon::Zip,
-        C::Refresh => Icon::Refresh,
-        C::ViewDetails => Icon::ViewList,
-        C::ViewList => Icon::ViewFlow,
-        C::ViewIcons => Icon::ViewGrid,
-        C::ViewColumns => Icon::ViewColumns,
-        C::ViewPhotos => Icon::ViewPhotos,
-        C::RevealInExplorer => Icon::Explorer,
-        C::TogglePin => Icon::Pin,
-        C::NewTextFile | C::NewFileIn => Icon::Plus,
-        C::Properties => Icon::Info,
-        C::OpenWith(_) | C::OpenWithType(_) | C::ChooseApp => Icon::OpenWith,
-        C::ImportSettings => Icon::Settings,
-        C::SetBackground => Icon::Image,
-        C::KeepOnDevice => Icon::Drive,
-        C::OpenAsFolder | C::OpenFileLocation | C::OpenHitLocation | C::GoToLinkTarget => {
-            Icon::Folder
-        }
-        C::ToggleSearchNetwork | C::SearchInFolder => Icon::Search,
-        C::FreeUpSpace => Icon::Cloud,
-        C::AddToShelf => Icon::Shelf,
-        C::TakeOffShelf => Icon::Close,
-        C::ToggleSync => Icon::Link,
-        C::ToggleCompare => Icon::Compare,
-        C::Custom(_) => Icon::Bolt,
-        _ => return None,
-    })
+    command_def(command).glyph
 }
 
 /// A button of the icon row whose letter an enabled row of the same menu has keeps no letter: the key
@@ -464,33 +420,10 @@ fn drop_shadowed_button_keys(entries: &mut [MenuEntry], which: impl Fn(&MenuItem
 /// user can change. The shortcut column shows that key as it is now, or none. A row not here keeps
 /// the key it is built with: one that can't change (Enter opens).
 pub(crate) const fn command_id(command: MenuCommand) -> Option<&'static str> {
-    use MenuCommand as C;
-    Some(match command {
-        C::ViewDetails => "view_details",
-        C::ViewList => "view_list",
-        C::ViewPhotos => "view_photos",
-        C::ToggleSync => "toggle_sync_browsing",
-        C::ToggleCompare => "compare_folders",
-        C::Paste => "paste",
-        C::PasteShortcut => "paste_shortcut",
-        C::Undo => "undo",
-        C::Redo => "redo",
-        C::Refresh => "refresh",
-        C::OpenInNewTab => "open_in_new_tab",
-        C::CopyToPeer => "copy_to_peer",
-        C::MoveToPeer => "move_to_peer",
-        C::AddToShelf => "add_to_shelf",
-        C::CopyPath => "copy_as_path",
-        C::EditAddress => "focus_path_bar",
-        C::NewFolder => "new_folder",
-        C::Cut => "cut",
-        C::Copy => "copy",
-        C::Rename => "rename",
-        C::Delete | C::TakeOffShelf => "delete",
-        C::Properties => "properties",
-        C::Custom(key) => key,
-        _ => return None,
-    })
+    match command {
+        MenuCommand::Custom(key) => Some(key),
+        _ => command_def(command).id,
+    }
 }
 
 /// What a row is built with where it shows the key of its command on the right: the place that
@@ -521,14 +454,17 @@ pub(crate) fn show_keys(entries: &mut [MenuEntry], cx: &App) {
     }
 }
 
-/// Adds icons to Arke's own items; items read from Windows, and the user's commands, bring their own.
+/// Adds icons to Arke's own items; items read from Windows, the user's commands, and the rows of
+/// the window or a page (`side.rs`) bring their own.
 fn decorate(entries: &mut [MenuEntry]) {
     drop_shadowed_button_keys(entries, |_| true);
+    let brings =
+        |item: &MenuItem| item.icon.is_some() || matches!(item.command, MenuCommand::Side(..));
     for entry in submenus::main_rows_mut(entries) {
         match entry {
-            MenuEntry::Item(item) if item.icon.is_none() => item.glyph = glyph_for(item.command),
+            MenuEntry::Item(item) if !brings(item) => item.glyph = glyph_for(item.command),
             MenuEntry::Actions(items) => {
-                for item in items.iter_mut().filter(|item| item.icon.is_none()) {
+                for item in items.iter_mut().filter(|item| !brings(item)) {
                     item.glyph = glyph_for(item.command);
                 }
             }
@@ -555,7 +491,8 @@ pub(crate) struct MenuItem {
     checked: bool,
     /// Default command, drawn bold.
     bold: bool,
-    /// Error message, drawn in the danger color rather than the faint disabled gray.
+    /// Drawn in the danger color: an error message, rather than in the faint disabled gray, or a
+    /// row that can't be undone.
     danger: bool,
     /// Windows menu items: key used to pin it to the main menu (see [`pin_key`]).
     pin: Option<String>,
@@ -1016,9 +953,8 @@ pub(crate) struct ContextMenu {
     /// Arke commands whose rows of Windows' are left out although the menu may not have them
     /// itself, as for the ones in `entries` (`side.rs`).
     covers: Vec<MenuCommand>,
-    /// A menu of a place outside the file list (`side.rs`): the window runs its rows and keeps its
-    /// keys, since this pane may be under a page.
-    by_window: bool,
+    /// What runs Arke's rows (`side.rs`).
+    run_by: side::RunBy,
     /// What had the keyboard when such a menu opened: it goes back there.
     back: Option<FocusHandle>,
 }
@@ -1183,7 +1119,7 @@ impl ContextMenu {
             pointer_moved: false,
             side: None,
             covers: Vec::new(),
-            by_window: false,
+            run_by: side::RunBy::List,
             back: None,
         }
     }
@@ -1400,6 +1336,15 @@ impl ContextMenu {
     pub(crate) fn more_options_command(&self, label: &str) -> Option<MenuCommand> {
         self.shell_children()?.iter().find_map(|e| match e {
             MenuEntry::Item(i) if &*i.label == label => Some(i.command),
+            _ => None,
+        })
+    }
+
+    /// Test helper: the pin key of the row labelled `label` under "Show more options".
+    #[cfg(test)]
+    pub(crate) fn pin_of(&self, label: &str) -> Option<String> {
+        self.shell_children()?.iter().find_map(|e| match e {
+            MenuEntry::Item(i) if &*i.label == label => i.pin.clone(),
             _ => None,
         })
     }

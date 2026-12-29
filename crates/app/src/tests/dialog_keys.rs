@@ -6,19 +6,8 @@
 //! its button on the release, like a button in Windows, and the dialog owns the keyboard while it
 //! is open, even over a rename in progress.
 
+pub(super) use super::kit::key_up as release;
 use super::*;
-
-/// Releases `key`, which `simulate_keystrokes` (a press only) doesn't send.
-pub(super) fn release(cx: &mut VisualTestContext, key: &'static str) {
-    let keystroke = gpui::Keystroke::parse(key).unwrap();
-    cx.update(|window, cx| {
-        window.dispatch_event(
-            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
-            cx,
-        );
-    });
-    cx.run_until_parked();
-}
 
 /// A folder of `a.txt` and `b.txt`, the cursor on `a.txt`.
 fn folder(cx: &mut TestAppContext) -> (Entity<Explorer>, Arc<FakeShell>, &mut VisualTestContext) {

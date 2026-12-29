@@ -149,7 +149,8 @@ fn a_long_recycle_bin_filters_in_the_background(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let shell = Arc::new(FakeShell::default());
-    let count = crate::explorer::INLINE_FILTER_MAX + 1_000;
+    let count = 4_000;
+    assert!(!crate::explorer::FILTER_PACE.fits(count));
     *shell.recycled.lock() = (0..count)
         .map(|ix| recycled(&format!("item_{ix:05}"), r"C:\o", ix as u64))
         .collect();
@@ -511,7 +512,8 @@ fn a_page_of_its_own_plugs_into_the_search_box(cx: &mut TestAppContext) {
 /// A long list of the test page matches in the background.
 #[gpui::test]
 fn a_page_of_its_own_filters_long_lists_in_the_background(cx: &mut TestAppContext) {
-    let count = crate::explorer::INLINE_FILTER_MAX + 1_000;
+    let count = 4_000;
+    assert!(!crate::explorer::FILTER_PACE.fits(count));
     let items = (0..count)
         .map(|ix| (format!("x_{ix:05}"), "place".to_owned()))
         .collect();
@@ -521,13 +523,7 @@ fn a_page_of_its_own_filters_long_lists_in_the_background(cx: &mut TestAppContex
     });
     cx.run_until_parked();
     cx.simulate_input("x_03999");
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        if page.update(cx, |p, _| p.shown_names()) == ["x_03999"] {
-            break;
-        }
-        assert!(Instant::now() < deadline, "background filter never landed");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, "background filter never landed", |cx| {
+        page.update(cx, |p, _| p.shown_names()) == ["x_03999"]
+    });
 }

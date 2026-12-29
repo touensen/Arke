@@ -1225,12 +1225,18 @@ fn kept_origin(window: &Window) -> (i32, i32) {
 
 /// Where the system has `window`'s content on the screen (physical pixels); `None` where it isn't
 /// asked (tests, and Linux, whose popups are placed as before).
-#[cfg(all(windows, not(any(test, feature = "test-support"))))]
+#[cfg(all(
+    any(windows, target_family = "wasm"),
+    not(any(test, feature = "test-support"))
+))]
 fn system_origin(window: &Window) -> Option<(i32, i32)> {
     hwnd_of(window).and_then(crate::os_popup::client_origin)
 }
 
-#[cfg(not(all(windows, not(any(test, feature = "test-support")))))]
+#[cfg(not(all(
+    any(windows, target_family = "wasm"),
+    not(any(test, feature = "test-support"))
+)))]
 const fn system_origin(_: &Window) -> Option<(i32, i32)> {
     None
 }
@@ -1283,6 +1289,8 @@ fn hwnd_of(window: &Window) -> Option<isize> {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
         RawWindowHandle::Xcb(handle) => isize::try_from(handle.window.get()).ok(),
         RawWindowHandle::Xlib(handle) => isize::try_from(handle.window).ok(),
+        #[cfg(target_family = "wasm")]
+        RawWindowHandle::WebCanvas(handle) => Some(crate::os_popup::popup_of(handle)),
         _ => None,
     }
 }

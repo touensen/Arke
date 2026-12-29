@@ -23,7 +23,6 @@ use arke_platform::linux::terminal::Terminal;
 use arke_platform::linux::time::{LocalTime, local_time};
 use arke_platform::linux::user_dirs::{UserDir, user_dir};
 use parking_lot::Mutex;
-use rust_i18n::t;
 
 use crate::shell::{
     Access, ClipboardFiles, FileOp, KnownFolder, OpOutcome, OpProgress, Place, PlaceKind,

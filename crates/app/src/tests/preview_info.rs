@@ -4,9 +4,10 @@
 
 //! GPUI tests for the details under a preview: the side pane's Info list and Quick Look's.
 
+use super::kit::{bounds, previewed};
 use super::*;
 use crate::explorer::PreviewBody;
-use gpui::{Bounds, Pixels, px};
+use gpui::{Pixels, px};
 
 /// A file with a long name, a type label longer than a narrow value column, a size and both
 /// dates.
@@ -20,18 +21,6 @@ fn long_file() -> Entry {
         0,
     )
     .with_created(Some(at))
-}
-
-fn previewed(v: &Explorer, cx: &App) -> bool {
-    v.preview
-        .read(cx)
-        .shown()
-        .is_some_and(|p| !matches!(p.body, PreviewBody::Loading(_)))
-}
-
-fn bounds(cx: &mut VisualTestContext, id: &'static str) -> Bounds<Pixels> {
-    cx.debug_bounds(id)
-        .unwrap_or_else(|| panic!("{id} should be drawn"))
 }
 
 /// The preview pane's Info list as a screen reader reads it: each row's label and value, in

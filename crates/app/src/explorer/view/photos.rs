@@ -25,11 +25,11 @@ use arke_core::Entry;
 use arke_core::filetype::{FileKind, file_kind, maybe_transport_stream};
 use gpui::{
     AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage,
-    SharedString, Window, anchored, deferred, div, img, linear_color_stop, linear_gradient, point,
-    prelude::*, px, svg, uniform_list,
+    SharedString, Window, anchored, deferred, div, img, linear_color_stop, linear_gradient,
+    prelude::*, px, svg,
 };
-use rust_i18n::t;
 
+use super::super::checks::{item_group, on_tile};
 use super::super::drop_policy::Role;
 use super::super::hover_info::Spot;
 use super::super::layout;
@@ -39,10 +39,12 @@ use super::super::tagging::TagDrag;
 use super::super::{DropPlace, Explorer, Look};
 use super::cells::{RenamePlace, copy_flash, name_cell};
 use super::decor::Decoration;
-use super::list::{flash_at, sideways_is_not_down};
+use super::list::flash_at;
 use super::name_text::NameText;
+use super::shells::{has_ring, item_list};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::components::click_away;
 use crate::media::{ItemPicture, MediaKey, icon_source_px};
 use crate::theme;
 
@@ -118,17 +120,14 @@ impl Explorer {
         let run = laid.timeline.as_ref().map(|t| t.run_at(first));
         self.photos.shown_run.set(run);
         let count = ((laid.wall.height / f32::from(band_h())).ceil() as usize).max(1);
-        let wall = uniform_list(
+        let wall = item_list(
             "photo-wall",
             count,
+            &self.scroll,
             cx.processor(move |this, range: Range<usize>, window, cx| {
                 this.photo_bands(range, focused, window, cx)
             }),
-        )
-        .track_scroll(&self.scroll)
-        // A sideways swipe is back or forward (#70), not a scroll down the list.
-        .map(sideways_is_not_down)
-        .flex_1();
+        );
         let bar = match (laid.timeline.as_ref().zip(run), laid.sort_hint) {
             (Some((timeline, run)), _) => Some(self.photo_timeline_bar(timeline, run, cx)),
             (None, true) => Some(photo_sort_hint_bar(cx)),
@@ -261,7 +260,7 @@ impl Explorer {
         let renaming = self
             .list_renaming()
             .map(|r| (Arc::clone(&r.name), (r.input.clone(), r.problem)));
-        let single = self.selection.len() <= 1;
+        let chosen = self.selection.len();
         let unread = self
             .current_path()
             .map(Path::to_path_buf)
@@ -277,7 +276,7 @@ impl Explorer {
                 let is_selected = self.selection.contains(&entry.name);
                 let state = TileState {
                     selected: is_selected,
-                    cursor: self.cursor == Some(ix) && !(single && is_selected),
+                    cursor: has_ring(self.cursor == Some(ix), is_selected, chosen),
                     focused,
                     exact: laid.exact.get(ix).copied().unwrap_or(false),
                     size: (cell.w, cell.h),
@@ -376,7 +375,7 @@ impl Explorer {
         rename: Option<Rename>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let group = Self::check_group(ix);
+        let group = item_group(ix);
         let radius = theme::r_photo();
         let scale = self.measured.ui_scale;
         // A picture fills the tile; an icon (no thumbnail, or a program's) sits over its name.
@@ -438,9 +437,9 @@ impl Explorer {
         };
         let play = (video && picture.is_some()).then(play_mark);
         let corner = self.corner_marks(ix, entry, decor, Self::picture_tag(decor, icon));
-        let check = self.tile_check(ix, state.selected, cx);
+        let check = self.check_of(ix, state.selected, cx).map(on_tile);
         let ime_anchor =
-            (state.focused && self.cursor == Some(ix)).then(|| self.ime_anchor_probe());
+            (state.focused && self.cursor == Some(ix)).then(|| self.typing.cursor_probe());
         let place = self.photo_drop_place(ix, cx);
 
         self.item_events(ix, place, cx)
@@ -659,24 +658,12 @@ impl Explorer {
     ) -> Vec<AnyElement> {
         let current = timeline.runs.get(run).and_then(|r| r.period.month());
         let (width, height) = (self.measured.screen.0.width, self.measured.screen.0.height);
-        let scrim = deferred(
-            anchored().position(point(px(0.), px(0.))).child(
-                div()
-                    .id("photo-jump-scrim")
-                    .w(width)
-                    .h(height)
-                    .occlude()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.close_photo_jump(cx);
-                        }),
-                    ),
-            ),
-        )
-        .with_priority(1)
-        .into_any_element();
+        let close = cx.listener(|this, _: &MouseDownEvent, _, cx| {
+            this.close_photo_jump(cx);
+        });
+        let scrim = click_away("photo-jump-scrim", gpui::size(width, height), close)
+            .with_priority(1)
+            .into_any_element();
         let rows: Vec<AnyElement> = timeline
             .months()
             .into_iter()

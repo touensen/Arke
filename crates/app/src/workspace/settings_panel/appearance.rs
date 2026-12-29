@@ -16,7 +16,6 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable as _, SharedString,
     Window, div, prelude::*, px, svg,
 };
-use rust_i18n::t;
 
 use super::rows::{
     OptionFont, Ui, card, choice, choice_with, expander, readable, row, row_over, set, sub_row,
@@ -945,19 +944,16 @@ impl SettingsPanel {
             failed: false,
         });
         let fs = Arc::clone(&self.fs);
-        let (tx, rx) = flume::bounded(1);
         let source = path.clone();
-        crate::explorer::spawn_thread("backdrop-thumb", move || {
-            let thumb = fs
-                .read(&source, arke_core::filetype::MAX_THUMBNAIL_SOURCE)
+        let thumb = crate::ask::on_thread("backdrop-thumb", move || {
+            fs.read(&source, arke_core::filetype::MAX_THUMBNAIL_SOURCE)
                 .ok()
                 .and_then(|bytes| {
                     arke_core::thumbs::decode_thumbnail(&bytes, BACKDROP_THUMB_PX).ok()
-                });
-            let _ = tx.send(thumb);
+                })
         });
         cx.spawn(async move |this, cx| {
-            let Ok(thumb) = rx.recv_async().await else {
+            let Some(thumb) = thumb.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {

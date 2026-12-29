@@ -27,7 +27,6 @@ use gpui::{
     AnyElement, Bounds, ClickEvent, Context, FontStyle, FontWeight, HighlightStyle, ObjectFit,
     Pixels, Point, RenderImage, Rgba, SharedString, div, img, point, prelude::*, px,
 };
-use rust_i18n::t;
 
 use super::super::{AppEvent, kind_icon, spawn_thread};
 use super::pane::{PANE_IMAGE_RATIO, PreviewPane};

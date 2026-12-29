@@ -10,20 +10,14 @@
 
 use std::sync::Arc;
 
-use gpui::{Bounds, Focusable as _, Modifiers, MouseButton, Pixels, Point, point, px, size};
+use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, point, px, size};
 
+use super::kit::{bounds, click_at_and_settle as press, searching, settle};
 use super::*;
 use crate::theme;
 
 const DEEP: &str = r"C:\top1\projects\clients\acme\reports";
 const OTHER: &str = r"C:\other";
-
-fn settle(cx: &mut VisualTestContext) {
-    for _ in 0..4 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
-}
 
 /// The title row has Windows' shield only while Arke runs as administrator on its own (#955).
 #[gpui::test]
@@ -145,30 +139,8 @@ fn split(
     right
 }
 
-fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} drawn"))
-}
-
 fn near(a: Pixels, b: Pixels, within: f32) -> bool {
     (a - b).abs() <= px(within)
-}
-
-/// Whether `view`'s search box has keyboard focus.
-fn searching(cx: &mut VisualTestContext, view: &Entity<Explorer>) -> bool {
-    cx.update(|window, cx| {
-        view.read(cx)
-            .filter_input_for_test()
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window)
-    })
-}
-
-fn press(cx: &mut VisualTestContext, at: Point<Pixels>) {
-    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-    settle(cx);
 }
 
 const LONG_QUERY: &str = "quarterly budget review summary for the acme corporation account \
@@ -1219,6 +1191,41 @@ fn the_pane_row_keeps_up_with_a_resize(cx: &mut TestAppContext) {
             now,
             "{width} px: settled on the first frames"
         );
+    }
+}
+
+/// #3042: the row comes to rest however wide the pane is. At 125 % and 150 %, where widths have
+/// fractions, a row that fits to the pixel went back and forth between two layouts for ever: at
+/// 125 % in the reporter's window with a sidebar of 248 px and several items selected. The
+/// sidebar goes through every width it can have on that screen.
+#[gpui::test]
+fn the_pane_row_comes_to_rest_at_every_width(cx: &mut TestAppContext) {
+    /// More frames than any change takes.
+    const FRAMES: usize = 12;
+    let (_ws, view, cx) = open_deep(cx, 1600.);
+    cx.simulate_keystrokes("ctrl-a");
+    for scale in [1.25_f32, 1.5] {
+        cx.simulate_scale_factor_change(scale);
+        cx.simulate_resize(size(px(1395. / scale), px(650.)));
+        settle(cx);
+        let on_screen = |width: f32| (width * scale).ceil() as u16;
+        for sidebar in on_screen(180.)..=on_screen(420.) {
+            cx.update(|window, _| {
+                crate::theme::set_sidebar_base(f32::from(sidebar) / scale);
+                window.refresh();
+            });
+            cx.run_until_parked();
+            let mut frames = 0;
+            while cx.update(gpui::Window::simulate_next_frame) > 0 {
+                cx.run_until_parked();
+                frames += 1;
+                assert!(
+                    frames < FRAMES,
+                    "at {scale} with a sidebar {sidebar} pixels wide it never rests: {}",
+                    view.update(cx, |v, _| v.row_debug_for_test())
+                );
+            }
+        }
     }
 }
 

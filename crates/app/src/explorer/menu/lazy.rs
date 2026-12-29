@@ -22,7 +22,6 @@
 use std::sync::Arc;
 
 use gpui::Context;
-use rust_i18n::t;
 
 use super::parts::sync_pins;
 use super::windows_menu::{

@@ -113,7 +113,7 @@ fn restored_items_are_undone_only_where_they_were_new(cx: &mut TestAppContext) {
         let seq = shell.clipboard_seq();
         cx.update(|_, cx| {
             let items = Arc::new(vec![item]);
-            cx.set_global(crate::recycle_bin::BinCut { seq, items });
+            cx.set_global(crate::recycle_bin::BinCut::new(seq, items));
         });
         press(cx, &view, "ctrl-v");
         shell.undone.lock().clear();

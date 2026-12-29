@@ -305,7 +305,7 @@ fn takeover_setting_mentions_show_in_folder() {
             "\u{5728}\u{6587}\u{4EF6}\u{5939}\u{4E2D}\u{663E}\u{793A}",
         ),
     ] {
-        let text = rust_i18n::t!("settings.takeover_desc", locale = locale).into_owned();
+        let text = t!("settings.takeover_desc", locale = locale).into_owned();
         assert!(text.contains(phrase), "{locale}: {text}");
     }
 }
@@ -565,12 +565,7 @@ fn a_folder_to_exclude_is_found_by_name(cx: &mut TestAppContext) {
     cx.run_until_parked();
     settings_category(cx, &t!("settings.search"));
     let until = |cx: &mut VisualTestContext, what: &str, ok: &dyn Fn(&mut App) -> bool| {
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        while !cx.update(|_, cx| ok(cx)) {
-            assert!(std::time::Instant::now() < deadline, "{what}");
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait(cx, what, |cx| cx.update(|_, cx| ok(cx)));
     };
     until(cx, "the index", &|cx| {
         crate::global_search::GlobalSearch::local_service(cx)
@@ -587,15 +582,9 @@ fn a_folder_to_exclude_is_found_by_name(cx: &mut TestAppContext) {
 
     click_drawn(cx, "exclude-folder");
     let offered = |cx: &mut VisualTestContext, folder: &str| {
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        while !found(cx, folder) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "{folder} isn't offered"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-            cx.run_until_parked();
-        }
+        wait(cx, &format!("{folder} isn't offered"), |cx| {
+            found(cx, folder)
+        });
     };
     cx.simulate_input("steam");
     offered(cx, r"C:\Games\steamapps\steamcache");
@@ -987,16 +976,10 @@ fn a_folder_of_your_choice_is_asked_for(cx: &mut TestAppContext) {
     };
     let dialogs = || shell.pick_requests.lock().len();
     let wait = |cx: &mut VisualTestContext, done: &dyn Fn(&crate::settings::Settings) -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            cx.run_until_parked();
-            let now = settings(cx);
-            if done(&now) && shell.picks.lock().is_empty() {
-                return now;
-            }
-            assert!(Instant::now() < deadline, "the folder never arrived");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        super::wait(cx, "the folder never arrived", |cx| {
+            done(&settings(cx)) && shell.picks.lock().is_empty()
+        });
+        settings(cx)
     };
     let start = t!("settings.start").into_owned();
     let new_tab = t!("settings.new_tab").into_owned();
@@ -1051,11 +1034,9 @@ fn the_font_can_be_heavier(cx: &mut TestAppContext) {
             .map(|n| n.value().to_owned())
     };
     // Read on a thread of its own.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while offered(cx).as_deref() != Some("Regular") {
-        assert!(std::time::Instant::now() < deadline, "no weights");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    wait(cx, "no weights", |cx| {
+        offered(cx).as_deref() == Some("Regular")
+    });
     press_as(cx, "ComboBox", &title);
     cx.simulate_keystrokes("down");
     cx.simulate_keystrokes("enter");

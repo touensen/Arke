@@ -16,7 +16,8 @@
 //! Relists asked for by a folder's watch (lost changes) go out at most once per [`RELIST_EVERY`]
 //! for that folder ([`Relists`]): a file server that reports a change whenever its folder is read
 //! (#536) would otherwise have it relisted over and over, as fast as it answers. A relist asked
-//! for too soon is only delayed, never dropped, and deltas aren't held up.
+//! for too soon is only delayed, never dropped, and deltas aren't held up. An item reported gone
+//! by what looks like its 8.3 short name asks for one too ([`gone_unnamed`]).
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -25,7 +26,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use super::{IoEvent, Job, WATCH_DEBOUNCE, WATCH_MAX_BATCH, WATCH_MAX_LATENCY};
+use super::{IoEvent, Job, WATCH_DEBOUNCE, WATCH_MAX_BATCH, WATCH_MAX_LATENCY, gone_unnamed};
 use crate::fs::{Change, ChangeEvent};
 
 /// A folder's watch asks for a relist at most this often; one asked for sooner waits until then.
@@ -45,8 +46,9 @@ pub(super) enum Msg {
     Event(WatchId, ChangeEvent),
     /// The folder was left, or its OS watch couldn't be opened.
     Stop(WatchId),
-    /// The batch that was being stat'ed has been sent.
-    Flushed(WatchId),
+    /// The batch that was being stat'ed has been sent; whether the folder has to be listed again
+    /// for what it couldn't tell.
+    Flushed(WatchId, bool),
 }
 
 /// A new watch's id.
@@ -132,6 +134,7 @@ impl Watched {
                     if path.parent() == Some(self.dir.as_path())
                         && let Some(name) = path.file_name()
                     {
+                        self.rescan |= matches!(change, Change::Removed(_)) && gone_unnamed(name);
                         self.pending.insert(name.to_os_string(), change);
                     }
                 }
@@ -191,8 +194,8 @@ impl Watched {
         let spawned = std::thread::Builder::new()
             .name(format!("watch-stat-{}", job.generation))
             .spawn(move || {
-                job.send_delta(&dir, changes, show_hidden);
-                let _ = back.send(Msg::Flushed(id));
+                let relist = job.send_delta(&dir, changes, show_hidden);
+                let _ = back.send(Msg::Flushed(id, relist));
             });
         if let Err(err) = spawned {
             // The changes went with the thread that didn't start: relist instead.
@@ -316,10 +319,13 @@ fn handle(folders: &mut HashMap<WatchId, Watched>, msg: Msg, now: Instant) {
         Msg::Stop(id) => {
             folders.remove(&id);
         }
-        Msg::Flushed(id) => {
+        Msg::Flushed(id, relist) => {
             if let Some(watched) = folders.get_mut(&id) {
                 watched.job.woke();
                 watched.busy = false;
+                if relist {
+                    watched.record(ChangeEvent::Rescan, now);
+                }
             }
         }
     }

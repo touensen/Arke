@@ -16,7 +16,6 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, EntityInputHandler as _, FocusHandle,
     Focusable as _, SharedString, Subscription, Window, canvas, div, img, prelude::*, svg,
 };
-use rust_i18n::t;
 
 use super::rows::{card_min_h, group, row_desc, row_icon, row_text, set, text_button};
 use super::{Browse, Page, SettingsEvent, SettingsPanel, stop_handle};

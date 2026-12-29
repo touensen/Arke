@@ -5,24 +5,9 @@
 //! GPUI tests for the favorites on the Home page (#173): the same list, order and names as the
 //! sidebar tiles, following edits made there.
 
+use super::kit::{change, in_w as p, refresh};
 use super::*;
 use crate::settings::{Settings, SettingsStore};
-
-fn p(name: &str) -> PathBuf {
-    PathBuf::from(r"C:\w").join(name)
-}
-
-fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut Settings) + 'static) {
-    cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx)));
-    cx.run_until_parked();
-}
-
-fn refresh(cx: &mut VisualTestContext) {
-    for _ in 0..3 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
-}
 
 /// The favorite cards Home shows, in order, as `(folder, name)`: the name a screen reader reads,
 /// the folder from the card's id (`home-quick-<path>`).

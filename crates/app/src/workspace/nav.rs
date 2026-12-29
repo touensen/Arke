@@ -392,7 +392,6 @@ impl Workspace {
     /// ("Back to src (Alt+←)"). A button that is off, or whose folder isn't known, keeps the
     /// plain one.
     pub(super) fn nav_tip(&self, back: bool, cx: &mut App) -> String {
-        use rust_i18n::t;
         let id = if back { "go_back" } else { "go_forward" };
         let plain = crate::commands::with_key(
             if back {

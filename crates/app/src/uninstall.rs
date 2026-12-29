@@ -38,8 +38,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rust_i18n::t;
-
 use crate::update::PackageManager;
 
 /// `arke.exe --uninstall ...`

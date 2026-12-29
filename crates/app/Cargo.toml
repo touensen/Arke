@@ -94,6 +94,8 @@ features = [
     # The HKEY field in SHELLEXECUTEINFOW, and the folder handler registration (folder_handler.rs)
     "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
+    # The keys held as a folder was opened (folder_com.rs)
+    "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_System_Time",
     "Win32_System_Variant",
@@ -101,6 +103,15 @@ features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ]
+
+# Arke in a browser, for its website (web/README.md). No other system builds these.
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+# Each version of getrandom in the build has a feature of its own that asks the browser.
+getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
+getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 
 [features]
 # A made-up phone for screenshots and recordings (`demo_phone.rs`); never in a release build.

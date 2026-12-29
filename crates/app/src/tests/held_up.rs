@@ -50,14 +50,9 @@ fn a_held_up_folder_says_why_and_is_given_up_on_when_left(cx: &mut TestAppContex
         v.navigate(PathBuf::from(r"C:\other"), NavKind::New, cx);
     });
     wait_until(cx, &view, "load C:\\other", loaded(r"C:\other"));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while fs.given_up().is_empty() {
-        assert!(
-            Instant::now() < deadline,
-            "the phone's folder wasn't given up on"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_shell("the phone's folder wasn't given up on", || {
+        !fs.given_up().is_empty()
+    });
     assert_eq!(fs.given_up(), [PathBuf::from(PHONE)]);
     view.update(cx, |v, cx| {
         assert!(!v.info_parts(cx).contains(&said));

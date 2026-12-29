@@ -307,7 +307,7 @@ impl Workspace {
                 // Connected all the same; the error line says what didn't work (after the
                 // navigation, which clears it).
                 if let Some(code) = *not_remembered {
-                    let text = rust_i18n::t!("net.not_remembered", code = code).into_owned();
+                    let text = t!("net.not_remembered", code = code).into_owned();
                     view.update(cx, |v, cx| {
                         v.error = Some(text);
                         cx.notify();

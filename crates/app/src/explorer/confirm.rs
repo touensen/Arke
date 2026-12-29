@@ -29,7 +29,6 @@ use gpui::{
     App, ClickEvent, Context, FocusHandle, KeyBinding, KeyDownEvent, KeyUpEvent, SharedString,
     Window, actions, anchored, deferred, point, prelude::*, px,
 };
-use rust_i18n::t;
 
 use super::Explorer;
 use super::bin_ask;

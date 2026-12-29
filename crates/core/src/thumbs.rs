@@ -675,13 +675,13 @@ pub fn design_thumbnail(
 }
 
 /// A camera raw file's own preview (#333) as a photo for the preview pane and Quick Look: the
-/// JPEG it carries ([`crate::raw`]), fitted within `max_side` and turned as the raw file says,
+/// picture it carries ([`crate::raw`]), fitted within `max_side` and turned as the raw file says,
 /// with the raw file's size and capture info where it gives them. Reads only the file's start
 /// and the preview itself. `None` when it carries none this can show. Background thread.
 pub fn raw_photo(fs: &dyn crate::Fs, path: &std::path::Path, max_side: u32) -> Option<Photo> {
     let mut file = fs.open(path).ok()?;
     let preview = crate::raw::embedded_preview(&mut *file)?;
-    let mut photo = decode_photo_with(&preview.jpeg, max_side, preview.orientation).ok()?;
+    let mut photo = decode_photo_with(&preview.picture, max_side, preview.orientation).ok()?;
     let sideways = matches!(preview.orientation, Some(5..=8));
     if let Some((w, h)) = preview.size {
         (photo.width, photo.height) = if sideways { (h, w) } else { (w, h) };
@@ -1187,6 +1187,23 @@ mod tests {
         assert!(
             raw_thumbnail(fs.as_ref(), std::path::Path::new(r"C:\shots\none.nef"), 96).is_none()
         );
+    }
+
+    /// #2980: a converted DNG whose only preview is a small uncompressed copy shows that one, in
+    /// its colours and upright.
+    #[test]
+    fn a_dng_without_a_jpeg_shows_its_small_uncompressed_copy() {
+        let fs = crate::fake::FakeFs::new();
+        // Red on the left, blue on the right.
+        let row = [[250, 10, 20], [10, 20, 250]].concat();
+        let raw = crate::raw::fixtures::converted_dng(6, (2, 3), &row.repeat(3), 3, None);
+        let path = std::path::Path::new(r"C:\shots\a.dng");
+        fs.set_content(path, raw);
+        let photo = raw_photo(fs.as_ref(), path, 120).unwrap();
+        assert_eq!((photo.image.width, photo.image.height), (3, 2), "upright");
+        let pixels = photo.image.rgba.as_chunks::<4>().0;
+        assert_eq!(pixels[0], [250, 10, 20, 255], "what was left is on top");
+        assert_eq!(pixels[5], [10, 20, 250, 255]);
     }
 
     /// A design file's embedded JPEG decodes like any thumbnail; Photoshop 4's has red and blue

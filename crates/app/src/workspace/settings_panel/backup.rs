@@ -22,7 +22,6 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, SharedString, WeakEntity, Window, div,
     prelude::*, svg,
 };
-use rust_i18n::t;
 
 use super::rows::{readable, row_desc};
 use super::{Browse, SettingsEvent, SettingsPanel};
@@ -68,9 +67,9 @@ impl Workspace {
             return;
         };
         let settings = SettingsStore::global(cx).read(cx).settings.clone();
-        let (tx, rx) = flume::bounded::<Result<PathBuf, BackupError>>(1);
-        crate::explorer::spawn_thread("settings-export", move || {
-            let result = (|| {
+        let exported = crate::ask::on_thread(
+            "settings-export",
+            move || -> Result<PathBuf, BackupError> {
                 let bytes = crate::settings::export_json(&settings)?;
                 let stem = match shell.local_parts(std::time::SystemTime::now()) {
                     Some([y, m, d, ..]) => t!(
@@ -88,11 +87,10 @@ impl Workspace {
                     source,
                 })?;
                 Ok(path)
-            })();
-            let _ = tx.send(result);
-        });
+            },
+        );
         cx.spawn(async move |this, cx| {
-            let Ok(result) = rx.recv_async().await else {
+            let Some(result) = exported.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
@@ -147,9 +145,8 @@ pub(super) fn import_settings(
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
-    let (tx, rx) = flume::bounded::<Result<Settings, BackupError>>(1);
-    crate::explorer::spawn_thread("settings-import", move || {
-        let result = std::fs::read(&path)
+    let imported = crate::ask::on_thread("settings-import", move || {
+        std::fs::read(&path)
             .map_err(|source| match source.kind() {
                 std::io::ErrorKind::NotFound => BackupError::Missing { path: path.clone() },
                 _ => BackupError::Read {
@@ -157,11 +154,10 @@ pub(super) fn import_settings(
                     source,
                 },
             })
-            .and_then(|bytes| crate::settings::parse_export(&bytes));
-        let _ = tx.send(result);
+            .and_then(|bytes| crate::settings::parse_export(&bytes))
     });
     cx.spawn(async move |cx| {
-        let Ok(result) = rx.recv_async().await else {
+        let Some(result) = imported.await else {
             return;
         };
         cx.update(|cx| {

@@ -144,6 +144,7 @@ impl Explorer {
             };
             div()
                 .id(("tag-mark", nth))
+                .debug_selector(move || format!("tag-mark-{nth}"))
                 .flex_none()
                 .child(mark)
                 .on_hover(cx.listener(move |this, over: &bool, _, cx| {

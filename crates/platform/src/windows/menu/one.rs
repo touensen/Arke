@@ -39,8 +39,8 @@ use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     CMINVOKECOMMANDINFO, ECF_HASSUBCOMMANDS, ECF_ISSEPARATOR, ECS_CHECKED, ECS_DISABLED,
     ECS_HIDDEN, IContextMenu, IContextMenu_Impl, IExplorerCommand, IShellItemArray,
-    SEE_MASK_CLASSKEY, SEE_MASK_NOASYNC, SHCreateShellItemArrayFromIDLists, SHDefExtractIconW,
-    SHELLEXECUTEINFOW, SHLoadIndirectString, ShellExecuteExW,
+    SEE_MASK_CLASSKEY, SEE_MASK_NOASYNC, SHDefExtractIconW, SHELLEXECUTEINFOW,
+    SHLoadIndirectString, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetIconInfo, GetSystemMetrics, HICON, HMENU, ICONINFO, SM_CXSMICON, SW_SHOWNORMAL,
@@ -51,6 +51,7 @@ use super::{Pidls, clean_label, fill_single, menu_directory, parse_pidls, read_l
 use crate::error::PlatformError;
 use crate::menu_handler::{HandlerKind, MenuHandler};
 use crate::types::{ShellMenu, ShellMenuEntry};
+use crate::windows::viewsite;
 use arke_core::wide;
 use windows::Win32::Foundation::{E_FAIL, POINTL};
 use windows::Win32::Storage::FileSystem::{
@@ -179,9 +180,7 @@ fn command(
             CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER,
         )
     }?;
-    let ids: Vec<*const ITEMIDLIST> = pidls.0.iter().map(|p| p.cast_const()).collect();
-    // SAFETY: the PIDLs are valid absolute ones, owned by `pidls` for the call.
-    let items: IShellItemArray = unsafe { SHCreateShellItemArrayFromIDLists(&ids) }?;
+    let items = pidls.items()?;
     // The command holding the view site; the menu clears it when it is dropped, so the two
     // never keep each other alive.
     let mut sited: Option<IObjectWithSite> = None;
@@ -291,6 +290,7 @@ fn shown_in(
     actions.push(Action::Command {
         command: command.clone(),
         items: items.clone(),
+        on_selection: viewsite::acts_on_selection(verb),
     });
     let id = u32::try_from(actions.len()).unwrap_or(u32::MAX);
     Some(item(
@@ -315,7 +315,7 @@ fn sub_commands(
     reach: &mut Reach,
 ) -> Vec<ShellMenuEntry> {
     // Holds the submenu's place, so the rows below are never taken for the top command.
-    actions.push(Action::None);
+    actions.push(Action::Submenu(command.clone()));
     reach.depth += 1;
     let rows = read_sub_commands(command, items, actions, reach);
     reach.depth -= 1;
@@ -506,14 +506,17 @@ enum Action {
     Command {
         command: IExplorerCommand,
         items: IShellItemArray,
+        /// It acts on a view's selection (`viewsite::acts_on_selection`).
+        on_selection: bool,
     },
     /// A "Send to" target: the items dropped on it.
     Drop {
         target: PathBuf,
         items: IShellItemArray,
     },
-    /// No row: a submenu's own place, so ids and places stay in step.
-    None,
+    /// No row: a submenu's own place, so ids and places stay in step. Its command is held as long
+    /// as the menu: those it gave may still use it when they run (#2921).
+    Submenu(#[expect(dead_code, reason = "held, never asked again")] IExplorerCommand),
 }
 
 /// Runs a registry verb from `class` alone: Windows reads that class's verb and runs it (its
@@ -609,9 +612,7 @@ pub(super) fn send_to(
     window: HWND,
 ) -> Result<ShellMenu, PlatformError> {
     let pidls = parse_pidls(paths)?;
-    let ids: Vec<*const ITEMIDLIST> = pidls.0.iter().map(|p| p.cast_const()).collect();
-    // SAFETY: the PIDLs are valid absolute ones, owned by `pidls` for the call.
-    let items: IShellItemArray = unsafe { SHCreateShellItemArrayFromIDLists(&ids) }?;
+    let items = pidls.items()?;
     let mut actions = Vec::new();
     let mut children = Vec::new();
     let drives = removable_drives().into_iter().map(|(name, root)| {
@@ -867,7 +868,7 @@ fn drop_on(target: &Path, items: &IShellItemArray, owner: HWND) -> windows::core
 mod single {
     use super::{
         Action, CMINVOKECOMMANDINFO, E_NOTIMPL, HMENU, HRESULT, HWND, IContextMenu,
-        IContextMenu_Impl, IObjectWithSite, PSTR, drop_on, run_verb,
+        IContextMenu_Impl, IObjectWithSite, PSTR, drop_on, run_verb, viewsite,
     };
 
     /// The rows' actions: row id `n` at place `n - 1`, and the command given a view site, whose
@@ -910,10 +911,19 @@ mod single {
                     file,
                     folder,
                 } => run_verb(class, verb, file, folder, owner),
-                // SAFETY: plain COM call on the thread that created it.
-                Action::Command { command, items } => unsafe { command.Invoke(items, None) },
+                Action::Command {
+                    command,
+                    items,
+                    on_selection,
+                } => {
+                    if *on_selection {
+                        viewsite::show_selection(command, items.clone(), owner);
+                    }
+                    // SAFETY: plain COM call on the thread that created it.
+                    unsafe { command.Invoke(items, None) }
+                }
                 Action::Drop { target, items } => drop_on(target, items, owner),
-                Action::None => Err(E_NOTIMPL.into()),
+                Action::Submenu(_) => Err(E_NOTIMPL.into()),
             }
         }
 
@@ -1028,9 +1038,7 @@ mod tests {
     /// `file` as the items of a "Send to" menu.
     fn sent(file: &Path) -> IShellItemArray {
         let pidls = parse_pidls(&[file.to_path_buf()]).unwrap();
-        let ids: Vec<*const ITEMIDLIST> = pidls.0.iter().map(|p| p.cast_const()).collect();
-        // SAFETY: the PIDLs are valid for the call.
-        unsafe { SHCreateShellItemArrayFromIDLists(&ids) }.unwrap()
+        pidls.items().unwrap()
     }
 
     #[test]
@@ -1059,7 +1067,22 @@ mod tests {
             file: PathBuf::from(r"C:\"),
             folder: PathBuf::from(r"C:\"),
         };
-        let menu: IContextMenu = super::single::Single(vec![Action::None, missing], None).into();
+        let ran = std::rc::Rc::default();
+        let named = |title| fake::Command {
+            read: std::cell::Cell::new(false),
+            title,
+            flags: 0,
+            children: Vec::new(),
+            ran: std::rc::Rc::clone(&ran),
+        };
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let asking = Action::Command {
+            command: named(fake::TURNED_DOWN).into(),
+            items: sent(file.path()),
+            on_selection: true,
+        };
+        let actions = vec![Action::Submenu(named("Tools").into()), missing, asking];
+        let menu: IContextMenu = super::single::Single(actions, None).into();
         let directory = wide("");
         fill_single(
             menu,
@@ -1081,7 +1104,10 @@ mod tests {
             .0;
         assert_eq!(code(2), not_found, "the second row runs the second action");
         assert_eq!(code(1), E_NOTIMPL.0, "the first is a submenu's own place");
-        assert_eq!(code(3), E_NOTIMPL.0, "there is no third");
+        assert_eq!(code(4), E_NOTIMPL.0, "there is no fourth");
+        // Turned down in the command's own question: nothing failed (#3000).
+        super::super::invoke_in(&session, 3, (0, 0), None).unwrap();
+        assert_eq!(*ran.borrow(), [fake::TURNED_DOWN]);
     }
 
     /// The real thing: a file sent to a program's shortcut reaches the program as an argument,
@@ -1148,13 +1174,16 @@ mod tests {
         use std::cell::{Cell, RefCell};
         use std::rc::Rc;
 
-        use windows::Win32::Foundation::{E_NOTIMPL, S_FALSE, S_OK};
+        use windows::Win32::Foundation::{E_NOTIMPL, ERROR_CANCELLED, S_FALSE, S_OK};
         use windows::Win32::System::Com::IBindCtx;
         use windows::Win32::UI::Shell::{
             IEnumExplorerCommand, IEnumExplorerCommand_Impl, IExplorerCommand,
             IExplorerCommand_Impl, IShellItemArray, SHStrDupW,
         };
         use windows::core::{BOOL, GUID, HRESULT, PCWSTR, PWSTR, Ref};
+
+        /// The title of a command that asks first and is told no.
+        pub(super) const TURNED_DOWN: &str = "Turned down";
 
         /// A command with a title, flags and commands of its own; running it notes its title in
         /// `ran`. Like some real ones it reads what it holds when asked for its state, so it only
@@ -1198,6 +1227,9 @@ mod tests {
                 _: Ref<IBindCtx>,
             ) -> windows::core::Result<()> {
                 self.ran.borrow_mut().push(self.title.to_owned());
+                if self.title == TURNED_DOWN {
+                    return Err(ERROR_CANCELLED.into());
+                }
                 Ok(())
             }
 
@@ -1319,8 +1351,21 @@ mod tests {
             "nested submenus, separators, and nothing past the fourth level"
         );
 
-        // Its places: the submenus' own (`None`), then each command in the order read.
-        let Some(Action::Command { command, items: on }) = actions.get(3) else {
+        // The menu holds every command it was read from, for those below to use (#2921): only the
+        // menu lets go of them.
+        let held = actions
+            .iter()
+            .filter(|action| matches!(action, Action::Submenu(_)));
+        assert_eq!(held.count(), 3, "Tools, More and Deeper");
+        let weak = windows::core::Interface::downgrade(&top);
+        drop(top);
+        assert!(weak.is_ok_and(|top| top.upgrade().is_some()));
+
+        // Its places: the submenus' own, then each command in the order read.
+        let Some(Action::Command {
+            command, items: on, ..
+        }) = actions.get(3)
+        else {
             panic!("place 3 is not a command: {} places", actions.len());
         };
         // SAFETY: plain COM call on the thread that made it.

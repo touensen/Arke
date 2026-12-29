@@ -4,6 +4,7 @@
 
 //! GPUI tests: the system's own icons in place of Arke's (#500, `system_look.rs`).
 
+use super::kit::draw;
 use super::*;
 use crate::explorer::ViewMode;
 use crate::settings::{FileIcons, SettingsStore};
@@ -21,11 +22,6 @@ fn use_icons(cx: &mut VisualTestContext, icons: FileIcons) {
 fn drawn_with(cx: &mut VisualTestContext, of: &SystemIcon) -> bool {
     let id: &'static str = format!("system-icon {of:?}").leak();
     cx.debug_bounds(id).is_some()
-}
-
-fn draw(cx: &mut VisualTestContext) {
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
 }
 
 /// Draws until the system's icons of all of `icons` are there.

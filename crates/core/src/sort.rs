@@ -14,9 +14,10 @@ use crate::entry::{Entry, EntryKind};
 use crate::search::SearchHit;
 use crate::time::civil_from_days;
 
-/// Column a listing is sorted by. Serializable for the menu host, which opens a file from the
-/// view's order ("Open with", #2172).
+/// Column a listing is sorted by. The settings and the folder views store it by name, and the menu
+/// host gets it to open a file from the view's order ("Open with", #2172).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SortColumn {
     /// Name in natural order ("file2" before "file10"), case-insensitive.
     #[default]
@@ -61,6 +62,13 @@ impl SortColumn {
     #[must_use]
     pub const fn groups_folders(self) -> bool {
         matches!(self, Self::Name | Self::Modified | Self::Created)
+    }
+
+    /// Whether the caller reads the values from the files, in the background. Groups can't wait
+    /// for them: the list is grouped by type instead.
+    #[must_use]
+    pub const fn is_read(self) -> bool {
+        matches!(self, Self::Dimensions | Self::Length | Self::Bitrate)
     }
 }
 
@@ -136,18 +144,13 @@ impl GroupKey {
             SortColumn::Size => GroupRank::Small(size_bucket(e.size)),
             SortColumn::Modified => GroupRank::Date(self.days.section(e.modified)),
             SortColumn::Created => GroupRank::Date(self.days.section(e.created)),
-            SortColumn::Type
-            | SortColumn::Extension
-            | SortColumn::Attributes
-            | SortColumn::Dimensions
-            | SortColumn::Length
-            | SortColumn::Bitrate => GroupRank::Small(0),
+            _ => GroupRank::Small(0),
         }
     }
 
     /// The order of `a`'s and `b`'s groups, `Equal` when they share one. By Type, Extension and
-    /// Attributes the group is the value itself; by Dimensions, Length and Bitrate it is the type,
-    /// since those values arrive in the background and groups can't wait for them.
+    /// Attributes the group is the value itself; by a column that is read
+    /// ([`SortColumn::is_read`]) it is the type.
     fn order(
         &self,
         a: &Entry,
@@ -156,15 +159,12 @@ impl GroupKey {
         types: &TypeKeys,
     ) -> Ordering {
         let ord = match self.column {
-            SortColumn::Type
-            | SortColumn::Dimensions
-            | SortColumn::Length
-            | SortColumn::Bitrate => type_cmp(a, b, types),
             SortColumn::Extension => a.extension().cmp(b.extension()),
             SortColumn::Attributes => a.attribute_letters().cmp(b.attribute_letters()),
             SortColumn::Name | SortColumn::Size | SortColumn::Modified | SortColumn::Created => {
                 ranks.0.cmp(&ranks.1)
             }
+            _ => type_cmp(a, b, types),
         };
         if self.ascending { ord } else { ord.reverse() }
     }
@@ -905,15 +905,9 @@ impl TypeKeys {
     /// none are needed). Takes one text per distinct extension.
     pub fn for_entries<'a>(spec: &SortSpec, entries: impl IntoIterator<Item = &'a Entry>) -> Self {
         let mut keys = HashMap::new();
-        let grouped_by_type = spec.group.is_some_and(|g| {
-            matches!(
-                g.column,
-                SortColumn::Type
-                    | SortColumn::Dimensions
-                    | SortColumn::Length
-                    | SortColumn::Bitrate
-            )
-        });
+        let grouped_by_type = spec
+            .group
+            .is_some_and(|g| g.column == SortColumn::Type || g.column.is_read());
         if spec.uses(SortColumn::Type) || grouped_by_type {
             for e in entries {
                 let id = type_id(e);
@@ -1000,6 +994,11 @@ impl NameKey {
         } else {
             KeyOrder::Natural(name.to_lowercase())
         })
+    }
+
+    /// The key of the `name` of each of `items`, made on several threads for a long list.
+    pub fn of_each<T: Sync>(items: &[T], name: impl Fn(&T) -> &str + Sync) -> Vec<Self> {
+        crate::collate::for_each(items, |item| Self::new(name(item)))
     }
 }
 

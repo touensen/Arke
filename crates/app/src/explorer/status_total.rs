@@ -21,7 +21,6 @@ use std::sync::Arc;
 use arke_core::EntryKind;
 use arke_core::format::format_size;
 use gpui::Context;
-use rust_i18n::t;
 
 use super::sizes::{Total, TotalWalk};
 use super::{AppEvent, Explorer};

@@ -12,7 +12,6 @@ use std::time::{Duration, SystemTime};
 use arke_core::filetype::FileKind;
 use arke_core::{Entry, EntryKind};
 use gpui::{Div, Pixels, Rgba, Size, div, prelude::*, px, svg};
-use rust_i18n::t;
 
 use crate::assets::Icon;
 use crate::explorer::{ViewMode, entry_icon, typed_icon};
@@ -580,7 +579,7 @@ fn columns(shape: Shape) -> Vec<Column> {
     }
     if shape.attributes_column {
         columns.push((
-            crate::prefs::attributes_title().into_owned(),
+            crate::prefs::Col::Attributes.label().into_owned(),
             Some(80.),
             |_, entry| {
                 // As the list writes an ordinary file's.

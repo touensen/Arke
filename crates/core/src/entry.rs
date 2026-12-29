@@ -31,6 +31,10 @@ pub struct Entry {
     /// Unix `st_mode`, file type bits included, so a file whose permissions are all off still has
     /// one; 0 where there is none (Windows, search results, archives).
     pub mode: u32,
+    /// The listing says less is stored for the file than its size, which its attributes may not
+    /// tell: Windows hides that it compressed one itself (`compact /exe`). False where the
+    /// listing doesn't say.
+    pub packed: bool,
     /// Windows' sort key for the name, made when first needed ([`Self::collation`]). Whatever
     /// builds an entry under another name starts this afresh.
     pub(crate) collation: OnceLock<Arc<[u8]>>,
@@ -133,21 +137,14 @@ pub enum CloudStatus {
     NotSynced,
 }
 
-/// Sync states for one folder's items from attributes alone, before any per-item reads: plain
-/// files (no reparse point) count as not synced. Only meaningful inside a Cloud Files sync root,
-/// and only when the folder holds at least one placeholder; a folder without any is either fully
-/// outside the client's control or a provider without placeholders, and flagging every item there
-/// would be noise. System files (`desktop.ini`) are left alone.
-pub fn unsynced_by_attributes(entries: &[Entry]) -> Vec<Arc<str>> {
-    let placeholder = |e: &Entry| e.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
-    if !entries.iter().any(placeholder) {
-        return Vec::new();
-    }
+/// Whether a folder holding `entries` has plain items worth calling not synced
+/// ([`Entry::is_plain_item`]): only one with at least one placeholder. A folder without any is
+/// either fully outside the client's control or a provider without placeholders, and flagging
+/// every item there would be noise. Only meaningful inside a Cloud Files sync root.
+pub fn holds_placeholders(entries: &[Entry]) -> bool {
     entries
         .iter()
-        .filter(|e| !placeholder(e) && !e.is_system() && !matches!(e.kind, EntryKind::Link { .. }))
-        .map(|e| Arc::clone(&e.name))
-        .collect()
+        .any(|e| e.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0)
 }
 
 impl Entry {
@@ -171,6 +168,7 @@ impl Entry {
             changed: None,
             attributes,
             mode: 0,
+            packed: false,
             collation: OnceLock::new(),
             shown: None,
         }
@@ -212,6 +210,7 @@ impl Entry {
         Self {
             created: self.created,
             changed: self.changed,
+            packed: self.packed,
             ..Self::new(name, self.kind, self.size, self.modified, self.attributes)
         }
     }
@@ -380,6 +379,15 @@ impl Entry {
         self.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
             && !self.is_cloud_placeholder()
             && !self.is_system()
+    }
+
+    /// Whether its attributes say it is no Cloud Files placeholder: the sync client hasn't taken
+    /// it over, so inside a sync root it counts as not synced (see [`holds_placeholders`]). System
+    /// files (`desktop.ini`) are left alone.
+    pub const fn is_plain_item(&self) -> bool {
+        self.attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0
+            && !self.is_system()
+            && !matches!(self.kind, EntryKind::Link { .. })
     }
 
     /// Cloud state shown after the name. `in_cloud`: the folder is inside a sync root; `sync`:
@@ -867,10 +875,11 @@ mod tests {
         let synced = entry("synced.txt", FILE_ATTRIBUTE_REPARSE_POINT);
         let fresh = entry("fresh.txt", 0);
         let ini = entry("desktop.ini", FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
-        let names = unsynced_by_attributes(&[synced.clone(), fresh.clone(), ini.clone()]);
-        assert_eq!(names, vec![Arc::<str>::from("fresh.txt")]);
+        assert!(fresh.is_plain_item());
+        assert!(!synced.is_plain_item());
+        assert!(!ini.is_plain_item(), "system files are left alone");
+        assert!(holds_placeholders(&[fresh.clone(), synced]));
         // No placeholder at all: nothing is flagged.
-        assert!(unsynced_by_attributes(&[fresh, ini]).is_empty());
-        assert!(unsynced_by_attributes(&[synced]).is_empty());
+        assert!(!holds_placeholders(&[fresh, ini]));
     }
 }

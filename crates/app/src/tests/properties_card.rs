@@ -39,14 +39,6 @@ fn no_picture(cx: &mut VisualTestContext) -> bool {
     cx.debug_bounds("props-picture").is_none() && cx.debug_bounds("props-icon").is_none()
 }
 
-fn wait_shell(what: &str, cond: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !cond() {
-        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
 /// What the space card draws: bytes per category (biggest first), the three biggest folders inside
 /// and the bar itself; the summary under the name says what is in the folder.
 #[gpui::test]
@@ -131,7 +123,7 @@ fn the_space_card_is_reached_with_the_keyboard(cx: &mut TestAppContext) {
             .map_or_else(String::new, |n| n.label().to_owned());
         seen.push(on);
     }
-    let heading = rust_i18n::t!("props.space").into_owned();
+    let heading = t!("props.space").into_owned();
     assert!(
         seen.iter()
             .any(|l| l.starts_with(&heading) && l.contains("Video") && l.contains("Code")),
@@ -482,12 +474,9 @@ fn quick_actions_show_things_in_arke(cx: &mut TestAppContext) {
         .expect("the window opens");
     cx.run_until_parked();
     wait_for_tab(cx, &ws, r"C:\a");
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !window.read_with(cx, |p, _| p.is_loaded_for_test()).unwrap() {
-        cx.run_until_parked();
-        assert!(Instant::now() < deadline, "the window never loaded");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, "the window never loaded", |cx| {
+        window.read_with(cx, |p, _| p.is_loaded_for_test()).unwrap()
+    });
     window.update(cx, |p, _, cx| p.open_in_new_tab(cx)).unwrap();
     cx.run_until_parked();
     let tabs = ws.update(cx, |ws, cx| tab_paths(ws, cx));
@@ -506,18 +495,10 @@ fn quick_actions_show_things_in_arke(cx: &mut TestAppContext) {
 }
 
 fn wait_for_tab(cx: &mut VisualTestContext, ws: &Entity<Workspace>, path: &str) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        if ws
-            .update(cx, |ws, cx| tab_paths(ws, cx))
+    wait(cx, "the tab", |cx| {
+        ws.update(cx, |ws, cx| tab_paths(ws, cx))
             .contains(&Some(PathBuf::from(path)))
-        {
-            return;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for the tab");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    });
 }
 
 /// A photo is the picture at the top, with its size in the summary; a video shows a frame; a

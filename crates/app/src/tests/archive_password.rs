@@ -61,16 +61,10 @@ fn wait_dialog(
     cx: &mut VisualTestContext,
     open: bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
+    wait(cx, &format!("dialog open: {open}"), |cx| {
         let idle = view.update(cx, |v, _| v.archives.jobs.is_empty());
-        if idle && dialog(ws, cx).is_some() == open {
-            return;
-        }
-        assert!(Instant::now() < deadline, "dialog open: {open}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        idle && dialog(ws, cx).is_some() == open
+    });
 }
 
 /// Types `password` into the dialog's field, which has the keyboard, and presses Enter.
@@ -123,15 +117,9 @@ fn a_protected_zip_asks_for_its_password(cx: &mut TestAppContext) {
 
     // A wrong password: asked again, saying so, with nothing written.
     enter(&ws, cx, "guess");
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while dialog(&ws, cx).is_none() || !says_wrong(cx) {
-        assert!(
-            Instant::now() < deadline,
-            "asked again, saying it was wrong"
-        );
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, "asked again, saying it was wrong", |cx| {
+        dialog(&ws, cx).is_some() && says_wrong(cx)
+    });
     assert!(!sandbox.join("secret").exists());
     // Without the opening motion: it reads as the same dialog staying open.
     assert!(
@@ -212,10 +200,7 @@ fn an_archive_arke_cant_read_offers_the_default_app(cx: &mut TestAppContext) {
     );
     assert!(!sandbox.join("audio").exists(), "no empty folder is left");
     cx.update(|window, cx| view.update(cx, |v, cx| v.run_error_action(window, cx)));
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !shell.opened.lock().contains(&path) {
-        assert!(Instant::now() < deadline, "opened with the default app");
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, "opened with the default app", |_| {
+        shell.opened.lock().contains(&path)
+    });
 }

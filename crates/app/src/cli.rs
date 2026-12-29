@@ -213,7 +213,6 @@ impl Args {
 
 /// The text input's edit menu in the words of Arke's own menus (`menu.*`).
 pub(crate) fn edit_label(command: text_input::EditCommand) -> gpui::SharedString {
-    use rust_i18n::t;
     use text_input::EditCommand;
     match command {
         EditCommand::Undo => t!("menu.undo"),

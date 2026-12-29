@@ -7,6 +7,7 @@
 
 use gpui::{Modifiers, MouseButton, Pixels, point, px};
 
+use super::kit::bounds as drawn;
 use super::*;
 use crate::folder_views::FolderViewStore;
 use crate::prefs::Col;
@@ -535,12 +536,6 @@ fn the_header_menu_sizes_the_column_clicked(cx: &mut TestAppContext) {
     assert_eq!(rows[0].0, t!("menu.fit_column").into_owned());
     assert!(!rows[0].1, "greyed past the last column");
     assert!(rows[1].1, "all columns can still be sized");
-}
-
-/// Painted bounds of `selector`, which must be drawn.
-fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<Pixels> {
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is not drawn"))
 }
 
 /// Drags the preview pane's edge (its left border) by `dx`.

@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use super::kit::{bounds, draw_until as settle, key, refresh};
 use super::*;
 use crate::home::RecentFile;
 use crate::settings::SettingsStore;
@@ -22,31 +23,6 @@ fn drive(letter: char) -> Place {
             space: None,
         },
     }
-}
-
-fn refresh(cx: &mut VisualTestContext) {
-    for _ in 0..3 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
-}
-
-fn settle(
-    cx: &mut VisualTestContext,
-    what: &str,
-    mut done: impl FnMut(&mut VisualTestContext) -> bool,
-) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !done(cx) {
-        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
-        refresh(cx);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
-fn key(cx: &mut VisualTestContext, keys: &str) {
-    cx.simulate_keystrokes(keys);
-    refresh(cx);
 }
 
 fn stop(_ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
@@ -73,12 +49,6 @@ fn recent_rows(cx: &mut VisualTestContext) -> Vec<String> {
         .filter(|n| n.role() == "Button" && n.element().contains("\"home-recent\""))
         .map(|n| n.label().split(", ").next().unwrap_or_default().to_owned())
         .collect()
-}
-
-fn bounds(cx: &mut VisualTestContext, selector: &str) -> gpui::Bounds<gpui::Pixels> {
-    let id: &'static str = Box::leak(selector.to_owned().into_boxed_str());
-    cx.debug_bounds(id)
-        .unwrap_or_else(|| panic!("{selector} is drawn"))
 }
 
 /// The ring is drawn around the card whose text is drawn at `selector`.

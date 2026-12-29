@@ -8,6 +8,7 @@
 
 use gpui::Modifiers;
 
+use super::kit::drawn as is_drawn;
 use super::menu_customize::{change, drag, drawn, menu_order_page, on_row, reads, refresh, told};
 use super::*;
 use crate::menu_rows::{Place, Row, remember};
@@ -35,10 +36,6 @@ fn page(cx: &mut TestAppContext) -> &mut VisualTestContext {
     ];
     remember(".txt", None, items, true);
     menu_order_page(cx)
-}
-
-fn is_drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
-    cx.debug_bounds(selector).is_some()
 }
 
 fn click(cx: &mut VisualTestContext, selector: &str) {

@@ -30,13 +30,15 @@ use parking_lot::Mutex;
 use windows::Win32::Devices::PortableDevices::{
     E_WPD_DEVICE_NOT_OPEN, IPortableDevice, IPortableDeviceContent, IPortableDeviceKeyCollection,
     IPortableDeviceManager, IPortableDeviceProperties, IPortableDeviceValues, PortableDeviceFTM,
-    PortableDeviceKeyCollection, PortableDeviceManager, PortableDeviceValues, WPD_CLIENT_NAME,
+    PortableDeviceKeyCollection, PortableDeviceManager, PortableDeviceValues,
+    WPD_CLIENT_DESIRED_ACCESS, WPD_CLIENT_NAME, WPD_CLIENT_SECURITY_QUALITY_OF_SERVICE,
     WPD_CONTENT_TYPE_FOLDER, WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT, WPD_DEVICE_OBJECT_ID,
     WPD_FUNCTIONAL_CATEGORY_STORAGE, WPD_FUNCTIONAL_OBJECT_CATEGORY, WPD_OBJECT_CONTENT_TYPE,
     WPD_OBJECT_DATE_MODIFIED, WPD_OBJECT_ID, WPD_OBJECT_NAME, WPD_OBJECT_ORIGINAL_FILE_NAME,
     WPD_OBJECT_SIZE, WPD_RESOURCE_DEFAULT, WPD_RESOURCE_THUMBNAIL,
 };
-use windows::Win32::Foundation::{E_ACCESSDENIED, FILETIME, PROPERTYKEY, SYSTEMTIME};
+use windows::Win32::Foundation::{E_ACCESSDENIED, FILETIME, GENERIC_READ, PROPERTYKEY, SYSTEMTIME};
+use windows::Win32::Storage::FileSystem::SECURITY_IMPERSONATION;
 use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
@@ -713,8 +715,15 @@ impl State {
             if !is_portable(&DeviceInfo { pnp_id: id.clone() }) {
                 continue;
             }
-            let name = friendly_name(&manager, &id).unwrap_or_else(|| id.clone());
-            let key = device_key(&name, &id);
+            let friendly = Told::FriendlyName.of(&manager, &id);
+            // Of the first name alone, so that favorites keep leading to the device.
+            let key = device_key(friendly.as_deref().unwrap_or(&id), &id);
+            // Some phones give none (#2956).
+            let name = friendly
+                .or_else(|| Told::Description.of(&manager, &id))
+                .or_else(|| Told::Manufacturer.of(&manager, &id))
+                // The hub has a word for it, in the language used.
+                .unwrap_or_default();
             self.ids.insert(key.clone(), id);
             out.push(Device { key, name });
         }
@@ -784,22 +793,51 @@ impl State {
     }
 }
 
-fn friendly_name(manager: &IPortableDeviceManager, id: &str) -> Option<String> {
-    let id = wide(id);
-    let mut len = 0u32;
-    // The two-call pattern: the length, then a buffer of the size asked for.
-    // SAFETY: id is NUL-terminated and outlives the call; a null buffer only asks for the length.
-    unsafe { manager.GetDeviceFriendlyName(PCWSTR(id.as_ptr()), PWSTR::null(), &raw mut len) }
-        .ok()?;
-    let mut buf = vec![0u16; len as usize + 1];
-    // SAFETY: id is NUL-terminated and outlives the call; buf has room for `len` characters.
-    unsafe {
-        manager.GetDeviceFriendlyName(PCWSTR(id.as_ptr()), PWSTR(buf.as_mut_ptr()), &raw mut len)
+/// What Windows tells of a device without opening it.
+#[derive(Clone, Copy)]
+enum Told {
+    FriendlyName,
+    Description,
+    Manufacturer,
+}
+
+impl Told {
+    /// Of the device `id`; `None` when there is nothing to read.
+    fn of(self, manager: &IPortableDeviceManager, id: &str) -> Option<String> {
+        let id = wide(id);
+        let id = PCWSTR(id.as_ptr());
+        let mut len = 0u32;
+        // The two-call pattern: the length, then a buffer of the size asked for.
+        // SAFETY: `id` is NUL-terminated and outlives the call; a null buffer only asks for the
+        // length.
+        unsafe { self.ask(manager, id, PWSTR::null(), &raw mut len) }.ok()?;
+        let mut buf = vec![0u16; len as usize + 1];
+        // SAFETY: `id` is NUL-terminated and outlives the call; `buf` has room for `len`
+        // characters.
+        unsafe { self.ask(manager, id, PWSTR(buf.as_mut_ptr()), &raw mut len) }.ok()?;
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let text = String::from_utf16_lossy(&buf[..end]);
+        (!text.trim().is_empty()).then(|| text.trim().to_owned())
     }
-    .ok()?;
-    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    let name = String::from_utf16_lossy(&buf[..end]);
-    (!name.trim().is_empty()).then(|| name.trim().to_owned())
+
+    /// # Safety
+    /// `id` is NUL-terminated, and `text` is null or has room for `len` characters.
+    unsafe fn ask(
+        self,
+        manager: &IPortableDeviceManager,
+        id: PCWSTR,
+        text: PWSTR,
+        len: *mut u32,
+    ) -> windows::core::Result<()> {
+        match self {
+            // SAFETY: as the caller promises.
+            Self::FriendlyName => unsafe { manager.GetDeviceFriendlyName(id, text, len) },
+            // SAFETY: as above.
+            Self::Description => unsafe { manager.GetDeviceDescription(id, text, len) },
+            // SAFETY: as above.
+            Self::Manufacturer => unsafe { manager.GetDeviceManufacturer(id, text, len) },
+        }
+    }
 }
 
 /// A child object as listed.
@@ -832,20 +870,18 @@ struct Open {
 
 impl Open {
     fn new(pnp_id: &str, pulse: Arc<Pulse>) -> RemoteResult<Self> {
-        let id = wide(pnp_id);
-        // SAFETY: plain COM activation on the WPD thread.
-        let device: IPortableDevice =
-            unsafe { CoCreateInstance(&PortableDeviceFTM, None, CLSCTX_INPROC_SERVER) }
-                .map_err(wpd_error)?;
-        // SAFETY: plain COM activation on the WPD thread.
-        let client: IPortableDeviceValues =
-            unsafe { CoCreateInstance(&PortableDeviceValues, None, CLSCTX_INPROC_SERVER) }
-                .map_err(wpd_error)?;
-        // SAFETY: a COM call on the WPD thread; the key and the string are static.
-        unsafe { client.SetStringValue(&WPD_CLIENT_NAME, windows::core::w!("Arke")) }
+        // Where only reading is allowed, asking for more is refused: then it is opened for that
+        // (#2960), as Microsoft's page on `IPortableDevice::Open` says to.
+        let device = Self::connect(pnp_id, false)
+            .or_else(|refused| {
+                if refused.code() != E_ACCESSDENIED {
+                    return Err(refused);
+                }
+                log::info!("portable device: refused, opening it to read only");
+                Self::connect(pnp_id, true)
+            })
+            .inspect_err(|error| log::warn!("portable device: couldn't open it: {error:?}"))
             .map_err(wpd_error)?;
-        // SAFETY: a COM call on the WPD thread; id is NUL-terminated and outlives it.
-        unsafe { device.Open(PCWSTR(id.as_ptr()), &client) }.map_err(wpd_error)?;
         pulse.beat();
         // SAFETY: a COM call on the WPD thread.
         let content = unsafe { device.Content() }.map_err(wpd_error)?;
@@ -890,6 +926,34 @@ impl Open {
             commands: None,
             pulse,
         })
+    }
+
+    /// The device `pnp_id`, opened to be read and written, or only read (`reads`).
+    fn connect(pnp_id: &str, reads: bool) -> windows::core::Result<IPortableDevice> {
+        let id = wide(pnp_id);
+        // SAFETY: plain COM activation on the WPD thread.
+        let device: IPortableDevice =
+            unsafe { CoCreateInstance(&PortableDeviceFTM, None, CLSCTX_INPROC_SERVER) }?;
+        // SAFETY: plain COM activation on the WPD thread.
+        let client: IPortableDeviceValues =
+            unsafe { CoCreateInstance(&PortableDeviceValues, None, CLSCTX_INPROC_SERVER) }?;
+        // SAFETY: a COM call on the WPD thread; the key and the string are static.
+        unsafe { client.SetStringValue(&WPD_CLIENT_NAME, windows::core::w!("Arke")) }?;
+        // Some drivers act as the user who asks, and refuse who doesn't let them.
+        // SAFETY: a COM call on the WPD thread; the key is static.
+        unsafe {
+            client.SetUnsignedIntegerValue(
+                &WPD_CLIENT_SECURITY_QUALITY_OF_SERVICE,
+                SECURITY_IMPERSONATION.0,
+            )
+        }?;
+        if reads {
+            // SAFETY: as above.
+            unsafe { client.SetUnsignedIntegerValue(&WPD_CLIENT_DESIRED_ACCESS, GENERIC_READ.0) }?;
+        }
+        // SAFETY: a COM call on the WPD thread; id is NUL-terminated and outlives it.
+        unsafe { device.Open(PCWSTR(id.as_ptr()), &client) }?;
+        Ok(device)
     }
 
     /// Its interfaces, for another thread to withdraw what waits on them.
@@ -1385,7 +1449,7 @@ mod tests {
         let wpd = Wpd::new();
         let devices = wpd.devices().unwrap();
         for d in &devices {
-            assert!(!d.key.is_empty() && !d.name.is_empty());
+            assert!(!d.key.is_empty() && !d.name.starts_with('\\'));
         }
     }
 }

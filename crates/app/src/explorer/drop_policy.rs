@@ -2966,12 +2966,12 @@ mod tests {
         for locale in arke_lang::codes() {
             for label in labels {
                 let key = label.key();
-                let text = rust_i18n::t!(key, locale = locale, dest = "@@").into_owned();
+                let text = t!(key, locale = locale, dest = "@@").into_owned();
                 assert!(!text.is_empty() && !text.contains(key), "{locale}: {key}");
                 assert_eq!(text.contains("@@"), label.takes_dest(), "{locale}: {key}");
             }
             for key in ["dnd.keys", "dnd.keys_delete"] {
-                let text = rust_i18n::t!(key, locale = locale).into_owned();
+                let text = t!(key, locale = locale).into_owned();
                 assert!(!text.is_empty() && !text.contains(key), "{locale}: {key}");
             }
         }

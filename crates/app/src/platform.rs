@@ -28,7 +28,8 @@
 //! are declared on Windows alone and call `crate::platform::windows` directly. On other systems
 //! the facades take stand-ins by the same names from `unported.rs`, which find nothing, do
 //! nothing or fail as unsupported, so the app builds there. Linux's port (`linux.rs`) replaces
-//! them one by one and passes on the rest.
+//! them one by one and passes on the rest, and so does the browser's (`web.rs`), for the Arke on
+//! its website.
 
 // Read in the menu host (`shell_host.rs`), which only Windows has.
 #[cfg(windows)]
@@ -54,14 +55,19 @@ mod linux;
     )
 )]
 mod unported;
+#[cfg(target_family = "wasm")]
+mod web;
 #[cfg(windows)]
 pub(crate) mod windows;
-/// Where the facades take their names from on systems other than Windows: Linux's port, which
-/// passes on the stand-ins for what it hasn't ported yet, and the stand-ins themselves elsewhere.
+/// Where the facades take their names from on systems other than Windows: Linux's port and the
+/// browser's, which pass on the stand-ins for what they don't have, and the stand-ins themselves
+/// elsewhere.
 #[cfg(target_os = "linux")]
 use linux as port;
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_family = "wasm")))]
 use unported as port;
+#[cfg(target_family = "wasm")]
+use web as port;
 
 /// The operating system's [`crate::shell::Shell`].
 #[cfg(not(windows))]

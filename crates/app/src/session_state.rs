@@ -199,6 +199,23 @@ impl SessionState {
         true
     }
 
+    /// Arke renamed items: the recent folders that are one of them, or inside one, go on to the
+    /// new path (#3045), once each. Returns whether that changed them.
+    pub(crate) fn follow_renames(&mut self, renames: &crate::workspace::Renames) -> bool {
+        let mut followed = false;
+        for path in &mut self.recent {
+            if let Some(new) = renames.rebased(path) {
+                *path = new;
+                followed = true;
+            }
+        }
+        if followed {
+            let mut seen = std::collections::HashSet::new();
+            self.recent.retain(|p| seen.insert(arke_core::path::key(p)));
+        }
+        followed
+    }
+
     /// Something was put on the shelf: whoever did it needs no telling of it. Returns whether that
     /// changed anything.
     pub(crate) fn shelf_used(&mut self) -> bool {
@@ -283,9 +300,7 @@ impl SessionState {
             .flat_map(|w| w.session.tabs.iter())
             .filter(|t| t.pinned)
         {
-            let same =
-                |t: &SessionTab| t.shows_same(tab) || (tab.page.is_some() && t.page == tab.page);
-            if !tabs.iter().any(same) {
+            if !tabs.iter().any(|t| t.same_pin(tab)) {
                 tabs.push(tab.clone());
             }
         }

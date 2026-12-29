@@ -8,7 +8,6 @@
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, Subscription, Window, div, prelude::*, px,
 };
-use rust_i18n::t;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -387,7 +386,10 @@ impl Workspace {
         let shell = Arc::clone(&self.services.shell);
         // Its drives are those read last: one may have gone since without a notice (#1782).
         crate::drive_check::check(&shell, cx);
-        let places = Arc::clone(&self.active_view().read(cx).places);
+        let active = self.active_view().read(cx);
+        // Or a server went away: its drive stays, marked as such (#3029).
+        active.refresh_network_space();
+        let places = Arc::clone(&active.places);
         let shares = SettingsStore::global(cx)
             .read(cx)
             .state
@@ -482,17 +484,15 @@ impl Workspace {
                 if root.parent().is_none() && self.services.shell.is_optical(root) =>
             {
                 let shell = Arc::clone(&self.services.shell);
-                let (tx, rx) = flume::bounded(1);
                 let disc = root.clone();
-                crate::explorer::spawn_thread("disc-default", move || {
-                    let _ = tx.send(shell.run_disc_default(&disc));
-                });
+                let ran =
+                    crate::ask::on_thread("disc-default", move || shell.run_disc_default(&disc));
                 let event = event.clone();
                 cx.spawn_in(window, async move |this, cx| {
-                    match rx.recv_async().await {
-                        Ok(Ok(true)) => return,
-                        Ok(Err(e)) => log::warn!("disc's default command: {e}"),
-                        Ok(Ok(false)) | Err(_) => {}
+                    match ran.await {
+                        Some(Ok(true)) => return,
+                        Some(Err(e)) => log::warn!("disc's default command: {e}"),
+                        Some(Ok(false)) | None => {}
                     }
                     let _ = this.update_in(cx, |this, window, cx| {
                         this.run_home_event(&event, window, cx);

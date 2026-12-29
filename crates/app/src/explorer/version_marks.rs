@@ -480,7 +480,6 @@ impl Explorer {
         marks.version = Some(version);
         let compared = Arc::clone(&marks.compared);
         let fs = Arc::clone(&self.services.fs);
-        let (tx, rx) = flume::bounded(1);
         let ended = Arc::clone(&given_up);
         let coming = Arc::new(Mutex::new(Coming::default()));
         let known = Arc::clone(&coming);
@@ -497,15 +496,14 @@ impl Explorer {
                 }
             }
         }));
-        spawn_thread("version-marks", move || {
+        let found = crate::ask::on_thread("version-marks", move || {
             // Not in tests, which wait for the marks.
             #[cfg(not(test))]
             crate::platform::sys::lower_io_priority();
-            let found = read(&*fs, &listings, &before, &compared, &given_up, &coming);
-            let _ = tx.send(found);
+            read(&*fs, &listings, &before, &compared, &given_up, &coming)
         });
         cx.spawn(async move |this, cx| {
-            let Ok(found) = rx.recv_async().await else {
+            let Some(found) = found.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {

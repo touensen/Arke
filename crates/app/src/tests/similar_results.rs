@@ -6,6 +6,7 @@
 //! only have the letters in order wait behind one closed row, or show under a note when nothing
 //! matches as typed.
 
+use super::kit::press;
 use super::*;
 use crate::explorer::scope::Scope;
 use crate::explorer::similar::SimilarRow;
@@ -219,19 +220,6 @@ fn subfolder_search_lists_similar_names_after_exact_ones(cx: &mut TestAppContext
     view.update(cx, |v, _| {
         assert_eq!(v.similar_row(), Some((0, SimilarRow::Only)));
     });
-}
-
-/// A key pressed and let go (some actions wait for the release, see `tests/a11y_tree.rs`).
-fn press(cx: &mut VisualTestContext, key: &'static str) {
-    cx.simulate_keystrokes(key);
-    let keystroke = gpui::Keystroke::parse(key).unwrap();
-    cx.update(|window, cx| {
-        window.dispatch_event(
-            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
-            cx,
-        );
-    });
-    cx.run_until_parked();
 }
 
 /// "Similar results" is a stop for the cursor keys like a row: Down from the last exact hit

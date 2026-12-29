@@ -15,7 +15,6 @@
 
 use arke_core::format::format_count;
 use gpui::{App, KeyBinding, actions};
-use rust_i18n::t;
 
 actions!(
     key_reorder,

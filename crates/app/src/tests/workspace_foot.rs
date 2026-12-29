@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use gpui::{Bounds, ExternalPaths, FileDropEvent, Modifiers, Pixels, point, px, size};
 
+use super::kit::{bounds, drawn, p, settle as refresh};
 use super::tabs::{save_workspace_as, workspace_card_shown, workspaces_error};
 use super::*;
 use crate::saved_workspaces::{SavedWorkspace, WorkspaceStore};
@@ -18,23 +19,12 @@ use crate::settings::{Settings, SettingsStore, SidebarSection, TabLayout};
 use crate::workspace::OpenWorkspaces;
 use crate::workspace_icon::WorkspaceIcon;
 
-fn p(path: &str) -> PathBuf {
-    PathBuf::from(path)
-}
-
 fn folders() -> Arc<FakeFs> {
     let fs = FakeFs::new();
     for path in [r"C:\w", r"C:\x", r"C:\y", r"C:\z"] {
         fs.insert_many(path, 1);
     }
     fs
-}
-
-fn refresh(cx: &mut VisualTestContext) {
-    for _ in 0..4 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
 }
 
 /// A window on `C:\w`, listed, with the tabs `layout`.
@@ -86,17 +76,6 @@ fn tabs(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<PathBuf> {
 
 fn paths(of: &[&str]) -> Vec<PathBuf> {
     of.iter().map(|path| p(path)).collect()
-}
-
-fn drawn(cx: &mut VisualTestContext, selector: &str) -> bool {
-    let id: &'static str = selector.to_owned().leak();
-    cx.debug_bounds(id).is_some()
-}
-
-fn bounds(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
-    let id: &'static str = selector.to_owned().leak();
-    cx.debug_bounds(id)
-        .unwrap_or_else(|| panic!("{selector} is drawn"))
 }
 
 fn click(cx: &mut VisualTestContext, selector: &str) {
@@ -593,12 +572,9 @@ fn a_picture_dropped_on_a_workspace_becomes_its_icon(cx: &mut TestAppContext) {
     assert!(saved(cx, "Work").expect("saved").icon.is_none());
 
     drop_on(cx, logo);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while saved(cx, "Work").expect("saved").icon.is_none() {
-        assert!(Instant::now() < deadline, "the picture was never read");
-        std::thread::sleep(Duration::from_millis(5));
-        cx.run_until_parked();
-    }
+    wait(cx, "the picture was never read", |cx| {
+        saved(cx, "Work").expect("saved").icon.is_some()
+    });
     let kept = saved(cx, "Work").expect("saved").icon;
     assert!(matches!(kept, Some(WorkspaceIcon::Picture(_))));
     refresh(cx);

@@ -16,7 +16,6 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use gpui::{App, BorrowAppContext, Context, EntityId, Global, Task};
-use rust_i18n::t;
 
 use crate::platform::types::TaskbarProgress;
 use crate::shell::{OpOutcome, OpProgress};

@@ -13,39 +13,14 @@ use std::sync::Arc;
 
 use gpui::{Bounds, Modifiers, Pixels, px, size};
 
+use super::kit::{bounds, change_and_settle as change, current, drawn, settle};
+use super::side_menus::labels;
 use super::*;
 use crate::layout::Item;
-use crate::settings::{NavPlace, Settings, SettingsStore, SidebarSection};
+use crate::settings::{NavPlace, SidebarSection};
 
 const HERE: &str = r"C:\w";
 const OTHER: &str = r"C:\w\sub";
-
-fn settle(cx: &mut VisualTestContext) {
-    for _ in 0..4 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
-}
-
-fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut Settings) + 'static) {
-    cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx)));
-    settle(cx);
-}
-
-fn current(cx: &mut VisualTestContext) -> Settings {
-    cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.clone())
-}
-
-fn drawn(cx: &mut VisualTestContext, selector: &str) -> bool {
-    let id: &'static str = selector.to_owned().leak();
-    cx.debug_bounds(id).is_some()
-}
-
-fn bounds(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
-    let id: &'static str = selector.to_owned().leak();
-    cx.debug_bounds(id)
-        .unwrap_or_else(|| panic!("{selector} is drawn"))
-}
 
 /// Whether a screen reader was told `text` (a status line read as it changes).
 fn told(cx: &mut VisualTestContext, text: &str) -> bool {
@@ -106,11 +81,6 @@ fn keyboard_to(cx: &mut VisualTestContext, view: &Entity<Explorer>, id: &str) {
         settle(cx);
     }
     panic!("the keyboard never reached {id}");
-}
-
-/// The open menu's rows (lines left out), and picks.
-fn labels(cx: &mut VisualTestContext) -> Option<Vec<String>> {
-    side_menus::labels(cx)
 }
 
 fn pick(cx: &mut VisualTestContext, label: &str) {

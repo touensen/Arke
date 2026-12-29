@@ -40,7 +40,7 @@ remote.elsewhere:
   zh-TW: "伺服器把這個轉到另一台伺服器 %{host}"
   zh-CN: "服务器把这个转到另一台服务器 %{host}"
   de: "Der Server leitet dies an einen anderen Server weiter: %{host}"
-  es: "El servidor envía esto a otro servidor, %{host}"
+  es: "El servidor redirige esto a otro servidor, %{host}"
   pt-BR: "O servidor encaminha isto para outro servidor, %{host}"
   ja: "サーバーがこれを別のサーバー %{host} に転送しています"
   ru: "Сервер перенаправляет это на другой сервер, %{host}"
@@ -112,7 +112,7 @@ remote.no_agent_key:
   zh-TW: 沒有可用的 SSH 代理程式金鑰。請啟動 SSH 代理程式並加入金鑰、輸入密碼，或選擇金鑰檔
   zh-CN: 没有可用的 SSH 代理密钥。请启动 SSH 代理并添加密钥、输入密码，或选择密钥文件
   de: "Kein SSH-Agent-Schlüssel verfügbar. Starten Sie Ihren SSH-Agent und fügen Sie einen Schlüssel hinzu, geben Sie ein Kennwort ein oder wählen Sie eine Schlüsseldatei"
-  es: "No hay ninguna clave del agente SSH disponible. Inicie su agente SSH y añada una clave, escriba una contraseña o elija un archivo de clave"
+  es: "No hay ninguna clave del agente SSH disponible. Inicie su agente SSH y agregue una clave, escriba una contraseña o elija un archivo de clave"
   pt-BR: "Nenhuma chave do agente SSH está disponível. Inicie seu agente SSH e adicione uma chave, digite uma senha ou escolha um arquivo de chave"
   ja: SSH エージェントの鍵がありません。SSH エージェントを起動して鍵を追加するか、パスワードを入力するか、鍵ファイルを選んでください
   ru: "Нет доступного ключа агента SSH. Запустите агент SSH и добавьте ключ, введите пароль или выберите файл ключа"
@@ -454,7 +454,7 @@ remote.left_behind:
   zh-TW: "裝置上的「%{name}」可能不完整，且無法刪除。請在裝置上刪除它"
   zh-CN: "设备上的“%{name}”可能不完整，且无法删除。请在设备上删除它"
   de: "„%{name}“ ist auf dem Gerät womöglich unvollständig und konnte nicht entfernt werden. Löschen Sie es dort"
-  es: "«%{name}» puede estar incompleto en el dispositivo y no se pudo eliminar. Elimínalo allí"
+  es: "“%{name}” puede estar incompleto en el dispositivo y no se pudo eliminar. Elimínelo allí"
   pt-BR: "“%{name}” pode estar incompleto no dispositivo e não pôde ser removido. Exclua-o lá"
   ja: "デバイス上の「%{name}」は不完全な可能性があり、削除できませんでした。デバイス上で削除してください"
   ru: "«%{name}» на устройстве может быть неполным, и его не удалось удалить. Удалите его там"
@@ -472,7 +472,7 @@ remote.locked:
   zh-TW: 手機拒絕存取。請解鎖手機，並在手機上選擇「檔案傳輸」
   zh-CN: 手机拒绝访问。请解锁手机，并在手机上选择“文件传输”
   de: Das Telefon hat den Zugriff verweigert. Entsperren Sie es und wählen Sie darauf Dateiübertragung
-  es: El teléfono denegó el acceso. Desbloquéalo y elige Transferencia de archivos en él
+  es: El teléfono denegó el acceso. Desbloquéelo y elija Transferencia de archivos en él
   pt-BR: O celular negou o acesso. Desbloqueie-o e escolha Transferência de arquivos nele
   ja: スマートフォンがアクセスを拒否しました。ロックを解除し、スマートフォンで「ファイル転送」を選んでください
   ru: "Телефон отказал в доступе. Разблокируйте его и выберите на нем «Передача файлов»"
@@ -508,7 +508,7 @@ remote.device_silent:
   zh-TW: 裝置沒有回應。請解鎖裝置，拔掉傳輸線後再重新插上
   zh-CN: 设备没有响应。请解锁设备，拔掉数据线后再重新插上
   de: Das Gerät antwortet nicht. Entsperren Sie es, ziehen Sie das Kabel ab und stecken Sie es wieder ein
-  es: El dispositivo no responde. Desbloquéalo, desconéctalo y vuelve a conectarlo
+  es: El dispositivo no responde. Desbloquéelo, desconéctelo y vuelva a conectarlo
   pt-BR: O dispositivo não está respondendo. Desbloqueie-o, desconecte-o e conecte-o novamente
   ja: デバイスが応答していません。ロックを解除し、ケーブルを抜いてから差し直してください
   ru: "Устройство не отвечает. Разблокируйте его, затем отключите и подключите снова"
@@ -521,3 +521,21 @@ remote.device_silent:
   uk: Пристрій не відповідає. Розблокуйте його, потім від’єднайте й під’єднайте знову
   sk: Zariadenie neodpovedá. Odomknite ho, potom ho odpojte a znova pripojte
   cs: Zařízení neodpovídá. Odemkněte je, poté odpojte a znovu připojte
+remote.phone:
+  en: "Phone"
+  zh-TW: "手機"
+  zh-CN: "手机"
+  de: "Telefon"
+  es: "Teléfono"
+  pt-BR: "Telefone"
+  ja: "電話"
+  ru: "Телефон"
+  fr: "Téléphone"
+  ko: "휴대폰"
+  th: "โทรศัพท์"
+  vi: "Điện thoại"
+  it: "Telefono"
+  pl: "Telefon"
+  uk: "Телефон"
+  sk: "Telefón"
+  cs: "Telefon"

@@ -12,7 +12,7 @@ use gpui::{
 
 use super::*;
 
-fn touch(cx: &mut VisualTestContext, id: u64, phase: TouchPhase, at: Point<Pixels>) {
+pub(super) fn touch(cx: &mut VisualTestContext, id: u64, phase: TouchPhase, at: Point<Pixels>) {
     cx.simulate_event(TouchEvent {
         id: TouchId(id),
         phase,
@@ -23,7 +23,13 @@ fn touch(cx: &mut VisualTestContext, id: u64, phase: TouchPhase, at: Point<Pixel
 }
 
 /// Moves touch `id` from `from` by `by`, in `steps` events.
-fn swipe(cx: &mut VisualTestContext, id: u64, from: Point<Pixels>, by: Point<Pixels>, steps: u32) {
+pub(super) fn swipe(
+    cx: &mut VisualTestContext,
+    id: u64,
+    from: Point<Pixels>,
+    by: Point<Pixels>,
+    steps: u32,
+) {
     for step in 1..=steps {
         let part = step as f32 / steps as f32;
         touch(

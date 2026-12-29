@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "arke-app"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "accesskit",
  "arke-channel",
@@ -353,10 +353,14 @@ dependencies = [
  "env_logger",
  "flate2",
  "foldhash",
+ "getrandom 0.2.17",
+ "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "gpui-pre",
  "gpui-pre-platform",
  "gpui-pre-windows",
  "image",
+ "js-sys",
  "log",
  "minisign",
  "minisign-verify",
@@ -373,6 +377,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "unicode-segmentation",
+ "wasm-bindgen",
  "windows 0.62.2",
  "windows-core 0.62.2",
  "zip",
@@ -437,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "arke-indexd"
-version = "0.15.1"
+version = "0.15.2"
 dependencies = [
  "arke-channel",
  "arke-core",
@@ -527,6 +532,7 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "unicode-segmentation",
+ "wasm-bindgen",
  "windows 0.62.2",
  "x11rb",
 ]

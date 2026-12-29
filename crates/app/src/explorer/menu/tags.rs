@@ -15,12 +15,11 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use arke_core::tags::{TagColor, TagId, clean_name, next_color, same_name};
+use arke_core::tags::{TagColor, TagId};
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable as _, Pixels, Point, SharedString, Subscription,
-    Window, anchored, deferred, div, prelude::*, px,
+    AnyElement, App, Context, Entity, Focusable as _, Pixels, Point, SharedString, Window,
+    anchored, deferred, div, prelude::*, px,
 };
-use rust_i18n::t;
 
 use super::access::own_access;
 use super::{
@@ -31,7 +30,7 @@ use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::Explorer;
 use crate::explorer::ops::UndoHistory;
-use crate::explorer::tagging::{OnPick, Pick, color_row};
+use crate::explorer::tagging::{Finder, OnPick, Row, color_row};
 use crate::explorer::view::tag_marks::tag_mark;
 use crate::settings::SettingsStore;
 use crate::tags::TagStore;
@@ -50,25 +49,17 @@ const SHOWN: usize = 3;
 /// What an open menu has for its "Tags".
 #[derive(Default)]
 pub(super) struct TagMenu {
-    /// The box typed into, made when the submenu first opens.
-    find: Option<(Entity<TextInput>, [Subscription; 2])>,
+    /// The box, made when the submenu first opens, and its rows. The one the keyboard is on is
+    /// the menu's ([`ContextMenu::highlighted`]).
+    find: Finder,
     /// The tags all the menu's items have, and their colors.
     has: Vec<TagId>,
     colors: Vec<TagColor>,
-    /// The color picked for the tag about to be made, and whether the strip of hues is shown.
-    color: Option<TagColor>,
-    hues: bool,
     /// Where the submenu is drawn, in the menu's own window.
     corner: Option<Point<Pixels>>,
 }
 
 impl TagMenu {
-    fn typed(&self, cx: &App) -> String {
-        self.find
-            .as_ref()
-            .map_or_else(String::new, |(find, _)| find.read(cx).query_text())
-    }
-
     /// Reads what all of `targets` have.
     fn read(&mut self, targets: &[(PathBuf, bool)], cx: &App) {
         self.has = shared(targets, cx);
@@ -80,35 +71,31 @@ impl TagMenu {
             .collect();
     }
 
-    /// The submenu's rows for what is typed.
-    fn rows(&self, cx: &App) -> Vec<MenuEntry> {
-        let (tags, make) = crate::tags::find(&self.typed(cx), cx);
-        let mut rows: Vec<MenuEntry> = tags
-            .into_iter()
-            .map(|tag| {
-                MenuEntry::Item(MenuItem {
-                    checked: self.has.contains(&tag.id),
-                    tag: Some(tag.color),
-                    ..text_row(tag.name.into(), None, MenuCommand::ToggleTag(tag.id), true)
+    /// The submenu's entries for the `rows` found.
+    fn entries(&self, rows: Vec<Row>, cx: &App) -> Vec<MenuEntry> {
+        if rows.is_empty() {
+            return vec![placeholder(t!("tag.empty"))];
+        }
+        rows.into_iter()
+            .map(|row| {
+                MenuEntry::Item(match row {
+                    Row::Tag(tag) => MenuItem {
+                        checked: self.has.contains(&tag.id),
+                        tag: Some(tag.color),
+                        ..text_row(tag.name.into(), None, MenuCommand::ToggleTag(tag.id), true)
+                    },
+                    Row::Make(name) => MenuItem {
+                        tag: Some(self.find.new_color(&crate::tags::tags(cx))),
+                        ..text_row(
+                            t!("tag.make", name = name).into(),
+                            None,
+                            MenuCommand::MakeTag,
+                            true,
+                        )
+                    },
                 })
             })
-            .collect();
-        if let Some(name) = make {
-            let label = t!("tag.make", name = name);
-            rows.push(MenuEntry::Item(MenuItem {
-                tag: Some(self.new_color(cx)),
-                ..text_row(label.into(), None, MenuCommand::MakeTag, true)
-            }));
-        }
-        if rows.is_empty() {
-            rows.push(placeholder(t!("tag.empty")));
-        }
-        rows
-    }
-
-    fn new_color(&self, cx: &App) -> TagColor {
-        self.color
-            .unwrap_or_else(|| next_color(&crate::tags::tags(cx)))
+            .collect()
     }
 }
 
@@ -161,7 +148,10 @@ pub(super) fn add_tags_row(
         return tags;
     };
     tags.read(targets, cx);
-    let row = tags_submenu(tags.rows(cx), crate::tags::can_tag(first));
+    let row = tags_submenu(
+        tags.entries(tags.find.rows(cx), cx),
+        crate::tags::can_tag(first),
+    );
     let shelf = entries.iter().position(|entry| {
         matches!(entry, MenuEntry::Item(item)
             if matches!(item.command, MenuCommand::AddToShelf | MenuCommand::TakeOffShelf))
@@ -204,29 +194,23 @@ impl ContextMenu {
             .when(left > 0, |d| d.child(format!("+{left}")))
     }
 
-    /// Lists the tags again, for what is typed and what the items have now.
-    fn list_tags(&mut self, cx: &App) {
-        let Some(level) = self.tag_level() else {
-            return;
-        };
-        let rows = self.tags.rows(cx);
+    /// Lists the tags again, for what is typed and what the items have now. The row Enter takes
+    /// with something typed is returned.
+    fn list_tags(&mut self, cx: &App) -> Option<usize> {
+        let level = self.tag_level()?;
+        let rows = self.tags.find.rows(cx);
+        let typed = self.tags.find.current(&rows, cx);
+        let entries = self.tags.entries(rows, cx);
         if let Some(children) = self.level_mut(level) {
-            *children = rows;
+            *children = entries;
         }
+        typed
     }
 
-    /// The row Enter takes with something typed: the tag called just that, or the one that makes
-    /// it.
-    fn highlight_typed(&mut self, cx: &App) {
-        let Some(level) = self.tag_level() else {
-            return;
-        };
-        let typed = clean_name(&self.tags.typed(cx));
-        let known = crate::tags::tags(cx);
-        let named = known.iter().find(|tag| same_name(&tag.name, &typed));
-        let wanted = named.map_or(MenuCommand::MakeTag, |tag| MenuCommand::ToggleTag(tag.id));
-        self.highlighted = self.row_of(level, wanted);
-        if let Some(ix) = self.highlighted {
+    /// Highlights row `ix` of the tags, in sight.
+    fn highlight_tag(&mut self, ix: Option<usize>) {
+        self.highlighted = ix;
+        if let (Some(level), Some(ix)) = (self.tag_level(), ix) {
             self.scroll_row_into_view(level, ix);
         }
     }
@@ -275,25 +259,25 @@ impl Explorer {
             }
             return;
         }
-        let Some((find, _)) = &menu.tags.find else {
+        let Some(find) = menu.tags.find.input() else {
             return;
         };
-        let find = find.clone();
+        let typed = !find.read(cx).text().is_empty();
         if find.focus_handle(cx).is_focused(window) {
             window.focus(&menu.focus, cx);
         }
-        if !find.read(cx).text().is_empty() {
-            find.update(cx, |find, cx| find.set_text("", cx));
+        if typed {
             self.refill_tags(cx);
         }
     }
 
     /// The submenu closed with something typed: the next time it lists all the tags again.
-    fn refill_tags(&mut self, cx: &App) {
+    fn refill_tags(&mut self, cx: &mut App) {
         let Some(menu) = self.context_menu.open.as_mut() else {
             return;
         };
-        let rows = menu.tags.rows(cx);
+        menu.tags.find.clear(cx);
+        let rows = menu.tags.entries(menu.tags.find.rows(cx), cx);
         if let Some(MenuEntry::Submenu { children, .. }) =
             super::submenus::main_rows_mut(&mut menu.entries).find(|entry| is_tags(entry))
         {
@@ -302,19 +286,16 @@ impl Explorer {
     }
 
     fn menu_tag_box(&mut self, window: &Window, cx: &mut Context<Self>) -> Entity<TextInput> {
-        let made = self.context_menu.open.as_ref().and_then(|menu| {
-            let (find, _) = menu.tags.find.as_ref()?;
-            Some(find.clone())
-        });
-        if let Some(find) = made {
-            return find;
+        let open = self.context_menu.open.as_ref();
+        if let Some(find) = open.and_then(|menu| menu.tags.find.input()) {
+            return find.clone();
         }
         let find = cx.new(|cx| TextInput::new(t!("tag.find"), cx));
         let heard = cx.subscribe_in(&find, window, Self::on_menu_tag_input);
         // The box in the submenu shows its caret too.
         let drawn = cx.observe(&find, |_, _, cx| cx.notify());
         if let Some(menu) = self.context_menu.open.as_mut() {
-            menu.tags.find = Some((find.clone(), [heard, drawn]));
+            menu.tags.find.set_input(find.clone(), vec![heard, drawn]);
         }
         find
     }
@@ -329,19 +310,16 @@ impl Explorer {
         match event {
             InputEvent::Changed => {
                 if let Some(menu) = self.context_menu.open.as_mut() {
-                    menu.list_tags(cx);
-                    menu.highlighted = None;
-                    if !clean_name(&menu.tags.typed(cx)).is_empty() {
-                        menu.highlight_typed(cx);
-                    }
+                    let typed = menu.list_tags(cx);
+                    menu.highlight_tag(typed);
                 }
                 cx.notify();
             }
             InputEvent::Confirm => self.menu_confirm(&MenuConfirm, window, cx),
             // What was typed goes first, then the submenu.
             InputEvent::Cancel if !find.read(cx).text().is_empty() => {
-                find.update(cx, |find, cx| find.set_text("", cx));
                 if let Some(menu) = self.context_menu.open.as_mut() {
+                    menu.tags.find.clear(cx);
                     menu.list_tags(cx);
                     menu.highlighted = None;
                 }
@@ -354,8 +332,8 @@ impl Explorer {
     /// The box has the keyboard: a letter is typed, and is no row's access key.
     pub(super) fn menu_tags_typing(&self, window: &Window, cx: &App) -> bool {
         self.context_menu.open.as_ref().is_some_and(|menu| {
-            let find = menu.tags.find.as_ref();
-            find.is_some_and(|(find, _)| find.focus_handle(cx).is_focused(window))
+            let find = menu.tags.find.input();
+            find.is_some_and(|find| find.focus_handle(cx).is_focused(window))
         })
     }
 
@@ -372,25 +350,19 @@ impl Explorer {
         let (tag, on) = if let MenuCommand::ToggleTag(tag) = command {
             (tag, !menu.tags.has.contains(&tag))
         } else {
-            let (name, color) = (menu.tags.typed(cx), menu.tags.color.take());
-            menu.tags.hues = false;
-            let Some(tag) = store.update(cx, |store, cx| store.make_tag(&name, color, cx)) else {
+            let name = menu.tags.find.typed(cx);
+            let Some(tag) = menu.tags.find.make(&name, cx) else {
                 return true;
             };
             (tag, true)
         };
         let paths: Vec<PathBuf> = menu.targets.iter().map(|(path, _)| path.clone()).collect();
         let undo = store.update(cx, |store, cx| store.set(&paths, tag, on, cx));
-        if let Some((find, _)) = &menu.tags.find {
-            find.update(cx, |find, cx| find.set_text("", cx));
-        }
+        menu.tags.find.clear(cx);
         menu.tags.read(&menu.targets, cx);
         menu.list_tags(cx);
         if let Some(level) = menu.tag_level() {
-            menu.highlighted = menu.row_of(level, MenuCommand::ToggleTag(tag));
-            if let Some(ix) = menu.highlighted {
-                menu.scroll_row_into_view(level, ix);
-            }
+            menu.highlight_tag(menu.row_of(level, MenuCommand::ToggleTag(tag)));
         }
         if let Some(undo) = undo {
             UndoHistory::push_tags(cx, undo, true);
@@ -406,7 +378,7 @@ impl Explorer {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         menu.tag_level()?;
-        let (find, _) = menu.tags.find.as_ref()?;
+        let find = menu.tags.find.input()?;
         let at = menu.tags.corner.unwrap_or(menu.position);
         Some(
             div()
@@ -415,7 +387,7 @@ impl Explorer {
                 // Left has nowhere to go in an empty box: it leaves the submenu, as elsewhere.
                 .capture_action(cx.listener(|this, _: &text_input::Left, window, cx| {
                     let menu = this.context_menu.open.as_ref();
-                    if menu.is_some_and(|menu| menu.tags.typed(cx).is_empty()) {
+                    if menu.is_some_and(|menu| menu.tags.find.typed(cx).is_empty()) {
                         cx.stop_propagation();
                         this.menu_left(&MenuLeft, window, cx);
                     }
@@ -437,7 +409,7 @@ impl Explorer {
 
     /// The box as the submenu shows it, above the tags.
     pub(super) fn render_menu_tag_box(menu: &ContextMenu, cx: &App) -> AnyElement {
-        let find = menu.tags.find.as_ref().map(|(find, _)| find.read(cx));
+        let find = menu.tags.find.input().map(|find| find.read(cx));
         let text = find.map_or("", TextInput::text);
         let caret = find.map_or(0, |find| find.selection().end).min(text.len());
         let bar = div()
@@ -482,22 +454,20 @@ impl Explorer {
         let pick: OnPick = Rc::new(move |pick, _, cx| {
             let _ = this.update(cx, |this, cx| {
                 if let Some(menu) = this.context_menu.open.as_mut() {
-                    match pick {
-                        Pick::Color(color) => menu.tags.color = Some(color),
-                        Pick::Hues => menu.tags.hues = !menu.tags.hues,
-                    }
+                    menu.tags.find.pick(pick);
                     menu.list_tags(cx);
                 }
                 cx.notify();
             });
         });
-        let color = menu.tags.new_color(cx);
+        let find = &menu.tags.find;
+        let color = find.new_color(&crate::tags::tags(cx));
         Some(
             div()
                 .px(theme::s_16())
                 .pt(theme::s_4())
                 .pb(theme::s_4())
-                .child(color_row(color, menu.tags.hues, None, window, &pick))
+                .child(color_row(color, find.hues, None, window, &pick))
                 .into_any_element(),
         )
     }

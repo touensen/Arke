@@ -1,0 +1,17 @@
+diff --git a/src/wgpu_renderer.rs b/src/wgpu_renderer.rs
+index 035c1836..bc04a7cc 100644
+--- a/src/wgpu_renderer.rs
++++ b/src/wgpu_renderer.rs
+@@ -658,6 +658,12 @@ impl WgpuRenderer {
+             wgpu::CompositeAlphaMode::PreMultiplied,
+             wgpu::CompositeAlphaMode::Inherit,
+         ])?;
++        // The browser always can, and wgpu only lists the opaque mode there.
++        #[cfg(target_family = "wasm")]
++        let transparent_alpha_mode = {
++            let _ = transparent_alpha_mode;
++            wgpu::CompositeAlphaMode::PreMultiplied
++        };
+ 
+         let opaque_alpha_mode = pick_alpha_mode(&[
+             wgpu::CompositeAlphaMode::Opaque,

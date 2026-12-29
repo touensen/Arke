@@ -28,11 +28,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use arke_core::filetype::{FileKind, can_read_media_length, can_read_photo_header, file_kind};
-use arke_core::{Entry, Fs, Gen, SortColumn};
+use arke_core::{Entry, Fs, Gen};
 use gpui::Context;
 
 use super::{AppEvent, Explorer, ViewMode, spawn_thread};
-use crate::prefs::Col;
+use crate::prefs::{Col, FileValue};
 use crate::shell::Shell;
 
 /// Rows below the ones on screen that are read too, so a slow scroll finds them filled in.
@@ -57,24 +57,37 @@ pub(crate) struct Seen {
 /// One file read: the item's name, the file as listed, and what was read.
 pub(super) type Found = (Arc<str>, Option<SystemTime>, u64, Seen);
 
-/// Which columns want values: the files to read are those one of them has something to show for.
+/// What the columns want read: the files to read are those one of them has something to show for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Wants {
-    dimensions: bool,
-    length: bool,
-    bitrate: bool,
+    size: bool,
+    media: bool,
 }
 
 impl Wants {
+    /// What the columns `wanted` picks show.
+    fn of(wanted: impl Fn(Col) -> bool) -> Self {
+        let mut wants = Self::default();
+        for (col, value) in Col::READ {
+            if wanted(col) {
+                match value {
+                    FileValue::Size => wants.size = true,
+                    FileValue::Media => wants.media = true,
+                }
+            }
+        }
+        wants
+    }
+
     const fn any(self) -> bool {
-        self.dimensions || self.length || self.bitrate
+        self.size || self.media
     }
 
     /// Whether `entry` is a file one of the wanted columns has something to read from.
     fn reads(self, entry: &Entry) -> bool {
         // A song has no size, so Dimensions alone doesn't ask for it.
-        (self.dimensions && (can_read_photo_header(entry) || is_readable_video(entry)))
-            || ((self.length || self.bitrate) && can_read_media_length(entry))
+        (self.size && (can_read_photo_header(entry) || is_readable_video(entry)))
+            || (self.media && can_read_media_length(entry))
     }
 }
 
@@ -132,7 +145,7 @@ pub(super) struct Reads {
     /// Goes up whenever something was learned.
     revision: u64,
     /// The listing (generation, version) the whole folder was last looked through for a sort, and
-    /// for which columns: every file in it they need is known or asked for, so it needn't be
+    /// for which values: every file in it that has them is known or asked for, so it needn't be
     /// looked through again.
     scanned: Option<(Gen, u64)>,
     scanned_for: Wants,
@@ -238,16 +251,8 @@ impl Explorer {
     /// thread.
     pub(super) fn sync_reads(&mut self, cx: &mut Context<Self>) {
         let details = self.view_mode == ViewMode::Details;
-        let shown = Wants {
-            dimensions: details && self.col_shown(Col::Dimensions),
-            length: details && self.col_shown(Col::Length),
-            bitrate: details && self.col_shown(Col::Bitrate),
-        };
-        let sorted = Wants {
-            dimensions: self.sort.uses(SortColumn::Dimensions),
-            length: self.sort.uses(SortColumn::Length),
-            bitrate: self.sort.uses(SortColumn::Bitrate),
-        };
+        let shown = Wants::of(|col| details && self.col_shown(col));
+        let sorted = Wants::of(|col| col.sort_column().is_some_and(|by| self.sort.uses(by)));
         if self.search.mode || !(shown.any() || sorted.any()) {
             self.reads.stop();
             return;

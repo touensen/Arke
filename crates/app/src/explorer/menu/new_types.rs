@@ -22,7 +22,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Global};
-use rust_i18n::t;
 
 use super::{ContextMenu, KEYED, MenuCommand, MenuEntry, ShellMenuEvent, decorate, item, lab};
 use crate::explorer::{AppEvent, Explorer, spawn_thread};

@@ -5,7 +5,6 @@
 //! Typing in the path bar: starting and ending the edit, going to what was typed (or running it
 //! as a command in the folder), and which text box has the keyboard.
 
-use rust_i18n::t;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

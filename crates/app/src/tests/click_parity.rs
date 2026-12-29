@@ -7,21 +7,9 @@
 
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, point, px};
 
+use super::kit::single_click;
 use super::*;
 use crate::press_guard::is_double_click;
-use crate::settings::Settings;
-
-fn single_click(on: bool, cx: &TestAppContext) {
-    cx.update(|cx| {
-        crate::prefs::apply(
-            &Settings {
-                single_click: on,
-                ..Settings::default()
-            },
-            cx,
-        );
-    });
-}
 
 /// One press and release of the left button with this click count.
 fn click(cx: &mut VisualTestContext, at: Point<Pixels>, modifiers: Modifiers, click_count: usize) {

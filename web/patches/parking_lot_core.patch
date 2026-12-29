@@ -1,0 +1,38 @@
+diff --git a/src/thread_parker/wasm_atomic.rs b/src/thread_parker/wasm_atomic.rs
+index f332aff..848feb6 100644
+--- a/src/thread_parker/wasm_atomic.rs
++++ b/src/thread_parker/wasm_atomic.rs
+@@ -17,6 +17,11 @@ pub struct ThreadParker {
+     parked: AtomicI32,
+ }
+ 
++unsafe extern "Rust" {
++    /// The page's own thread may not wait: it looks again and again instead. In `arke_app::web`.
++    safe fn __arke_may_wait() -> bool;
++}
++
+ const UNPARKED: i32 = 0;
+ const PARKED: i32 = 1;
+ 
+@@ -45,6 +50,10 @@ impl super::ThreadParkerT for ThreadParker {
+     #[inline]
+     unsafe fn park(&self) {
+         while self.parked.load(Ordering::Acquire) == PARKED {
++            if !__arke_may_wait() {
++                core::hint::spin_loop();
++                continue;
++            }
+             let r = wasm32::memory_atomic_wait32(self.ptr(), PARKED, -1);
+             // we should have either woken up (0) or got a not-equal due to a
+             // race (1). We should never time out (2)
+@@ -56,6 +65,10 @@ impl super::ThreadParkerT for ThreadParker {
+     unsafe fn park_until(&self, timeout: Instant) -> bool {
+         while self.parked.load(Ordering::Acquire) == PARKED {
+             if let Some(left) = timeout.checked_duration_since(Instant::now()) {
++                if !__arke_may_wait() {
++                    core::hint::spin_loop();
++                    continue;
++                }
+                 let nanos_left = i64::try_from(left.as_nanos()).unwrap_or(i64::max_value());
+                 let r = wasm32::memory_atomic_wait32(self.ptr(), PARKED, nanos_left);
+                 debug_assert!(r == 0 || r == 1 || r == 2);

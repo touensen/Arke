@@ -31,7 +31,6 @@ use arke_core::failure::FailReason;
 use arke_platform::linux::admin::{self, FromHelper, ToHelper};
 use arke_platform::linux::mounts;
 use parking_lot::Mutex;
-use rust_i18n::t;
 
 use crate::shell::{FileOp, ItemFailure, OpOutcome, OpProgress, SettledOp, ShellError};
 

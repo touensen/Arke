@@ -24,7 +24,6 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Context, Entity, Focusable as _, SharedString,
     Subscription, Window, canvas, div, point, prelude::*, px, svg,
 };
-use rust_i18n::t;
 
 use super::SettingsPanel;
 use crate::a11y::A11yExt as _;
@@ -319,9 +318,9 @@ fn matches(rows: &[Row], query: &str, english: &dyn Fn(&str) -> Vec<String>) -> 
             all.push('\n');
             // A locale key: its words in the UI language, and in English (#1118).
             if word.starts_with("settings.") {
-                all.push_str(&rust_i18n::t!(*word).to_lowercase());
+                all.push_str(&t!(*word).to_lowercase());
                 all.push('\n');
-                all.push_str(&rust_i18n::t!(*word, locale = "en").to_lowercase());
+                all.push_str(&t!(*word, locale = "en").to_lowercase());
             } else {
                 all.push_str(word);
             }

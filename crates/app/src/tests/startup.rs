@@ -16,11 +16,7 @@ fn restores_last_session_tabs(cx: &mut TestAppContext) {
     arke_core::fs::mark_ui_thread();
     rust_i18n::set_locale("en");
     cx.executor().allow_parking();
-    cx.update(|cx| {
-        crate::text_input::bind_keys(cx);
-        crate::explorer::bind_keys(cx);
-        crate::workspace::bind_keys(cx);
-    });
+    cx.update(crate::commands::bind_defaults);
     let session = Session {
         workspace: None,
         split: None,
@@ -110,11 +106,7 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
     arke_core::fs::mark_ui_thread();
     rust_i18n::set_locale("en");
     cx.executor().allow_parking();
-    cx.update(|cx| {
-        crate::text_input::bind_keys(cx);
-        crate::explorer::bind_keys(cx);
-        crate::workspace::bind_keys(cx);
-    });
+    cx.update(crate::commands::bind_defaults);
     let session = Session {
         workspace: None,
         split: None,
@@ -155,7 +147,7 @@ fn restores_home_from_the_last_session(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(
         shown_page(cx),
-        Some(rust_i18n::t!("home.title").into_owned()),
+        Some(t!("home.title").into_owned()),
         "it opens on Home"
     );
     assert_eq!(ws.update(cx, |ws, cx| ws.session_snapshot(cx)), session);

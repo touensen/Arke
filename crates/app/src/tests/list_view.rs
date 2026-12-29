@@ -7,6 +7,7 @@
 //! the columns, only the columns in view drawn, the marquee, dragging, and the view remembered per
 //! folder and offered as the default.
 
+use super::kit::bounds as drawn;
 use super::*;
 use crate::explorer::ViewMode;
 use crate::settings::SettingsStore;
@@ -17,11 +18,6 @@ fn row(cx: &mut VisualTestContext, ix: usize) -> Option<Bounds<Pixels>> {
     // Selectors are static strings; the few leaked in a test are harmless.
     let selector: &'static str = Box::leak(format!("row-{ix}").into_boxed_str());
     cx.debug_bounds(selector)
-}
-
-fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} not drawn"))
 }
 
 /// A folder of `names` in a window 1000 by 600 px, switched to the List view.

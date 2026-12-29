@@ -13,14 +13,16 @@
 //! - Several can be pinned; any of them is enough to be lit.
 
 mod colors;
+mod finder;
 mod list;
 mod places;
 mod search;
 mod sticking;
 
 pub(crate) use colors::{OnPick, Pick, color_row};
+pub(super) use finder::{Finder, Row};
 pub(super) use list::{TagDrag, bind_keys, tag_over};
-pub(super) use search::{Among, Listed, TagSearch, find};
+pub(super) use search::{Among, Listed, TagSearch, find, missing_info};
 pub(super) use sticking::carried;
 
 use std::cell::RefCell;
@@ -30,9 +32,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use arke_core::tags::{Tag, TagColor, TagId, TagItems, row_key};
-use arke_core::{Entry, Gen};
+use arke_core::{Entry, Gen, Location};
 use gpui::{App, Context, SharedString, Window};
-use rust_i18n::t;
 
 use super::Explorer;
 use crate::settings::SettingsStore;
@@ -46,6 +47,9 @@ const FADED: f32 = 0.26;
 pub(crate) struct Tagging {
     /// The tag under the pointer, or the one the keyboard is on in the list.
     over: Option<TagId>,
+    /// Where the pane was when the pointer came on that tag: going elsewhere takes the tag from
+    /// under it, which nothing tells of (#2934).
+    over_at: Option<Location>,
     /// Those clicked in the list, in that order.
     pinned: Vec<TagId>,
     glow: Glow,
@@ -204,6 +208,10 @@ impl Explorer {
         self.follow_outside(cx);
         self.sync_tag_list(window, cx);
         self.follow_tags(cx);
+        if self.tagging.over_at.is_some() && self.tagging.over_at != self.here() {
+            self.tagging.over = None;
+            self.tagging.over_at = None;
+        }
         let tagging = &mut self.tagging;
         if !tagging.pinned.is_empty() || tagging.over.is_some() {
             let known = if crate::tags::on(cx) {
@@ -292,6 +300,7 @@ impl Explorer {
         };
         if self.tagging.over != over {
             self.tagging.over = over;
+            self.tagging.over_at = over.and_then(|_| self.here());
             cx.notify();
         }
     }

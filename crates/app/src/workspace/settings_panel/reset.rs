@@ -16,7 +16,6 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, FocusHandle, KeyBinding, KeyDownEvent, MouseButton,
     MouseDownEvent, Pixels, Point, SharedString, Window, actions, canvas, div, prelude::*, svg,
 };
-use rust_i18n::t;
 
 use super::registry::{self, PAGES, PageId, Row};
 use super::rows::{self, card, set};

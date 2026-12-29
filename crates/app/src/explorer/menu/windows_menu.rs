@@ -11,7 +11,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{AnyWindowHandle, Context, Pixels, Point, Window};
-use rust_i18n::t;
 
 use super::parts::sync_pins;
 use super::recall::grey;
@@ -22,12 +21,9 @@ use super::{
 };
 use crate::assets::Icon;
 use crate::explorer::{AppEvent, Explorer, spawn_thread};
+use crate::menu_entries::command_def;
 use crate::settings::SettingsStore;
 use crate::shell::{MenuHandler, ShellMenu, ShellMenuEntry};
-
-/// Windows Terminal's "Open in Terminal" (its packaged command's class id): the same as Arke's
-/// own row (#735).
-const WINDOWS_TERMINAL: &str = "{9F156763-7844-4DC4-B2B1-901F640F5155}";
 
 impl ContextMenu {
     /// Of the pinned commands `keys`, the ones drawn ahead (`coming`) turned out not to be
@@ -67,6 +63,22 @@ impl ContextMenu {
         }
         let rows = self.parts.iter().flat_map(|(_, entries)| entries);
         find_pinned_as(rows, key, self.pin_verbs.get(key).map(String::as_str))
+    }
+
+    /// Tells what was read apart where only the type of file it makes differs ([`tell_apart`]).
+    pub(super) fn tell_apart(&mut self, pinned: &[String]) {
+        let verbs = &self.pin_verbs;
+        if let Some(rows) = shell_rows_mut(
+            self.expanded,
+            self.shell_slot,
+            &mut self.entries,
+            &mut self.source,
+        ) {
+            tell_apart(rows, pinned, verbs);
+        }
+        for (_, rows) in &mut self.parts {
+            tell_apart(rows, pinned, verbs);
+        }
     }
 
     /// The submenu that `row`, a plain item in the whole Windows menu, is where its program was
@@ -859,7 +871,7 @@ impl Explorer {
                 shell.release_shell_menu(other);
             }
             if let Err(e) = ran {
-                let message = t!("error.system_menu_failed", error = e).into_owned();
+                let message = t!("error.menu_command_failed", error = e).into_owned();
                 let _ = tx.send(AppEvent::Notice(Err(message)));
             } else {
                 // "Pin to Quick Access" is one of these commands (#1735): read the pins now and
@@ -1154,7 +1166,6 @@ pub(super) fn repeats_rows(
 /// The canonical verbs of Windows' rows Arke's menu (`ours`) has its own of, and of the ones only
 /// File Explorer may run.
 fn covered_verbs(ours: &[MenuEntry]) -> Vec<&'static str> {
-    use MenuCommand as C;
     let open_with: &[&str] = if has_submenu(ours, super::open_with::OPEN_WITH) {
         &["openas"]
     } else {
@@ -1167,22 +1178,7 @@ fn covered_verbs(ours: &[MenuEntry]) -> Vec<&'static str> {
             MenuEntry::Actions(items) => items.iter().map(|i| i.command).collect(),
             _ => Vec::new(),
         })
-        .flat_map(|command| match command {
-            C::Open => &["open", "explore"][..],
-            C::OpenInNewTab => &["opennewtab"][..],
-            C::Cut => &["cut"][..],
-            C::Copy => &["copy"][..],
-            C::Paste | C::PasteInto => &["paste"][..],
-            C::PasteShortcut => &["pastelink"][..],
-            C::Refresh => &["refresh"][..],
-            C::Rename => &["rename"][..],
-            C::Delete => &["delete"][..],
-            C::CopyPath => &["copyaspath"][..],
-            C::Properties => &["properties"][..],
-            C::OpenInNewWindow => &["opennewwindow"][..],
-            C::OpenTerminal => &[WINDOWS_TERMINAL][..],
-            _ => &[][..],
-        })
+        .flat_map(|command| command_def(command).verbs)
         .chain(open_with)
         .chain(EXPLORER_ONLY_VERBS)
         .copied()
@@ -1582,6 +1578,70 @@ pub(crate) fn pin_key(path: &[&str]) -> String {
         .join(" › ")
 }
 
+/// The pin key of the item `label`, `key`, with the type of the file its label names
+/// (`Add to "….zip"`): what the item is known by where another one beside it has the same `key`.
+/// `None` when it names none.
+pub(super) fn typed_pin_key(key: &str, label: &str) -> Option<String> {
+    let typed = crate::menu_names::without_quoted_but_type(label);
+    let plain = crate::menu_names::without_quoted(label);
+    if typed == plain {
+        return None;
+    }
+    let above = key
+        .strip_suffix(plain.as_str())
+        .or_else(|| key.strip_suffix(typed.as_str()))?;
+    Some(format!("{above}{typed}"))
+}
+
+/// Tells the items of `rows` apart that would have one pin key though each makes another type of
+/// file (`Add to "photos.zip"`, `Add to "photos.7z"`), at every level (#3054): pinning one lit the
+/// pins of both, and the pin of the other took the first one away.
+///
+/// The key without a type stays with one of them, as pins from before are on it: the one whose
+/// verb was noted with the pin (`verbs`), else the first that isn't in `pinned` by its type. Done
+/// again it comes to the same, so what was read later can join.
+pub(super) fn tell_apart(
+    rows: &mut [MenuEntry],
+    pinned: &[String],
+    verbs: &std::collections::BTreeMap<String, String>,
+) {
+    // The items with a type, by the key they share: place and own key of each.
+    let mut alike: std::collections::BTreeMap<String, Vec<(usize, String)>> =
+        std::collections::BTreeMap::new();
+    for (ix, row) in rows.iter_mut().enumerate() {
+        match row {
+            MenuEntry::Submenu { children, .. } => tell_apart(children, pinned, verbs),
+            MenuEntry::Item(MenuItem {
+                label,
+                pin: Some(key),
+                ..
+            }) => {
+                if let Some(typed) = typed_pin_key(key, label) {
+                    let shared = crate::menu_names::without_quoted(&typed);
+                    alike.entry(shared).or_default().push((ix, typed));
+                }
+            }
+            MenuEntry::Item(_) | MenuEntry::Actions(_) | MenuEntry::Separator => {}
+        }
+    }
+    for (shared, items) in alike {
+        let free = |typed: &String| !pinned.contains(typed);
+        let noted = verbs.get(&shared).and_then(|verb| {
+            let mut items = items.iter();
+            items.find(|(ix, typed)| free(typed) && is_command(&rows[*ix], verb))
+        });
+        let keeps = noted
+            .or_else(|| items.iter().find(|(_, typed)| free(typed)))
+            .map(|(_, typed)| typed.clone());
+        for (ix, typed) in items {
+            if let MenuEntry::Item(item) = &mut rows[ix] {
+                let plain = keeps.as_ref() == Some(&typed);
+                item.pin = Some(if plain { shared.clone() } else { typed });
+            }
+        }
+    }
+}
+
 /// Remembers how pinned row `key` looked, for drawing it ahead next time (`menu_pin_looks`).
 fn remember_pin(key: &str, entry: &MenuEntry) {
     let (icon, access, submenu) = match entry {
@@ -1742,6 +1802,7 @@ fn may_hold(entries: &[MenuEntry], key: &str) -> bool {
 mod duplicate_tests {
     use super::super::item;
     use super::*;
+    use crate::menu_entries::WINDOWS_TERMINAL;
 
     fn shell_item(label: &str, verb: Option<&str>) -> ShellMenuEntry {
         ShellMenuEntry::Item {
@@ -2090,5 +2151,60 @@ mod submenu_tests {
         );
         assert_eq!(pin_key(&["添加到“photos.zip”"]), "添加到“…”");
         assert_eq!(pin_key(&["Send to", "Desktop"]), "Send to › Desktop");
+    }
+
+    /// #3054: two items that differ only in the type of file they make have a pin each. A pin
+    /// from before stays on its command, and one by type is found alone too.
+    #[test]
+    fn items_that_make_another_type_of_file_have_their_own_pin() {
+        use super::super::MenuCommand;
+        use super::{MenuItem, entry_pin, pin_key, tell_apart, text_row};
+        const PLAIN: &str = "7-Zip › Add to \"…\"";
+        const ZIP: &str = "7-Zip › Add to \"….zip\"";
+        const SEVEN: &str = "7-Zip › Add to \"….7z\"";
+        let item = |label: &str, verb: &str| {
+            MenuEntry::Item(MenuItem {
+                pin: Some(pin_key(&["7-Zip", label])),
+                verb: Some(verb.to_owned()),
+                ..text_row(label.to_owned().into(), None, MenuCommand::Shell(1), true)
+            })
+        };
+        let menu = |labels: &[&str]| {
+            let items = labels.iter().map(|label| {
+                let ext = label.trim_end_matches('"').rsplit('.').next();
+                item(label, ext.unwrap_or_default())
+            });
+            vec![submenu("7-Zip", "7-Zip", items.collect())]
+        };
+        let keys = |menu: &[MenuEntry]| -> Vec<String> {
+            let MenuEntry::Submenu { children, .. } = &menu[0] else {
+                return Vec::new();
+            };
+            let pins = children.iter().filter_map(entry_pin);
+            pins.map(ToOwned::to_owned).collect()
+        };
+        let both = ["Add to \"a.b.zip\"", "Add to \"a.b.7z\""];
+        let told = |labels: &[&str], pinned: &[&str], noted: Option<&str>| {
+            let mut menu = menu(labels);
+            let pinned: Vec<String> = pinned.iter().map(ToString::to_string).collect();
+            let verbs = (noted.iter())
+                .map(|verb| (PLAIN.to_owned(), (*verb).to_owned()))
+                .collect();
+            tell_apart(&mut menu, &pinned, &verbs);
+            let once = keys(&menu);
+            tell_apart(&mut menu, &pinned, &verbs);
+            assert_eq!(keys(&menu), once, "the same when done again");
+            once
+        };
+        assert_eq!(told(&both, &[], None), [PLAIN, SEVEN]);
+        assert_eq!(told(&both, &[PLAIN, SEVEN], None), [PLAIN, SEVEN]);
+        assert_eq!(told(&both, &[PLAIN], Some("7z")), [ZIP, PLAIN]);
+        assert_eq!(told(&both, &[ZIP], None), [ZIP, PLAIN]);
+        assert_eq!(told(&both, &[ZIP, SEVEN], None), [ZIP, SEVEN]);
+        // Alone, or twice the same.
+        assert_eq!(told(&both[1..], &[], None), [PLAIN]);
+        assert_eq!(told(&both[1..], &[SEVEN], None), [SEVEN]);
+        assert_eq!(told(&[both[0], both[0]], &[], None), [PLAIN, PLAIN]);
+        assert_eq!(told(&["Open \"a\""], &[], None), ["7-Zip › Open \"…\""]);
     }
 }

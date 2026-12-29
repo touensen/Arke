@@ -5,6 +5,7 @@
 //! GPUI tests for selecting a preview's text with the mouse and copying it (#273), and for folding
 //! the preview pane's details away so the preview takes their room (#180).
 
+use super::kit::{bounds as drawn, click_at as click};
 use super::*;
 use crate::explorer::{PreviewBody, TogglePreviewDetails};
 use crate::settings::SettingsStore;
@@ -50,13 +51,6 @@ fn is_markdown(body: &PreviewBody) -> bool {
     matches!(body, PreviewBody::Markdown(..))
 }
 
-/// Where `selector` was drawn in the last frame.
-fn drawn(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
-    let id: &'static str = selector.to_owned().leak();
-    cx.debug_bounds(id)
-        .unwrap_or_else(|| panic!("{selector} should be drawn"))
-}
-
 /// Line `ix` of the text preview's row.
 fn line(cx: &mut VisualTestContext, ix: usize) -> Bounds<Pixels> {
     drawn(cx, &format!("preview-line-{ix}"))
@@ -85,12 +79,6 @@ fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
     );
     cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
-}
-
-fn click(cx: &mut VisualTestContext, at: Point<Pixels>) {
-    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
 }
 

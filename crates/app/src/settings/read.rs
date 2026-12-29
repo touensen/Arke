@@ -212,7 +212,7 @@ settings! {
         search_history remember_folders remember_commands home_recent_files
         search_network_auto
         dav_redirects place_names favorite_names favorite_icons sidebar_collapsed
-        sidebar_peek sidebar_follow
+        sidebar_peek sidebar_peek_edge sidebar_follow
         layout_tip_seen font font_weight text_size background_image background_opacity ui_scale sidebar_width
         sidebar_split show_hidden show_extensions show_thumbnails network_thumbnails status_marks
         tags_on tag_names

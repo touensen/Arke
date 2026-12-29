@@ -139,6 +139,20 @@ pub fn list_step(key: &gpui::Keystroke, at: usize, count: usize) -> Option<usize
     })
 }
 
+/// The row after `at` (`forward`) or before it in a list of `count`, round from either end to the
+/// other, as in a menu. With no row yet, the first going forward and the last going back. 0 for an
+/// empty list.
+#[must_use]
+pub fn step_around(at: Option<usize>, count: usize, forward: bool) -> usize {
+    let last = count.saturating_sub(1);
+    match at {
+        Some(at) if forward => (at + 1).checked_rem(count).unwrap_or(0),
+        Some(at) => (at + last).checked_rem(count).unwrap_or(0),
+        None if forward => 0,
+        None => last,
+    }
+}
+
 /// How a row of a [`list_row`] list shows that it has the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowFocus {
@@ -283,6 +297,24 @@ mod tests {
         );
         assert_eq!(list_step(&key("a"), 2, 20), None);
         assert_eq!(list_step(&key("down"), 0, 0), None, "nothing to go to");
+    }
+
+    #[test]
+    fn a_step_goes_round_from_one_end_to_the_other() {
+        assert_eq!(step_around(Some(2), 5, true), 3);
+        assert_eq!(step_around(Some(2), 5, false), 1);
+        assert_eq!(step_around(Some(4), 5, true), 0, "past the last");
+        assert_eq!(step_around(Some(0), 5, false), 4, "before the first");
+        assert_eq!(step_around(Some(0), 1, true), 0);
+        assert_eq!(step_around(Some(0), 1, false), 0);
+    }
+
+    #[test]
+    fn a_step_from_no_row_starts_at_an_end() {
+        assert_eq!(step_around(None, 5, true), 0);
+        assert_eq!(step_around(None, 5, false), 4);
+        assert_eq!(step_around(None, 0, false), 0, "an empty list");
+        assert_eq!(step_around(Some(0), 0, true), 0);
     }
 
     #[test]

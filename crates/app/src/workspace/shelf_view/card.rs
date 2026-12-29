@@ -23,7 +23,6 @@ use gpui::{
     Pixels, ScrollStrategy, SharedString, Stateful, Subscription, UniformListScrollHandle, Window,
     div, prelude::*, px, relative, uniform_list,
 };
-use rust_i18n::t;
 
 use super::{SHELF_ROW, file_name, item_kind};
 use crate::a11y::{self, A11yExt as _};
@@ -31,7 +30,7 @@ use crate::assets::Icon;
 use crate::components::{Button, ButtonVariant, IconButton, IconButtonSize};
 use crate::explorer::{
     DragPreview, DraggedFiles, OnRelease, ShelfDrag, TakesDrops as _, kind_icon, path_icon,
-    press_selection,
+    press_selection, release_selection,
 };
 use crate::folder_icon::folder_icon;
 use crate::media::MediaStore;
@@ -279,12 +278,9 @@ impl Sidebar {
             return;
         };
         let panel = &mut self.shelf;
-        match then {
-            OnRelease::Narrow if clicks != 1 => return,
-            OnRelease::Narrow => panel.selection.select_only(&panel.entries, ix),
-            OnRelease::Unselect => panel.selection.toggle(&panel.entries, ix),
+        if release_selection(&mut panel.selection, &panel.entries, ix, then, clicks) {
+            self.shelf_selected(cx);
         }
-        self.shelf_selected(cx);
     }
 
     /// Its menu opens on the item: one that isn't selected is then the only one selected, as in

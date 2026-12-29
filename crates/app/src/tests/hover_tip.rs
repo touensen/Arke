@@ -6,30 +6,17 @@
 //! and that it is the only one.
 
 use arke_core::format::format_size;
-use gpui::{
-    Bounds, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent, point, px, size,
-};
+use gpui::{Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent, point, px, size};
 
+use super::kit::{bounds, settle};
 use super::status_chip::status_rows;
 use super::*;
-use crate::explorer::ViewMode;
+use crate::explorer::{HoverList as _, ViewMode};
 use crate::tags::TagStore;
 
 const DIR: &str = r"C:\hover";
 /// Longer than any tile, and than the Name column of a narrow window.
 const LONG: &str = "the minutes of the meeting about the plans for the garden, second draft.txt";
-
-fn settle(cx: &mut VisualTestContext) {
-    for _ in 0..4 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
-}
-
-fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} drawn"))
-}
 
 fn open(cx: &mut TestAppContext, files: Vec<Entry>) -> (Entity<Explorer>, &mut VisualTestContext) {
     let fs = FakeFs::new();

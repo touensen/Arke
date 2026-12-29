@@ -9,7 +9,6 @@
 //! into the folder's path by opening it ([`Resolver`]), which needs `CAP_DAC_READ_SEARCH`. A
 //! folder gone by then has no path: its deletion comes as an event of its own, from its parent.
 
-use std::collections::HashMap;
 use std::ffi::{CString, OsStr, OsString};
 use std::io;
 use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
@@ -17,6 +16,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
 use arke_core::journal::Change;
+use arke_core::recent::Recent;
 
 /// What the service asks fanotify for: items created, deleted, moved, written to and with their
 /// times or permissions changed, folders included. Not `FAN_CLOSE_WRITE`: the writes already
@@ -28,8 +28,8 @@ const MASK: u64 = libc::FAN_CREATE
     | libc::FAN_MODIFY
     | libc::FAN_ATTRIB
     | libc::FAN_ONDIR;
-/// The most folder paths remembered: the folders written to lately.
-const CACHE_MAX: usize = 1 << 16;
+/// Folder paths remembered: the folders written to lately.
+const KEPT: usize = 1 << 15;
 /// The fixed part of an event (`struct fanotify_event_metadata`).
 const META_LEN: usize = 24;
 /// The fixed part of a folder handle record: its header, the file system's ID and the handle's
@@ -178,7 +178,7 @@ fn named(mask: u64, mut info: &[u8]) -> Option<Event> {
 pub(crate) struct Resolver {
     point: CString,
     mount: Option<OwnedFd>,
-    cache: HashMap<Vec<u8>, PathBuf>,
+    cache: Recent<Vec<u8>, PathBuf>,
 }
 
 impl Resolver {
@@ -187,7 +187,7 @@ impl Resolver {
         let mut resolver = Self {
             point: CString::new(point.as_os_str().as_bytes())?,
             mount: None,
-            cache: HashMap::new(),
+            cache: Recent::new(KEPT),
         };
         resolver.mount()?;
         resolver.release();
@@ -232,9 +232,6 @@ impl Resolver {
         }
         let mount = self.mount().ok()?;
         let path = open(mount, handle)?;
-        if self.cache.len() >= CACHE_MAX {
-            self.cache.clear();
-        }
         self.cache.insert(handle.to_vec(), path.clone());
         Some(path)
     }

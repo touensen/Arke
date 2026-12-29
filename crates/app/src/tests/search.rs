@@ -184,11 +184,7 @@ fn live_filter_small_and_large_directories(cx: &mut TestAppContext) {
     assert_eq!(view.update(cx, |v, _| view_names(v)), ["bravo.txt"]);
     // Enter opens the first match.
     cx.simulate_keystrokes("enter");
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while shell.opened.lock().is_empty() {
-        assert!(Instant::now() < deadline, "file was not opened");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_shell("file was not opened", || !shell.opened.lock().is_empty());
     assert_eq!(
         shell.opened.lock().as_slice(),
         [PathBuf::from(r"C:\f\bravo.txt")]
@@ -533,6 +529,50 @@ fn content_search_finds_text_inside_documents(cx: &mut TestAppContext) {
     );
 }
 
+/// Files a content search couldn't look into are said beside what it found, in this folder and in
+/// subfolders: a match missing from them would go unnoticed otherwise.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_content_search_says_which_files_it_couldnt_search(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\c",
+        vec![dir("sub"), file("broken.docx", 1), file("memo.txt", 1)],
+    );
+    fs.insert_dir(r"C:\c\sub", vec![file("torn.xlsx", 1)]);
+    fs.set_content(r"C:\c\memo.txt", b"the invoice".to_vec());
+    for broken in [r"C:\c\broken.docx", r"C:\c\sub\torn.xlsx"] {
+        fs.set_content(broken, b"PK\x03\x04 and nothing more".to_vec());
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\c");
+    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\c"));
+    super::screen::connect(cx);
+    let says = |cx: &mut VisualTestContext, files: usize| {
+        let note = tn!("info.unsearched", files).into_owned();
+        let screen = super::screen::Screen::read(cx);
+        screen.nodes().any(|node| node.label().contains(&note))
+    };
+    cx.dispatch_action(FocusFilter);
+    cx.simulate_input("invoice");
+    cx.update(|window, cx| view.update(cx, |v, cx| v.toggle_contents(window, cx)));
+    wait_until_ticking(cx, &view, "searched this folder", |v| {
+        view_names(v) == ["memo.txt"] && !v.content_searching()
+    });
+    assert!(says(cx, 1), "one in this folder");
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_scope(crate::explorer::scope::Scope::Subfolders, cx);
+            v.keep_filter_focus(window, cx);
+        });
+    });
+    wait_until_ticking(cx, &view, "searched the subfolders", |v| {
+        final_hits(v).len() == 1
+    });
+    assert!(says(cx, 2), "two with the subfolders");
+}
+
 /// The search panel shows the keys that choose each scope under its segments (#1033).
 #[gpui::test]
 fn the_search_panel_shows_the_scope_keys(cx: &mut TestAppContext) {
@@ -668,16 +708,13 @@ fn content_search_on_an_indexed_share_uses_the_index(cx: &mut TestAppContext) {
             );
         });
     });
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !global.update(cx, |g, _| {
-        g.net
-            .iter()
-            .any(|n| n.status.count == Some(4) && n.status.scanning.is_none())
-    }) {
-        assert!(Instant::now() < deadline, "network index not built");
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, "network index not built", |cx| {
+        global.update(cx, |g, _| {
+            g.net
+                .iter()
+                .any(|n| n.status.count == Some(4) && n.status.scanning.is_none())
+        })
+    });
     // A walk of the share lists its subfolder; the list showing the share itself may list the
     // share again whenever it refreshes, which says nothing about the search.
     let team = Path::new(r"\\nas\share\team");

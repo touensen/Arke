@@ -102,8 +102,10 @@ fn recording(cx: &mut VisualTestContext) -> Option<(&'static str, bool)> {
     Some((id, taken))
 }
 
+/// Every default key runs its command in each place it is bound in: none is written in a way that
+/// can't be read, and no key bound elsewhere (`bind_fixed`) is the same one in the same place.
 #[gpui::test]
-fn the_list_agrees_with_the_keys_bound_by_default(cx: &mut TestAppContext) {
+fn every_default_key_runs_its_command(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
     cx.update(|_, cx| {
         let map = cx.key_bindings();
@@ -112,29 +114,39 @@ fn the_list_agrees_with_the_keys_bound_by_default(cx: &mut TestAppContext) {
         let mut ids = BTreeSet::new();
         for command in COMMANDS {
             assert!(ids.insert(command.id), "{} is listed twice", command.id);
+            let bindings = command.default_bindings();
             // Registered with the system, not bound in the key map (`global_hotkey.rs`).
             if command.global {
-                assert!(
-                    command.default_keys().is_empty(),
-                    "{} has a key",
-                    command.id
-                );
+                assert!(bindings.is_empty(), "{} has a key", command.id);
                 continue;
             }
-            let bound: BTreeSet<String> = map
-                .bindings_for_action(&*command.action())
-                .map(|b| b.keystrokes()[0].unparse(gpui::OperatingSystem::Windows))
-                .collect();
-            let listed: BTreeSet<String> = command
-                .default_keys()
-                .iter()
-                .chain(command.also_keys())
-                .copied()
-                .flat_map(|k| [Some(k), crate::commands::with_alt_gr(k)])
-                .flatten()
-                .map(str::to_owned)
-                .collect();
-            assert_eq!(bound, listed, "keys of {}", command.id);
+            for &(key, place) in &bindings {
+                let mut contexts = vec!["Workspace"];
+                match place {
+                    "Workspace" => {}
+                    // The page's items have a context of their own on the same element.
+                    "RecycleBin" => contexts.push("RecycleBin RecycleItems"),
+                    place => contexts.push(place),
+                }
+                let contexts: Vec<gpui::KeyContext> = contexts
+                    .into_iter()
+                    .map(|c| gpui::KeyContext::parse(c).unwrap())
+                    .collect();
+                let pressed = gpui::Keystroke::parse(key).unwrap();
+                let (run, _) = map.bindings_for_input(&[pressed], &contexts);
+                assert_eq!(run.len(), 1, "{key} in {place} is one command's");
+                assert!(
+                    run[0].action().partial_eq(&*command.action()),
+                    "{key} in {place} runs {}",
+                    command.id
+                );
+            }
+            assert_eq!(
+                map.bindings_for_action(&*command.action()).count(),
+                bindings.len(),
+                "{} is bound somewhere else too",
+                command.id
+            );
             for key in command.default_keys() {
                 assert_eq!(
                     crate::commands::canonical(key).as_deref(),
@@ -145,6 +157,62 @@ fn the_list_agrees_with_the_keys_bound_by_default(cx: &mut TestAppContext) {
             }
         }
     });
+}
+
+/// `ctrl-pagedown` as the keyboard guide writes it: "Ctrl+Page Down".
+fn as_in_the_guide(chord: &str) -> String {
+    let mut out = String::new();
+    let mut rest = chord;
+    for (prefix, name) in [("ctrl-", "Ctrl+"), ("alt-", "Alt+"), ("shift-", "Shift+")] {
+        if let Some(after) = rest.strip_prefix(prefix) {
+            out.push_str(name);
+            rest = after;
+        }
+    }
+    let key = match rest {
+        "pageup" => "Page Up",
+        "pagedown" => "Page Down",
+        "back" => "Browser Back",
+        "forward" => "Browser Forward",
+        "+" => "numpad plus",
+        _ => "",
+    };
+    if key.is_empty() {
+        let mut letters = rest.chars();
+        out.extend(letters.next().into_iter().flat_map(char::to_uppercase));
+        out.push_str(letters.as_str());
+    } else {
+        out.push_str(key);
+    }
+    out
+}
+
+/// docs/keyboard.md has every default key in the first column of one of its tables, written out in
+/// full ("Ctrl+Shift+1", not "1" after another key), so it can be found there. Keys that share a
+/// row have a comma, "or" or a middle dot between them.
+#[test]
+fn the_keyboard_guide_has_every_default_key() {
+    let guide = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/keyboard.md");
+    let guide = std::fs::read_to_string(guide).unwrap();
+    let listed: BTreeSet<&str> = guide
+        .lines()
+        .filter_map(|line| line.strip_prefix("| ")?.split(" | ").next())
+        .flat_map(|keys| keys.split(" or "))
+        .flat_map(|keys| keys.split(" · "))
+        .flat_map(|keys| keys.split(", "))
+        .map(str::trim)
+        .collect();
+    let mut missing = Vec::new();
+    for command in COMMANDS {
+        let also = command.also_keys();
+        for key in command.default_keys().iter().copied().chain(also) {
+            let written = as_in_the_guide(key);
+            if !listed.contains(written.as_str()) {
+                missing.push(format!("{written} ({})", command.id));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "not in the guide: {missing:?}");
 }
 
 #[test]

@@ -5,6 +5,8 @@
 <p align="center"><b>Проводник для Windows, который никогда не зависает.</b><br>
 Отрисовка на GPU, написан на Rust, один небольшой exe.</p>
 
+<p align="center"><a href="https://arke.page/ru"><b>arke.page</b></a> · <a href="https://arke.page/ru/docs">Справка</a></p>
+
 <p align="center">
   <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=version&color=c2410c" alt="Последний выпуск"></a>
   <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?style=flat&label=stars&color=c2410c" alt="Звезды на GitHub"></a>
@@ -41,7 +43,7 @@
 </div>
 
 > [!IMPORTANT]
-> Arke публикуется только здесь, в [GitHub Releases](https://github.com/Koimsurai/Arke/releases), и в [Scoop bucket](https://github.com/Koimsurai/scoop-bucket), а зеркало находится на [SourceForge](https://sourceforge.net/projects/arke/). Другие сайты для загрузки не мои, и их файлы не совпадают с официальными релизами; `arke-explorer.com` и `github.com/arke-file-explorer` [распространяют вредоносное ПО](https://github.com/Koimsurai/Arke/issues/1034). К каждому релизу приложены контрольные суммы SHA-256 для проверки, а при первом запуске Arke никогда не запрашивает права администратора.
+> Arke публикуется только здесь, в [GitHub Releases](https://github.com/Koimsurai/Arke/releases), и в [Scoop bucket](https://github.com/Koimsurai/scoop-bucket), а зеркало находится на [SourceForge](https://sourceforge.net/projects/arke/). [arke.page](https://arke.page/ru) — официальный сайт, и его кнопки загрузки ведут на те же релизы на GitHub. Другие сайты не мои, и их файлы не совпадают с официальными релизами; `arke-explorer.com` и `github.com/arke-file-explorer` [распространяют вредоносное ПО](https://github.com/Koimsurai/Arke/issues/1034). К каждому релизу приложены контрольные суммы SHA-256 для проверки, а при первом запуске Arke никогда не запрашивает права администратора.
 
 <table align="center">
   <tr>
@@ -62,7 +64,7 @@
 - **Он мгновенно находит что угодно.** Arke ведет индекс имен файлов на ваших локальных дисках,
   актуальный уже в момент открытия.
 - **Он создан для работы со многими папками одновременно.** Вкладки на вертикальной боковой панели,
-  рабочие области и две панели, которые синхронно перемещаются или сравнивают содержимое.
+  рабочие области, которые открываются одним щелчком, и две папки рядом.
 - **Он бережно относится к вашей системе.** В Windows ничего не меняется, пока вы сами не попросите
   ([что может измениться и как это отменить](docs/system-changes.md), на английском). Расширения
   оболочки других программ работают в отдельном процессе, поэтому ошибка в одном из них не обрушит
@@ -78,23 +80,30 @@
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/photos-dark.webp"><img src=".github/assets/photos.webp" alt="Прокрутка вида «Фото», рядом месяцы и годы"></picture><br><b>Вид «Фото»</b><br>Изображения в их собственных пропорциях, без обрезки, рядом месяцы и годы.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/split-view-dark.webp"><img src=".github/assets/split-view.webp" alt="Вкладка, разделенная на две панели: слева таблица, справа значки"></picture><br><b>Две панели</b><br>Две панели во вкладке, которые синхронно перемещаются или сравнивают содержимое.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/split-view-dark.webp"><img src=".github/assets/split-view.webp" alt="Две папки рядом: слева таблица, справа значки"></picture><br><b>Две панели</b><br>Две папки рядом: их можно просматривать синхронно или сравнивать. Когда вкладки сверху, у каждой стороны они свои.</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/quick-look-dark.webp"><img src=".github/assets/quick-look.webp" alt="Быстрый просмотр показывает файл Markdown"></picture><br><b>Быстрый просмотр</b><br>Пробел показывает изображения, файлы RAW с камер, PDF, Office, Markdown, код, архивы, видео и аудио.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/context-menu-dark.webp"><img src=".github/assets/context-menu.webp" alt="Контекстное меню Arke"></picture><br><b>Быстрое контекстное меню</b><br>Собственное меню Arke; полное меню Windows — в один щелчок.</td>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/themes-dark.webp"><img src=".github/assets/themes.webp" alt="Параметры темы и цвета выделения, светлая и темная"></picture><br><b>Ваши цвета</b><br>Светлая, темная и темно-серая темы, цвета выделения, а также оттенок или изображение фона.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tags-dark.webp"><img src=".github/assets/tags.webp" alt="Указатель наведен на тег, и отмеченные им файлы выделяются"></picture><br><b>Теги</b><br>Сколько угодно на файле или папке, перетаскиванием или из меню. Наведите указатель на тег, чтобы увидеть, что им отмечено, или ищите по нему.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/search-dark.webp"><img src=".github/assets/search.webp" alt="Результаты со всего компьютера во время ввода имени"></picture><br><b>Поиск</b><br>Прямо по мере ввода, в папке или на всем компьютере, с фильтрами по типу, размеру и дате и поиском внутри файлов (<a href="docs/search.md">синтаксис поиска</a>, на английском).</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/shelf-dark.webp"><img src=".github/assets/shelf.webp" alt="Два файла с полки копируются в открытую папку"></picture><br><b>Полка</b><br>Соберите файлы из разных папок и положите их все сразу в нужное место.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/workspaces-dark.webp"><img src=".github/assets/workspaces.webp" alt="Переключение рабочих областей внизу боковой панели"></picture><br><b>Рабочие области</b><br>Набор вкладок под одним значком. Щелчок переключает на другой набор.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/context-menu-dark.webp"><img src=".github/assets/context-menu.webp" alt="Контекстное меню Arke"></picture><br><b>Быстрое контекстное меню</b><br>Порядок пунктов задаете вы, и туда можно добавить свои программы и скрипты. Полное меню Windows — в один щелчок.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/themes-dark.webp"><img src=".github/assets/themes.webp" alt="Параметры темы и цвета выделения, светлая и темная"></picture><br><b>Ваши цвета</b><br>Светлая, темная, темно-серая и черная темы, цвета выделения, а также оттенок или изображение фона.</td>
   </tr>
 </table>
 
-- **Поиск**: прямо по мере ввода, в папке или на всем компьютере, с фильтрами по типу, размеру и
-  дате и поиском внутри файлов ([синтаксис поиска](docs/search.md), на английском).
+- **Боковая панель**: избранное по группам и ваши вкладки, здесь или сверху окна.
 - **Представления**: таблица, список, значки, столбцы и фотографии. Каждая папка помнит свое
   представление, сортировку, группировку и столбцы.
-- **Файлы**: операции, которые можно приостанавливать по одной, отмена и повтор действий, пакетное
-  переименование и полка для сбора файлов.
+- **Файлы**: операции, которые можно приостанавливать по одной, отмена и повтор действий и
+  пакетное переименование.
 - **Расположения**: сетевые папки, которые быстро выдают ошибку, если сервер не в сети, и принимают
-  много мелких файлов одновременно, состояние OneDrive, телефоны, SFTP и WebDAV (экспериментально), а также архивы zip, 7z, tar и RAR.
+  много мелких файлов одновременно, состояние OneDrive, телефоны, SFTP, WebDAV и FTP (экспериментально), а также архивы zip, 7z, tar и RAR.
 - **Windows**: по желанию открывает папки вместо Проводника, а сценарии и лаунчеры могут
   взаимодействовать с ним ([интеграция](docs/integration.md), на английском).
 - **Клавиатура и средства чтения с экрана**: все доступно с клавиатуры, любое сочетание клавиш можно
@@ -156,7 +165,7 @@ scoop install arke/arke
 
 Arke проверяет GitHub на наличие новой версии примерно раз в час и устанавливает только файлы,
 подписанные его собственным ключом. Для exe нет подписи кода Windows, поэтому при первом запуске
-SmartScreen может запросить подтверждение.
+SmartScreen может запросить подтверждение ([пошаговая инструкция](https://arke.page/ru/docs)).
 
 ### Предварительная версия для Linux
 
@@ -265,13 +274,19 @@ cargo nextest run --workspace  # tests
 В [CONTRIBUTING.md](CONTRIBUTING.md) (на английском) описаны соглашения и процесс выпуска, в
 [docs/architecture.md](docs/architecture.md) (на английском) — устройство кода.
 
-## Политика подписи кода
+## Политика подписи кода (Code signing policy)
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+Arke подает заявку на подпись кода в SignPath Foundation. Выпуски пока не подписаны.
+
+После одобрения: Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
 [SignPath Foundation](https://signpath.org/) (бесплатная подпись кода от SignPath.io, сертификат
-выдан SignPath Foundation). Коммиты, ревью и утверждение: [Koimsurai](https://github.com/Koimsurai).
-Подписываются только exe, собранные процессом выпуска этого репозитория на GitHub Actions из коммита
-с тегом, и каждый выпуск перед подписью утверждается вручную.
+выдан SignPath Foundation).
+
+- Коммиты и ревью: [Koimsurai](https://github.com/Koimsurai)
+- Утверждение: [Koimsurai](https://github.com/Koimsurai)
+
+Подписываться будут только exe, собранные процессом выпуска этого репозитория на GitHub Actions из
+коммита с тегом, и каждый выпуск перед подписью я утверждаю вручную.
 
 ## Конфиденциальность
 

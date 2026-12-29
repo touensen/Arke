@@ -4,6 +4,7 @@
 
 //! GPUI tests for PDF and Office previews, cloud sync states and the shelf.
 
+use super::kit::show_preview_pane;
 use super::*;
 use crate::explorer::drop_policy::{Role, Target};
 use crate::explorer::{PreviewBody, ShelfDrag};
@@ -217,10 +218,13 @@ fn cloud_states_come_from_the_scan(cx: &mut TestAppContext) {
         assert!(!v.in_cloud(Path::new(r"C:\plain\x.txt")));
     });
     // Only local placeholders were opened; the online-only one was left alone.
-    let scans = shell.cloud_scans.lock().clone();
-    assert_eq!(scans[0].0, PathBuf::from(r"C:\sync"));
-    let mut items: Vec<String> = scans[0].1.iter().map(ToString::to_string).collect();
+    let scans = std::mem::take(&mut *shell.cloud_scans.lock());
+    assert!(scans.iter().all(|(dir, _)| dir == Path::new(r"C:\sync")));
+    let mut items: Vec<String> = (scans.iter())
+        .flat_map(|(_, items)| items.iter().map(ToString::to_string))
+        .collect();
     items.sort();
+    items.dedup();
     assert_eq!(items, ["busy.txt", "done.txt"]);
 
     // Another folder outside any sync root: no states.
@@ -229,9 +233,54 @@ fn cloud_states_come_from_the_scan(cx: &mut TestAppContext) {
         v.navigate(PathBuf::from(r"C:\plain"), NavKind::New, cx);
     });
     wait_until(cx, &view, "plain", loaded(r"C:\plain"));
-    wait_shell("second scan", || shell.cloud_scans.lock().len() == 2);
+    wait_shell("second scan", || {
+        let scans = shell.cloud_scans.lock();
+        scans.iter().any(|(dir, _)| dir == Path::new(r"C:\plain"))
+    });
     cx.run_until_parked();
     assert_eq!(view.update(cx, |v, _| v.cloud.sync_of("x.txt")), None);
+}
+
+/// Only the rows on screen and near it are asked about, in a folder of any size: the last of 25,000
+/// has its state once it is scrolled to (past the 20,000th none had), and most are never asked
+/// about.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_big_cloud_folder_is_asked_about_as_it_is_looked_at(cx: &mut TestAppContext) {
+    const REPARSE: u32 = 0x400;
+    const ITEMS: usize = 25_000;
+    let fs = FakeFs::new();
+    let item = |n: usize| {
+        let attributes = if n.is_multiple_of(2) { REPARSE } else { 0 };
+        Entry::new(format!("{n:05}"), EntryKind::File, 1, None, attributes)
+    };
+    fs.insert_dir(r"C:\sync", (0..ITEMS).map(item).collect());
+    let last = format!("{:05}", ITEMS - 1);
+    let shell = Arc::new(FakeShell::default());
+    *shell.cloud.lock() = crate::shell::CloudScan {
+        sync_root: true,
+        ..Default::default()
+    };
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\sync");
+    wait_until(cx, &view, "load", loaded(r"C:\sync"));
+    wait_until(cx, &view, "the first states", |v| {
+        v.cloud.sync_of("00001") == Some(CloudSync::NotSynced)
+    });
+    assert_eq!(view.update(cx, |v, _| v.cloud.sync_of(&last)), None);
+
+    cx.simulate_keystrokes("end");
+    wait_until(cx, &view, "the last one's state", |v| {
+        v.cloud.sync_of(&last) == Some(CloudSync::NotSynced)
+    });
+    let asked: usize = (shell.cloud_scans.lock().iter())
+        .map(|(_, items)| items.len())
+        .sum();
+    assert!(asked < ITEMS / 10, "asked about {asked}");
+    // What was asked about before is still known.
+    assert_eq!(
+        view.update(cx, |v, _| v.cloud.sync_of("00001")),
+        Some(CloudSync::NotSynced)
+    );
 }
 
 /// A folder inside a sync root is announced to the shell while the pane shows it (some sync
@@ -619,12 +668,9 @@ fn shelf_collects_items_and_copies_or_moves_them(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| whole_shelf_to_here(v, true, cx));
     wait_shell("move", || shell.ops().len() == 3);
     assert!(matches!(shell.ops()[2], FileOp::Move { .. }));
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !shelf_paths(cx).is_empty() {
-        assert!(Instant::now() < deadline, "moved items still on the shelf");
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, "moved items still on the shelf", |cx| {
+        shelf_paths(cx).is_empty()
+    });
 }
 
 /// #2203: the shelf's buttons as commands, for the keyboard: "Show shelf" opens it with the
@@ -739,12 +785,9 @@ fn missing_shelf_items_are_marked_and_skipped(cx: &mut TestAppContext) {
         let fs: Arc<dyn arke_core::Fs> = Arc::clone(&v.services.fs);
         ShelfStore::global(cx).update(cx, |s, cx| s.recheck(fs, cx));
     });
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !shelf_paths(cx).iter().any(|(_, _, missing)| *missing) {
-        assert!(Instant::now() < deadline, "not marked missing");
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, "not marked missing", |cx| {
+        shelf_paths(cx).iter().any(|(_, _, missing)| *missing)
+    });
     assert_eq!(
         shelf_paths(cx),
         [
@@ -1069,17 +1112,6 @@ fn quick_look_previews_office_files(cx: &mut TestAppContext) {
             Some(("e.doc", PreviewBody::Nothing))
         )
     });
-}
-
-/// Turns the preview pane on (through settings, like the toolbar button) in a window wide enough
-/// for it.
-fn show_preview_pane(cx: &mut VisualTestContext) {
-    cx.simulate_resize(gpui::size(gpui::px(1500.), gpui::px(800.)));
-    cx.update(|_, cx| {
-        crate::settings::SettingsStore::global(cx)
-            .update(cx, |s, cx| s.update(|st| st.preview_pane = true, cx));
-    });
-    cx.run_until_parked();
 }
 
 /// The preview pane scrolls through every page of a PDF, not just the first: pages render as

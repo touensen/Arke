@@ -14,7 +14,6 @@ use arke_core::tags::TagColor;
 use arke_core::thumbs::Thumbnail;
 use base64::Engine as _;
 use gpui::{AnyElement, Pixels, RenderImage, SvgRenderer, div, img, prelude::*, svg};
-use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
 use crate::assets::Icon;

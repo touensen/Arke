@@ -15,7 +15,6 @@ use gpui::App;
 
 use super::{BATCH_EVERY, Outside, follow_bins};
 use crate::assets::Icon;
-use crate::explorer::spawn_thread;
 use crate::shell::Shell;
 
 /// Whether any of the bins has an item.
@@ -39,15 +38,14 @@ pub(crate) fn follow_bin_held(shell: Arc<dyn Shell>, fs: Arc<dyn Fs>, cx: &App) 
     let outside = Outside::new(fs, wake);
     cx.spawn(async move |cx| {
         loop {
-            let (tell, told) = flume::bounded(1);
             let (shell, outside) = (Arc::clone(&shell), outside.clone());
-            spawn_thread("bin-held", move || {
+            let looked = crate::ask::on_thread("bin-held", move || {
                 // Watching first, so nothing that changes during the look is missed.
                 follow_bins(&*shell, &outside, &AtomicBool::new(false));
-                let _ = tell.send(shell.recycle_bin_holds_any());
+                shell.recycle_bin_holds_any()
             });
             // A look that failed leaves the icon as it was, until the next change.
-            if let Ok(held) = told.recv_async().await {
+            if let Some(held) = looked.await {
                 cx.update(|cx| {
                     if cx.try_global::<BinHeld>() != Some(&BinHeld(held)) {
                         cx.set_global(BinHeld(held));

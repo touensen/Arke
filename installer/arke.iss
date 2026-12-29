@@ -30,7 +30,8 @@
 ; first, with the windows of the programs in Arke's menu helper (#1739). A running program can be
 ; renamed, and goes on with the file it started from.
 ; When an update fails, the old version is there or goes back, and is started again. If no arke.exe
-; can be had at all, folders are handed back to File Explorer. Setup's log is kept as
+; can be had at all (something refuses the name, #3043), folders are handed back to File Explorer and
+; the old version runs as arke.exe.kept until it can take its name back. Setup's log is kept as
 ; setup-failed.log beside Arke's own log, and the download's signature is renamed to .failed: no
 ; Arke runs a download without its signature, and one that knows the mark doesn't put that version
 ; in by itself again (crates/app/src/update.rs, `failed_setups`).
@@ -435,19 +436,42 @@ begin
     WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
 end;
 
-{ Renames a file, trying for up to 10 s: security software may have it open for a moment. }
+{ What RenameFile does, which doesn't say why it failed. }
+function MoveFile(From, Target: String): Integer;
+external 'MoveFileW@kernel32.dll stdcall setuponly';
+
+{ Renames a file, trying for up to 10 s: security software may have it open for a moment. The log
+  says what Windows answered the last time it refused (#3043). }
 function RenamePatiently(From, Target: String): Boolean;
 var
   I: Integer;
+  Error: Cardinal;
 begin
+  Error := 0;
   for I := 1 to 20 do
   begin
-    Result := RenameFile(From, Target);
+    Result := MoveFile(From, Target) <> 0;
     if Result then
       Break;
+    Error := DLLGetLastError;
     Sleep(500);
   end;
   Log(Format('%s to %s: %d', [ExtractFileName(From), ExtractFileName(Target), Ord(Result)]));
+  if Error <> 0 then
+    Log(Format('  refused with error %d, %s', [Error, SysErrorMessage(Error)]));
+end;
+
+{ Gives `From` the name arke.exe, which is free. What keeps a file from being renamed may still let
+  it be read: then a copy gets the name. }
+function BecomeExe(From: String): Boolean;
+begin
+  Result := RenamePatiently(From, Exe);
+  if Result then
+    Exit;
+  Result := FileCopy(From, Exe, True);
+  Log(Format('%s copied to arke.exe: %d', [ExtractFileName(From), Ord(Result)]));
+  if Result then
+    DeleteFile(From);
 end;
 
 { Frees the name arke.exe.kept. What an update before left there is deleted, or moved aside while
@@ -469,7 +493,7 @@ end;
 { Puts the old program file back when there is none. Returns whether there is one now. }
 function PutOldBack: Boolean;
 begin
-  Result := FileExists(Exe) or (FileExists(Kept) and RenamePatiently(Kept, Exe));
+  Result := FileExists(Exe) or (FileExists(Kept) and BecomeExe(Kept));
 end;
 
 { Deletes `Key`\command when it starts this program file, and the keys above it once they are
@@ -561,7 +585,10 @@ begin
   begin
     { Returns once Arke is gone (up to 10 s). What still runs keeps the old file. }
     Exec(Exe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  end;
+  end
+  else if FileExists(Kept) then
+    { The last update left Arke running under this name (AfterFailure). }
+    Exec(Kept, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 { The new program file is there as arke.exe.new (before [Run]): it takes the place of the old one if
@@ -577,11 +604,11 @@ begin
     or not FileExists(Exe) and not FileExists(Kept) then
   begin
     if not FileExists(Exe) then
-      Installed := RenamePatiently(New, Exe)
+      Installed := BecomeExe(New)
     else
     begin
       FreeKept;
-      Installed := RenamePatiently(Exe, Kept) and RenamePatiently(New, Exe);
+      Installed := RenamePatiently(Exe, Kept) and BecomeExe(New);
     end;
   end
   else
@@ -600,7 +627,11 @@ procedure AfterFailure(Back: Boolean);
 var
   Code: Integer;
   Source, Arguments: String;
+  KeptRuns: Boolean;
 begin
+  { The old version has no name to be started by, but is there: it is started as it is, and takes
+    its name back once it can (`take_name_back` in Arke). }
+  KeptRuns := not Back and FileExists(Kept);
   { Arke would find the download again and put it in by itself, over and over. The file itself is
     in use while Setup runs. }
   Source := ExpandConstant('{srcexe}');
@@ -610,18 +641,24 @@ begin
     RenameFile(Source + '.minisig', Source + '.failed');
   end;
   { Windows' list of apps got the new version's number when the files went in. }
-  if Back and (KeptVersion <> '') then
+  if (Back or KeptRuns) and (KeptVersion <> '') then
     RegWriteStringValue(HKA, UninstallKey, 'DisplayVersion', KeptVersion);
   if not Back then
-    HandFoldersBack
-  else if not StartedByRun and WizardSilent and HasParam('/LAUNCH') then
+    HandFoldersBack;
+  if KeptRuns or (not StartedByRun and Back and WizardSilent and HasParam('/LAUNCH')) then
   begin
     Arguments := '--after-update 0';
     if HasParam('/BACKGROUND') then
       Arguments := '--from-setup --background';
-    ExecAsOriginalUser(Exe, Arguments, '', SW_SHOWNORMAL, ewNoWait, Code);
+    if KeptRuns then
+    begin
+      if not ExecAsOriginalUser(Kept, Arguments, '', SW_SHOWNORMAL, ewNoWait, Code) then
+        Log(Format('arke.exe.kept does not start: %d', [Code]));
+    end
+    else
+      ExecAsOriginalUser(Exe, Arguments, '', SW_SHOWNORMAL, ewNoWait, Code);
   end;
-  Log(Format('Arke was not installed. The version from before is there: %d', [Ord(Back)]));
+  Log(Format('Arke was not installed. The version from before is there: %d, as arke.exe.kept: %d', [Ord(Back), Ord(KeptRuns)]));
   if DirExists(ExpandConstant('{localappdata}\Arke')) then
     FileCopy(ExpandConstant('{log}'), ExpandConstant('{localappdata}\Arke\setup-failed.log'), False);
 end;

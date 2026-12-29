@@ -5,6 +5,8 @@
 <p align="center"><b>Ein Dateimanager für Windows, der nie hängt.</b><br>
 GPU-gerendert, in Rust geschrieben, eine kleine exe.</p>
 
+<p align="center"><a href="https://arke.page/de"><b>arke.page</b></a> · <a href="https://arke.page/de/docs">Doku</a></p>
+
 <p align="center">
   <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=version&color=c2410c" alt="Neueste Version"></a>
   <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?style=flat&label=stars&color=c2410c" alt="GitHub-Sterne"></a>
@@ -41,7 +43,7 @@ Nicht sicher, welche Version? Die meisten PCs sind x64. Erforderlich ist Windows
 </div>
 
 > [!IMPORTANT]
-> Arke wird nur hier auf [GitHub Releases](https://github.com/Koimsurai/Arke/releases) und über den [Scoop-Bucket](https://github.com/Koimsurai/scoop-bucket) veröffentlicht, mit einem Spiegel auf [SourceForge](https://sourceforge.net/projects/arke/). Andere Download-Seiten werden nicht von mir betrieben, und ihre Dateien stimmen nicht mit den offiziellen Releases überein; `arke-explorer.com` und `github.com/arke-file-explorer` [verbreiten Schadsoftware](https://github.com/Koimsurai/Arke/issues/1034). Zu jedem Release gibt es SHA-256-Prüfsummen zum Abgleichen, und Arke verlangt beim ersten Start nie Administratorrechte.
+> Arke wird nur hier auf [GitHub Releases](https://github.com/Koimsurai/Arke/releases) und über den [Scoop-Bucket](https://github.com/Koimsurai/scoop-bucket) veröffentlicht, mit einem Spiegel auf [SourceForge](https://sourceforge.net/projects/arke/). [arke.page](https://arke.page/de) ist die offizielle Website, und ihre Download-Schaltflächen führen zu denselben GitHub-Releases. Andere Websites werden nicht von mir betrieben, und ihre Dateien stimmen nicht mit den offiziellen Releases überein; `arke-explorer.com` und `github.com/arke-file-explorer` [verbreiten Schadsoftware](https://github.com/Koimsurai/Arke/issues/1034). Zu jedem Release gibt es SHA-256-Prüfsummen zum Abgleichen, und Arke verlangt beim ersten Start nie Administratorrechte.
 
 <table align="center">
   <tr>
@@ -62,8 +64,7 @@ Nicht sicher, welche Version? Die meisten PCs sind x64. Erforderlich ist Windows
 - **Es findet alles, sofort.** Arke führt einen Dateinamen-Index Ihrer lokalen Laufwerke, der beim
   Öffnen schon aktuell ist.
 - **Es ist für die Arbeit in vielen Ordnern gleichzeitig gebaut.** Registerkarten in einer vertikalen
-  Seitenleiste, Arbeitsbereiche und zwei Bereiche, die synchron navigieren oder ihren Inhalt
-  vergleichen.
+  Seitenleiste, Arbeitsbereiche, die nur einen Klick entfernt sind, und zwei Ordner nebeneinander.
 - **Es geht sorgsam mit Ihrem System um.** Unter Windows ändert sich nichts, solange Sie es nicht
   verlangen ([was sich ändern kann und wie es rückgängig gemacht wird](docs/system-changes.md), auf
   Englisch). Shell-Erweiterungen anderer Programme laufen in einem separaten Prozess, sodass eine
@@ -79,23 +80,30 @@ Wenn Arke Ihnen nützt, hilft ein ⭐ auf GitHub anderen, es zu finden.
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/photos-dark.webp"><img src=".github/assets/photos.webp" alt="Scrollen durch die Ansicht „Fotos“, daneben die Monate und Jahre"></picture><br><b>Ansicht „Fotos“</b><br>Bilder in ihrem eigenen Seitenverhältnis, keines beschnitten, mit den Monaten und Jahren daneben.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/split-view-dark.webp"><img src=".github/assets/split-view.webp" alt="Eine in zwei Bereiche geteilte Registerkarte, links Details, rechts Symbole"></picture><br><b>Geteilte Ansicht</b><br>Zwei Bereiche in einer Registerkarte, die synchron navigieren oder ihren Inhalt vergleichen.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/split-view-dark.webp"><img src=".github/assets/split-view.webp" alt="Zwei Ordner nebeneinander, links Details, rechts Symbole"></picture><br><b>Geteilte Ansicht</b><br>Zwei Ordner nebeneinander, zum synchronen Navigieren oder zum Vergleichen. Sind die Registerkarten oben, hat jede Seite ihre eigenen.</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/quick-look-dark.webp"><img src=".github/assets/quick-look.webp" alt="Die Schnellansicht zeigt eine Markdown-Datei"></picture><br><b>Schnellansicht</b><br>Die Leertaste zeigt eine Vorschau von Bildern, Kamera-Rohdateien, PDF, Office, Markdown, Code, Archiven, Videos und Audio.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/context-menu-dark.webp"><img src=".github/assets/context-menu.webp" alt="Das Kontextmenü von Arke"></picture><br><b>Ein schnelles Kontextmenü</b><br>Arkes eigenes Menü, das vollständige Windows-Menü ist einen Klick entfernt.</td>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/themes-dark.webp"><img src=".github/assets/themes.webp" alt="Einstellungen für Design und Akzentfarbe, hell und dunkel"></picture><br><b>Ihre Farben</b><br>Helles, dunkles und dunkelgraues Design, Akzentfarben sowie eine Hintergrundtönung oder ein Hintergrundbild.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tags-dark.webp"><img src=".github/assets/tags.webp" alt="Der Mauszeiger auf einem Tag hebt die Dateien hervor, die es tragen"></picture><br><b>Tags</b><br>Beliebig viele an einer Datei oder einem Ordner, durch Ziehen oder über das Menü. Zeigen Sie auf ein Tag, um zu sehen, was es trägt, oder suchen Sie danach.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/search-dark.webp"><img src=".github/assets/search.webp" alt="Ergebnisse vom ganzen Computer während der Eingabe eines Namens"></picture><br><b>Suche</b><br>Schon während der Eingabe, in einem Ordner oder auf dem ganzen Computer, mit Filtern für Typ, Größe und Datum und auch in Dateien (<a href="docs/search.md">Suchsyntax</a>, auf Englisch).</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/shelf-dark.webp"><img src=".github/assets/shelf.webp" alt="Zwei Dateien werden aus der Ablage in den geöffneten Ordner kopiert"></picture><br><b>Ablage</b><br>Sammeln Sie Dateien aus verschiedenen Ordnern und legen Sie sie am Ziel auf einmal ab.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/workspaces-dark.webp"><img src=".github/assets/workspaces.webp" alt="Wechseln zwischen Arbeitsbereichen unten in der Seitenleiste"></picture><br><b>Arbeitsbereiche</b><br>Mehrere Registerkarten als ein Symbol. Ein Klick wechselt zur nächsten Gruppe.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/context-menu-dark.webp"><img src=".github/assets/context-menu.webp" alt="Das Kontextmenü von Arke"></picture><br><b>Ein schnelles Kontextmenü</b><br>In Ihrer Reihenfolge und mit Ihren eigenen Programmen und Skripten. Das vollständige Windows-Menü ist einen Klick entfernt.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/themes-dark.webp"><img src=".github/assets/themes.webp" alt="Einstellungen für Design und Akzentfarbe, hell und dunkel"></picture><br><b>Ihre Farben</b><br>Helles, dunkles, dunkelgraues und schwarzes Design, Akzentfarben sowie eine Hintergrundtönung oder ein Hintergrundbild.</td>
   </tr>
 </table>
 
-- **Suche**: schon während der Eingabe, in einem Ordner oder auf dem ganzen Computer, mit Filtern für
-  Typ, Größe und Datum und auch in Dateien ([Suchsyntax](docs/search.md), auf Englisch).
+- **Seitenleiste**: Favoriten in Gruppen und Ihre Registerkarten, dort oder am oberen Rand.
 - **Ansichten**: Details, Liste, Symbole, Spalten und Fotos. Jeder Ordner merkt sich Ansicht,
   Sortierung, Gruppierung und Spalten.
-- **Dateien**: Vorgänge, die sich einzeln anhalten lassen, Rückgängig und Wiederholen,
-  Stapelumbenennung und eine Ablage zum Sammeln von Dateien.
+- **Dateien**: Vorgänge, die sich einzeln anhalten lassen, Rückgängig und Wiederholen
+  und Stapelumbenennung.
 - **Orte**: Netzwerkfreigaben, die schnell fehlschlagen, wenn sie offline sind, und viele kleine
-  Dateien gleichzeitig annehmen, OneDrive-Status, Smartphones, SFTP und WebDAV (experimentell) sowie zip-, 7z-, tar- und RAR-Archive.
+  Dateien gleichzeitig annehmen, OneDrive-Status, Smartphones, SFTP, WebDAV und FTP (experimentell) sowie zip-, 7z-, tar- und RAR-Archive.
 - **Windows**: öffnet auf Wunsch Ordner statt des Datei-Explorers, und Skripte und Launcher können mit
   Arke zusammenarbeiten ([Integration](docs/integration.md), auf Englisch).
 - **Tastatur und Screenreader**: alles ist per Tastatur erreichbar, jede Tastenkombination lässt sich
@@ -160,7 +168,8 @@ scoop install arke/arke
 
 Arke prüft etwa einmal pro Stunde auf GitHub, ob es eine neue Version gibt, und installiert nur
 Dateien, die mit seinem eigenen Schlüssel signiert sind. Die exe-Dateien sind für Windows nicht
-codesigniert, daher fragt SmartScreen beim ersten Mal möglicherweise nach einer Bestätigung.
+codesigniert, daher fragt SmartScreen beim ersten Mal möglicherweise nach einer Bestätigung
+([Schritt für Schritt](https://arke.page/de/docs)).
 
 ### Linux-Vorschau
 
@@ -268,14 +277,20 @@ cargo nextest run --workspace  # tests
 [CONTRIBUTING.md](CONTRIBUTING.md) enthält die Konventionen und den Release-Prozess,
 [docs/architecture.md](docs/architecture.md) den Aufbau des Codes (beide auf Englisch).
 
-## Code-Signing-Richtlinie
+## Code-Signing-Richtlinie (Code signing policy)
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+Arke beantragt derzeit die Code-Signierung bei der SignPath Foundation. Die Releases sind noch nicht
+signiert.
+
+Nach der Zusage: Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
 [SignPath Foundation](https://signpath.org/) (kostenlose Code-Signierung von SignPath.io, Zertifikat
-ausgestellt von der SignPath Foundation). Commits, Review und Freigabe:
-[Koimsurai](https://github.com/Koimsurai). Signiert werden nur exe-Dateien, die der Release-Workflow
-dieses Repositorys auf GitHub Actions aus einem getaggten Commit baut, und jede Version wird vor dem
-Signieren von Hand freigegeben.
+ausgestellt von der SignPath Foundation).
+
+- Commits und Review: [Koimsurai](https://github.com/Koimsurai)
+- Freigabe: [Koimsurai](https://github.com/Koimsurai)
+
+Signiert werden dann nur exe-Dateien, die der Release-Workflow dieses Repositorys auf GitHub Actions
+aus einem getaggten Commit baut, und ich gebe jede Version vor dem Signieren von Hand frei.
 
 ## Datenschutz
 

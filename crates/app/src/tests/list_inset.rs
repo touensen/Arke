@@ -6,10 +6,11 @@
 //! them) start a little in from the sidebar, so a marquee started beside it starts in empty
 //! space, and a row's highlight stays inside the row so neighbouring highlights keep a gap.
 
+use super::kit::bounds as drawn;
 use super::*;
 use crate::settings::{Density, SettingsStore};
 use crate::theme;
-use gpui::{Bounds, Modifiers, MouseButton, Pixels, point, px};
+use gpui::{Modifiers, MouseButton, Pixels, point, px};
 
 /// Each density with the rows' left inset from the paper's edge and the highlight's inset at
 /// the top and bottom of its row.
@@ -24,11 +25,6 @@ fn set_density(cx: &mut VisualTestContext, density: Density) {
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.density = density, cx));
     });
     cx.run_until_parked();
-}
-
-fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} not drawn"))
 }
 
 fn near(a: Pixels, b: f32) -> bool {

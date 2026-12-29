@@ -9,8 +9,8 @@
 //! windows, opening it again from the command palette and Settings, and the What's new entry
 //! after an update.
 
-use gpui::Modifiers;
-
+use super::click_drawn as click;
+use super::kit::{change, press};
 use super::*;
 use crate::build_info::Channel;
 use crate::onboarding::Source;
@@ -42,25 +42,6 @@ fn first_run(cx: &mut VisualTestContext) {
         });
     });
     cx.run_until_parked();
-}
-
-fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut Settings)) {
-    cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx)));
-    cx.run_until_parked();
-}
-
-fn click(cx: &mut VisualTestContext, id: &'static str) {
-    let bounds = cx
-        .debug_bounds(id)
-        .unwrap_or_else(|| panic!("{id} should be drawn"));
-    cx.simulate_click(bounds.center(), Modifiers::none());
-    cx.run_until_parked();
-}
-
-/// Presses and releases `key`: GPUI presses a focused control on the release of Enter.
-fn press(cx: &mut VisualTestContext, key: &'static str) {
-    cx.simulate_keystrokes(key);
-    super::dialog_keys::release(cx, key);
 }
 
 /// The settings, which hold nothing the window records as it goes (its tabs, place and recent

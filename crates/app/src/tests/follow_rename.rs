@@ -255,5 +255,10 @@ fn every_rename_is_followed_by_tabs_and_favorites(cx: &mut TestAppContext) {
         );
         let given = settings.favorite_names.get(&crate::place_names::key(&now));
         assert_eq!(given.map(String::as_str), Some("Work"), "its name, {how}");
+        assert_eq!(
+            session_state(cx).recent.first(),
+            Some(&now),
+            "the folder visited last, {how}"
+        );
     }
 }

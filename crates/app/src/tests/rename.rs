@@ -470,14 +470,9 @@ fn slow_second_click_on_the_name_renames(cx: &mut TestAppContext) {
     });
     wait(cx);
     assert_eq!(renaming(cx), None, "double-click");
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while shell.opened.lock().is_empty() {
-        assert!(
-            Instant::now() < deadline,
-            "the double-click didn't open the file"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_shell("the double-click didn't open the file", || {
+        !shell.opened.lock().is_empty()
+    });
     assert_eq!(
         shell.opened.lock().as_slice(),
         [PathBuf::from(r"C:\r\a.txt")]

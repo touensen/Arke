@@ -10,7 +10,6 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, FocusHandle, Focusable, IntoElement, ObjectFit, Render,
     Window, WindowControlArea, div, img, prelude::*, px, svg,
 };
-use rust_i18n::t;
 
 use super::cards::button;
 use super::window::window_title;
@@ -323,6 +322,8 @@ impl Properties {
                     .id("props-titlebar")
                     .caption_area(WindowControlArea::Drag)
                     .flex_1()
+                    // Or a long name keeps its width and pushes the buttons out (#2993).
+                    .min_w_0()
                     .h_full()
                     .px(theme::s_16())
                     .flex()

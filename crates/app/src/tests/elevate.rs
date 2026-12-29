@@ -8,6 +8,7 @@
 //! and the copy engine run as administrator; the platform layer's own part is tested in
 //! `windows/fileops.rs`.
 
+use super::click_drawn as click;
 use super::*;
 use crate::explorer::Choice;
 use crate::explorer::ErrorAction;
@@ -24,14 +25,6 @@ fn last_job(cx: &mut VisualTestContext) -> (u64, JobState, Option<AdminAsk>) {
         let job = OpCenter::jobs(cx).last().expect("a job");
         (job.id, job.state.clone(), job.admin.clone())
     })
-}
-
-fn click(cx: &mut VisualTestContext, selector: &'static str) {
-    let at = cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is drawn"));
-    cx.simulate_click(at.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
 }
 
 /// A folder only administrators may change, with an item refused there (`locked.dll`) beside

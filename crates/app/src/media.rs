@@ -61,6 +61,7 @@ use arke_core::filetype::{
     sniffed_kind, wants_system_icon, wants_type_icon, wants_url_icon,
 };
 use arke_core::loader::Loader;
+use arke_core::recent::Recent;
 use arke_core::thumb_cache::{ThumbCache, ThumbKey};
 use arke_core::thumbs::{
     PICTURE_HEAD, SOURCE_SIZES, Thumbnail, decode_thumbnail, exif_preview_unscaled,
@@ -252,35 +253,39 @@ type FileVersion = (PathBuf, Option<SystemTime>, u64);
 /// Files found to have no thumbnail (design files, and types that have a thumbnail provider
 /// registered but made none for this file) this run: they get their type's icon instead, and
 /// aren't read again until they change.
-static NO_PREVIEW: LazyLock<Mutex<HashSet<FileVersion>>> = LazyLock::new(Mutex::default);
-/// Forgotten past this many, so a long session over many folders doesn't grow it for good.
-const NO_PREVIEW_MAX: usize = 4096;
+static NO_PREVIEW: LazyLock<Mutex<Files>> = LazyLock::new(|| Mutex::new(Files::new(FILES_KEPT)));
+/// The files looked at last, so a long session over many folders doesn't grow it for good.
+type Files = Recent<FileVersion, ()>;
+/// Files remembered in one [`Recent`]: many screens of them.
+const FILES_KEPT: usize = 2048;
 
 fn has_no_preview(path: &Path, entry: &Entry) -> bool {
-    NO_PREVIEW
-        .lock()
-        .contains(&(path.to_path_buf(), entry.modified, entry.size))
+    remembered(&NO_PREVIEW, path, entry)
 }
 
 fn remember_no_preview(key: &MediaKey) {
     remember(&mut NO_PREVIEW.lock(), key);
 }
 
-fn remember(files: &mut HashSet<FileVersion>, key: &MediaKey) {
-    if files.len() >= NO_PREVIEW_MAX {
-        files.clear();
-    }
-    files.insert((key.path.clone(), key.modified, key.size));
+fn remember(files: &mut Files, key: &MediaKey) {
+    files.insert((key.path.clone(), key.modified, key.size), ());
+}
+
+fn remembered(files: &Mutex<Files>, path: &Path, entry: &Entry) -> bool {
+    let mut files = files.lock();
+    // Nearly always empty: asked for every picture in every frame, so the path isn't copied then.
+    !files.is_empty()
+        && files
+            .get(&(path.to_path_buf(), entry.modified, entry.size))
+            .is_some()
 }
 
 /// Images and PDFs Arke couldn't make a thumbnail of this run: Windows is asked instead (#751),
 /// by the loader that waits for the thumbnail host, so the others' threads don't.
-static ASK_WINDOWS: LazyLock<Mutex<HashSet<FileVersion>>> = LazyLock::new(Mutex::default);
+static ASK_WINDOWS: LazyLock<Mutex<Files>> = LazyLock::new(|| Mutex::new(Files::new(FILES_KEPT)));
 
 fn asks_windows(path: &Path, entry: &Entry) -> bool {
-    let files = ASK_WINDOWS.lock();
-    // Nearly always empty: asked for every picture in every frame, so the path isn't copied then.
-    !files.is_empty() && files.contains(&(path.to_path_buf(), entry.modified, entry.size))
+    remembered(&ASK_WINDOWS, path, entry)
 }
 
 /// What a shortcut points at, when its picture may stand for the shortcut's (#1660): the target
@@ -368,8 +373,6 @@ fn read_link_target(
 /// A shortcut is read again, to see whether its target changed or came back, once its answer is
 /// this old and the shortcut is on screen. The old answer shows meanwhile.
 const SHORTCUT_RECHECK: Duration = Duration::from_secs(30);
-/// Shortcuts' answers kept; forgotten all at once past this many.
-const SHORTCUTS_MAX: usize = 4096;
 
 /// What the shortcut at `link` points at, if the picture of that stands for its own: a file, not a
 /// folder, not online-only, on a fixed disk of this computer. Only the `.lnk` is read first; the
@@ -948,7 +951,7 @@ pub(crate) struct MediaStore {
     shortcut_loader: Loader<FileVersion>,
     /// What each shortcut shown pointed at when it was read, and when; `None`: nothing whose
     /// picture may stand for its own.
-    shortcuts: HashMap<FileVersion, (Option<ShortcutTarget>, Instant)>,
+    shortcuts: Recent<FileVersion, (Option<ShortcutTarget>, Instant)>,
     /// The shortcuts on screen this frame that aren't answered yet (or are due to be read again),
     /// nearest first, and the same as a set; given to `shortcut_loader` as the frame ends.
     shortcut_asks: Vec<FileVersion>,
@@ -1243,12 +1246,15 @@ static FOLDER_PICTURES_LOGGED: arke_core::once::Seen = arke_core::once::Seen::ne
 
 /// The default apps' icons read this run, by extension and the size asked (#280), for the system
 /// icon loader alone: a badge evicted with the decoded pictures and wanted again is taken from
-/// here instead of asking Windows again. Forgotten past [`APP_ICONS_MAX`].
-#[derive(Default)]
-struct AppIcons(Mutex<HashMap<(String, u32), Option<Thumbnail>>>);
+/// here instead of asking Windows again.
+struct AppIcons(Mutex<Recent<(String, u32), Option<Thumbnail>>>);
 
-/// Badges [`AppIcons`] keeps: one per type and size seen, so a few hundred at most in practice.
-const APP_ICONS_MAX: usize = 512;
+impl Default for AppIcons {
+    /// One per type and size seen, so a few hundred at most in practice.
+    fn default() -> Self {
+        Self(Mutex::new(Recent::new(256)))
+    }
+}
 
 impl AppIcons {
     /// The icon for `ext` at `px`, read with `read` the first time.
@@ -1263,11 +1269,7 @@ impl AppIcons {
             return icon.clone();
         }
         let icon = read();
-        let mut icons = self.0.lock();
-        if icons.len() >= APP_ICONS_MAX {
-            icons.clear();
-        }
-        icons.insert(key, icon.clone());
+        self.0.lock().insert(key, icon.clone());
         icon
     }
 }
@@ -1915,7 +1917,7 @@ impl MediaStore {
             folder_pictures,
             devices,
             shortcut_loader,
-            shortcuts: HashMap::new(),
+            shortcuts: Recent::new(FILES_KEPT),
             shortcut_asks: Vec::new(),
             shortcut_asked: HashSet::new(),
             shortcuts_wanted: false,
@@ -2007,9 +2009,6 @@ impl MediaStore {
             }
             MediaEvent::Shortcut(version, target) => {
                 self.shortcut_loader.acknowledge(&version);
-                if self.shortcuts.len() >= SHORTCUTS_MAX {
-                    self.shortcuts.clear();
-                }
                 self.shortcuts.insert(version, (target, Instant::now()));
             }
             #[cfg(not(windows))]
@@ -2560,7 +2559,7 @@ impl MediaStore {
     /// [`Self::shown_key`] had it read: the one whose type's icon it shows.
     pub(crate) fn link_target(&self, path: &Path, entry: &Entry) -> Option<&Entry> {
         let version: FileVersion = (path.to_path_buf(), entry.modified, entry.size);
-        let (target, _) = self.shortcuts.get(&version)?;
+        let (target, _) = self.shortcuts.peek(&version)?;
         target.as_ref().map(|target| &target.entry)
     }
 

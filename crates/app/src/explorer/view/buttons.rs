@@ -5,8 +5,6 @@
 //! Buttons drawn with the pane's look that other views use too: the ghost icon buttons, the
 //! window's caption buttons and the bars' vertical divider.
 
-use rust_i18n::t;
-
 use gpui::{App, ClickEvent, SharedString, Window, WindowControlArea, div, prelude::*, px, svg};
 
 use super::super::toolbar::ToolbarStop as _;
@@ -153,6 +151,7 @@ pub(in crate::explorer) fn caption_group(window: &Window) -> gpui::Div {
     let button = |id: &'static str, icon: Icon, area: WindowControlArea, close: bool| {
         div()
             .id(id)
+            .debug_selector(move || id.to_owned())
             .a11y_button(match area {
                 WindowControlArea::Min => t!("window.minimize"),
                 WindowControlArea::Max if maximized => t!("window.restore"),
@@ -177,7 +176,13 @@ pub(in crate::explorer) fn caption_group(window: &Window) -> gpui::Div {
             .items_center()
             .justify_center()
             .rounded(theme::r_8())
-            .caption_area(area)
+            .map(|button| {
+                #[cfg(target_family = "wasm")]
+                let button = button.on_click(move |_, _, _| crate::web::caption(area));
+                #[cfg(not(target_family = "wasm"))]
+                let button = button.caption_area(area);
+                button
+            })
             .when(!close, |d| d.hover(|s| s.bg(theme::wash_strong())))
             .when(close, |d| d.hover(|s| s.bg(theme::danger())))
             .child(crate::caption::edge_hit(area, close, gap))

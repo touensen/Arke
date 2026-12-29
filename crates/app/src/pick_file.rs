@@ -23,15 +23,12 @@ pub(crate) fn pick_file<T: 'static>(
 ) {
     let shell = Arc::clone(shell);
     let owner = window_ref(window);
-    let (tx, rx) = flume::bounded(1);
-    crate::platform::spawn_thread("pick-file", move || {
-        let _ = tx.send(shell.pick_file(&request, owner));
-    });
-    cx.spawn(async move |this, cx| match rx.recv_async().await {
-        Ok(Ok(Some(path))) => {
+    let chosen = crate::ask::on_thread("pick-file", move || shell.pick_file(&request, owner));
+    cx.spawn(async move |this, cx| match chosen.await {
+        Some(Ok(Some(path))) => {
             let _ = this.update(cx, |this, cx| picked(this, path, cx));
         }
-        Ok(Err(err)) => log::warn!("file dialog failed: {err}"),
+        Some(Err(err)) => log::warn!("file dialog failed: {err}"),
         _ => {}
     })
     .detach();

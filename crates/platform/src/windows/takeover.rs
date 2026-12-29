@@ -88,7 +88,7 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY};
-use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
 use windows::Win32::System::Com::{
     CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
     CoInitializeEx, CoTaskMemFree, CoUninitialize, IConnectionPointContainer, IDispatch_Impl,
@@ -124,6 +124,9 @@ use windows::core::{GUID, Interface, Owned, PCWSTR, PWSTR, implement};
 use super::to_explorer::ItemId;
 use crate::error::PlatformError;
 use crate::takeover::OpenRequest;
+
+/// The class of File Explorer's windows.
+pub(super) const EXPLORER_CLASS: &str = "CabinetWClass";
 
 /// How long a new window may take to show its first folder before it is given up on.
 const VIEW_TIMEOUT: Duration = Duration::from_secs(3);
@@ -508,7 +511,34 @@ fn connect(registered: &Arc<AtomicBool>) -> Option<(IShellWindows, Option<Subscr
     Some((windows, subscription))
 }
 
-fn class_name(hwnd: HWND) -> String {
+/// The File Explorer windows in the shell's list, with their handles: one entry per tab.
+pub(super) fn explorer_windows(windows: &IShellWindows) -> Vec<(isize, IWebBrowser2)> {
+    let mut out = Vec::new();
+    // SAFETY: a valid interface pointer.
+    let count = unsafe { windows.Count() }.unwrap_or(0);
+    for ix in 0..count {
+        let index = VARIANT::from(ix);
+        // SAFETY: as above; the item is an owned COM object.
+        let Ok(item) = (unsafe { windows.Item(&index) }) else {
+            continue;
+        };
+        let Ok(browser) = item.cast::<IWebBrowser2>() else {
+            continue;
+        };
+        // SAFETY: a valid interface pointer.
+        let Ok(raw) = (unsafe { browser.HWND() }) else {
+            continue;
+        };
+        let hwnd = raw.0;
+        if class_name(HWND(hwnd as *mut _)) == EXPLORER_CLASS {
+            out.push((hwnd, browser));
+        }
+    }
+    out
+}
+
+/// The class of a window; empty for one that is gone.
+pub(super) fn class_name(hwnd: HWND) -> String {
     let mut buf = [0u16; 64];
     // SAFETY: buf is valid and writable for the call.
     let len = unsafe { GetClassNameW(hwnd, &mut buf) };
@@ -804,28 +834,7 @@ impl Watch {
 
     /// Explorer windows in the shell's list (one entry per tab).
     fn list(&self) -> Vec<(isize, IWebBrowser2)> {
-        let mut out = Vec::new();
-        // SAFETY: a valid interface pointer.
-        let count = unsafe { self.windows.Count() }.unwrap_or(0);
-        for ix in 0..count {
-            let index = VARIANT::from(ix);
-            // SAFETY: as above; the item is an owned COM object.
-            let Ok(item) = (unsafe { self.windows.Item(&index) }) else {
-                continue;
-            };
-            let Ok(browser) = item.cast::<IWebBrowser2>() else {
-                continue;
-            };
-            // SAFETY: a valid interface pointer.
-            let Ok(raw) = (unsafe { browser.HWND() }) else {
-                continue;
-            };
-            let hwnd = raw.0;
-            if class_name(HWND(hwnd as *mut _)) == "CabinetWClass" {
-                out.push((hwnd, browser));
-            }
-        }
-        out
+        explorer_windows(&self.windows)
     }
 
     /// After `WindowRegistered`: scans until the new window is in the list, or the time is up.
@@ -1475,7 +1484,7 @@ unsafe extern "system" fn on_window_created(
             return false;
         };
         // Only while a launcher's window is expected, so the class is read for no other window.
-        if early.expected.is_some() && class_name(hwnd) == "CabinetWClass" {
+        if early.expected.is_some() && class_name(hwnd) == EXPLORER_CLASS {
             early.note_created(hwnd.0 as isize);
         }
         !early.judged.contains(pid) && early.examine(hwnd, pid)
@@ -1968,7 +1977,7 @@ unsafe extern "system" fn on_folder_window_shown(
     if hwnd.0.is_null() || object != OBJID_WINDOW.0 || child != 0 {
         return;
     }
-    if class_name(hwnd) != "CabinetWClass" {
+    if class_name(hwnd) != EXPLORER_CLASS {
         return;
     }
     let now = Instant::now();
@@ -2684,6 +2693,41 @@ fn drive_not_seen(path: &Path, drive_type: impl FnOnce(u8) -> u32) -> bool {
         && matches!(drive_type(bytes[0]), 0 | 1)
 }
 
+/// Whether File Explorer is to open the folder `path`: it is on a program's own drive that Arke
+/// can't read ([`drive_not_seen`]), so opened here it would only say that access is denied. File
+/// Explorer's window on it isn't taken over then. Asked again for every folder, so Arke opens them
+/// once the program lets it in; any other folder costs one look at its drive's type. Background
+/// thread: the drive may take a while to refuse.
+pub fn only_explorer_reads(path: &Path) -> bool {
+    // SAFETY: takes nothing and reads the drive letters in use.
+    let letters = unsafe { GetLogicalDrives() };
+    let kept = kept_from_arke(path, letters, drive_type, |p| std::fs::read_dir(p).is_err());
+    if kept {
+        note_reveal(path, false);
+    }
+    kept
+}
+
+/// [`only_explorer_reads`] for the drive letters in use `letters` (bit 0 is `A:`). A letter no
+/// drive has is Arke's to report.
+fn kept_from_arke(
+    path: &Path,
+    letters: u32,
+    drive_type: impl FnOnce(u8) -> u32,
+    refused: impl FnOnce(&Path) -> bool,
+) -> bool {
+    let in_use = |letter: u8| {
+        letter.is_ascii_alphabetic() && letters & (1 << (letter.to_ascii_uppercase() - b'A')) != 0
+    };
+    drive_not_seen(path, drive_type)
+        && path
+            .as_os_str()
+            .as_encoded_bytes()
+            .first()
+            .is_some_and(|letter| in_use(*letter))
+        && refused(path)
+}
+
 /// `GetDriveTypeW` for the drive `letter`.
 fn drive_type(letter: u8) -> u32 {
     let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
@@ -3061,6 +3105,30 @@ mod tests {
         assert!(!drive_not_seen(Path::new(r"\\nas\share"), |_| -> u32 {
             panic!("no drive type for a share")
         }));
+    }
+
+    /// A folder on a program's own drive goes to File Explorer only while Arke is refused there.
+    #[test]
+    fn a_folder_arke_is_refused_on_an_unseen_drive_is_explorers() {
+        let m = 1 << 12;
+        let folder = Path::new(r"M:\Users\me\Desktop");
+        for kind in [0, 1] {
+            assert!(kept_from_arke(folder, m, |_| kind, |_| true), "{kind}");
+            assert!(
+                !kept_from_arke(folder, m, |_| kind, |_| false),
+                "{kind}: it reads"
+            );
+        }
+        assert!(
+            !kept_from_arke(folder, 0b100, |_| 1, |_| panic!("no such drive")),
+            "Arke says that the drive isn't there"
+        );
+        assert!(!kept_from_arke(
+            folder,
+            m,
+            |_| DRIVE_FIXED,
+            |_| panic!("an ordinary drive isn't read first")
+        ));
     }
 
     /// A process whose first window came while the state was in use is noted as left alone, and

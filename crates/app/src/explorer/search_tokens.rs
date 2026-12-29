@@ -18,7 +18,6 @@ use arke_core::index_query as iq;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Pixels, SharedString, Window, div, prelude::*, svg,
 };
-use rust_i18n::t;
 
 use super::Explorer;
 use super::top_bar::text_width;

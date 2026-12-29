@@ -22,7 +22,7 @@ pub(crate) fn plural_key(key: &str, count: usize) -> String {
 macro_rules! tn {
     ($key:literal, $count:expr $(, $name:ident = $value:expr)* $(,)?) => {{
         let count: usize = $count;
-        rust_i18n::t!(
+        t!(
             crate::plural::plural_key($key, count),
             count = arke_core::format::format_count(count)
             $(, $name = $value)*

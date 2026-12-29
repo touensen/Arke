@@ -14,6 +14,7 @@ use super::{
     MenuConfirm, MenuDismiss, MenuDown, MenuEnd, MenuEntry, MenuHome, MenuLeft, MenuRight, MenuUp,
 };
 use crate::explorer::Explorer;
+use crate::keynav::step_around;
 
 /// Hover delay before a submenu opens or switches, so moving diagonally into a submenu doesn't
 /// close it. The sort flyout's submenus wait as long (`explorer/sortopts.rs`).
@@ -135,8 +136,7 @@ impl Explorer {
             (false, Some(0), false) if on_top => icons
                 .map(|(ix, ax)| (ix, Some(ax)))
                 .or_else(|| rows.last().map(|&ix| (ix, None))),
-            (false, Some(p), true) => Some((rows[(p + 1) % rows.len()], None)),
-            (false, Some(p), false) => Some((rows[(p + rows.len() - 1) % rows.len()], None)),
+            (false, Some(p), _) => Some((rows[step_around(Some(p), rows.len(), forward)], None)),
             (false, None, true) => rows.first().map(|&ix| (ix, None)),
             (false, None, false) => rows.last().map(|&ix| (ix, None)),
         }

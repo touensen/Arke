@@ -5,7 +5,6 @@
 //! The parts of a row: the name as shown and its rename box, icons and thumbnails, the size,
 //! date and location cells, and the row's wash.
 
-use rust_i18n::t;
 use std::cell::Cell;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -25,7 +24,6 @@ use gpui::{
 use super::super::told_highlight;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::media::ItemPicture;
 use crate::shell::{KnownFolder, SystemIcon};
 use crate::text_input::TextInput;
 use crate::{system_look, theme};
@@ -71,7 +69,7 @@ pub(crate) fn shown_file_name(path: &Path, show_ext: bool) -> SharedString {
 /// target. It lies under the row's content and follows the row's hover and the drag over it
 /// through the row's `group`; `drop_ok` is the row's own answer to that drag (`None`: the row
 /// isn't a drop target).
-pub(in crate::explorer) fn row_wash(
+pub(crate) fn row_wash(
     ix: usize,
     group: &SharedString,
     is_selected: bool,
@@ -186,7 +184,7 @@ pub(in crate::explorer) fn name_cell(
         Some((input, problem)) => {
             let rename_box = div()
                 .debug_selector(|| "rename-box".to_owned())
-                // Tab and Shift+Tab here go to the next and previous item (`explorer/ops.rs`).
+                // Tab and Shift+Tab here go to the next and previous item (`explorer/ops/rename.rs`).
                 .key_context("RenameBox")
                 // Presses stay in the box: the row under it would take focus back to the list,
                 // which commits the rename, and a double-click would open the file (#69).
@@ -367,28 +365,6 @@ impl gpui::Element for OverItems {
         _cx: &mut App,
     ) {
     }
-}
-
-/// The picture of an item that is in no folder listed (the Recycle Bin's; a view of a folder or of
-/// search results draws by [`super::decor::Decoration`]): its thumbnail or own icon if available
-/// (thumbnails fill `image_size`), else the layered kind icon (`icon_size`), with the shortcut
-/// arrow of a symlink or junction.
-pub(crate) fn entry_visual(
-    entry: &Entry,
-    image: Option<ItemPicture>,
-    image_size: Pixels,
-    icon_size: Pixels,
-    scale: f32,
-) -> AnyElement {
-    let visual = match image {
-        Some(own) if own.own_icon => file_icon(own.image, image_size),
-        Some(own) => own_visual(own.image, image_size, icon_size, scale),
-        None => entry_icon(entry, icon_size),
-    };
-    if entry.is_link() {
-        return super::super::details::with_link_badge(visual, icon_size);
-    }
-    visual
 }
 
 /// The current user's known folders (Desktop, Downloads, ...) in or under a folder being listed,

@@ -6,21 +6,24 @@
 //! a terminal or Windows' "Open with", revealing in File Explorer.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use arke_core::archive_path::in_archive;
 use arke_core::path::{shown, shown_text};
 use arke_core::site::{Site, off_disk, site_of};
 use gpui::{Context, Window};
-use rust_i18n::t;
 
 use super::archive::is_archive;
+use super::side::RunBy;
 use super::{MenuCommand, open_with_list};
 use crate::explorer::ops::{
     CutFiles, DeleteFiles, DeletePermanently, NewFolder, PasteFiles, PasteShortcut, RenameFile,
 };
 use crate::explorer::preview::PreviewPane;
-use crate::explorer::{AppEvent, Explorer, ExplorerEvent, Refresh, ViewDetails, spawn_thread};
+use crate::explorer::{
+    AppEvent, ColumnList as _, Explorer, ExplorerEvent, Refresh, ViewDetails, spawn_thread,
+};
 use crate::settings::SettingsStore;
 use crate::shell::{PIN_TO_START_VERB, SHARE_VERB, Shell, ShellError};
 
@@ -78,9 +81,16 @@ impl Explorer {
             return;
         };
         self.give_back_keys(&menu, window, cx);
+        if let RunBy::Page(run) = &menu.run_by {
+            // Not now: the page may look at this list (`page_menu_open`).
+            let run = Rc::clone(run);
+            window.defer(cx, move |window, cx| run(command, window, cx));
+            cx.notify();
+            return;
+        }
         // The menu of a place outside the list: the window runs Arke's rows, as they aren't about
         // what is selected here, and Windows' run as below.
-        if menu.by_window && keep.is_none() {
+        if menu.run_by.is_outside() && keep.is_none() {
             match command {
                 // The user's own run the same everywhere.
                 C::Custom(key) => self.run_custom(key, &menu.targets, cx),
@@ -659,6 +669,8 @@ impl Explorer {
                     error = err
                 )
                 .into_owned())));
+            } else {
+                crate::explorer::packed::say_copies_stay_copies(&path, &tx);
             }
         });
     }

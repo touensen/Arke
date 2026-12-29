@@ -11,8 +11,6 @@
 
 use std::time::SystemTime;
 
-use rust_i18n::t;
-
 /// A day of the calendar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[expect(

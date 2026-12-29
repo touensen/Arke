@@ -18,7 +18,7 @@
 //! again with the next change, whenever everything is saved ([`save_all`]) and on quitting, which
 //! waits for it.
 //!
-//! The settings and the session (`settings.rs`, `session_state.rs`) have their own way of writing
+//! The settings and the session (`settings/file.rs`, `session_state.rs`) have their own way of writing
 //! and share the reading rules.
 
 use std::io;

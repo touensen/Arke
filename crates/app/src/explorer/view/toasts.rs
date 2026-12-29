@@ -5,7 +5,6 @@
 //! The pane's toasts: the notice ("Copied 3 items", with Undo or another action), progress of
 //! file operations and extraction, and errors, stacked in the paper's bottom-right.
 
-use rust_i18n::t;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,6 +17,7 @@ use super::super::{ErrorAction, Explorer};
 use super::Tone;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::keynav::step_around;
 use crate::op_center::{AdminAsk, AdminPhase, ToastDelays};
 use crate::theme;
 
@@ -429,7 +429,8 @@ impl Explorer {
                 let label = match a {
                     ErrorAction::Retry(_)
                     | ErrorAction::RetryOp(_)
-                    | ErrorAction::BrokenDrive(_) => t!("toast.retry"),
+                    | ErrorAction::BrokenDrive(_)
+                    | ErrorAction::UnlistedDisc(_) => t!("toast.retry"),
                     ErrorAction::Login(_) => t!("toast.login"),
                     ErrorAction::Unlock(_) => t!("toast.unlock"),
                     ErrorAction::OpenDefault(_) => t!("toast.open_default"),
@@ -592,11 +593,8 @@ impl Explorer {
         if count == 0 {
             return;
         }
-        let next = match buttons.iter().position(|b| b.is_focused(window)) {
-            Some(at) if forward => (at + 1) % count,
-            Some(at) => (at + count - 1) % count,
-            None => 0,
-        };
+        let now = buttons.iter().position(|b| b.is_focused(window));
+        let next = now.map_or(0, |at| step_around(Some(at), count, forward));
         window.focus(&buttons[next], cx);
         cx.notify();
     }

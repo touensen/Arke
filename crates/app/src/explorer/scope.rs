@@ -35,7 +35,6 @@ use gpui::{
     MouseButton, MouseDownEvent, Pixels, SharedString, Window, actions, anchored, deferred, div,
     prelude::*, svg,
 };
-use rust_i18n::t;
 
 use super::filters::PanelGeometry;
 use super::search_select::Fresh;
@@ -43,6 +42,7 @@ use super::{Explorer, ExplorerEvent};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::global_search::{Found, GlobalSearch};
+use crate::keynav::step_around;
 use crate::theme::{self, UiFont as _};
 use crate::workspace::TooltipBelowExt as _;
 
@@ -295,6 +295,8 @@ fn to_results(found: Found, generation: arke_core::service::Gen) -> SearchResult
         truncated: false,
         contents: false,
         read: 0,
+        unread: 0,
+        missing: 0,
         similar,
     }
 }
@@ -580,8 +582,13 @@ impl Explorer {
             let count = self.menu_choices(facet).len().max(1);
             self.panel.menu_keys = true;
             match mv {
-                Move::Up => self.panel.menu_cursor = (self.panel.menu_cursor + count - 1) % count,
-                Move::Down => self.panel.menu_cursor = (self.panel.menu_cursor + 1) % count,
+                Move::Up => {
+                    self.panel.menu_cursor =
+                        step_around(Some(self.panel.menu_cursor), count, false);
+                }
+                Move::Down => {
+                    self.panel.menu_cursor = step_around(Some(self.panel.menu_cursor), count, true);
+                }
                 Move::Home => self.panel.menu_cursor = 0,
                 Move::End => self.panel.menu_cursor = count - 1,
                 // Like a menu bar: the neighbouring filter's menu opens instead.

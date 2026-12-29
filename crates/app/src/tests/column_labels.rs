@@ -8,17 +8,11 @@
 
 use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, point, px, size};
 
+use super::kit::refresh as redraw;
 use super::tests_columns::{header_names, header_read};
 use super::*;
 use crate::prefs::Col;
 use crate::settings::SettingsStore;
-
-fn redraw(cx: &mut VisualTestContext) {
-    for _ in 0..3 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
-}
 
 /// A window on `C:\s` whose columns are app-wide (folder views off, so a header's drag saves the
 /// order every folder has), tall enough for all of Settings › Browsing, with a screen reader

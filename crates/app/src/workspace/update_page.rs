@@ -12,7 +12,6 @@ use gpui::{
     AnimationExt as _, AnyElement, App, ClickEvent, Context, SharedString, Window, div, prelude::*,
     svg,
 };
-use rust_i18n::t;
 
 use super::Workspace;
 use super::settings_panel::{

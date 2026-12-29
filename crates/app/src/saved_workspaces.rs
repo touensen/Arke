@@ -140,9 +140,9 @@ fn put_in_front(tabs: Vec<SessionTab>, into: &mut SavedWorkspace) {
 /// Why a name can't be used. Display is the localized message shown under the name field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum NameProblem {
-    #[error("{}", rust_i18n::t!("workspaces.name_empty"))]
+    #[error("{}", t!("workspaces.name_empty"))]
     Empty,
-    #[error("{}", rust_i18n::t!("workspaces.name_taken"))]
+    #[error("{}", t!("workspaces.name_taken"))]
     Taken,
 }
 

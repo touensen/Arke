@@ -15,7 +15,6 @@ use arke_core::archive::{self, ExtractProgress, ExtractSummary, archive_kind, fo
 use arke_core::archive_path::{ArchivePath, in_archive};
 use gpui::Context;
 use parking_lot::Mutex;
-use rust_i18n::t;
 
 use crate::explorer::extract_undo::ExtractUndo;
 use crate::explorer::packed::folder_on_disk;
@@ -857,7 +856,6 @@ mod compress_name_tests {
 #[cfg(test)]
 mod windows10_tests {
     use super::{archive, windows10_format};
-    use rust_i18n::t;
 
     /// #858: on Windows 10 a format it has no reader for is said as such, not as a maybe-damaged
     /// file; on Windows 11 the reader's own message stays, and other errors are left alone.

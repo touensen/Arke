@@ -11,7 +11,6 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use gpui::{RenderImage, SharedString};
-use rust_i18n::t;
 
 use super::access::own_access;
 use super::build::{
@@ -21,9 +20,12 @@ use super::build::{
 use super::open_with::open_with_submenu;
 use super::submenus::folded;
 use super::tags::{is_tags, tags_submenu};
-use super::{KEYED, MenuCommand, MenuEntry, MenuItem, action, decorate, item, lab, lab_with};
+use super::{
+    KEYED, Label, MenuCommand, MenuEntry, MenuItem, action, decorate, item, lab, lab_with,
+};
 use crate::assets::Icon;
 use crate::custom_commands::CustomCommand;
+use crate::menu_entries::{command_def, entry_def};
 use crate::menu_layout::{self, Place, Plan, Put, Slot, Submenu, Token};
 use crate::settings::Settings;
 use crate::shell::Access;
@@ -301,7 +303,8 @@ pub(crate) fn sample(kind: MenuKind, settings: &Settings) -> Vec<Shown> {
         {
             if let Some(at) = submenus.iter().position(|(of, _)| *of == key) {
                 row.inside = Some(submenus.swap_remove(at).1);
-            } else if key == "more_options" {
+            // There are no other programs on the web, so it has nothing to open.
+            } else if key == "more_options" && cfg!(not(target_family = "wasm")) {
                 row.inside = Some(std::mem::take(&mut others));
             }
         }
@@ -555,14 +558,41 @@ fn pin_button(key: &str, row: ShownRow, named: bool) -> ShownButton {
     }
 }
 
+/// The text of `command`'s row and its letter (`menu_entries.rs`).
+fn label_of(command: MenuCommand) -> Label {
+    let def = command_def(command);
+    let text = t!(def.label).into_owned();
+    match def.access {
+        Some(name) => lab(name, text),
+        None => text.into(),
+    }
+}
+
+/// The row of `command`, which shows its key where the menu's does (`menu_entries.rs`).
+fn row(command: MenuCommand) -> MenuEntry {
+    let shortcut = if command_def(command).keyed {
+        KEYED
+    } else {
+        None
+    };
+    item(label_of(command), shortcut, command)
+}
+
+/// "Open", whose key is always Enter.
+fn open_row() -> MenuEntry {
+    let command = MenuCommand::Open;
+    item(label_of(command), Some("Enter"), command)
+}
+
 /// The icon row as built.
 fn buttons(rename: bool) -> MenuEntry {
     use MenuCommand as C;
+    let button = |command, enabled| action(label_of(command), command, enabled);
     MenuEntry::Actions(vec![
-        action(lab("cut", t!("menu.cut")), C::Cut, true),
-        action(lab("copy", t!("menu.copy")), C::Copy, true),
-        action(lab("rename", t!("menu.rename")), C::Rename, rename),
-        action(lab("delete", t!("menu.delete")), C::Delete, true),
+        button(C::Cut, true),
+        button(C::Copy, true),
+        button(C::Rename, rename),
+        button(C::Delete, true),
     ])
 }
 
@@ -597,11 +627,7 @@ fn extract_rows() -> [MenuEntry; 2] {
             None,
             C::ExtractToFolder,
         ),
-        item(
-            lab("extract_here", t!("menu.extract_here")),
-            None,
-            C::ExtractHere,
-        ),
+        row(C::ExtractHere),
     ]
 }
 
@@ -614,16 +640,12 @@ fn moving_rows() -> [MenuEntry; 7] {
             None,
             C::Compress,
         ),
-        item(
-            lab("move_new", t!("menu.move_to_new_folder")),
-            None,
-            C::MoveToNewFolder,
-        ),
+        row(C::MoveToNewFolder),
         MenuEntry::Separator,
-        item(t!("menu.copy_to_other_pane"), KEYED, C::CopyToPeer),
-        item(t!("menu.move_to_other_pane"), KEYED, C::MoveToPeer),
-        item(t!("menu.extract_to_other_pane"), None, C::ExtractToPeer),
-        item(t!("menu.compress_to_other_pane"), None, C::CompressToPeer),
+        row(C::CopyToPeer),
+        row(C::MoveToPeer),
+        row(C::ExtractToPeer),
+        row(C::CompressToPeer),
     ]
 }
 
@@ -633,19 +655,11 @@ fn closing_rows(rows: &mut Vec<MenuEntry>, rename: bool) {
     use MenuCommand as C;
     rows.extend([
         tags_submenu(Vec::new(), true),
-        item(lab("shelf", t!("menu.add_to_shelf")), KEYED, C::AddToShelf),
-        item(lab("copy_path", t!("menu.copy_path")), None, C::CopyPath),
-        item(
-            lab("copy_rel", t!("menu.copy_relative_path")),
-            None,
-            C::CopyRelativePath,
-        ),
-        item(
-            lab("reveal", super::reveal_in_file_manager_label()),
-            None,
-            C::RevealInExplorer,
-        ),
-        item(lab("props", t!("menu.properties")), KEYED, C::Properties),
+        row(C::AddToShelf),
+        row(C::CopyPath),
+        row(C::CopyRelativePath),
+        row(C::RevealInExplorer),
+        row(C::Properties),
         MenuEntry::Separator,
         more_options(),
         MenuEntry::Separator,
@@ -657,58 +671,30 @@ fn closing_rows(rows: &mut Vec<MenuEntry>, rename: bool) {
 /// One file's menu (`search`: a search result's), every row it can have.
 fn file(search: bool) -> Vec<MenuEntry> {
     use MenuCommand as C;
-    let mut rows = vec![
-        item(lab("open", t!("menu.open")), Some("Enter"), C::Open),
-        item(t!("menu.open_as_folder"), None, C::OpenAsFolder),
-        MenuEntry::Separator,
-    ];
+    let mut rows = vec![open_row(), row(C::OpenAsFolder), MenuEntry::Separator];
     rows.extend(extract_rows());
     rows.extend([
         MenuEntry::Separator,
-        item(
-            lab("set_bg", t!("menu.set_background")),
-            None,
-            C::SetBackground,
-        ),
+        row(C::SetBackground),
         MenuEntry::Separator,
-        item(
-            lab("import", t!("menu.import_settings")),
-            None,
-            C::ImportSettings,
-        ),
+        row(C::ImportSettings),
         MenuEntry::Separator,
     ]);
     if search {
         rows.extend([
-            item(t!("menu.copy_to_other_pane"), KEYED, C::CopyToPeer),
-            item(t!("menu.move_to_other_pane"), KEYED, C::MoveToPeer),
+            row(C::CopyToPeer),
+            row(C::MoveToPeer),
             MenuEntry::Separator,
-            item(
-                lab("link", t!("menu.go_to_link_target")),
-                None,
-                C::GoToLinkTarget,
-            ),
-            item(t!("menu.open_file_location"), None, C::OpenHitLocation),
-            item(
-                t!("menu.open_file_location_new_tab"),
-                None,
-                C::OpenHitLocationInNewTab,
-            ),
+            row(C::GoToLinkTarget),
+            row(C::OpenHitLocation),
+            row(C::OpenHitLocationInNewTab),
         ]);
     } else {
         rows.extend(moving_rows());
         rows.extend([
             MenuEntry::Separator,
-            item(
-                lab("link", t!("menu.go_to_link_target")),
-                None,
-                C::GoToLinkTarget,
-            ),
-            item(
-                lab("file_location", t!("menu.open_file_location")),
-                None,
-                C::OpenFileLocation,
-            ),
+            row(C::GoToLinkTarget),
+            row(C::OpenFileLocation),
         ]);
     }
     rows.push(open_with_submenu(&[]));
@@ -721,49 +707,25 @@ fn file(search: bool) -> Vec<MenuEntry> {
 fn folder() -> Vec<MenuEntry> {
     use MenuCommand as C;
     let mut rows = vec![
-        item(lab("open", t!("menu.open")), Some("Enter"), C::Open),
-        item(
-            lab("open_tab", t!("menu.open_in_new_tab")),
-            KEYED,
-            C::OpenInNewTab,
-        ),
+        open_row(),
+        row(C::OpenInNewTab),
         MenuEntry::Separator,
-        item(
-            lab("new_folder", t!("menu.new_folder")),
-            None,
-            C::NewFolderIn,
-        ),
+        row(C::NewFolderIn),
         submenu("new", t!("menu.new"), Some(Icon::Plus), "new"),
-        item(
-            lab("search_folder", t!("menu.search_in_folder")),
-            None,
-            C::SearchInFolder,
-        ),
+        row(C::SearchInFolder),
         MenuEntry::Separator,
         item(pin_label(false), None, C::TogglePin),
-        item(t!("sidebar.search_network"), None, C::ToggleSearchNetwork),
-        item(
-            lab("terminal", t!("menu.open_terminal")),
-            None,
-            C::OpenTerminal,
-        ),
+        row(C::ToggleSearchNetwork),
+        row(C::OpenTerminal),
         MenuEntry::Separator,
     ];
     rows.extend(moving_rows());
     rows.extend([
         MenuEntry::Separator,
-        item(
-            lab("new_window", t!("menu.open_new_window")),
-            None,
-            C::OpenInNewWindow,
-        ),
-        item(t!("menu.open_in_split"), None, C::OpenInSplit),
-        item(t!("menu.paste"), None, C::PasteInto),
-        item(
-            lab("link", t!("menu.go_to_link_target")),
-            None,
-            C::GoToLinkTarget,
-        ),
+        row(C::OpenInNewWindow),
+        row(C::OpenInSplit),
+        row(C::PasteInto),
+        row(C::GoToLinkTarget),
     ]);
     closing_rows(&mut rows, true);
     rows
@@ -773,34 +735,19 @@ fn folder() -> Vec<MenuEntry> {
 fn several() -> Vec<MenuEntry> {
     use MenuCommand as C;
     let mut rows = vec![
-        item(lab("open", t!("menu.open")), Some("Enter"), C::Open),
-        item(
-            lab("open_tab", t!("menu.open_in_new_tab")),
-            KEYED,
-            C::OpenInNewTab,
-        ),
+        open_row(),
+        row(C::OpenInNewTab),
         MenuEntry::Separator,
         item(
             lab("extract_each", t!("menu.extract_each")),
             None,
             C::ExtractToFolder,
         ),
-        item(
-            lab("extract_here", t!("menu.extract_here")),
-            None,
-            C::ExtractHere,
-        ),
+        row(C::ExtractHere),
         MenuEntry::Separator,
     ];
     rows.extend(moving_rows());
-    rows.extend([
-        MenuEntry::Separator,
-        item(
-            lab("new_window", t!("menu.open_new_window")),
-            None,
-            C::OpenInNewWindow,
-        ),
-    ]);
+    rows.extend([MenuEntry::Separator, row(C::OpenInNewWindow)]);
     closing_rows(&mut rows, true);
     rows
 }
@@ -810,32 +757,24 @@ fn background() -> Vec<MenuEntry> {
     use MenuCommand as C;
     vec![
         submenu("new", t!("menu.new"), Some(Icon::Plus), "new"),
-        item(lab("paste", t!("menu.paste")), KEYED, C::Paste),
-        item(
-            lab("paste_shortcut", t!("menu.paste_shortcut")),
-            KEYED,
-            C::PasteShortcut,
-        ),
-        item(lab("undo", t!("menu.undo")), KEYED, C::Undo),
+        row(C::Paste),
+        row(C::PasteShortcut),
+        row(C::Undo),
         MenuEntry::Separator,
         submenu("view", t!("menu.view"), None, "view"),
         submenu("sort_by", t!("settings.sort_by"), Some(Icon::Sort), "view"),
-        item(lab("refresh", t!("menu.refresh")), KEYED, C::Refresh),
+        row(C::Refresh),
         MenuEntry::Separator,
-        item(lab("copy_path", t!("menu.copy_path")), None, C::CopyPath),
+        row(C::CopyPath),
         item(
             lab("open_explorer", super::open_in_file_manager_label()),
             None,
             C::RevealInExplorer,
         ),
-        item(
-            lab("terminal", t!("menu.open_terminal")),
-            None,
-            C::OpenTerminal,
-        ),
+        row(C::OpenTerminal),
         MenuEntry::Separator,
         item(pin_label(false), None, C::TogglePin),
-        item(lab("props", t!("menu.properties")), KEYED, C::Properties),
+        row(C::Properties),
         MenuEntry::Separator,
         more_options(),
     ]
@@ -846,63 +785,54 @@ fn background() -> Vec<MenuEntry> {
 fn side() -> Vec<MenuEntry> {
     use MenuCommand as C;
     vec![
-        item(
-            lab("open_tab", t!("menu.open_in_new_tab")),
-            None,
-            C::OpenInNewTab,
-        ),
-        item(
-            lab("new_window", t!("menu.open_new_window")),
-            None,
-            C::OpenInNewWindow,
-        ),
-        item(t!("menu.open_in_split"), None, C::OpenInSplit),
+        // A place's menu shows no key for it: that opens what is selected in the list.
+        item(label_of(C::OpenInNewTab), None, C::OpenInNewTab),
+        row(C::OpenInNewWindow),
+        row(C::OpenInSplit),
         MenuEntry::Separator,
         item(pin_label(false), None, C::TogglePin),
         // The window's own rows, each an entry of its own (`sidebar/menu.rs`, `place_entry`), in the
         // groups a place's menu has them: the favorites' rows, then a drive's or a network
         // place's, which the layout this menu starts from must have apart, as built.
-        side_row(t!("sidebar.move_to_list"), "move_place"),
+        side_row("move_place"),
         submenu(
             "move_group",
             t!("sidebar.move_to_group"),
             Some(Icon::Folder),
             "move_group",
         ),
-        side_row(t!("menu.rename"), "rename_place"),
-        side_row(t!("sidebar.hide_place"), "hide_place"),
+        side_row("rename_place"),
+        side_row("hide_place"),
         MenuEntry::Separator,
-        side_row(t!("sidebar.disconnect_drive"), "disconnect"),
-        side_row(t!("sidebar.eject"), "eject"),
-        side_row(t!("menu.format_drive"), "format"),
-        side_row(t!("menu.disk_cleanup"), "cleanup"),
-        item(t!("sidebar.search_network"), None, C::ToggleSearchNetwork),
-        side_row(t!("sidebar.forget_share"), "forget"),
-        side_row(t!("sidebar.require_secure"), "secure"),
+        side_row("disconnect"),
+        side_row("eject"),
+        side_row("format"),
+        side_row("cleanup"),
+        row(C::ToggleSearchNetwork),
+        side_row("forget"),
+        side_row("secure"),
         MenuEntry::Separator,
-        item(
-            lab("terminal", t!("menu.open_terminal")),
-            None,
-            C::OpenTerminal,
-        ),
+        row(C::OpenTerminal),
         item(
             lab("open_explorer", super::open_in_file_manager_label()),
             None,
             C::RevealInExplorer,
         ),
-        item(t!("menu.paste"), None, C::PasteInto),
-        item(lab("copy_path", t!("menu.copy_path")), None, C::CopyPath),
-        item(lab("props", t!("menu.properties")), KEYED, C::Properties),
+        row(C::PasteInto),
+        row(C::CopyPath),
+        row(C::Properties),
         more_options(),
         MenuEntry::Separator,
-        side_row(t!("menu.remove_recent"), "remove_recent"),
+        side_row("remove_recent"),
     ]
 }
 
-/// A row only a place's menu has, as the entry `key` (`MenuCommand::Side`). Which row of the
-/// menu it is doesn't matter here: Settings doesn't run it.
-fn side_row(label: Cow<'static, str>, key: &'static str) -> MenuEntry {
-    item(label, None, MenuCommand::Side(0, Some(key)))
+/// A row only a place's menu has, as the entry `key` (`MenuCommand::Side`), with the first of its
+/// names. Which row of the menu it is doesn't matter here: Settings doesn't run it.
+fn side_row(key: &'static str) -> MenuEntry {
+    let label = entry_def(key).map_or(key, |def| def.labels[0]);
+    let command = MenuCommand::Side(0, Some(key));
+    item(t!(label).into_owned(), None, command)
 }
 
 #[cfg(test)]
@@ -1082,8 +1012,8 @@ mod tests {
     }
 
     /// Every row of every menu is an entry of its own: a row that goes with the one before it
-    /// can't be dragged or turned off alone (#2240). A new command in a menu needs a key in
-    /// `pref_key` (and `menu_layout::ENTRIES`).
+    /// can't be dragged or turned off alone (#2240). A new command in a menu needs an entry in
+    /// `menu_entries.rs`.
     #[test]
     fn no_row_goes_with_the_one_before_it() {
         for kind in MenuKind::ALL {

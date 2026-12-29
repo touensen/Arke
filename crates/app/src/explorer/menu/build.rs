@@ -12,7 +12,6 @@ use arke_core::archive::{archive_kind, folder_name_for};
 use arke_core::path::shown_name;
 use arke_remote::mtp::Access;
 use gpui::{App, Context, MouseDownEvent, Pixels, Point, Window, point};
-use rust_i18n::t;
 
 use super::access::{Cues, add_rows, own_access};
 use super::archive::{is_archive, zip_stem_for_targets};
@@ -27,6 +26,7 @@ use crate::assets::Icon;
 use crate::explorer::drop_policy::{Choice, Offers, Transfer};
 use crate::explorer::enter::{as_folder, is_shortcut_file};
 use crate::explorer::{Explorer, PendingDrop, ViewMode};
+use crate::menu_entries::command_def;
 use crate::settings::SettingsStore;
 
 /// An early menu older than this isn't shown: the press was let go somewhere unheard of.
@@ -49,7 +49,7 @@ impl Explorer {
         }
         window.focus(&self.list_focus, cx);
         // This press decides what the menu is for; a pending point-to-select must not (#935).
-        self.press.hover_pick = None;
+        self.press.hover_pick.clear();
         if self.search.mode {
             self.search_right_press(ix);
         } else if let Some(view) = self.view()
@@ -78,7 +78,7 @@ impl Explorer {
         if self.renaming.is_some() || self.stop_sticking(cx) || self.model.is_none() {
             return;
         }
-        self.press.hover_pick = None;
+        self.press.hover_pick.clear();
         if !self.search.mode {
             self.selection.clear();
             self.drop_level_pick();
@@ -325,6 +325,10 @@ impl Explorer {
             net_search,
             new_list.as_ref(),
         );
+        #[cfg(target_family = "wasm")]
+        {
+            entries = without_programs(entries);
+        }
         if let Some(kept) = cloud {
             add_cloud_items(&mut entries, kept);
         }
@@ -1200,17 +1204,12 @@ impl Explorer {
             ),
             MenuEntry::Separator,
         ];
-        entries.extend(
-            Col::ALL
-                .into_iter()
-                .filter(|col| Col::MOVABLE.contains(col))
-                .map(|col| {
-                    MenuEntry::Item(MenuItem {
-                        checked: self.col_shown(col),
-                        ..action(col.label(), MenuCommand::ToggleColumn(col), true)
-                    })
-                }),
-        );
+        entries.extend(Col::ALL.into_iter().filter(|col| col.movable()).map(|col| {
+            MenuEntry::Item(MenuItem {
+                checked: self.col_shown(col),
+                ..action(col.label(), MenuCommand::ToggleColumn(col), true)
+            })
+        }));
         entries.push(MenuEntry::Separator);
         entries.push(item_if(
             self.col_order() != Col::MOVABLE,
@@ -1335,59 +1334,13 @@ impl Explorer {
     }
 }
 
-/// Which "Context menu" setting toggles this entry (`workspace/menuprefs.rs`). Basic entries have
+/// Which entry of Settings › Context menu turns this row off (`menu_entries.rs`). Basic entries have
 /// none and can't be hidden.
 const fn command_pref(command: MenuCommand) -> Option<&'static str> {
-    use MenuCommand as C;
-    match command {
-        C::OpenInNewTab => Some("new_tab"),
-        C::OpenInNewWindow => Some("new_window"),
-        C::TogglePin => Some("pin"),
-        C::ToggleSearchNetwork => Some("search_network"),
-        C::OpenAsFolder => Some("open_as_folder"),
-        C::OpenInSplit => Some("open_split"),
-        C::NewFolderIn => Some("new_folder"),
-        // The empty space's and a folder's are two actions built in other places, so two
-        // entries; Redo is the same row as Undo.
-        C::Paste => Some("paste"),
-        C::PasteInto => Some("paste_into"),
-        C::PasteShortcut => Some("paste_shortcut"),
-        C::Undo | C::Redo => Some("undo"),
-        // The rows only a place's menu has (`workspace/sidebar/menu.rs`).
-        C::Side(_, key) => key,
-        C::OpenTerminal => Some("terminal"),
-        C::ExtractToFolder | C::ExtractHere | C::ExtractAll => Some("extract"),
-        C::Compress => Some("archive"),
-        C::CopyToPeer | C::MoveToPeer | C::ExtractToPeer | C::CompressToPeer => Some("panes"),
-        C::GoToLinkTarget
-        | C::OpenFileLocation
-        | C::OpenHitLocation
-        | C::OpenHitLocationInNewTab => Some("target"),
-        C::OpenWith(_) | C::OpenWithType(_) | C::ChooseApp => Some("open_with"),
-        C::CopyPath => Some("copy_path"),
-        C::CopyRelativePath => Some("relative_path"),
-        C::SearchInFolder => Some("search_folder"),
-        C::RevealInExplorer => Some("reveal"),
-        C::Properties => Some("properties"),
-        C::SetBackground => Some("set_background"),
-        C::ImportSettings => Some("import_settings"),
-        C::ViewDetails
-        | C::ViewList
-        | C::ViewIcons
-        | C::ViewColumns
-        | C::ViewPhotos
-        | C::SortBy(_)
-        | C::SortDirection(_)
-        | C::FolderOrder(_)
-        | C::GroupOff
-        | C::GroupBy(_)
-        | C::FoldersOwnGroup
-        | C::Refresh => Some("view"),
-        C::KeepOnDevice | C::FreeUpSpace => Some("cloud"),
-        C::AddToShelf | C::TakeOffShelf => Some("shelf"),
-        C::MoveToNewFolder => Some("move_new_folder"),
-        C::Custom(key) => Some(key),
-        _ => None,
+    if command_def(command).core {
+        None
+    } else {
+        command_entry(command)
     }
 }
 
@@ -1419,12 +1372,10 @@ pub(super) fn order_slot(entry: &MenuEntry) -> crate::menu_layout::Slot {
 /// The layout's key of the row, or the icon row's button, of `command`.
 pub(super) const fn command_entry(command: MenuCommand) -> Option<&'static str> {
     match command {
-        MenuCommand::Open => Some("open"),
-        MenuCommand::Cut => Some("cut"),
-        MenuCommand::Copy => Some("copy"),
-        MenuCommand::Rename => Some("rename"),
-        MenuCommand::Delete => Some("delete"),
-        _ => command_pref(command),
+        // The rows only a place's menu has (`workspace/sidebar/menu.rs`).
+        MenuCommand::Side(_, key) => key,
+        MenuCommand::Custom(key) => Some(key),
+        _ => command_def(command).entry,
     }
 }
 
@@ -1491,32 +1442,7 @@ pub(super) fn buttons_as_rows(
 
 /// Commands that need a file on this PC (Windows shell, other apps, archives, search index).
 const fn local_only(command: &MenuCommand) -> bool {
-    use MenuCommand as C;
-    matches!(
-        command,
-        C::OpenTerminal
-            | C::Compress
-            | C::ExtractToFolder
-            | C::ExtractHere
-            | C::ExtractToPeer
-            | C::CompressToPeer
-            | C::SetBackground
-            | C::ImportSettings
-            | C::RevealInExplorer
-            | C::OpenInNewWindow
-            | C::Properties
-            | C::OpenWith(_)
-            | C::OpenWithType(_)
-            | C::Shell(_)
-            | C::KeepOnDevice
-            | C::FreeUpSpace
-            | C::ChooseApp
-            | C::NewShortcut
-            | C::PasteShortcut
-            | C::NewOfType(_)
-            | C::OpenFileLocation
-            | C::ToggleSearchNetwork
-    )
+    command_def(*command).local
 }
 
 /// The menu for items on a server: without local-only commands and "Show more options" (the
@@ -1527,26 +1453,12 @@ pub(crate) fn remote_menu(entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
 
 /// Commands that put something into the folder.
 const fn puts_in(command: &MenuCommand) -> bool {
-    use MenuCommand as C;
-    matches!(
-        command,
-        C::Paste
-            | C::PasteInto
-            | C::NewFolder
-            | C::NewTextFile
-            | C::NewFolderIn
-            | C::NewFileIn
-            | C::MoveToNewFolder
-    )
+    command_def(*command).puts_in
 }
 
 /// Commands that take items away from where they are.
 const fn takes_away(command: &MenuCommand) -> bool {
-    use MenuCommand as C;
-    matches!(
-        command,
-        C::Cut | C::Delete | C::DeleteForever | C::MoveToNewFolder | C::MoveToPeer
-    )
+    command_def(*command).takes_away
 }
 
 const fn renames(command: &MenuCommand) -> bool {
@@ -1587,23 +1499,7 @@ const fn not_in_archive(command: &MenuCommand) -> bool {
 
 /// What an archive that can't be changed doesn't have, either: the commands that would.
 const fn not_in_fixed_archive(command: &MenuCommand) -> bool {
-    use MenuCommand as C;
-    not_in_archive(command)
-        || matches!(
-            command,
-            C::Cut
-                | C::Paste
-                | C::PasteInto
-                | C::Rename
-                | C::Delete
-                | C::DeleteForever
-                | C::NewFolder
-                | C::NewTextFile
-                | C::NewFolderIn
-                | C::NewFileIn
-                | C::MoveToNewFolder
-                | C::MoveToPeer
-        )
+    not_in_archive(command) || puts_in(command) || takes_away(command) || renames(command)
 }
 
 /// The menu for items in an archive, which is `fixed` when it can't be changed: [`remote_menu`]
@@ -1689,6 +1585,28 @@ pub(super) fn as_set(
         .cloned()
         .collect();
     part_cloud_items(hide_entries(entries, &hidden))
+}
+
+/// `entries` without what needs other programs or windows: a page has neither.
+#[cfg(target_family = "wasm")]
+fn without_programs(mut entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
+    use MenuCommand as C;
+    entries.retain(|entry| match entry {
+        MenuEntry::Item(item) => !matches!(
+            item.command,
+            C::RevealInExplorer
+                | C::OpenTerminal
+                | C::OpenInNewWindow
+                | C::OpenWith(_)
+                | C::SetBackground
+                | C::ImportSettings
+                | C::ToggleSearchNetwork
+                | C::Properties
+        ),
+        MenuEntry::Submenu { shell, key, .. } => !shell && *key != Some("open_with"),
+        MenuEntry::Actions(_) | MenuEntry::Separator => true,
+    });
+    hide_entries(entries, &[])
 }
 
 /// Removes entries disabled in settings, in the user's submenus and the icon row too (one with

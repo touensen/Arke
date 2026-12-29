@@ -41,9 +41,10 @@ use std::sync::LazyLock;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
+use arke_core::path_set::PathSet;
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
-use crate::shell::{FileOp, Landing, OpProgress, SettledOp, Shell, Undo};
+use crate::shell::{FileOp, Landing, OpProgress, Placed, SettledOp, Shell, Undo};
 
 /// How often a waiting job checks for Cancel even without a wake-up.
 const POLL: Duration = Duration::from_millis(200);
@@ -78,8 +79,8 @@ impl Load {
 pub(crate) struct Claim {
     /// Physical drives it reads or writes ([`drive_keys`]).
     pub(crate) drives: Vec<String>,
-    /// Its items, as path keys ([`arke_core::path::key`]): sources, what it makes, what it removes.
-    pub(crate) paths: Vec<String>,
+    /// Its items: sources, what it makes, what it removes.
+    pub(crate) paths: PathSet,
     pub(crate) load: Load,
 }
 
@@ -90,16 +91,9 @@ impl Claim {
         paths: impl IntoIterator<Item = &'a Path>,
         load: Load,
     ) -> Self {
-        let mut keys: Vec<String> = Vec::new();
-        for path in paths {
-            let key = arke_core::path::key(path);
-            if !keys.contains(&key) {
-                keys.push(key);
-            }
-        }
         Self {
             drives,
-            paths: keys,
+            paths: paths.into_iter().collect(),
             load,
         }
     }
@@ -159,7 +153,7 @@ impl Claim {
     fn heavy_off_disk(mut self) -> Self {
         if self
             .paths
-            .iter()
+            .keys()
             .any(|p| arke_core::site::off_disk(Path::new(p)))
         {
             self.load = Load::Heavy;
@@ -171,12 +165,7 @@ impl Claim {
     /// item, or both are large transfers sharing a drive while `serialize` (the setting) is on and
     /// `other` holds its drives (a paused job doesn't).
     fn waits_for(&self, other: &Self, other_holds_drives: bool, serialize: bool) -> bool {
-        let overlap = |a: &String, b: &String| {
-            arke_core::path::key_within(a, b) || arke_core::path::key_within(b, a)
-        };
-        self.paths
-            .iter()
-            .any(|a| other.paths.iter().any(|b| overlap(a, b)))
+        self.paths.meets(&other.paths)
             || (serialize
                 && other_holds_drives
                 && self.load.heavy()
@@ -375,16 +364,16 @@ impl Turn<'_> {
                 None => Lands::Beside(key(&item.source), since),
             })
             .collect();
-        let renamed: Vec<String> = settled
+        let renamed: Vec<PathBuf> = settled
             .items
             .iter()
             .filter(|item| matches!(item.landing, Landing::Renamed(_)))
-            .filter_map(|item| Some(key(&item.target()?)))
+            .filter_map(Placed::target)
             .collect();
         let mut state = self.queue.state.lock();
         if let Some(me) = state.running.iter_mut().find(|r| r.ticket == self.ticket) {
             me.lands = lands;
-            me.claim.paths.extend(renamed);
+            me.claim.paths.extend(renamed.iter().map(PathBuf::as_path));
         }
         drop(state);
     }
@@ -543,18 +532,12 @@ impl Queue {
     /// (`\\nas`, `z:`): a copy, or a move to another volume, that isn't paused on its card. Deletes
     /// and renames are light and don't count.
     fn transfers_at(&self, place: &Path) -> bool {
-        let place = arke_core::path::key(place);
         self.state
             .lock()
             .running
             .iter()
             .filter(|r| !r.paused && r.claim.load.heavy())
-            .any(|r| {
-                r.claim
-                    .paths
-                    .iter()
-                    .any(|path| arke_core::path::key_within(path, &place))
-            })
+            .any(|r| r.claim.paths.any_within(place))
     }
 
     /// Whether the folder at `path`, made at `created` (`None`: not known, taken as just now), is
@@ -647,7 +630,7 @@ fn archive_queue() -> &'static Queue {
 pub(crate) fn enter_archive(tab: u64, progress: &OpProgress) -> Option<Turn<'static>> {
     let line = Claim {
         drives: vec![format!("archive:{tab}")],
-        paths: Vec::new(),
+        paths: PathSet::default(),
         load: Load::Heavy,
     };
     archive_queue().enter(line, true, progress, || false)
@@ -733,7 +716,6 @@ mod tests {
     #[test]
     #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn a_running_copy_fills_the_folders_it_makes() {
-        use crate::shell::Placed;
         let placed = |source: &str, folder: &str, landing: Landing| Placed {
             source: PathBuf::from(source),
             folder: PathBuf::from(folder),
@@ -942,10 +924,7 @@ mod tests {
         assert_eq!(claimed.load, Load::Sized);
         assert_eq!(
             claimed.paths,
-            [
-                arke_core::path::key(Path::new(r"C:\a\x.txt")),
-                arke_core::path::key(Path::new(r"C:\b\x.txt"))
-            ]
+            PathSet::from_iter([r"C:\a\x.txt", r"C:\b\x.txt"].map(Path::new))
         );
         let within = FileOp::Move {
             sources: vec![PathBuf::from(r"C:\a\x.txt")],

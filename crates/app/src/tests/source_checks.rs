@@ -68,6 +68,7 @@ fn ui_code_uses_theme_tokens() {
 ///    Developer-facing text (comments, logs, assertions, panic messages) and tests are exempt.
 /// 2. Every locale key used in code, tests in `tests/` included, exists in the yml for every
 ///    language.
+/// 3. Every key of the yml is one the source asks for ([`assert_every_text_is_used`]).
 #[test]
 #[expect(clippy::too_many_lines, reason = "checks every locale key in one pass")]
 fn ui_text_comes_from_locales() {
@@ -85,10 +86,17 @@ fn ui_text_comes_from_locales() {
     let mut hardcoded = Vec::new();
     let mut used: BTreeSet<String> = BTreeSet::new();
     let mut defined: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    // Every string of the source, and the code between them: a superset that can't lose step.
+    let mut named: BTreeSet<String> = BTreeSet::new();
 
     for krate in ["app", "core", "formats", "platform", "ui"] {
         let dir = crates.join(krate);
         for (name, path) in rust_sources(&dir.join("src")) {
+            // This file names keys to talk about them, not to show them.
+            if !(krate == "app" && name == "tests/source_checks.rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                named.extend(source.split('"').map(str::to_owned));
+            }
             if name == "tests.rs" {
                 continue;
             }
@@ -193,6 +201,49 @@ fn ui_text_comes_from_locales() {
     assert!(
         incomplete.is_empty(),
         "keys missing a language: {incomplete:?}"
+    );
+    assert_every_text_is_used(defined.keys(), &named);
+}
+
+/// Keys no string of the source spells out, each with why it stays.
+const KEYS_NOT_SPELLED_OUT: &[(&str, &str)] = &[
+    ("query.dm.today", "core's `date_word` builds it"),
+    ("query.dm.yesterday", "core's `date_word` builds it"),
+    ("query.dm.thisweek", "core's `date_word` builds it"),
+    ("query.dm.thismonth", "core's `date_word` builds it"),
+    ("query.dm.thisyear", "core's `date_word` builds it"),
+];
+
+/// Every key of the locale files is in `named`, is put together from what is, or is listed.
+fn assert_every_text_is_used<'a>(
+    defined: impl Iterator<Item = &'a String>,
+    named: &std::collections::BTreeSet<String>,
+) {
+    let commands: std::collections::BTreeSet<String> = crate::commands::COMMANDS
+        .iter()
+        .map(|command| format!("cmd.{}", command.id))
+        .collect();
+    let asked = |key: &str| {
+        named.contains(key)
+            || commands.contains(key)
+            // A menu row's access key goes by the row's name.
+            || key.strip_prefix("access.").is_some_and(|row| {
+                named.contains(row.strip_suffix("_linux").unwrap_or(row))
+            })
+            // `tn!` adds the form to the key it is given.
+            || key
+                .strip_suffix("_one")
+                .or_else(|| key.strip_suffix("_other"))
+                .is_some_and(|base| named.contains(base))
+            || KEYS_NOT_SPELLED_OUT.iter().any(|(listed, _)| *listed == key)
+    };
+    // `_trash`: the Linux wording of the key without it (`texts.rs`).
+    let unused: Vec<&String> = defined
+        .filter(|key| !asked(key) && !key.strip_suffix("_trash").is_some_and(asked))
+        .collect();
+    assert!(
+        unused.is_empty(),
+        "keys no source asks for: remove them from the locale files: {unused:?}"
     );
 }
 
@@ -795,6 +846,26 @@ fn every_file_drop_asks_the_drop_policy() {
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }
 
+/// The app asks for its texts with its own `t!` (`texts.rs`), which is in scope everywhere:
+/// `rust_i18n`'s writes the whole lookup out at each place, close to a megabyte in all.
+#[test]
+fn texts_come_from_the_apps_own_macro() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut problems = Vec::new();
+    for (name, path) in rust_sources(&app) {
+        if name == "texts.rs" || name == "tests/source_checks.rs" {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        for (no, line) in source.lines().enumerate() {
+            if line.contains("rust_i18n::t!") || line.contains("rust_i18n::t;") {
+                problems.push(format!("{name}:{}: {}", no + 1, line.trim()));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
 /// Every place in the app something can be let go on, by file: the drop handlers the file has of
 /// its own, the places it describes to the drop policy (`DropPlace`), and what they are. The
 /// first kind is only for drags that carry no files, which reorder something.
@@ -1101,7 +1172,7 @@ const SHARED_STATE: &[(&str, &str)] = &[
          redraws the window it is open in",
     ),
     (
-        "explorer/ops.rs NEXT_FLASH",
+        "explorer/ops/clipboard.rs NEXT_FLASH",
         "id counter for copy flashes; never drawn",
     ),
     (
@@ -1378,43 +1449,7 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "display preference: set only through its setter, which bumps prefs::Revision",
     ),
     (
-        "prefs.rs SHOW_ATTRIBUTES",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_CREATED",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_DIMENSIONS",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_LENGTH",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_BITRATE",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_EXTENSION",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_LINK_TARGET",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_MODIFIED",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_SIZE",
-        "display preference: set only in prefs::apply, which bumps prefs::Revision",
-    ),
-    (
-        "prefs.rs SHOW_TYPE",
+        "prefs.rs SHOWN",
         "display preference: set only in prefs::apply, which bumps prefs::Revision",
     ),
     (
@@ -1728,6 +1763,44 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "workspace/tabghost.rs SHOWN",
         "a tab drag; GPUI refreshes the window on every move of a drag",
     ),
+    // Arke in a browser
+    (
+        "platform/web/files.rs BINNED",
+        "what is in the bin and where it was; views list the bin, whose folder tells of changes",
+    ),
+    ("platform/web/files.rs NEXT", "id counter; never drawn"),
+    (
+        "platform/web/shell.rs CLIPBOARD",
+        "asked when something is pasted, like the clipboard of a system",
+    ),
+    (
+        "web.rs APP",
+        "the app itself, for the page's calls; set once",
+    ),
+    (
+        "web.rs ON_CAPTION",
+        "what the page does for the caption buttons; never drawn",
+    ),
+    ("web.rs FONTS", "given by the page before the first window"),
+    ("web.rs LOCALE", "given by the page before the first window"),
+    (
+        "web.rs UTC_OFFSET",
+        "given by the page before the first window",
+    ),
+    (
+        "web/page.rs MANY",
+        "the many files made for the page, which asks for them; never drawn",
+    ),
+    ("web/page.rs JOBS", "threads to start; never drawn"),
+    ("web/page.rs NEW_JOB", "wakes who waits for JOBS"),
+    (
+        "web/page.rs PARALLELISM",
+        "given by the page before the first window",
+    ),
+    (
+        "web/page.rs WORKER",
+        "whether this thread may wait; never drawn",
+    ),
 ];
 
 /// Every static in the app's code outside tests that can change at run time (interior
@@ -1821,7 +1894,7 @@ const NOT_DRAWN: &[(&str, &str)] = &[
          when it ends; nothing draws from it",
     ),
     (
-        "explorer/ops.rs CopyFlash",
+        "explorer/ops/clipboard.rs CopyFlash",
         "the rows to flash after a copy, read as the list draws; set with the notify that \
          redraws the pane and cleared by its own timer, which notifies too",
     ),
@@ -2288,6 +2361,9 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/explorer/preview.rs divider_drag_for_test", INSIDE),
     ("app/explorer/preview.rs preview_landed_for_test", OUTSIDE),
     ("app/explorer/preview/load.rs show_loading_for_test", INSIDE),
+    ("app/explorer/preview/markdown.rs pictures_for_test", INSIDE),
+    ("app/explorer/preview/markdown.rs rows_for_test", INSIDE),
+    ("app/explorer/preview/markdown.rs text_for_test", INSIDE),
     (
         "app/explorer/preview/pdf_pane.rs pane_pdf_pages_for_test",
         DRAWN,
@@ -2412,8 +2488,12 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         "app/workspace/whats_new_page.rs whats_new_for_test",
         REACHES,
     ),
-    // Stands in for a server that keeps no extended attributes (#2228).
-    ("platform/windows/fast_copy.rs refuse_eas_for_test", SETS_UP),
+    // Stands in for a server that keeps no extended attributes (#2228), and for a drive whose
+    // folders no other can be made like.
+    (
+        "platform/windows/fast_copy.rs refuse_extras_for_test",
+        SETS_UP,
+    ),
     // Stands in for security software that refuses Arke's own copy of a file.
     ("platform/windows/fast_copy.rs refuse_for_test", SETS_UP),
     // Stands in for a drive that refuses copy flags (Remote Desktop's redirected drives, #1804),
@@ -2540,6 +2620,7 @@ const ASKS_FOR_A_SERVER: &[(&str, usize, &str)] = &[
         1,
         "a server's connection stands in for a drive; an archive has its file's drive",
     ),
+    ("app/place_names.rs", 1, "the name of a saved server"),
     (
         "app/remote_shell.rs",
         1,
@@ -2570,11 +2651,6 @@ const ASKS_FOR_A_SERVER: &[(&str, usize, &str)] = &[
         "app/workspace/sidebar/menu.rs",
         2,
         "what can't be done on a phone or at a server's top; both ask in_archive as well",
-    ),
-    (
-        "app/workspace/sidebar/tree.rs",
-        1,
-        "the name of a saved server",
     ),
     (
         "core/remote.rs",
@@ -2680,6 +2756,10 @@ const HANDED_ON_UNASKED: &[(&str, &str)] = &[
         "add_network_location",
         "a share the user typed into the network dialog: a \\\\server\\share path, never a remote \
          one",
+    ),
+    (
+        "network_locations_to",
+        "only compared with where the system's own network locations lead",
     ),
     (
         "opens_as_folder",
@@ -2791,6 +2871,11 @@ const WINDOW_REFRESHES: &[(&str, usize, &str)] = &[
         "the hidden command for screenshot comparisons: drawing every window from nothing is \
          what it is for",
     ),
+    (
+        "web.rs",
+        1,
+        "the page asks for a frame, to copy the picture of its only window",
+    ),
 ];
 
 /// A view redraws when what it draws changes, not because every window was redrawn: outside test
@@ -2819,6 +2904,85 @@ fn window_refreshes_are_listed() {
                  draw it follow it (redraw::follow); if every window really must redraw, list it \
                  in WINDOW_REFRESHES with the reason"
             ));
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
+/// A file that has something, how often, and why.
+type Listed = (&'static str, usize, &'static str);
+
+/// What a list of items is made of, and the only files that may have each part, each with how
+/// often and why it isn't the list's own. The files' list (a folder, search results, the bin) has
+/// one of each: a list that is written apart misses every fix the other gets. A new one uses the
+/// list's; ask before adding a row here.
+const LIST_PARTS: &[(&str, &[Listed])] = &[
+    (
+        "uniform_list(",
+        &[
+            ("explorer/view/shells.rs", 1, "the list"),
+            (
+                "workspace/shelf_view/card.rs",
+                1,
+                "the Shelf's card, part of the sidebar and its keys; it selects as the list does",
+            ),
+            (
+                "explorer/conflict_dialog.rs",
+                1,
+                "a choice for each name, not items: nothing is selected or dragged",
+            ),
+            ("explorer/preview/pdf_pane.rs", 1, "a document's pages"),
+            ("net_dialog.rs", 1, "a dropdown's options"),
+            (
+                "workspace/settings_panel/rows.rs",
+                1,
+                "a dropdown's options",
+            ),
+        ],
+    ),
+    (
+        "marquee_box(",
+        &[("explorer/marquee/drawn.rs", 2, "the selection rectangle")],
+    ),
+    (
+        "CursorStyle::ResizeLeftRight",
+        &[("explorer/header.rs", 1, "the dividers between columns")],
+    ),
+    (
+        "BTreeSet<usize>",
+        &[(
+            "workspace/whats_new_page.rs",
+            1,
+            "which sections are open, not a selection",
+        )],
+    ),
+];
+
+/// Every list of items uses the parts of the one list: outside test code, each part is only where
+/// [`LIST_PARTS`] says, as often as it says.
+#[test]
+fn list_parts_are_shared() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut problems = Vec::new();
+    for (name, path) in rust_sources(&dir) {
+        if name == "tests.rs" || name.starts_with("tests/") || name.ends_with("/tests.rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let lines = non_test_lines(&source);
+        for (part, files) in LIST_PARTS {
+            let found = lines
+                .iter()
+                .filter(|(_, code, _)| code.contains(part))
+                .count();
+            let listed = files.iter().find(|(file, ..)| *file == name);
+            let listed = listed.map_or(0, |(_, count, _)| *count);
+            if found != listed {
+                problems.push(format!(
+                    "app/{name}: {part} {found} times, listed {listed}. A list of items uses the \
+                     file list's (docs/architecture.md, \"Lists of items\")"
+                ));
+            }
         }
     }
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));

@@ -22,7 +22,6 @@ use std::sync::Arc;
 use arke_core::NavKind;
 use arke_core::path::{PathMove, apply_move, path_move};
 use gpui::{App, ClickEvent, Context, Entity, Subscription, Task, Window, prelude::*};
-use rust_i18n::t;
 
 use super::Workspace;
 use super::sides::Spot;
@@ -267,17 +266,13 @@ impl Workspace {
         // A parent always exists; a subfolder of the same name may not, which is looked up off
         // the UI thread (it may be a slow network folder).
         let fs = Arc::clone(&self.services.fs);
-        let (tx, rx) = flume::bounded(1);
         let from = base.clone();
-        crate::explorer::spawn_thread("sync-browse", move || {
-            let target = match &step {
-                PathMove::Down(names) => find_subfolder(fs.as_ref(), &from, names),
-                PathMove::Up(_) => apply_move(&from, &step),
-            };
-            let _ = tx.send(target);
+        let target = crate::ask::on_thread("sync-browse", move || match &step {
+            PathMove::Down(names) => find_subfolder(fs.as_ref(), &from, names),
+            PathMove::Up(_) => apply_move(&from, &step),
         });
         cx.spawn(async move |_, cx| {
-            let Ok(Some(target)) = rx.recv_async().await else {
+            let Some(Some(target)) = target.await else {
                 return;
             };
             other.update(cx, |e, cx| {

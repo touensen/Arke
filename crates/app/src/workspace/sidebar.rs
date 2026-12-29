@@ -59,6 +59,7 @@ mod submenu;
 mod tabs;
 mod tiles;
 mod tree;
+mod tree_run;
 
 pub(super) use favorites::{favorite_label, home_favorites, recycle_menu};
 pub(super) use foot::{Place as DrawnAt, Shape, noting};
@@ -68,8 +69,8 @@ pub(super) use sections::{section_hidden, section_label, section_menu};
 pub(super) use submenu::{OpenPlaceMenu, SubMenu};
 pub(super) use tabs::tab_layout_button;
 pub(super) use tiles::TILE_LIFT;
-pub(super) use tree::in_this_pc;
-pub(super) use tree::place_default_name;
+pub(super) use tree::{in_network_section, in_this_pc, place_default_name};
+pub(super) use tree_run::Run;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SidebarAction {
@@ -288,7 +289,6 @@ pub(super) enum SidebarAction {
 /// The menu of a part's heading on Home, in the words the sidebar's headings use.
 pub(super) fn home_part_menu(part: crate::settings::HomePart) -> Vec<SidebarRow> {
     use crate::settings::HomePart;
-    use rust_i18n::t;
     let name = match part {
         HomePart::Favorites => t!("sidebar.favorites"),
         HomePart::Drives => t!("home.drives"),
@@ -453,7 +453,7 @@ impl TabRow {
         if !self.pinned {
             return self.tip.clone();
         }
-        let pinned = rust_i18n::t!("sidebar.tab_pinned");
+        let pinned = t!("sidebar.tab_pinned");
         Some(match &self.tip {
             Some(tip) => format!("{pinned}\n{tip}"),
             None => pinned.into_owned(),
@@ -584,6 +584,8 @@ pub(crate) struct Sidebar {
     /// The window's scale factor as of the last frame: what a favorite's icon is asked for at
     /// (#761). The active view's own is only set while it draws a list, which a page hides.
     pub(super) window_scale: std::cell::Cell<f32>,
+    /// The window's height as of the last frame: how many of a folder's rows can be in view.
+    window_height: std::cell::Cell<Pixels>,
     /// The current folder's row in the tree (under This PC or Network) as drawn last: the list it
     /// is in and its index there. A favorite's own row isn't one.
     pub(super) here_row: std::cell::Cell<Option<(Part, usize)>>,
@@ -690,6 +692,7 @@ impl Sidebar {
             reveal: std::cell::Cell::new(false),
             fav_here: std::cell::Cell::new(false),
             window_scale: std::cell::Cell::new(1.),
+            window_height: std::cell::Cell::default(),
             here_row: std::cell::Cell::new(None),
             snap_tiles: std::cell::Cell::new(false),
             tile_rows: std::cell::Cell::new(0),
@@ -789,11 +792,12 @@ impl Sidebar {
         scroll.set_offset(gpui::point(offset.x, y));
     }
 
-    /// The row under the cursor, if it is still drawn.
+    /// The row under the cursor, if it is still there.
     pub(super) fn cursor_row(&self) -> Option<NavRow> {
         let keys = &self.keys;
         let cursor = keys.cursor.borrow().clone()?;
-        keys.row(&cursor)
+        // Just moved to one that isn't drawn (`tree_run`), it is known all the same.
+        keys.row(&cursor).or_else(|| self.run_row(&cursor))
     }
 
     /// Linear progress of `cue` for the sidebar's drawing code, which has no `Window`: while it
@@ -971,11 +975,9 @@ pub(super) fn display_name(path: &Path) -> String {
 pub(super) fn location_name(loc: &arke_core::Location) -> String {
     match loc {
         arke_core::Location::Folder(path) => display_name(path),
-        arke_core::Location::Page(arke_core::NavPage::Home) => {
-            rust_i18n::t!("home.title").into_owned()
-        }
+        arke_core::Location::Page(arke_core::NavPage::Home) => t!("home.title").into_owned(),
         arke_core::Location::Page(arke_core::NavPage::RecycleBin) => {
-            rust_i18n::t!("recycle.title").into_owned()
+            t!("recycle.title").into_owned()
         }
     }
 }
@@ -1329,6 +1331,7 @@ impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::redraw::drawing(cx.entity_id());
         self.window_scale.set(window.scale_factor());
+        self.window_height.set(window.viewport_size().height);
         // Each is noted again where it is drawn, if it still is.
         for place in [
             &self.foot_here,

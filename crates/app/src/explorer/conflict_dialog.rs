@@ -34,7 +34,6 @@ use gpui::{
     SharedString, UniformListScrollHandle, Window, actions, anchored, deferred, div, point,
     prelude::*, px, uniform_list,
 };
-use rust_i18n::t;
 
 use super::Explorer;
 use super::conflicts::{Ask, Choice, Conflict, Side};

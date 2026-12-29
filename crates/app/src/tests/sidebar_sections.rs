@@ -9,42 +9,15 @@
 //! while the places are scrolled. Home, Favorites and This PC hide and come back from the
 //! sidebar's menus, and the vertical tabs get a scrollbar once they don't fit (#323).
 
-use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, point, px};
+use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, point, px};
 
+use super::kit::{
+    bounds, change, come_to_rest, current, drawn, in_w as p, refresh, right_click_at as right_click,
+};
+use super::side_menus::labels;
 use super::*;
-use crate::settings::{Settings, SettingsStore, SidebarSection};
+use crate::settings::{SettingsStore, SidebarSection};
 use crate::theme::Density;
-
-fn p(name: &str) -> PathBuf {
-    PathBuf::from(r"C:\w").join(name)
-}
-
-fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut Settings) + 'static) {
-    cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx)));
-    cx.run_until_parked();
-}
-
-fn current(cx: &mut VisualTestContext) -> Settings {
-    cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.clone())
-}
-
-fn refresh(cx: &mut VisualTestContext) {
-    for _ in 0..3 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
-}
-
-fn drawn(cx: &mut VisualTestContext, selector: &str) -> bool {
-    let id: &'static str = Box::leak(selector.to_owned().into_boxed_str());
-    cx.debug_bounds(id).is_some()
-}
-
-fn bounds(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
-    let id: &'static str = Box::leak(selector.to_owned().into_boxed_str());
-    cx.debug_bounds(id)
-        .unwrap_or_else(|| panic!("{selector} is drawn"))
-}
 
 fn click(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
     cx.simulate_event(MouseDownEvent {
@@ -675,40 +648,21 @@ fn the_tabs_unstack_by_themselves(cx: &mut TestAppContext) {
     refresh(cx);
     assert!(drawn(cx, "tab-stack"), "the favorites take the room");
 
-    // The frames asked for, until the window is at rest.
-    let rest = |cx: &mut VisualTestContext| {
-        let mut frames = 0;
-        while cx.update(gpui::Window::simulate_next_frame) > 0 {
-            frames += 1;
-            assert!(frames < 30, "the window comes to rest");
-        }
-    };
-    // Those the test's own drawing left over first.
-    rest(cx);
+    // The frames the test's own drawing left over first.
+    come_to_rest(cx);
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(|st| st.toggle_collapsed(SidebarSection::Favorites), cx);
         });
     });
-    rest(cx);
+    come_to_rest(cx);
     assert!(!drawn(cx, "tab-stack"));
     assert!(tab_shown(cx, 2));
-}
-
-fn right_click(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
-    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
-    cx.run_until_parked();
 }
 
 /// The open sidebar menu's rows, as drawn.
 fn menu(_ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
     side_menus::drawn(cx)
-}
-
-/// The open menu's rows, without the lines.
-fn labels(cx: &mut VisualTestContext) -> Option<Vec<String>> {
-    side_menus::labels(cx)
 }
 
 /// "Hide “…”" for the section whose name is the locale key `name`.

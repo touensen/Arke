@@ -21,6 +21,8 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
     outputs:
       channel: ${{ steps.version.outputs.channel }}
       number: ${{ steps.version.outputs.number }}
@@ -32,11 +34,12 @@ jobs:
       # Restore only: a cache saved under a tag can't be used by any later run.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: test
+          shared-key: test-job
           save-if: false # zizmor: ignore[cache-poisoning] restore only; caches are saved from main only
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-nextest
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11 # zizmor: ignore[cache-poisoning] nothing this job builds is published; it only runs the tests
       - name: tag matches the version
         id: version
         shell: bash
@@ -68,7 +71,7 @@ jobs:
           shared-key: release-${{ matrix.arch }}
           workspaces: ". -> target/dist"
           save-if: false # zizmor: ignore[cache-poisoning] restore only; caches are saved from main only
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-about
       - name: add ARM64 target
@@ -159,7 +162,7 @@ jobs:
           shared-key: release-linux-${{ matrix.arch }}
           workspaces: ". -> target/dist"
           save-if: false # zizmor: ignore[cache-poisoning] restore only; caches are saved from main only
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-about
       - name: tag matches the version

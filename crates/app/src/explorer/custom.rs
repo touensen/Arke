@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, Context, Window};
-use rust_i18n::t;
 
 use super::{AppEvent, Explorer, spawn_thread};
 use crate::custom_commands::{RunCustomCommand, find, not_started, problem};

@@ -17,7 +17,6 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, Window, anchored,
     canvas, deferred, div, img, point, prelude::*, px,
 };
-use rust_i18n::t;
 
 use super::super::AppEvent;
 use super::load::{gzip_summary, shows_pixel_size};
@@ -952,30 +951,9 @@ impl PreviewPane {
                     (!wrap).then_some(&self.previewer.look_hscrollbar),
                 );
             }
-            PreviewBody::Markdown(text, images) => {
-                let page = div()
-                    .id("preview-markdown")
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.previewer.look_scroll)
-                    .p(theme::s_24())
-                    .child(
-                        div()
-                            .w_full()
-                            // Zoomed text keeps as many words per line, up to the stage's width.
-                            .max_w(theme::read_w() * zoom)
-                            .px(theme::s_32())
-                            .py(theme::s_24())
-                            .map(theme::preview_sheet)
-                            .rounded(theme::r_12())
-                            .child(super::super::markdown_view::markdown_at(
-                                text, images, true, zoom, select,
-                            )),
-                    )
-                    .into_any_element();
+            PreviewBody::Markdown(view) => {
+                let scroll = &self.previewer.look_scroll;
+                let page = super::markdown_view::markdown(view, Some(zoom), scroll, select);
                 return Self::with_preview_scrollbar(
                     self.selectable(page, true, cx),
                     &self.previewer.look_scroll,

@@ -6,14 +6,10 @@
 //! its buttons gets the toast's whole width with the buttons on a line below, and a short notice
 //! keeps its buttons beside it on one line; a progress toast keeps its text on one line.
 
-use gpui::{Bounds, Pixels, px};
+use gpui::{Pixels, px};
 
+use super::kit::bounds;
 use super::*;
-
-fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} should be drawn"))
-}
 
 /// The error for an archive Arke can't read has two buttons, which used to share the message's
 /// row and leave it a narrow column clamped at four lines ("…WavPack, which Ar"). The buttons now

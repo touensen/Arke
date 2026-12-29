@@ -20,7 +20,6 @@ use arke_core::archive_path::{ArchivePath, holding_file, in_archive, is_archive_
 use arke_core::format::format_size_column;
 use arke_core::{Entry, EntryKind, Gen, tree};
 use gpui::Context;
-use rust_i18n::t;
 
 use super::{AppEvent, Explorer, spawn_thread};
 

@@ -112,6 +112,11 @@ pub(crate) const fn give_back_on_quit(
     _cx: &gpui::App,
 ) {
 }
+/// The installer left this program under another name (#3043): elsewhere it never does.
+#[cfg(not(windows))]
+pub(crate) const fn take_name_back() {}
+#[cfg(windows)]
+pub(crate) use super::windows::exe_follow::take_name_back;
 /// The program folders open in is gone for good (an update lost it, #2169): elsewhere nothing
 /// opens folders through a registered program to give back.
 #[cfg(not(windows))]

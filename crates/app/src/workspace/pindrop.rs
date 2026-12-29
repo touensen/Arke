@@ -26,7 +26,6 @@ use gpui::{
     AnyElement, App, Context, DragMoveEvent, ExternalPaths, Global, IntoElement, Pixels, Point,
     SharedString, Window, prelude::*, px,
 };
-use rust_i18n::t;
 
 use super::{DraggedTab, Workspace};
 use crate::explorer::drop_policy::{Highlight, Insert, Op, Source, Target, Zone};
@@ -300,13 +299,10 @@ pub(crate) fn check_folders(paths: Vec<PathBuf>, fs: Arc<dyn arke_core::Fs>, cx:
         paths: paths.clone(),
         items: None,
     });
-    let (tx, rx) = flume::bounded::<Vec<(PathBuf, bool)>>(1);
     let checked = paths.clone();
-    crate::explorer::spawn_thread("pin-hover-check", move || {
-        let _ = tx.send(with_kinds(&*fs, checked));
-    });
+    let kinds = crate::ask::on_thread("pin-hover-check", move || with_kinds(&*fs, checked));
     cx.spawn(async move |cx| {
-        if let Ok(items) = rx.recv_async().await {
+        if let Some(items) = kinds.await {
             cx.update(|cx| {
                 // Not the drag it was for any more: ended, or another one began.
                 let answered = {

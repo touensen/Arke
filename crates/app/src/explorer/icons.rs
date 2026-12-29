@@ -20,9 +20,9 @@ use gpui::{
     AnyElement, Context, DispatchPhase, HitboxBehavior, PinchEvent, Pixels, ScrollDelta,
     ScrollEvent, TouchPhase, Window, canvas, prelude::*, px,
 };
-use rust_i18n::t;
 
 use super::{Explorer, ViewIcons, ViewIconsExtraLarge, ViewIconsMedium, ViewIconsSmall, ViewMode};
+use crate::settings::Density;
 use crate::theme;
 
 /// Icon size of the Icons view: the edge of a tile's image area in logical pixels, a multiple of
@@ -226,6 +226,21 @@ impl IconSize {
         }
     }
 
+    /// [`Self::tile`] at `density`. Compact density draws the rows of tiles closer together, like
+    /// File Explorer's compact view (#438): the tile loses the room left under its two name lines
+    /// (they still fit).
+    pub(crate) fn tile_in(self, density: Density) -> theme::Tile {
+        let tile = self.tile();
+        if density == Density::Compact {
+            theme::Tile {
+                h: tile.h - theme::s_4(),
+                ..tile
+            }
+        } else {
+            tile
+        }
+    }
+
     /// Explorer's name for this size, when it is one of the four.
     const fn named(self) -> Option<Named> {
         match self.0 {
@@ -354,19 +369,9 @@ pub(crate) fn zoom(view: ViewMode, size: IconSize, steps: i32, list: bool) -> Op
 }
 
 impl Explorer {
-    /// The grid's tile metrics at the current icon size. Compact density draws the rows of tiles
-    /// closer together, like File Explorer's compact view (#438): the tile loses the room left
-    /// under its two name lines (they still fit).
+    /// The grid's tile metrics at the current icon size.
     pub(crate) fn tile(&self) -> theme::Tile {
-        let tile = self.icons.size.tile();
-        if self.display.density == crate::settings::Density::Compact {
-            theme::Tile {
-                h: tile.h - theme::s_4(),
-                ..tile
-            }
-        } else {
-            tile
-        }
+        self.icons.size.tile_in(self.display.density)
     }
 
     /// The user picked an icon size: show Icons at that size and remember it for this folder.
@@ -430,6 +435,36 @@ impl Explorer {
         self.pick_icon_size(self.icons.size, cx);
     }
 
+    /// Registers the view switching actions (Details, the icon sizes, Columns, the tree toggle).
+    pub(super) fn view_actions(
+        d: gpui::Stateful<gpui::Div>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        d.on_action(cx.listener(Self::unless_asking(Self::view_details)))
+            .on_action(cx.listener(Self::unless_asking(Self::view_icons)))
+            .on_action(cx.listener(Self::unless_asking(Self::view_icons_xl)))
+            .on_action(cx.listener(Self::unless_asking(Self::view_icons_medium)))
+            .on_action(cx.listener(Self::unless_asking(Self::view_icons_small)))
+            .on_action(cx.listener(Self::unless_asking(Self::toggle_tree)))
+            .on_action(cx.listener(Self::unless_asking(Self::view_columns)))
+            .on_action(cx.listener(Self::unless_asking(Self::view_photos)))
+            .on_action(cx.listener(Self::unless_asking(Self::view_list)))
+    }
+
+    /// Decode size for grid thumbnails at the current icon size and display scale.
+    pub(crate) fn thumbnail_px(&self) -> u32 {
+        arke_core::thumbs::source_size(f32::from(self.tile().image), self.measured.ui_scale)
+    }
+}
+
+/// A list whose items are drawn larger or smaller with Ctrl+wheel and a touchpad's pinch.
+pub(crate) trait ZoomList: Sized + 'static {
+    /// What is left over of a notch, or `None` where nothing zooms now: the list scrolls.
+    fn zoom_carry(&mut self) -> Option<&mut f32>;
+
+    /// Goes `steps` larger (smaller where negative), never by none.
+    fn zoom_by(&mut self, steps: i32, cx: &mut Context<Self>);
+
     /// Ctrl+wheel over the list. Returns whether the event was used (so the list doesn't scroll).
     fn on_zoom_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) -> bool {
         self.zoom_by_notches(wheel_notches(event.delta, lines_per_notch()), cx)
@@ -439,40 +474,23 @@ impl Explorer {
     /// wheel): its scale changes add up to the same notches as Ctrl+wheel. Returns whether the
     /// event was used.
     fn on_zoom_pinch(&mut self, event: &PinchEvent, cx: &mut Context<Self>) -> bool {
-        if event.phase == TouchPhase::Started {
+        if event.phase == TouchPhase::Started
+            && let Some(carry) = self.zoom_carry()
+        {
             // A gesture starts from nothing, whatever a wheel left over.
-            self.icons.wheel = 0.;
+            *carry = 0.;
         }
         self.zoom_by_notches(event.delta / PINCH_PER_STEP, cx)
     }
 
     /// Adds `notches` to what is carried over and steps the size by the whole ones.
     fn zoom_by_notches(&mut self, notches: f32, cx: &mut Context<Self>) -> bool {
-        // Quick Look covers the list and zooms its own preview. The column view doesn't zoom: the
-        // wheel scrolls it.
-        if self.quick_look.open
-            || (self.search.mode && !self.search_grid_active())
-            || self.view_mode == ViewMode::Columns
-        {
+        let Some(carry) = self.zoom_carry() else {
             return false;
-        }
-        let steps = take_steps(&mut self.icons.wheel, notches);
-        if steps == 0 {
-            return true;
-        }
-        match zoom(self.view_mode, self.icons.size, steps, true) {
-            Some(ZoomTarget::Icons(size)) => self.pick_icon_size(size, cx),
-            Some(ZoomTarget::Photos(size)) => self.pick_photo_size(size, cx),
-            Some(layout @ (ZoomTarget::Details | ZoomTarget::List)) => {
-                let mode = if layout == ZoomTarget::List {
-                    ViewMode::List
-                } else {
-                    ViewMode::Details
-                };
-                self.set_view_mode(mode, cx);
-                self.remember_folder_view(cx);
-            }
-            None => {}
+        };
+        let steps = take_steps(carry, notches);
+        if steps != 0 {
+            self.zoom_by(steps, cx);
         }
         true
     }
@@ -481,7 +499,7 @@ impl Explorer {
     /// Only where the list is in reach of the pointer: capture listeners hear the whole window,
     /// so a card over the list (Quick Look open on the other side of a split tab) has to be
     /// told apart by its hitbox, which blocks the one behind it (#1802).
-    pub(super) fn render_zoom_capture(cx: &mut Context<Self>) -> AnyElement {
+    fn render_zoom_capture(cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
@@ -520,26 +538,33 @@ impl Explorer {
         .size_full()
         .into_any_element()
     }
+}
 
-    /// Registers the view switching actions (Details, the icon sizes, Columns, the tree toggle).
-    pub(super) fn view_actions(
-        d: gpui::Stateful<gpui::Div>,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        d.on_action(cx.listener(Self::unless_asking(Self::view_details)))
-            .on_action(cx.listener(Self::unless_asking(Self::view_icons)))
-            .on_action(cx.listener(Self::unless_asking(Self::view_icons_xl)))
-            .on_action(cx.listener(Self::unless_asking(Self::view_icons_medium)))
-            .on_action(cx.listener(Self::unless_asking(Self::view_icons_small)))
-            .on_action(cx.listener(Self::unless_asking(Self::toggle_tree)))
-            .on_action(cx.listener(Self::unless_asking(Self::view_columns)))
-            .on_action(cx.listener(Self::unless_asking(Self::view_photos)))
-            .on_action(cx.listener(Self::unless_asking(Self::view_list)))
+impl ZoomList for Explorer {
+    /// Quick Look covers the list and zooms its own preview. The column view doesn't zoom: the
+    /// wheel scrolls it.
+    fn zoom_carry(&mut self) -> Option<&mut f32> {
+        let scrolls = self.quick_look.open
+            || (self.search.mode && !self.search_grid_active())
+            || self.view_mode == ViewMode::Columns;
+        (!scrolls).then_some(&mut self.icons.wheel)
     }
 
-    /// Decode size for grid thumbnails at the current icon size and display scale.
-    pub(crate) fn thumbnail_px(&self) -> u32 {
-        arke_core::thumbs::source_size(f32::from(self.tile().image), self.measured.ui_scale)
+    fn zoom_by(&mut self, steps: i32, cx: &mut Context<Self>) {
+        match zoom(self.view_mode, self.icons.size, steps, true) {
+            Some(ZoomTarget::Icons(size)) => self.pick_icon_size(size, cx),
+            Some(ZoomTarget::Photos(size)) => self.pick_photo_size(size, cx),
+            Some(layout @ (ZoomTarget::Details | ZoomTarget::List)) => {
+                let mode = if layout == ZoomTarget::List {
+                    ViewMode::List
+                } else {
+                    ViewMode::Details
+                };
+                self.set_view_mode(mode, cx);
+                self.remember_folder_view(cx);
+            }
+            None => {}
+        }
     }
 }
 

@@ -7,6 +7,7 @@
 
 use gpui::px;
 
+use super::kit::double_click_at as double_click;
 use super::*;
 use crate::explorer::{PreviewBody, VideoShown};
 use crate::video_host::Command;
@@ -360,25 +361,6 @@ fn a_ts_recording_plays_and_typescript_reads(cx: &mut TestAppContext) {
 
 fn fullscreen(cx: &mut VisualTestContext) -> bool {
     cx.update(|window, _| window.is_fullscreen())
-}
-
-/// A double click at `at`, as the platform reports one: a click, then a press and release that
-/// count two.
-fn double_click(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
-    cx.simulate_click(at, gpui::Modifiers::none());
-    cx.simulate_event(gpui::MouseDownEvent {
-        position: at,
-        button: gpui::MouseButton::Left,
-        click_count: 2,
-        ..Default::default()
-    });
-    cx.simulate_event(gpui::MouseUpEvent {
-        position: at,
-        button: gpui::MouseButton::Left,
-        click_count: 2,
-        ..Default::default()
-    });
-    cx.run_until_parked();
 }
 
 /// F makes the window fullscreen with only the picture in it; Esc leaves fullscreen first, and a

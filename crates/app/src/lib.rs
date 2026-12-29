@@ -59,8 +59,12 @@
         reason = "a failing test should stop right there"
     )
 )]
+// The files of a page get their dates (`web/page.rs`); the web build has a nightly toolchain.
+#![cfg_attr(target_family = "wasm", feature(fs_set_times))]
 
-// First, so the `tn!` macro is visible in every module below.
+// First, so the `t!` and `tn!` macros are visible in every module below.
+#[macro_use]
+mod texts;
 #[macro_use]
 mod plural;
 
@@ -74,6 +78,7 @@ mod api;
 mod api_host;
 mod app_windows;
 mod archive_password;
+mod ask;
 mod assets;
 mod bench;
 mod bench_index;
@@ -124,6 +129,7 @@ mod localized;
 mod low_memory;
 mod media;
 mod media_budget;
+mod menu_entries;
 mod menu_layout;
 mod menu_names;
 mod menu_order;
@@ -169,7 +175,6 @@ mod spring;
 mod startup_wait;
 mod system_look;
 mod tags;
-mod texts;
 #[cfg(windows)]
 mod thumb_host;
 mod touch_hold;
@@ -183,6 +188,8 @@ mod update_quiet;
 mod update_route;
 mod update_sig;
 mod video_host;
+#[cfg(target_family = "wasm")]
+pub mod web;
 mod whats_new;
 mod window_place;
 mod workspace;
@@ -462,7 +469,7 @@ fn app_main(mut args: Args) {
     if platform::sys::too_old_for_windows() {
         log::error!("this Windows is too old for Arke's windows");
         if !args.background && !args.embedding {
-            uninstall::message_box(&rust_i18n::t!("start.too_old"), false, true);
+            uninstall::message_box(&t!("start.too_old"), false, true);
         }
         crashlog::flush(Duration::from_millis(200));
         return;
@@ -603,6 +610,8 @@ fn app_main(mut args: Args) {
         .with_assets(Assets)
         .with_quit_mode(QuitMode::Explicit);
     app.run(move |cx: &mut App| {
+        #[cfg(target_family = "wasm")]
+        web::load_fonts(cx);
         if elevated && !resident {
             cx.set_global(explorer::AdminAlone);
         }
@@ -734,15 +743,18 @@ fn app_main(mut args: Args) {
         // A download that is waiting (from before Windows restarted) waits again; with
         // automatic updates on it goes in when Arke quits (`update_quiet.rs`).
         if bench.is_none() {
-            let (pending_tx, pending_rx) = flume::bounded(1);
-            explorer::spawn_thread("update-cleanup", move || {
+            let cleaned = ask::on_thread("update-cleanup", move || {
                 let pending = update::clean_up_old();
                 if pending.is_some() {
                     update_quiet::probe_install_folder();
                 }
-                let _ = pending_tx.send(pending);
+                pending
             });
             update_quiet::mark_resident(resident, background);
+            // After `follow_registration`, which watches where the program goes.
+            if resident {
+                platform::takeover::take_name_back();
+            }
             cx.on_app_quit(|cx| {
                 // Before the update goes in, which uses up why Arke quits.
                 platform::takeover::give_back_on_quit(update_quiet::quit_reason(), cx);
@@ -757,7 +769,7 @@ fn app_main(mut args: Args) {
                 cx.background_executor()
                     .timer(Duration::from_secs(15))
                     .await;
-                if let Ok(Some(file)) = pending_rx.recv_async().await {
+                if let Some(Some(file)) = cleaned.await {
                     cx.update(|cx| update_quiet::restore(file, cx));
                 }
                 // Hourly (`update::CHECK_EVERY_SECS` says why): nothing tells this PC that a

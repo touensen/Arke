@@ -1091,6 +1091,7 @@ fn entry_of(data: &WIN32_FIND_DATAW, text: &mut Vec<u8>) -> Option<Entry> {
         modified: ticks(data.ftLastWriteTime),
         created: ticks(data.ftCreationTime),
         changed: 0,
+        packed: false,
     }
     .entry(text)
 }
@@ -1108,6 +1109,9 @@ struct Listed<'a> {
     created: u64,
     /// 0 where it isn't told: by `FindFirstFileExW`, and by file systems that don't keep it.
     changed: u64,
+    /// Less is stored for it than `size` ([`Entry::packed`]). False from `FindFirstFileExW`,
+    /// which doesn't tell what is stored.
+    packed: bool,
 }
 
 impl Listed<'_> {
@@ -1139,21 +1143,21 @@ impl Listed<'_> {
             0
         };
         let time = crate::time::system_time_from_filetime;
-        Some(
-            Entry::new(
-                text_of(name, text),
-                kind,
-                size,
-                time(self.modified),
-                self.attributes,
-            )
-            .with_created(time(self.created))
-            .with_changed(if self.changed == 0 {
-                None
-            } else {
-                time(self.changed)
-            }),
+        let mut entry = Entry::new(
+            text_of(name, text),
+            kind,
+            size,
+            time(self.modified),
+            self.attributes,
         )
+        .with_created(time(self.created))
+        .with_changed(if self.changed == 0 {
+            None
+        } else {
+            time(self.changed)
+        });
+        entry.packed = self.packed && kind == EntryKind::File;
+        Some(entry)
     }
 }
 

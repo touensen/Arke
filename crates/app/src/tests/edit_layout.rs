@@ -16,50 +16,18 @@ use std::sync::Arc;
 
 use gpui::{Bounds, Modifiers, MouseButton, Pixels, point, px, size};
 
+use super::kit::{
+    bounds, change_and_settle as change, click_and_settle as click, current, drawn, settle,
+};
 use super::*;
 use crate::layout::{EditLayout, Item};
-use crate::settings::{
-    NavPlace, Settings, SettingsStore, SidebarSection, TabLayout, TabStripPlace,
-};
+use crate::settings::{NavPlace, SidebarSection, TabLayout, TabStripPlace};
 
 const HERE: &str = r"C:\w";
-
-fn settle(cx: &mut VisualTestContext) {
-    for _ in 0..4 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
-}
-
-fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut Settings) + 'static) {
-    cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx)));
-    settle(cx);
-}
-
-fn current(cx: &mut VisualTestContext) -> Settings {
-    cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.clone())
-}
-
-fn drawn(cx: &mut VisualTestContext, selector: &str) -> bool {
-    let id: &'static str = selector.to_owned().leak();
-    cx.debug_bounds(id).is_some()
-}
-
-fn bounds(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
-    let id: &'static str = selector.to_owned().leak();
-    cx.debug_bounds(id)
-        .unwrap_or_else(|| panic!("{selector} is drawn"))
-}
 
 /// Whether the editor's handle `piece` sits over the window's own `real` control.
 fn over(cx: &mut VisualTestContext, piece: &str, real: &str) -> bool {
     bounds(cx, piece).contains(&bounds(cx, real).center())
-}
-
-fn click(cx: &mut VisualTestContext, selector: &str) {
-    let at = bounds(cx, selector).center();
-    cx.simulate_click(at, Modifiers::none());
-    settle(cx);
 }
 
 /// Whether a screen reader was told `text` (a status line read as it changes).

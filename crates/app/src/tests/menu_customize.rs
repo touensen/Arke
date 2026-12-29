@@ -8,28 +8,10 @@
 
 use gpui::{Bounds, Modifiers, MouseButton, Pixels, point, px, size};
 
+pub(super) use super::kit::{bounds as drawn, change, refresh};
 use super::*;
-use crate::settings::{Settings, SettingsStore};
+use crate::settings::Settings;
 use crate::shell::ShellMenuEntry;
-
-pub(super) fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut Settings) + 'static) {
-    cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx)));
-    cx.run_until_parked();
-}
-
-pub(super) fn refresh(cx: &mut VisualTestContext) {
-    for _ in 0..3 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
-}
-
-/// Where the element with debug selector `selector` was drawn.
-pub(super) fn drawn(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
-    let selector: &'static str = selector.to_owned().leak();
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} drawn"))
-}
 
 /// Drags the element drawn at `from` to the middle of `to`, as the mouse does.
 pub(super) fn drag(cx: &mut VisualTestContext, from: Bounds<Pixels>, to: Bounds<Pixels>) {
@@ -396,6 +378,39 @@ fn rows_that_move_as_one_have_the_keyboard_once(cx: &mut TestAppContext) {
     assert!(settings(cx).menu_hidden.is_empty(), "shown again");
     assert!(cx.debug_bounds("menu-editor entry extract").is_some());
     assert!(settings(cx).menu_layout.is_empty(), "the order as built");
+}
+
+/// Rows that move as one follow the pointer together, whichever was taken, one under the other as
+/// they are in the menu; a row that moves alone is lifted alone.
+#[gpui::test]
+fn rows_that_move_as_one_are_lifted_together(cx: &mut TestAppContext) {
+    let cx = menu_order_page(cx);
+    let lifted = |cx: &mut VisualTestContext, from: Bounds<Pixels>| -> Vec<Bounds<Pixels>> {
+        cx.simulate_mouse_down(from.center(), MouseButton::Left, Modifiers::none());
+        let at = from.center() + point(px(8.), px(2.));
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+        refresh(cx);
+        let rows = [
+            "menu-editor lifted 0",
+            "menu-editor lifted 1",
+            "menu-editor lifted 2",
+            "menu-editor lifted 3",
+            "menu-editor lifted 4",
+        ];
+        let rows = rows.iter().map_while(|row| cx.debug_bounds(row)).collect();
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        refresh(cx);
+        rows
+    };
+    let first = drawn(cx, "menu-editor entry panes");
+    let last = first + point(px(0.), first.size.height * 3.);
+    for from in [first, last] {
+        let rows = lifted(cx, from);
+        assert_eq!(rows.len(), 4, "copy, move, extract and compress");
+        assert!(rows.iter().is_sorted_by(|a, b| a.bottom() <= b.top()));
+    }
+    let alone = drawn(cx, "menu-editor entry copy_path");
+    assert_eq!(lifted(cx, alone).len(), 1);
 }
 
 /// The first drag changes the one thing dragged: the menu's other rows stay in their order, with

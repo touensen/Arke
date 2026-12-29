@@ -10,7 +10,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Context};
-use rust_i18n::t;
 
 use super::{Explorer, NoticeAction};
 use crate::settings::{PinPlace, Settings, SettingsStore};

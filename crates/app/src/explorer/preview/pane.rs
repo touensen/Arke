@@ -22,7 +22,6 @@ use gpui::{
     AnyElement, Bounds, ClickEvent, Context, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels,
     Point, SharedString, Window, div, img, prelude::*, px,
 };
-use rust_i18n::t;
 
 use super::super::details::DateTexts;
 use super::super::sizes::Total;
@@ -1118,17 +1117,9 @@ impl PreviewPane {
                 .child(preview_icon(preview, crate::theme::scaled_px(64.)))
                 .child(div().text_center().child(gzip_summary(inner)))
                 .into_any_element(),
-            PreviewBody::Markdown(text, images) => div()
-                .id("preview-markdown")
-                .size_full()
-                .overflow_y_scroll()
-                .track_scroll(scroll)
-                .p(theme::s_12())
-                .map(theme::preview_sheet)
-                .child(super::super::markdown_view::markdown(
-                    text, images, false, select,
-                ))
-                .into_any_element(),
+            PreviewBody::Markdown(view) => {
+                super::markdown_view::markdown(view, None, scroll, select)
+            }
             PreviewBody::Folder { entries, total } => {
                 Self::folder_list(&preview.path, entries, *total, scroll, None)
             }
@@ -2212,7 +2203,6 @@ where
 
 #[cfg(test)]
 mod tests {
-    use rust_i18n::t;
 
     use super::detail_icon;
 

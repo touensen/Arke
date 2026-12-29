@@ -33,6 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      gpui: ${{ steps.diff.outputs.gpui }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,6 +53,9 @@ jobs:
           else
             echo code=false >> "$GITHUB_OUTPUT"
           fi
+          if [ "$EVENT" != pull_request ] || git diff --name-only "$BASE...$HEAD" | grep -qE '^(third_party/|tools/xtask/)'; then
+            echo gpui=true >> "$GITHUB_OUTPUT"
+          fi
 
   # Spelling covers the docs too, so it runs on every PR, docs-only ones included.
   typos:
@@ -61,7 +65,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: typos-cli
       - name: typos
@@ -83,7 +87,7 @@ jobs:
         with:
           shared-key: lint
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-shear
       # Before any cargo command: RUSTC_WRAPPER names it for the whole job (cargo shear runs
@@ -110,14 +114,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Only this job saves the cache; live-recycle restores it. Two jobs saving one key race, and
-      # the loser's build is lost (live-recycle, finishing first, used to win with a build of two
-      # packages, and this job rebuilt the rest every run).
+      # Only this job saves the cache, which release.yml's test job restores: two jobs saving one
+      # key race, and the loser's build is lost.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test-job
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-nextest
       # sccache keeps what rust-cache can't: rust-cache drops path dependencies before saving
@@ -125,6 +128,17 @@ jobs:
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - name: test
         run: cargo nextest run --locked --workspace --profile ci
+      # The other `#[ignore]` tests don't run here. These do: the fast Recycle Bin writes the
+      # undocumented `$I` records itself, so a Windows update that changes them must turn this red.
+      # Each test only recycles temp files it creates and purges them at the end; the benchmarks
+      # (`*_timing`) stay out. A step of this job, not a job: it runs what was just built. Also
+      # after a failed test, to tell about both.
+      - name: live recycle tests
+        if: ${{ !cancelled() }}
+        run: >
+          cargo nextest run --locked --workspace --profile ci --run-ignored only
+          --test-threads 1
+          -E "(test(/fast_recycle::tests::/) | test(/live_recycle::/)) & not test(/_timing$/)"
       - name: sccache stats
         if: always()
         run: sccache --show-stats
@@ -166,7 +180,7 @@ jobs:
           ARKE_UNPORTED: "1"
         run: >
           cargo clippy --locked --workspace --all-targets -- -D warnings
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-nextest
       # Tests written around Windows (drive letters, UNC paths, the registry) are ignored here
@@ -178,39 +192,38 @@ jobs:
           cargo nextest run --locked --profile ci -p arke-core -p arke-formats
           -p arke-platform -p arke-app -p arke-video -p arke-video-host -p arke-indexd
 
-  # The `#[ignore]` tests don't run in `test`. These do: the fast Recycle Bin writes the
-  # undocumented `$I` records itself, so a Windows update that changes them must turn this red.
-  # Each test only recycles temp files it creates and purges them at the end; the benchmarks
-  # (`*_timing`) stay out.
-  live-recycle:
-    name: live recycle bin
+  # The website shows Arke built for browsers and builds each release by itself, so what breaks
+  # that build has to show here, in the pull request that does it (web/README.md says what to do).
+  web:
+    name: web build
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: windows-latest
-    env:
-      RUSTC_WRAPPER: sccache
-      SCCACHE_GHA_ENABLED: "true"
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Restores test's cache and never saves it (see test). --workspace builds what test built,
-      # so nothing here is compiled twice; -E picks the tests.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: test-job
-          save-if: false
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+          shared-key: web
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: toolchain and changed crates
+        run: bash web/prepare.sh "$RUNNER_TEMP/crates"
+      - name: check
+        run: bash web/cargo.sh "$RUNNER_TEMP/crates" check -p arke-app --lib
+
+  # An edit to the copies of GPUI that no patch file records would be lost at the next upgrade.
+  gpui-patches:
+    name: gpui patches
+    needs: changes
+    if: needs.changes.outputs.gpui == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          tool: cargo-nextest
-      # sccache keeps what rust-cache can't: rust-cache drops path dependencies before saving
-      # (third_party's GPUI, cache-all-crates or not), so GPUI was rebuilt at opt-level 2 each run.
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-      - name: live recycle tests
-        run: >
-          cargo nextest run --locked --workspace --profile ci --run-ignored only
-          --test-threads 1
-          -E "(test(/fast_recycle::tests::/) | test(/live_recycle::/)) & not test(/_timing$/)"
+          persist-credentials: false
+      - name: check
+        run: cargo xtask gpui-patches check
 
   coverage:
     name: coverage
@@ -226,7 +239,7 @@ jobs:
         with:
           shared-key: coverage
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-nextest,cargo-llvm-cov
       # Baseline 72% lines (2026-11-11); raise the floor as tests grow
@@ -260,7 +273,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+      # Red once the exception in deny.toml is no longer needed. Goes with it.
+      - name: exceptions still needed
+        if: ${{ !cancelled() }}
+        run: bash .github/advisory-wait.sh RUSTSEC-2026-0724 zbus 6 accesskit_unix atspi-common
 
   # The workflows themselves: actionlint for mistakes, zizmor for security (template injection
   # from issue and PR text, cache poisoning, credentials left in checkouts). A finding that is safe
@@ -273,8 +290,8 @@ jobs:
         with:
           persist-credentials: false
       # actionlint isn't in taiki-e/install-action's list: the maintained wrapper action.
-      - uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7 # v2.2.0
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: zizmor
       - name: zizmor

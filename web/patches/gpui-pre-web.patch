@@ -1,0 +1,327 @@
+diff --git a/src/events.rs b/src/events.rs
+index bd1fbd0..b2c56ca 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -304,7 +304,9 @@ impl WebWindowInner {
+                 first_mouse: false,
+             }));
+ 
+-            this.ime_mirror.focus();
++            if !this.is_popup {
++                this.ime_mirror.focus();
++            }
+         })
+     }
+ 
+@@ -517,6 +519,9 @@ impl WebWindowInner {
+ 
+     /// Restarts DOM input without synchronously re-entering GPUI activation.
+     pub(crate) fn focus_ime_mirror(self: &Rc<Self>) {
++        if self.is_popup {
++            return;
++        }
+         self.suppress_focus_status_events.set(true);
+         if self.ime_mirror.is_focused() {
+             self.ime_mirror.blur();
+@@ -640,9 +645,17 @@ impl WebWindowInner {
+ 
+     fn register_wheel(self: &Rc<Self>) -> EventListenerHandle {
+         let this = Rc::clone(self);
++        // When Arke last scrolled something, and when the page last did.
++        let mut arke_at = f64::NEG_INFINITY;
++        let mut page_at = f64::NEG_INFINITY;
+         self.listen_non_passive("wheel", move |event: JsValue| {
+             let event: web_sys::WheelEvent = event.unchecked_into();
+-            event.prevent_default();
++            let now = event.time_stamp();
++            // The page is on the move: what comes under the pointer meanwhile doesn't stop it.
++            if !event.cancelable() || (!event.ctrl_key() && now - page_at < 180.) {
++                page_at = now;
++                return;
++            }
+ 
+             let mouse_event: &web_sys::MouseEvent = event.as_ref();
+             let position = mouse_position_in_element(mouse_event);
+@@ -663,13 +676,25 @@ impl WebWindowInner {
+                 current_state.modifiers = modifiers;
+             }
+ 
+-            this.dispatch_input(PlatformInput::Scroll(ScrollEvent {
++            gpui::take_scrolled();
++            let result = this.dispatch_input(PlatformInput::Scroll(ScrollEvent {
+                 position,
+                 delta,
+                 modifiers,
+                 touch_phase: TouchPhase::Moved,
+                 source: ScrollSource::Pointer,
+             }));
++            let used = gpui::take_scrolled()
++                || this.is_popup
++                || event.ctrl_key()
++                || result.is_some_and(|result| !result.propagate);
++            // At the end of a list the page waits for a new turn of the wheel.
++            if used || now - arke_at < 260. {
++                arke_at = now;
++                event.prevent_default();
++            } else {
++                page_at = now;
++            }
+         })
+     }
+ 
+diff --git a/src/ime_mirror.rs b/src/ime_mirror.rs
+index 5cb08b5..7aa335b 100644
+--- a/src/ime_mirror.rs
++++ b/src/ime_mirror.rs
+@@ -88,6 +88,7 @@ impl ImeMirror {
+         document: &web_sys::Document,
+         body: &web_sys::HtmlElement,
+         touch_input: bool,
++        take_focus: bool,
+     ) -> anyhow::Result<Self> {
+         // A textarea rather than an input: single-line inputs silently strip
+         // newlines from assigned values, which would make the mirror text
+@@ -108,9 +109,14 @@ impl ImeMirror {
+         // whose font is smaller than 16px; with page zoom disabled the user
+         // can never zoom back out, so keep the hidden IME input at 16px.
+         style.set_property("font-size", "16px").ok();
++        // The page finds it by this, and a screen reader says whose it is.
++        element.set_attribute("data-arke-keys", "").ok();
++        element.set_attribute("aria-label", "Arke").ok();
+         body.append_child(&element)
+             .map_err(|e| anyhow::anyhow!("Failed to append input to body: {e:?}"))?;
+-        Self::focus_element(&element);
++        if take_focus {
++            Self::focus_element(&element);
++        }
+         // The element must stay focused to receive hardware-key and IME
+         // events, but on touch-first devices a focused *editable* element
+         // invites the browser to summon the virtual keyboard on the next
+diff --git a/src/platform.rs b/src/platform.rs
+index b496aa4..b96ab81 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -155,7 +155,7 @@ impl WebPlatform {
+         Self::new_with_backend_and_font_fallback(
+             allow_multi_threading,
+             backend_preference,
+-            CanvasFontFallback::default(),
++            CanvasFontFallback::EmojiAndCjk,
+         )
+     }
+ 
+@@ -387,7 +387,33 @@ impl Platform for WebPlatform {
+     ) -> anyhow::Result<Box<dyn PlatformWindow>> {
+         match &params.kind {
+             WindowKind::Normal => {}
+-            WindowKind::AnchoredPopup(_) => return Err(PopupNotSupportedError.into()),
++            WindowKind::AnchoredPopup(_) => {
++                let context_ref = self.wgpu_context.borrow();
++                let context = context_ref
++                    .as_ref()
++                    .ok_or(WebWindowError::GraphicsInitializationPending)?;
++                // One WebGL context draws to one canvas.
++                if matches!(context.backend(), gpui_wgpu::WgpuBackend::Gl) {
++                    return Err(PopupNotSupportedError.into());
++                }
++                let canvas = WebWindow::prepare_popup_canvas(&self.browser_window, params.bounds.size)?;
++                let surface = context
++                    .instance
++                    .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
++                    .map_err(|error| anyhow::anyhow!("Failed to create a popup's surface: {error}"))?;
++                // Its own lifecycle and activity: the window it belongs to keeps both.
++                let window = WebWindow::new(
++                    handle,
++                    params,
++                    context,
++                    canvas,
++                    surface,
++                    self.browser_window.clone(),
++                    Rc::new(Cell::new(WebWindowLifecycle::Open)),
++                    Rc::new(RefCell::new(None)),
++                )?;
++                return Ok(Box::new(window));
++            }
+             WindowKind::PopUp => {
+                 return Err(WebWindowError::UnsupportedWindowKind("popup windows").into());
+             }
+diff --git a/src/viewport.rs b/src/viewport.rs
+index e8a75c8..008ab40 100644
+--- a/src/viewport.rs
++++ b/src/viewport.rs
+@@ -46,6 +46,22 @@ impl WebViewport {
+         canvas: &web_sys::HtmlCanvasElement,
+     ) -> anyhow::Result<bool> {
+         let canvas_bounds = canvas.get_bounding_client_rect();
++        // As a part of a page the window stays whole when the page scrolls it out of sight.
++        if window
++            .document()
++            .is_some_and(|document| document.get_element_by_id("arke-window").is_some())
++        {
++            let whole = Bounds::new(
++                point(px(0.), px(0.)),
++                size(
++                    px(canvas_bounds.width() as f32),
++                    px(canvas_bounds.height() as f32),
++                ),
++            );
++            let changed = self.visible_bounds != whole;
++            self.visible_bounds = whole;
++            return Ok(changed);
++        }
+         let document = window
+             .document()
+             .ok_or_else(|| anyhow::anyhow!("Missing document"))?;
+diff --git a/src/window.rs b/src/window.rs
+index a5a46ea..3820028 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -52,6 +52,7 @@ pub(crate) struct WebWindowMutableState {
+ }
+ 
+ pub(crate) struct WebWindowInner {
++    pub(crate) is_popup: bool,
+     pub(crate) browser_window: web_sys::Window,
+     pub(crate) canvas: web_sys::HtmlCanvasElement,
+     pub(crate) ime_mirror: ImeMirror,
+@@ -133,17 +134,62 @@ impl WebWindow {
+             })?;
+         }
+ 
+-        let body = document
+-            .body()
+-            .ok_or_else(|| anyhow::anyhow!("No `body` found on document"))?;
+-        body.append_child(&canvas)
+-            .map_err(|error| anyhow::anyhow!("Failed to append canvas to body: {error:?}"))?;
++        // The page may have a place for the window; without one it fills the page.
++        let place: web_sys::Element = match document.get_element_by_id("arke-window") {
++            Some(place) => place,
++            None => document
++                .body()
++                .ok_or_else(|| anyhow::anyhow!("No `body` found on document"))?
++                .into(),
++        };
++        place
++            .append_child(&canvas)
++            .map_err(|error| anyhow::anyhow!("Failed to append canvas to the page: {error:?}"))?;
++        Ok(canvas)
++    }
++
++    /// A canvas above the page for a popup, hidden until whoever opened it places it. It never
++    /// takes the keyboard.
++    pub(crate) fn prepare_popup_canvas(
++        browser_window: &web_sys::Window,
++        size: Size<Pixels>,
++    ) -> anyhow::Result<web_sys::HtmlCanvasElement> {
++        thread_local! {
++            static NEXT: Cell<u32> = const { Cell::new(1) };
++        }
++        let canvas = Self::prepare_canvas(browser_window)?;
++        // Out of the window's place in the page, which may cut off what sticks out.
++        if let Some(body) = browser_window.document().and_then(|document| document.body()) {
++            body.append_child(&canvas)
++                .map_err(|error| anyhow::anyhow!("Failed to append a popup: {error:?}"))?;
++        }
++        let id = NEXT.with(|next| next.replace(next.get() + 1));
++        let failed = |error: JsValue| anyhow::anyhow!("Failed to set up a popup: {error:?}");
++        canvas.remove_attribute("tabindex").map_err(failed)?;
++        canvas
++            .set_attribute("data-popup", &id.to_string())
++            .map_err(failed)?;
++        canvas
++            .set_attribute("onmousedown", "event.preventDefault()")
++            .map_err(failed)?;
++        let style = canvas.style();
++        for (property, value) in [
++            ("position", "fixed".to_owned()),
++            ("left", "0".to_owned()),
++            ("top", "0".to_owned()),
++            ("z-index", "90".to_owned()),
++            ("visibility", "hidden".to_owned()),
++            ("width", format!("{}px", f32::from(size.width))),
++            ("height", format!("{}px", f32::from(size.height))),
++        ] {
++            style.set_property(property, &value).map_err(failed)?;
++        }
+         Ok(canvas)
+     }
+ 
+     pub(crate) fn new(
+         _handle: AnyWindowHandle,
+-        _params: WindowParams,
++        params: WindowParams,
+         context: &WgpuContext,
+         canvas: web_sys::HtmlCanvasElement,
+         surface: wgpu::Surface<'static>,
+@@ -151,6 +197,7 @@ impl WebWindow {
+         lifecycle: Rc<Cell<WebWindowLifecycle>>,
+         active_window: Rc<RefCell<Option<AnyWindowHandle>>>,
+     ) -> anyhow::Result<Self> {
++        let is_popup = matches!(params.kind, gpui::WindowKind::AnchoredPopup(_));
+         let document = browser_window
+             .document()
+             .ok_or_else(|| anyhow::anyhow!("No `document` found on window"))?;
+@@ -165,7 +212,8 @@ impl WebWindow {
+                 width: DevicePixels(0),
+                 height: DevicePixels(0),
+             },
+-            transparent: false,
++            // What is behind the window in the page shows through where Arke draws nothing.
++            transparent: true,
+             preferred_present_mode: None,
+         };
+         let renderer = WgpuRenderer::new_from_surface(context, surface, renderer_config)?;
+@@ -175,7 +223,7 @@ impl WebWindow {
+             .ok()
+             .flatten()
+             .is_some_and(|query| query.matches());
+-        let ime_mirror = ImeMirror::new(&document, &body, touch_input)?;
++        let ime_mirror = ImeMirror::new(&document, &body, touch_input, false)?;
+         let mut viewport = WebViewport::new(&document)?;
+         viewport.update(&browser_window, &canvas)?;
+ 
+@@ -205,6 +253,7 @@ impl WebWindow {
+         let is_mac = is_mac_platform(&browser_window);
+ 
+         let inner = Rc::new(WebWindowInner {
++            is_popup,
+             browser_window,
+             canvas,
+             ime_mirror,
+@@ -412,10 +461,15 @@ impl WebWindowInner {
+     }
+ 
+     pub(crate) fn notify_viewport_changed(&self) {
+-        self.with_callback(
+-            |callbacks| &mut callbacks.visual_viewport_changed,
+-            |callback| callback(),
+-        );
++        // The page scrolled or changed its size. Open menus belong to a place on the screen.
++        let has_popups = self
++            .browser_window
++            .document()
++            .and_then(|document| document.query_selector("canvas[data-popup]").ok().flatten())
++            .is_some();
++        if has_popups && !self.is_popup {
++            self.with_callback(|callbacks| &mut callbacks.moved, |callback| callback());
++        }
+     }
+ 
+     pub(crate) fn refresh_active_status(&self) {
+@@ -891,14 +945,12 @@ impl PlatformWindow for WebWindow {
+     }
+ 
+     fn background_appearance(&self) -> WindowBackgroundAppearance {
+-        WindowBackgroundAppearance::Opaque
++        WindowBackgroundAppearance::Transparent
+     }
+ 
+     fn set_title(&mut self, title: &str) {
++        // The page keeps its own.
+         self.inner.state.borrow_mut().title = title.to_owned();
+-        if let Some(document) = self.inner.browser_window.document() {
+-            document.set_title(title);
+-        }
+     }
+ 
+     fn set_background_appearance(&self, _background: WindowBackgroundAppearance) {}

@@ -22,6 +22,7 @@ use super::{
     ArchiveError, Dest, ExtractOptions, ExtractProgress, ExtractSummary, Written, ZipEntryInfo,
     ZipOutcome, cancelled, extract_zip_entry,
 };
+use crate::path::short_name_like;
 use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::io::{BufReader, Read, Seek};
@@ -84,14 +85,6 @@ fn clashes(entries: &[ZipEntryInfo]) -> bool {
         }
     }
     files.iter().any(|file| folders.contains(file))
-}
-
-/// Looks like an 8.3 short name (`REPORT~1.DOC`), which can be another long name's second name
-/// on the drive.
-fn short_name_like(name: &str) -> bool {
-    name.as_bytes()
-        .windows(2)
-        .any(|pair| pair[0] == b'~' && pair[1].is_ascii_digit())
 }
 
 /// State shared by the threads of one extraction.

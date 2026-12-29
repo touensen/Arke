@@ -13,7 +13,7 @@ Por ahora no acepto pull requests; se cierran automáticamente. Arke es un proye
 cada línea: entenderla, probarla en mi propio equipo y mantener el mismo nivel en todas partes. Revisar bien código ajeno me lleva más
 tiempo que escribirlo, y es difícil saber si quien lo envía entiende el código que envía. Pienso abrirlas alrededor de la 1.0.
 
-Lo que más ayuda es una incidencia: un error con los pasos para reproducirlo (**Configuración › Acerca de y actualizaciones ›
+Lo que más ayuda es una incidencia: un error con los pasos para reproducirlo (**Configuración › Acerca de Arke y actualizaciones ›
 Informar de un problema** rellena la versión y el registro reciente por usted) o una idea con lo que intenta hacer. Si encontró la
 causa en el código, indique dónde en la incidencia; muchas veces eso es la mayor parte del arreglo.
 

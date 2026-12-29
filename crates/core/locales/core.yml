@@ -871,7 +871,7 @@ io.internal:
   zh-TW: 內部錯誤（已記錄），請回報
   zh-CN: 内部错误（已记录），请反馈
   de: Interner Fehler (protokolliert); bitte melden
-  es: Error interno (registrado); infórmelo, por favor
+  es: Error interno (registrado); notifíquelo, por favor
   pt-BR: Erro interno (registrado); por favor, relate-o
   ja: 内部エラー（ログに記録済み）。報告してください
   ru: "Внутренняя ошибка (записана в журнал); сообщите о ней"
@@ -1376,7 +1376,7 @@ archive.missing_part:
   zh-TW: "這個分卷壓縮檔缺少一個部分：%{name}"
   zh-CN: "这个分卷压缩文件缺少一个部分：%{name}"
   de: "Ein Teil dieses mehrteiligen Archivs fehlt: %{name}"
-  es: "Falta una parte de este archivo dividido: %{name}"
+  es: "Falta una parte de este archivo comprimido dividido: %{name}"
   pt-BR: "Falta uma parte deste arquivo compactado dividido: %{name}"
   ja: "この分割アーカイブのパーツが見つかりません: %{name}"
   ru: "Не хватает части этого многотомного архива: %{name}"
@@ -1394,7 +1394,7 @@ archive.changed:
   zh-TW: "%{name} 在開啟之後被更動過。請重新整理後再試一次。"
   zh-CN: "%{name} 在打开之后被更改过。请刷新后重试。"
   de: "%{name} wurde nach dem Öffnen geändert. Aktualisieren Sie und versuchen Sie es erneut."
-  es: "%{name} ha cambiado después de abrirse. Actualiza e inténtalo de nuevo."
+  es: "%{name} ha cambiado después de abrirse. Actualice e inténtelo de nuevo."
   pt-BR: "%{name} foi alterado depois de ser aberto. Atualize e tente novamente."
   ja: "%{name} は開いた後に変更されました。最新の情報に更新してから、もう一度お試しください。"
   ru: "%{name} был изменен после открытия. Обновите и повторите попытку."
@@ -1502,7 +1502,7 @@ archive.fixed_format:
   zh-TW: 只有 zip 檔可以更動。這個壓縮檔裡的項目仍然可以複製出來。
   zh-CN: 只有 zip 文件可以更改。此压缩文件里的项目仍然可以复制出来。
   de: Nur ZIP-Dateien können geändert werden. Elemente lassen sich weiterhin aus diesem Archiv kopieren.
-  es: Solo se pueden modificar los archivos zip. Aun así, puedes copiar elementos desde este.
+  es: Solo se pueden modificar los archivos zip. Aun así, puede copiar elementos desde este.
   pt-BR: Somente arquivos zip podem ser alterados. Ainda é possível copiar itens deste arquivo.
   ja: 変更できるのは zip ファイルだけです。このアーカイブから項目をコピーすることはできます。
   ru: "Изменять можно только ZIP-файлы. Из этого архива элементы можно копировать."
@@ -1592,7 +1592,7 @@ archive.fixed_nested:
   zh-TW: 這個壓縮檔在另一個壓縮檔裡，所以無法更動。裡面的項目仍然可以複製出來。
   zh-CN: 此压缩文件在另一个压缩文件里，所以无法更改。里面的项目仍然可以复制出来。
   de: Dieses Archiv befindet sich in einem anderen und kann daher nicht geändert werden. Elemente lassen sich weiterhin daraus kopieren.
-  es: Este archivo está dentro de otro, por lo que no se puede modificar. Aun así, puedes copiar elementos desde él.
+  es: Este archivo comprimido está dentro de otro, por lo que no se puede modificar. Aun así, puede copiar elementos desde él.
   pt-BR: Este arquivo está dentro de outro, por isso não pode ser alterado. Ainda é possível copiar itens dele.
   ja: このアーカイブは別のアーカイブの中にあるため、変更できません。項目をコピーすることはできます。
   ru: "Этот архив находится внутри другого, поэтому его нельзя изменить. Элементы из него можно копировать."
@@ -1610,7 +1610,7 @@ archive.fixed_passwords:
   zh-TW: 這個 zip 檔裡的檔案用了不同的保護方式，所以無法加入檔案
   zh-CN: 此 zip 文件里的文件使用了不同的保护方式，所以无法添加文件
   de: Die Dateien in dieser ZIP-Datei sind unterschiedlich geschützt, daher kann nichts hinzugefügt werden
-  es: Los archivos de este zip están protegidos de distintas formas, por lo que no se puede añadir nada
+  es: Los archivos de este zip están protegidos de distintas formas, por lo que no se puede agregar nada
   pt-BR: Os arquivos deste zip estão protegidos de formas diferentes, por isso nada pode ser adicionado
   ja: この zip ファイル内のファイルは異なる方法で保護されているため、何も追加できません
   ru: "Файлы в этом ZIP-файле защищены разными способами, поэтому в него ничего нельзя добавить"
@@ -1793,7 +1793,7 @@ io.net_other_account:
   zh-TW: "已經用其他帳戶連到這台伺服器，請先中斷該連線"
   zh-CN: "已使用其他帐户连接到此服务器，请先断开该连接"
   de: Sie sind bereits mit einem anderen Konto mit diesem Server verbunden; trennen Sie diese Verbindung zuerst
-  es: Ya está conectado a este servidor con otra cuenta; desconéctela primero
+  es: Ya está conectado a este servidor con otra cuenta; desconéctese primero
   pt-BR: Você já está conectado a este servidor com outra conta; desconecte-a primeiro
   ja: このサーバーには既に別のアカウントで接続されています。先に切断してください
   ru: "Вы уже подключены к этому серверу под другой учетной записью; сначала отключитесь"

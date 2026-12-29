@@ -4,7 +4,8 @@
 
 //! What each drive's icon shows beyond its being a drive: a disk on a cable, a stick or a disc
 //! (#2421), the icon it was given in Windows (#1882), the lock of a BitLocker drive that is locked
-//! now (#623), and the cross of a mapped drive that isn't connected (#1972).
+//! now (#623), and the cross of a mapped drive that isn't connected (#1972) or whose server went
+//! away (#3029).
 //!
 //! The drive list never waits for any of it: it is asked here, on a thread of its own after the
 //! list is in ([`refresh`]), and only of the local drives, but for an icon set in the registry and
@@ -18,7 +19,6 @@ use std::sync::Arc;
 
 use gpui::{AnyElement, App, Pixels, RenderImage, Window, img, prelude::*};
 use parking_lot::RwLock;
-use rust_i18n::t;
 
 pub(crate) use crate::platform::drive_look::DriveLook;
 use crate::shell::{Place, PlaceKind, Shell};
@@ -35,7 +35,7 @@ struct Look {
     kind: DriveLook,
     own: Option<OwnIcon>,
     locked: bool,
-    /// A mapped drive Windows remembers but hasn't connected.
+    /// A mapped drive Windows remembers but hasn't connected, or one out of reach.
     unconnected: bool,
 }
 
@@ -130,23 +130,45 @@ pub(crate) fn own_icon(root: &Path, side: Pixels) -> Option<AnyElement> {
 
 /// Notes that `root` is locked (`true`) or not (`false`).
 pub(crate) fn set_locked(root: &Path, locked: bool, cx: &mut App) {
-    {
-        let mut looks = LOOKS.write();
-        match looks.iter_mut().find(|look| same_root(&look.root, root)) {
-            Some(look) if look.locked == locked => return,
-            Some(look) => look.locked = locked,
-            None if !locked => return,
-            None => looks.push(Look {
-                root: root.to_path_buf(),
-                kind: DriveLook::default(),
-                own: None,
-                locked,
-                unconnected: false,
-            }),
-        }
+    if note(root, locked, |look| &mut look.locked) {
+        crate::system_look::reread_drives(cx);
+        changed(cx);
     }
-    crate::system_look::reread_drives(cx);
-    changed(cx);
+}
+
+/// Notes that the mapped drive `root` is out of reach (`true`), or answered (`false`).
+pub(crate) fn set_unconnected(root: &Path, unconnected: bool, cx: &mut App) {
+    if note(root, unconnected, |look| &mut look.unconnected) {
+        log::info!("{}: within reach: {}", root.display(), !unconnected);
+        changed(cx);
+    }
+}
+
+/// The pane listed `path`: a mapped drive it is on is within reach again.
+pub(crate) fn answered(path: &Path, cx: &mut App) {
+    if let Some(root) = path.ancestors().last().filter(|root| is_unconnected(root)) {
+        set_unconnected(root, false, cx);
+    }
+}
+
+/// Notes `now` in the `field` of the drive at `root`; whether that changed anything.
+fn note(root: &Path, now: bool, field: fn(&mut Look) -> &mut bool) -> bool {
+    let mut looks = LOOKS.write();
+    if let Some(look) = looks.iter_mut().find(|look| same_root(&look.root, root)) {
+        return std::mem::replace(field(look), now) != now;
+    }
+    if now {
+        let mut look = Look {
+            root: root.to_path_buf(),
+            kind: DriveLook::default(),
+            own: None,
+            locked: false,
+            unconnected: false,
+        };
+        *field(&mut look) = true;
+        looks.push(look);
+    }
+    now
 }
 
 fn changed(cx: &mut App) {
@@ -226,7 +248,10 @@ fn read(shell: &dyn Shell, ask: Ask) -> Look {
         },
         own,
         locked: !ask.remote && !ask.ready && shell.is_drive_locked(&ask.root),
-        unconnected: ask.remote && shell.is_drive_unconnected(&ask.root),
+        // One found out of reach stays so until it answers or its connection is back.
+        unconnected: ask.remote
+            && (shell.is_drive_unconnected(&ask.root)
+                || is_unconnected(&ask.root) && shell.is_connection_lost(&ask.root)),
         root: ask.root,
     }
 }

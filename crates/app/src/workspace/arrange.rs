@@ -18,7 +18,6 @@
 use std::rc::Rc;
 
 use gpui::{App, Context, SharedString, Window};
-use rust_i18n::t;
 
 use super::Workspace;
 use super::sidebar::{SidebarAction, SidebarRow};

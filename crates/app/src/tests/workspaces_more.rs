@@ -8,22 +8,11 @@
 
 use std::sync::Arc;
 
+use super::kit::{folders, open_tabs, p, sep};
 use super::tabs::{keep_as_saved, pick_for_workspace, save_workspace, workspace_card_shown};
 use super::*;
 use crate::saved_workspaces::{SavedWorkspace, WorkspaceStore};
 use crate::settings::SettingsStore;
-
-fn p(path: &str) -> PathBuf {
-    PathBuf::from(path)
-}
-
-fn folders(paths: &[&str]) -> Arc<FakeFs> {
-    let fs = FakeFs::new();
-    for path in paths {
-        fs.insert_many(*path, 1);
-    }
-    fs
-}
 
 /// A window on `start`, listed.
 fn window<'a>(
@@ -35,18 +24,6 @@ fn window<'a>(
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, start, loaded(start));
     (ws, cx)
-}
-
-/// Opens a tab on each of `paths` after the others and waits for each to list.
-fn open_tabs(ws: &Entity<Workspace>, cx: &mut VisualTestContext, paths: &[&str]) {
-    for path in paths {
-        ws.update_in(cx, |ws, window, cx| {
-            let at = ws.tab_views().count();
-            ws.open_tab(p(path), at, true, window, cx);
-        });
-        let view = ws.update(cx, |ws, _| ws.active_view().clone());
-        wait_until(cx, &view, path, loaded(path));
-    }
 }
 
 /// The saved workspace `name`, as the store has it.
@@ -133,10 +110,6 @@ fn tree_fs() -> Arc<FakeFs> {
     fs.insert_dir(t.join("beta"), vec![file("b1.txt", 1)]);
     fs.insert_many(r"C:\x", 1);
     fs
-}
-
-fn sep(parts: &[&str]) -> String {
-    parts.join(&arke_core::tree::SEP.to_string())
 }
 
 /// The folders expanded in the Details list are saved with the workspace and expanded again when

@@ -13,7 +13,6 @@ use gpui::{
     AnimationExt, AnyElement, App, ClickEvent, Context, Div, MouseButton, MouseDownEvent, Pixels,
     SharedString, Stateful, Window, canvas, div, prelude::*, px, svg,
 };
-use rust_i18n::t;
 
 use super::{Sidebar, TabRow, beside_look, here_layer, here_look};
 use crate::a11y::A11yExt as _;
@@ -626,7 +625,6 @@ impl Sidebar {
             // In the sidebar the space under the tab is of the group too (`Self::with_gap`).
             .when(horizontal, |d| d.group(group.clone()))
             .h(row_h)
-            .when(tab.pinned, |d| d.text_size(theme::fs_13()))
             .flex()
             .flex_none()
             .items_center()

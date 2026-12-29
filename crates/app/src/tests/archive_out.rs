@@ -619,15 +619,9 @@ fn previews_that_need_a_file_unpack_it(cx: &mut TestAppContext) {
 
 /// Waits until the window asks for a password, or doesn't any more.
 fn wait_asks(ws: &Entity<Workspace>, cx: &mut VisualTestContext, asks: bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        if ws.update(cx, |ws, _| ws.archive_password_for_test().is_some()) == asks {
-            return;
-        }
-        assert!(Instant::now() < deadline, "asks for a password: {asks}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, &format!("asks for a password: {asks}"), |cx| {
+        ws.update(cx, |ws, _| ws.archive_password_for_test().is_some()) == asks
+    });
 }
 
 fn answer(cx: &mut VisualTestContext, password: &str) {
@@ -660,13 +654,10 @@ fn a_password_is_asked_for_when_something_is_taken_out(cx: &mut TestAppContext) 
     screen::click(cx, &t!("archive_password.title"));
     wait_asks(&ws, cx, true);
     answer(cx, "guess");
-    let deadline = Instant::now() + Duration::from_secs(20);
     let wrong = t!("archive_password.wrong");
-    while Screen::read(cx).find(&wrong).is_none() {
-        assert!(Instant::now() < deadline, "asked again, as it was wrong");
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, "asked again, as it was wrong", |cx| {
+        Screen::read(cx).find(&wrong).is_some()
+    });
     cx.dispatch_action(crate::archive_password::ArchivePasswordCancel);
     wait_asks(&ws, cx, false);
     view.update(cx, |v, cx| {

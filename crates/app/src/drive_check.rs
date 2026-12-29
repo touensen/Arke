@@ -92,21 +92,13 @@ fn look(shell: &Arc<dyn Shell>, told: bool, cx: &mut App) {
         return;
     }
     state.running = true;
-    let (tx, rx) = flume::bounded(1);
     let reader = Arc::clone(shell);
-    crate::explorer::spawn_thread("drive-check", move || {
-        let _ = tx.send(reader.drives_now());
-    });
+    let read = crate::ask::on_thread("drive-check", move || reader.drives_now());
     let shell = Arc::clone(shell);
     cx.spawn(async move |cx| {
         // An empty list is one Windows couldn't give: no drive is gone for it, and the list
         // read before stays the one to compare with.
-        let drives = rx
-            .recv_async()
-            .await
-            .ok()
-            .flatten()
-            .filter(|drives| !drives.is_empty());
+        let drives = read.await.flatten().filter(|drives| !drives.is_empty());
         cx.update(|cx| {
             let ended = cx.background_executor().now();
             let state = cx.default_global::<State>();

@@ -7,6 +7,7 @@
 //! loader runs it off the UI thread.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::ops::Range;
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
@@ -183,21 +184,30 @@ impl Inline {
     }
 
     /// The part of the text in `range` (byte offsets on character boundaries), with its runs and
-    /// the images inside it.
+    /// the links and images inside it.
     #[must_use]
     pub fn slice(&self, range: Range<usize>) -> Self {
         let mut out = Self {
             text: self.text.get(range.clone()).unwrap_or_default().to_owned(),
-            links: self.links.clone(),
             ..Self::default()
         };
+        // Where the links of the part went.
+        let mut links: HashMap<usize, usize> = HashMap::new();
         let mut at = 0;
         for run in &self.runs {
             let (start, end) = (at.max(range.start), (at + run.len).min(range.end));
             if start < end {
+                let mut style = run.style;
+                style.link = style.link.map(|link| {
+                    *links.entry(link).or_insert_with(|| {
+                        out.links
+                            .push(self.links.get(link).cloned().unwrap_or_default());
+                        out.links.len() - 1
+                    })
+                });
                 out.runs.push(Run {
                     len: end - start,
-                    style: run.style,
+                    style,
                 });
             }
             at += run.len;
@@ -285,44 +295,10 @@ fn is_device_name(part: &str) -> bool {
         && upper.as_bytes().get(3).is_some_and(u8::is_ascii_digit))
 }
 
-impl Doc {
-    /// The distinct sources (as written) of the pictures in this document that may be read from
-    /// the file's folder, in order of appearance ([`local_image_path`]).
-    #[must_use]
-    pub fn local_images(&self) -> Vec<String> {
-        let mut found = Vec::new();
-        for block in &self.blocks {
-            collect_images(block, &mut found);
-        }
-        found
-    }
-}
-
-fn add_images(text: &Inline, found: &mut Vec<String>) {
-    for image in &text.images {
-        if local_image_path(&image.src).is_some() && !found.contains(&image.src) {
-            found.push(image.src.clone());
-        }
-    }
-}
-
-fn collect_images(block: &Block, found: &mut Vec<String>) {
-    match block {
-        Block::Heading { text, .. } | Block::Paragraph(text) => add_images(text, found),
-        Block::Table { head, rows, .. } => {
-            for cell in head.iter().chain(rows.iter().flatten()) {
-                add_images(cell, found);
-            }
-        }
-        Block::Quote(blocks) => blocks.iter().for_each(|b| collect_images(b, found)),
-        Block::List { items, .. } => {
-            for item in items {
-                item.blocks.iter().for_each(|b| collect_images(b, found));
-            }
-        }
-        Block::Code { .. } | Block::Rule => {}
-    }
-}
+/// Quotes and list items inside each other at most; what is nested deeper goes into the deepest.
+/// Against a file made to nest until the stack runs out: at this depth the text is long pushed out
+/// of any window by its indents.
+const NESTING_MAX: usize = 100;
 
 /// What an image without a description shows, when the caller has no localized text.
 const DEFAULT_IMAGE_PLACEHOLDER: &str = "[image]";
@@ -377,6 +353,8 @@ struct Table {
 struct Builder {
     /// Open containers, the document at the bottom.
     stack: Vec<Container>,
+    /// Open quotes and items past [`NESTING_MAX`], which have no container of their own.
+    too_deep: usize,
     /// Open lists: their start number and the items finished so far.
     lists: Vec<(Option<u64>, Vec<Item>)>,
     inline: Option<(Target, Inline)>,
@@ -407,6 +385,28 @@ impl Builder {
             code: false,
             image: self.image > 0,
             link: self.link.last().copied(),
+        }
+    }
+
+    /// Opens a quote or an item.
+    fn open(&mut self, container: Container) {
+        self.close_loose();
+        // The document is one of them.
+        if self.stack.len() > NESTING_MAX {
+            self.too_deep += 1;
+        } else {
+            self.stack.push(container);
+        }
+    }
+
+    /// Ends the innermost quote or item: `None` when it had no container of its own.
+    fn close(&mut self) -> Option<Container> {
+        self.close_loose();
+        if self.too_deep > 0 {
+            self.too_deep -= 1;
+            None
+        } else {
+            self.stack.pop()
         }
     }
 
@@ -476,7 +476,9 @@ impl Builder {
                 self.push_block(Block::Rule);
             }
             Event::TaskListMarker(done) => {
-                if let Some(Container::Item(item)) = self.stack.last_mut() {
+                if self.too_deep == 0
+                    && let Some(Container::Item(item)) = self.stack.last_mut()
+                {
                     item.task = Some(done);
                 }
             }
@@ -497,10 +499,7 @@ impl Builder {
                 self.close_loose();
                 self.inline = Some((Target::Heading(level as u8), Inline::default()));
             }
-            Tag::BlockQuote(_) => {
-                self.close_loose();
-                self.stack.push(Container::Quote(Vec::new()));
-            }
+            Tag::BlockQuote(_) => self.open(Container::Quote(Vec::new())),
             Tag::CodeBlock(kind) => {
                 self.close_loose();
                 let lang = match kind {
@@ -515,7 +514,7 @@ impl Builder {
                 self.close_loose();
                 self.lists.push((start, Vec::new()));
             }
-            Tag::Item => self.stack.push(Container::Item(Item::default())),
+            Tag::Item => self.open(Container::Item(Item::default())),
             Tag::Table(aligns) => {
                 self.close_loose();
                 self.table = Some(Table {
@@ -565,8 +564,7 @@ impl Builder {
                 }
             }
             TagEnd::BlockQuote(_) => {
-                self.close_loose();
-                if let Some(Container::Quote(blocks)) = self.stack.pop() {
+                if let Some(Container::Quote(blocks)) = self.close() {
                     self.push_block(Block::Quote(blocks));
                 }
             }
@@ -581,13 +579,15 @@ impl Builder {
                 }
             }
             TagEnd::List(_) => {
-                if let Some((start, items)) = self.lists.pop() {
+                // One nested too deep has its text where it is, and no items.
+                if let Some((start, items)) = self.lists.pop()
+                    && !items.is_empty()
+                {
                     self.push_block(Block::List { start, items });
                 }
             }
             TagEnd::Item => {
-                self.close_loose();
-                if let Some(Container::Item(item)) = self.stack.pop()
+                if let Some(Container::Item(item)) = self.close()
                     && let Some((_, items)) = self.lists.last_mut()
                 {
                     items.push(item);
@@ -1278,15 +1278,6 @@ Extra text.
     }
 
     #[test]
-    fn local_images_leave_out_web_and_outside_paths() {
-        let doc = parse(
-            "![a](a.png) ![b](../b.png) ![c](https://x.test/c.png) ![d](/d.png) ![e](C:\\e.png)\n\n\
-             | h |\n|---|\n| <img src=\"t/f.png\" alt=\"f\"> |\n\n- ![a again](a.png)\n> ![g](g%20g.png)",
-        );
-        assert_eq!(doc.local_images(), ["a.png", "t/f.png", "g%20g.png"]);
-    }
-
-    #[test]
     fn slicing_keeps_runs_and_images_in_step() {
         let doc = parse("one **two ![pic](p.png) three** four");
         let text = paragraph(&doc, 0);
@@ -1307,5 +1298,45 @@ Extra text.
         );
         let whole = text.slice(0..text.text.len());
         assert_eq!(&whole, text);
+    }
+
+    /// A part of a text keeps its own links, and no others.
+    #[test]
+    fn slicing_keeps_the_links_of_the_part() {
+        let doc = parse("[one](https://a.example) and [two](https://b.example)");
+        let text = paragraph(&doc, 0);
+        let end = text.slice(text.text.len() - 3..text.text.len());
+        assert_eq!(end.links, ["https://b.example"]);
+        assert_eq!(end.runs[0].style.link, Some(0));
+    }
+
+    /// Quotes and lists inside each other go only so deep: a file of nothing but `>` would nest
+    /// thousands of blocks, more than laying them out has stack for. What is deeper stays, in the
+    /// deepest one.
+    #[test]
+    fn deep_nesting_ends_somewhere_and_keeps_the_text() {
+        fn depth(blocks: &[Block]) -> usize {
+            let inner = |block: &Block| match block {
+                Block::Quote(blocks) => 1 + depth(blocks),
+                Block::List { items, .. } => items
+                    .iter()
+                    .map(|item| 1 + depth(&item.blocks))
+                    .max()
+                    .unwrap_or(0),
+                _ => 0,
+            };
+            blocks.iter().map(inner).max().unwrap_or(0)
+        }
+        for mark in ["> ", "- "] {
+            let doc = parse(&format!("{}[x] deep\n\nafter\n", mark.repeat(5_000)));
+            assert_eq!(depth(&doc.blocks), NESTING_MAX, "{mark}");
+            let shown = format!("{:?}", doc.blocks);
+            assert!(shown.contains("deep"), "{mark}");
+            assert_eq!(doc.blocks.len(), 2, "{mark}");
+            assert_eq!(paragraph(&doc, 1).text, "after", "{mark}");
+        }
+        // The text of items that deep is still apart.
+        let doc = parse(&format!("{}- one\n", "- ".repeat(NESTING_MAX)));
+        assert!(format!("{:?}", doc.blocks).contains("one"));
     }
 }

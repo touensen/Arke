@@ -98,15 +98,7 @@ fn wait_extractions(
     what: &str,
     pred: impl Fn(&[(String, JobState, bool)]) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        cx.run_until_parked();
-        if pred(&extractions(cx)) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, what, |cx| pred(&extractions(cx)));
 }
 
 /// Several archives selected: the menu offers to extract each to its own folder, and each is

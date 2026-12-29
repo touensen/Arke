@@ -7,25 +7,15 @@
 //! a job's icon and button sit on the middle of its text, a long name gives way before the item
 //! count, and the list stays inside a short, narrow window.
 
-use gpui::{Bounds, Pixels, px};
+use gpui::{Pixels, px};
 
+use super::kit::{bounds, drawn};
 use super::*;
 use crate::op_center::OpCenter;
 use crate::shell::{OpOutcome, OpProgress};
 
 /// A name too long for the list, so the title has to be shortened.
 const LONG_NAME: &str = "ClassifiedArchitectureReview-final-draft-2026-11-25.docx";
-
-fn bounds(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
-    let selector: &'static str = selector.to_owned().leak();
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} should be drawn"))
-}
-
-fn drawn(cx: &mut VisualTestContext, selector: &str) -> bool {
-    let selector: &'static str = selector.to_owned().leak();
-    cx.debug_bounds(selector).is_some()
-}
 
 /// The same position, give or take rounding to device pixels.
 fn near(a: Pixels, b: Pixels) -> bool {

@@ -7,13 +7,10 @@
 
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, px};
 
+use super::kit::p;
 use super::*;
 use crate::settings::{Session, SessionPage, SettingsStore, SidebarSection};
 use crate::shelf::ShelfStore;
-
-fn p(path: &str) -> PathBuf {
-    PathBuf::from(path)
-}
 
 /// `C:\one` with four files, `C:\two` with a folder and a file, and an empty `C:\dest`.
 fn folders() -> Arc<FakeFs> {

@@ -14,7 +14,6 @@ use gpui::{
     AnyElement, App, Context, IntoElement, ParentElement as _, Pixels, Point, SharedString, Styled,
     Window, div,
 };
-use rust_i18n::t;
 
 use super::Workspace;
 use super::sidebar::{Root, page_or_root};

@@ -46,7 +46,7 @@ use crate::explorer::groups::Grouping;
 use crate::explorer::{IconSize, ViewMode};
 use crate::json_store::{self, JsonFile, JsonStore, Parsed};
 use crate::prefs::FolderColumns;
-use crate::settings::{FolderOrder, SortBy};
+use crate::settings::FolderOrder;
 
 /// A burst of changes (clicking through sort columns) becomes one write.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -110,7 +110,7 @@ struct StoredFolder {
     /// four sizes are stored by name, sizes in between (the slider) as pixels.
     #[serde(default, deserialize_with = "lenient")]
     icons: IconSize,
-    sort_by: SortBy,
+    sort_by: SortColumn,
     #[serde(default)]
     descending: bool,
     /// Secondary and tertiary sort keys; left out when there are none. Older Arke ignores it.
@@ -155,7 +155,7 @@ impl StoredFolder {
             path: slot.path.to_path_buf(),
             view: view.view,
             icons: view.icons,
-            sort_by: SortBy::from_column(view.column),
+            sort_by: view.column,
             descending: !view.ascending,
             then_by: view
                 .then
@@ -182,7 +182,7 @@ struct StoredGroup {
     on: bool,
     /// Left out: by the sort's column.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    by: Option<SortBy>,
+    by: Option<SortColumn>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     folders_own: bool,
 }
@@ -191,7 +191,7 @@ impl StoredGroup {
     fn from_grouping(g: Grouping) -> Self {
         Self {
             on: g.on,
-            by: g.by.map(SortBy::from_column),
+            by: g.by,
             folders_own: g.folders_own,
         }
     }
@@ -199,7 +199,7 @@ impl StoredGroup {
     fn grouping(&self) -> Grouping {
         Grouping {
             on: self.on,
-            by: self.by.map(SortBy::column),
+            by: self.by,
             folders_own: self.folders_own,
         }
     }
@@ -253,7 +253,7 @@ where
 /// A further sort key as stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct StoredKey {
-    sort_by: SortBy,
+    sort_by: SortColumn,
     #[serde(default)]
     descending: bool,
 }
@@ -261,14 +261,14 @@ struct StoredKey {
 impl StoredKey {
     const fn from_key(key: SortKey) -> Self {
         Self {
-            sort_by: SortBy::from_column(key.column),
+            sort_by: key.column,
             descending: !key.ascending,
         }
     }
 
     const fn key(self) -> SortKey {
         SortKey {
-            column: self.sort_by.column(),
+            column: self.sort_by,
             ascending: !self.descending,
         }
     }
@@ -448,9 +448,9 @@ impl FolderViews {
                 FolderView {
                     view: folder.view,
                     icons: folder.icons,
-                    column: folder.sort_by.column(),
+                    column: folder.sort_by,
                     ascending: !folder.descending,
-                    then: then_keys(folder.sort_by.column(), &folder.then_by),
+                    then: then_keys(folder.sort_by, &folder.then_by),
                     picked: Picked {
                         group: folder.group.as_ref().map(StoredGroup::grouping),
                         folders: folder.folders,

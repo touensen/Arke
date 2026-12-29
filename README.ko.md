@@ -5,6 +5,8 @@
 <p align="center"><b>멈추지 않는 Windows용 파일 탐색기.</b><br>
 GPU 렌더링, Rust로 작성, 작은 exe 하나.</p>
 
+<p align="center"><a href="https://arke.page/ko"><b>arke.page</b></a> · <a href="https://arke.page/ko/docs">도움말</a></p>
+
 <p align="center">
   <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=version&color=c2410c" alt="최신 릴리스"></a>
   <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?style=flat&label=stars&color=c2410c" alt="GitHub 별"></a>
@@ -41,7 +43,7 @@ GPU 렌더링, Rust로 작성, 작은 exe 하나.</p>
 </div>
 
 > [!IMPORTANT]
-> Arke는 [GitHub Releases](https://github.com/Koimsurai/Arke/releases)와 [Scoop bucket](https://github.com/Koimsurai/scoop-bucket), 미러인 [SourceForge](https://sourceforge.net/projects/arke/)에서만 배포됩니다. 다른 다운로드 사이트는 제가 운영하지 않으며, 그곳의 파일은 공식 릴리스와 일치하지 않습니다. `arke-explorer.com`과 `github.com/arke-file-explorer`는 [악성 코드를 배포합니다](https://github.com/Koimsurai/Arke/issues/1034). 모든 릴리스에는 확인용 SHA-256 체크섬이 있고, 공식 Arke는 처음 실행할 때 관리자 권한을 요구하지 않습니다.
+> Arke는 [GitHub Releases](https://github.com/Koimsurai/Arke/releases)와 [Scoop bucket](https://github.com/Koimsurai/scoop-bucket), 미러인 [SourceForge](https://sourceforge.net/projects/arke/)에서만 배포됩니다. [arke.page](https://arke.page/ko)는 공식 웹사이트이며, 그곳의 다운로드 단추도 같은 GitHub 릴리스로 연결됩니다. 다른 사이트는 제가 운영하지 않으며, 그곳의 파일은 공식 릴리스와 일치하지 않습니다. `arke-explorer.com`과 `github.com/arke-file-explorer`는 [악성 코드를 배포합니다](https://github.com/Koimsurai/Arke/issues/1034). 모든 릴리스에는 확인용 SHA-256 체크섬이 있고, 공식 Arke는 처음 실행할 때 관리자 권한을 요구하지 않습니다.
 
 <table align="center">
   <tr>
@@ -61,8 +63,8 @@ GPU 렌더링, Rust로 작성, 작은 exe 하나.</p>
   휴지통으로 보냅니다.
 - **무엇이든 즉시 찾습니다.** Arke는 로컬 드라이브의 파일 이름 인덱스를 유지하며, 열자마자
   최신 상태입니다.
-- **여러 폴더를 동시에 다루는 작업에 맞게 만들었습니다.** 세로 사이드바의 탭, 작업 영역, 그리고
-  동기화하여 탐색하거나 내용을 비교하는 두 창을 제공합니다.
+- **여러 폴더를 동시에 다루는 작업에 맞게 만들었습니다.** 탭은 세로 사이드바에 있고,
+  작업 영역은 클릭 한 번으로 바꾸며, 폴더 두 개를 나란히 볼 수 있습니다.
 - **시스템에 안전합니다.** 요청하지 않는 한 Windows에서 아무것도 바뀌지 않습니다
   ([바뀔 수 있는 것과 되돌리는 방법](docs/system-changes.md), 영어). 다른 프로그램의 셸 확장은
   별도의 프로세스에서 실행되므로 결함이 있는 확장이 Arke를 중단시킬 수 없습니다.
@@ -77,22 +79,28 @@ Arke가 도움이 되었다면 GitHub에서 ⭐를 눌러 다른 사람들이 �
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/photos-dark.webp"><img src=".github/assets/photos.webp" alt="사진 보기를 스크롤하는 모습. 옆에 월과 연도가 표시됨"></picture><br><b>사진 보기</b><br>사진을 각자의 비율대로, 잘라 내지 않고 표시하며, 옆에 월과 연도가 나타납니다.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/split-view-dark.webp"><img src=".github/assets/split-view.webp" alt="두 창으로 나눈 탭. 왼쪽은 자세히 보기, 오른쪽은 아이콘 보기"></picture><br><b>분할 보기</b><br>탭 하나에 두 창을 두고 동기화하여 탐색하거나 내용을 비교합니다.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/split-view-dark.webp"><img src=".github/assets/split-view.webp" alt="나란히 놓인 두 폴더. 왼쪽은 자세히 보기, 오른쪽은 아이콘 보기"></picture><br><b>분할 보기</b><br>폴더 두 개를 나란히 놓고 동기화하여 탐색하거나 비교합니다. 탭을 위쪽에 두면 양쪽에 각각의 탭이 있습니다.</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/quick-look-dark.webp"><img src=".github/assets/quick-look.webp" alt="Markdown 파일을 표시하는 빠른 미리 보기"></picture><br><b>빠른 미리 보기</b><br>Space 키로 이미지, 카메라 RAW 파일, PDF, Office, Markdown, 코드, 압축 파일, 동영상, 오디오를 미리 봅니다.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/context-menu-dark.webp"><img src=".github/assets/context-menu.webp" alt="Arke의 바로 가기 메뉴"></picture><br><b>빠른 바로 가기 메뉴</b><br>Arke 자체 메뉴이며, Windows의 전체 메뉴도 한 번의 클릭으로 열 수 있습니다.</td>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/themes-dark.webp"><img src=".github/assets/themes.webp" alt="밝은 테마와 어두운 테마, 강조 색 설정"></picture><br><b>원하는 색</b><br>밝은 테마, 어두운 테마, 어두운 회색 테마, 강조 색, 배경 색조 또는 이미지.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/tags-dark.webp"><img src=".github/assets/tags.webp" alt="태그에 포인터를 올리면 그 태그가 붙은 파일이 두드러지는 모습"></picture><br><b>태그</b><br>파일이나 폴더에 끌어다 놓거나 메뉴에서 몇 개든 붙일 수 있습니다. 태그에 포인터를 올리면 어떤 항목에 붙어 있는지 보이고, 태그로 검색할 수도 있습니다.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/search-dark.webp"><img src=".github/assets/search.webp" alt="이름을 입력하는 동안 컴퓨터 전체의 결과가 표시되는 모습"></picture><br><b>검색</b><br>입력하는 대로 폴더 또는 컴퓨터 전체를 검색하며, 종류, 크기, 날짜 필터와 파일 내용 검색을 지원합니다(<a href="docs/search.md">검색 구문</a>, 영어).</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/shelf-dark.webp"><img src=".github/assets/shelf.webp" alt="임시 보관함의 파일 두 개를 열려 있는 폴더로 복사하는 모습"></picture><br><b>임시 보관함</b><br>여러 폴더의 파일을 모아 두었다가 목적지에 한꺼번에 놓으세요.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/workspaces-dark.webp"><img src=".github/assets/workspaces.webp" alt="사이드바 아래쪽에서 작업 영역을 전환하는 모습"></picture><br><b>작업 영역</b><br>탭 묶음을 아이콘 하나로 저장합니다. 클릭하면 다른 묶음으로 바뀝니다.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/context-menu-dark.webp"><img src=".github/assets/context-menu.webp" alt="Arke의 바로 가기 메뉴"></picture><br><b>빠른 바로 가기 메뉴</b><br>항목 순서를 직접 정하고, 내 프로그램과 스크립트도 넣을 수 있습니다. Windows의 전체 메뉴도 한 번의 클릭으로 열 수 있습니다.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/themes-dark.webp"><img src=".github/assets/themes.webp" alt="밝은 테마와 어두운 테마, 강조 색 설정"></picture><br><b>원하는 색</b><br>밝은 테마, 어두운 테마, 어두운 회색 테마, 순수 검정 테마, 강조 색, 배경 색조 또는 이미지.</td>
   </tr>
 </table>
 
-- **검색**: 입력하는 대로 폴더 또는 컴퓨터 전체를 검색하며, 종류, 크기, 날짜 필터와 파일 내용
-  검색을 지원합니다([검색 구문](docs/search.md), 영어).
+- **사이드바**: 그룹으로 나누는 즐겨찾기. 탭은 여기나 창 위쪽에 둘 수 있습니다.
 - **보기**: 자세히, 목록, 아이콘, 열, 사진. 폴더마다 보기, 정렬, 그룹, 열을 기억합니다.
-- **파일**: 하나씩 일시 중지할 수 있는 작업, 실행 취소와 다시 실행, 일괄 이름 바꾸기, 파일을
-  모아 두는 임시 보관함.
+- **파일**: 하나씩 일시 중지할 수 있는 작업, 실행 취소와 다시 실행, 일괄 이름 바꾸기.
 - **위치**: 오프라인일 때 즉시 실패하고 작은 파일 여러 개를 동시에 전송하는 네트워크 공유, OneDrive
-  상태, 휴대폰, SFTP 및 WebDAV(실험적), zip, 7z, tar, RAR 압축 파일.
+  상태, 휴대폰, SFTP, WebDAV 및 FTP(실험적), zip, 7z, tar, RAR 압축 파일.
 - **Windows**: 원하면 파일 탐색기 대신 폴더를 열고, 스크립트와 런처가 Arke와 연동할 수 있습니다
   ([연동](docs/integration.md), 영어).
 - **키보드와 화면 읽기 프로그램**: 모든 기능을 키보드로 사용할 수 있고, 모든 바로 가기 키를
@@ -153,7 +161,8 @@ scoop install arke/arke
 ```
 
 Arke는 약 1시간마다 GitHub에서 새 버전을 확인하며, 자체 키로 서명된 파일만 설치합니다. exe에는
-Windows용 코드 서명이 없으므로 처음 실행할 때 SmartScreen이 확인을 요청할 수 있습니다.
+Windows용 코드 서명이 없으므로 처음 실행할 때 SmartScreen이 확인을 요청할 수 있습니다
+([단계별 안내](https://arke.page/ko/docs)).
 
 ### Linux 미리 보기
 
@@ -255,10 +264,18 @@ cargo nextest run --workspace  # tests
 규칙과 릴리스 절차는 [CONTRIBUTING.md](CONTRIBUTING.md)(영어)에, 코드 구성은
 [docs/architecture.md](docs/architecture.md)(영어)에 있습니다.
 
-## 코드 서명 정책
+## 코드 서명 정책 (Code signing policy)
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
-[SignPath Foundation](https://signpath.org/) (SignPath.io가 무료 코드 서명을 제공하고, 인증서는 SignPath Foundation이 발급합니다). 커밋, 리뷰, 승인: [Koimsurai](https://github.com/Koimsurai). 이 저장소의 GitHub Actions 릴리스 워크플로가 태그된 커밋에서 빌드한 exe만 서명되며, 모든 릴리스는 서명 전에 직접 승인합니다.
+Arke는 SignPath Foundation에 코드 서명을 신청 중입니다. 릴리스에는 아직 서명이 없습니다.
+
+승인된 후: Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/) (SignPath.io가 무료 코드 서명을 제공하고, 인증서는 SignPath Foundation이 발급합니다).
+
+- 커밋 및 리뷰: [Koimsurai](https://github.com/Koimsurai)
+- 승인: [Koimsurai](https://github.com/Koimsurai)
+
+이 저장소의 GitHub Actions 릴리스 워크플로가 태그된 커밋에서 빌드한 exe만 서명할 예정이며, 모든 릴리스는
+서명 전에 제가 직접 승인합니다.
 
 ## 개인정보 보호
 

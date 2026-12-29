@@ -35,8 +35,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 
-use rust_i18n::t;
-
 use crate::key_reorder::KeyMove;
 use crate::settings::{NavPlace, Settings, SidebarSection, TabStripPlace};
 

@@ -193,12 +193,9 @@ fn the_drives_are_read_at_most_once_a_second(cx: &mut TestAppContext) {
     let (shell, _ws, view, cx) = window_with_z(cx, r"C:\t");
     let dynamic: Arc<dyn Shell> = Arc::<FakeShell>::clone(&shell);
     let wait_for = |cx: &mut VisualTestContext, reads: usize| {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while shell.drives_read.load(Ordering::SeqCst) < reads {
-            cx.run_until_parked();
-            assert!(Instant::now() < deadline, "not read for the time {reads}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait(cx, &format!("not read for the time {reads}"), |_| {
+            shell.drives_read.load(Ordering::SeqCst) >= reads
+        });
         // Its answer.
         std::thread::sleep(Duration::from_millis(100));
         cx.run_until_parked();

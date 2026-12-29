@@ -45,7 +45,6 @@ use arke_core::site::{Site, off_disk, site_of};
 use arke_core::{Entry, EntryKind};
 use arke_remote::{RemoteError, Remotes, TransferSink};
 use parking_lot::Mutex;
-use rust_i18n::t;
 
 use crate::shell::WindowRef;
 use crate::shell::{
@@ -1502,6 +1501,41 @@ impl RemoteShell {
         }
     }
 
+    /// What the listing of its folder says is at `target` now, which is on a server or device.
+    fn listed_at(&self, target: &Path) -> Option<Found> {
+        let (folder, name) = (remote(target.parent()?)?, target.file_name()?.to_str()?);
+        let entries = self.remotes.list(&folder).ok()?;
+        let entry = entries.iter().find(|entry| &*entry.name == name)?;
+        Some(Found {
+            is_dir: entry.is_dir_like(),
+            size: entry.size,
+            modified: entry.modified,
+        })
+    }
+
+    /// Whether an item can be written at `target`, where `found` is now: nothing, or still the
+    /// file of `replaced` the user chose to replace.
+    fn may_write(&self, replaced: &[Seen], target: &Path, found: Option<&Found>) -> bool {
+        if SettledOp::may_write(replaced, None, target, found) {
+            return true;
+        }
+        let (Some(found), Some(_)) = (found, remote(target)) else {
+            return false;
+        };
+        let key = arke_core::path::key(target);
+        let mut chosen = (replaced.iter())
+            .filter(|seen| arke_core::path::key(&seen.path) == key && seen.size == found.size);
+        chosen.any(|seen| {
+            // A device or server that dates nothing can only be told by size that the file there
+            // is the one chosen (#2281).
+            seen.is_undated(found)
+                // An FTP server's listing can give times to the minute, or the day, where the
+                // file asked about alone has the second: read again as the user saw it.
+                || (seen.modified.is_some() && !found.is_dir)
+                    && self.listed_at(target).is_some_and(|listed| seen.is(&listed))
+        })
+    }
+
     /// A settled copy or move between any mix of local and remote locations: each item lands
     /// where it was settled (`explorer/conflicts.rs`), and one whose target is taken by
     /// anything but a file the user chose to replace, still as they saw it, is refused and
@@ -1583,16 +1617,7 @@ impl RemoteShell {
             let found = self.found_at(&target);
             let replacing = item.landing == Landing::Replaces;
             let replaced: &[Seen] = if replacing { &op.replaced } else { &[] };
-            // A device or server that dates nothing can only be told by size that the file there
-            // is the one the user chose to replace (#2281).
-            let undated_same = to_server.is_some()
-                && found.as_ref().is_some_and(|now| {
-                    replaced.iter().any(|seen| {
-                        seen.is_undated(now)
-                            && arke_core::path::key(&seen.path) == arke_core::path::key(&target)
-                    })
-                });
-            if !undated_same && !SettledOp::may_write(replaced, None, &target, found.as_ref()) {
+            if !self.may_write(replaced, &target, found.as_ref()) {
                 failed.push(ItemFailure::new(
                     target,
                     FailReason::NameTaken,
@@ -2499,6 +2524,9 @@ impl Shell for RemoteShell {
     fn is_drive_unconnected(&self, root: &Path) -> bool {
         !off_disk(root) && self.inner.is_drive_unconnected(root)
     }
+    fn is_connection_lost(&self, root: &Path) -> bool {
+        !off_disk(root) && self.inner.is_connection_lost(root)
+    }
     fn drive_fault(&self, root: &Path) -> Option<crate::shell::DriveFault> {
         if off_disk(root) {
             return None;
@@ -2613,6 +2641,9 @@ impl Shell for RemoteShell {
     }
     fn add_network_location(&self, share: &Path) -> Result<(), ShellError> {
         self.inner.add_network_location(share)
+    }
+    fn network_locations_to(&self, target: &Path) -> Vec<PathBuf> {
+        self.inner.network_locations_to(target)
     }
     fn set_autostart(&self, on: bool) -> Result<(), ShellError> {
         self.inner.set_autostart(on)

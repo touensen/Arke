@@ -40,7 +40,6 @@ pub struct MenuRow {
     marks: bool,
     checked: bool,
     bold: bool,
-    danger: bool,
     disabled: bool,
     highlighted: bool,
     detail: Option<SharedString>,
@@ -65,7 +64,6 @@ impl MenuRow {
             marks: true,
             checked: false,
             bold: false,
-            danger: false,
             disabled: false,
             highlighted: false,
             detail: None,
@@ -114,12 +112,6 @@ impl MenuRow {
     /// The label in bold: the default command, the current folder.
     pub fn bold(mut self, bold: bool) -> Self {
         self.bold = bold;
-        self
-    }
-
-    /// The label in the danger color (Delete permanently).
-    pub fn danger(mut self, danger: bool) -> Self {
-        self.danger = danger;
         self
     }
 
@@ -190,7 +182,6 @@ impl MenuRow {
             marks,
             checked,
             bold,
-            danger,
             disabled,
             highlighted,
             detail,
@@ -222,9 +213,7 @@ impl MenuRow {
             .items_center()
             .gap(theme::s_8())
             .rounded(theme::r_8())
-            // A disabled row is grey even when it would delete: it can't.
             .when(disabled, |d| d.text_color(theme::text_disabled()))
-            .when(danger && enabled, |d| d.text_color(theme::danger()))
             .when(enabled, |d| {
                 d.cursor_pointer()
                     .when(highlighted, |d| d.bg(theme::wash_strong()))

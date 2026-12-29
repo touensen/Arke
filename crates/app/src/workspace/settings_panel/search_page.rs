@@ -13,7 +13,6 @@ use std::time::{Duration, SystemTime};
 
 use arke_core::index_service::{HOT_FOLDER_THRESHOLD, HOT_FOLDERS_MAX, IndexStatus, RootStatus};
 use gpui::{AnyElement, App, ClickEvent, Context, SharedString, div, prelude::*};
-use rust_i18n::t;
 
 use super::exclude_box::exclude;
 use super::rows::{

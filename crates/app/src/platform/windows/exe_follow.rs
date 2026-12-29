@@ -131,6 +131,58 @@ fn follows(now: &Path, old_still_there: bool) -> bool {
             .is_some_and(|name| arke_core::folder_handler::is_arke_exe(&name.to_string_lossy()))
 }
 
+/// The name `exe` had before the installer set it aside as `.kept`, when it still has that name:
+/// something refused to give arke.exe back, so the installer started it as it was (#3043).
+pub(crate) fn name_before_setup(exe: &Path) -> Option<PathBuf> {
+    let before = PathBuf::from(exe.to_str()?.strip_suffix(".kept")?);
+    let program = before
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    program.then_some(before)
+}
+
+/// Started as `arke.exe.kept` ([`name_before_setup`]): renames the program back to arke.exe as
+/// soon as whatever refuses that lets go, waiting twice as long after each try. [`follow`] sees
+/// the new name, and only then does folder handling name this program again.
+pub(crate) fn take_name_back() {
+    let Some((exe, before)) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| name_before_setup(&exe).map(|before| (exe, before)))
+    else {
+        return;
+    };
+    log::warn!("running as {}: arke.exe can't be had yet", exe.display());
+    crate::platform::spawn_thread("take-name-back", move || {
+        let mut wait = std::time::Duration::from_secs(1);
+        let back = take_back(&exe, &before, || {
+            std::thread::sleep(wait);
+            wait = wait.saturating_mul(2);
+        });
+        log::info!(
+            "{}",
+            if back {
+                "arke.exe has its name again"
+            } else {
+                "arke.exe is another Arke now"
+            }
+        );
+    });
+}
+
+/// Renames `exe` to `before`, trying again after each `wait`; whether it did. Not when a file is
+/// there: an update put in since. One that can't be opened may be going away, as a deleted file
+/// is while a program still has it open, and is never replaced.
+fn take_back(exe: &Path, before: &Path, mut wait: impl FnMut()) -> bool {
+    while std::fs::File::open(before).is_err() {
+        match arke_platform::windows::long_path::rename(exe, before) {
+            Ok(_) => return true,
+            Err(err) => log::info!("arke.exe can't be had: {err}"),
+        }
+        wait();
+    }
+    false
+}
+
 /// The same path but for letter case, as Windows compares them.
 fn same_path(a: &Path, b: &Path) -> bool {
     a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
@@ -193,6 +245,66 @@ mod tests {
             assert!(Instant::now() < deadline, "timed out waiting for: {what}");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// #3043: only a program the installer set aside has a name to go back to.
+    #[test]
+    fn a_program_set_aside_knows_its_name() {
+        assert_eq!(
+            name_before_setup(Path::new("D:/Arke/arke.exe.kept")),
+            Some("D:/Arke/arke.exe".into())
+        );
+        for other in ["D:/Arke/arke.exe", "D:/Arke/arke.exe.old", "D:/notes.kept"] {
+            assert_eq!(name_before_setup(Path::new(other)), None, "{other}");
+        }
+    }
+
+    /// #3043: a deleted arke.exe that a program still has open is listed, but nobody has the name.
+    /// It is waited for, and taken once that program lets go.
+    #[test]
+    fn a_name_that_is_going_away_is_waited_for() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, exe) = (
+            dir.path().join("arke.exe.kept"),
+            dir.path().join("arke.exe"),
+        );
+        std::fs::write(&kept, "old").unwrap();
+        std::fs::write(&exe, "going").unwrap();
+        let mut held = Some(std::fs::File::open(&exe).unwrap());
+        drop(
+            std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+                .open(&exe)
+                .unwrap(),
+        );
+        let mut waited = 0;
+        assert!(take_back(&kept, &exe, || {
+            waited += 1;
+            if waited == 2 {
+                held = None;
+            }
+        }));
+        assert_eq!(waited, 2);
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "old");
+        assert!(!kept.exists());
+    }
+
+    /// #3043: an arke.exe that an update put there since stays.
+    #[test]
+    fn a_name_another_arke_has_is_left_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, exe) = (
+            dir.path().join("arke.exe.kept"),
+            dir.path().join("arke.exe"),
+        );
+        std::fs::write(&kept, "old").unwrap();
+        std::fs::write(&exe, "new").unwrap();
+        assert!(!take_back(&kept, &exe, || panic!("nothing to wait for")));
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
+        assert!(kept.exists());
     }
 
     /// A rename or a move is followed; what an update or the installer sets aside is not, nor a

@@ -18,7 +18,6 @@ use std::sync::atomic::Ordering;
 
 use arke_core::archive::ArchiveError;
 use gpui::Context;
-use rust_i18n::t;
 
 use super::{Compression, ExtractJob, Extraction};
 use crate::archive_password::PasswordAsk;

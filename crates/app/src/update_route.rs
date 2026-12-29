@@ -37,13 +37,13 @@ pub(crate) enum Route {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum RouteError {
     /// `http://` and other schemes: a prefix must be HTTPS.
-    #[error("{}", rust_i18n::t!("update.route_not_https"))]
+    #[error("{}", t!("update.route_not_https"))]
     NotHttps,
     /// A SOCKS proxy, which WinHTTP can't use.
-    #[error("{}", rust_i18n::t!("update.route_socks"))]
+    #[error("{}", t!("update.route_socks"))]
     Socks,
     /// Neither an https address nor a host and port.
-    #[error("{}", rust_i18n::t!("update.route_bad"))]
+    #[error("{}", t!("update.route_bad"))]
     Unrecognized,
 }
 

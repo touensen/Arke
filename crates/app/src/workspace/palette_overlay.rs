@@ -11,7 +11,6 @@ use std::sync::Arc;
 use arke_core::NavKind;
 use arke_core::path::shown_text;
 use gpui::{App, Context, Entity, SharedString, Window, prelude::*};
-use rust_i18n::t;
 
 use super::sides::Spot;
 use super::{NewTab, OpenCommandPalette, OpenPalette, Workspace, home, sidebar};

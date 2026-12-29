@@ -17,11 +17,9 @@ use std::sync::atomic::Ordering;
 use arke_core::failure::FailReason;
 use arke_core::path::{key, key_within};
 use gpui::{AnyElement, ClickEvent, Context, SharedString, div, prelude::*};
-use rust_i18n::t;
 
 use super::{Job, PURGE_VERB, RecycleBin, RecycleEvent, Running};
 use crate::a11y::A11yExt as _;
-use crate::explorer::spawn_thread;
 use crate::op_center::OpCenter;
 use crate::shell::{FileOp, ItemFailure, OpOutcome, OpProgress, RecycledItem, SettledOp};
 use crate::theme;
@@ -148,8 +146,7 @@ impl RecycleBin {
         let shell = Arc::clone(&self.shell);
         let owner = self.owner;
         let worker: Arc<OpProgress> = Arc::clone(&progress);
-        let (tx, rx) = flume::bounded(1);
-        spawn_thread("recycle-purge-admin", move || {
+        let ran = crate::ask::on_thread("recycle-purge-admin", move || {
             let result = shell.file_op_elevated(&op, owner, &worker);
             if matches!(result, Ok(OpOutcome::Done)) {
                 // The records are the user's own; one left behind lists nothing.
@@ -158,13 +155,12 @@ impl RecycleBin {
                 }
             }
             let refused = worker.refused.load(Ordering::Relaxed);
-            let _ = tx.send((result.map_err(|e| e.to_string()), refused));
+            (result.map_err(|e| e.to_string()), refused)
         });
         cx.spawn(async move |this, cx| {
-            let (result, refused) = rx
-                .recv_async()
+            let (result, refused) = ran
                 .await
-                .unwrap_or_else(|_| (Err(t!("ops.crashed").into_owned()), false));
+                .unwrap_or_else(|| (Err(t!("ops.crashed").into_owned()), false));
             cx.update(|cx| {
                 cx.set_global(Running(None));
                 // A "no" at the prompt ran nothing: not a failure of the job.

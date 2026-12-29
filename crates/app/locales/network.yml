@@ -58,30 +58,12 @@ net.login_ok:
   uk: Увійти
   sk: Prihlásiť sa
   cs: Přihlásit se
-net.map_title:
-  en: "Map network drive"
-  zh-TW: "連線網路磁碟機"
-  zh-CN: 映射网络驱动器
-  de: Netzlaufwerk verbinden
-  es: Conectar unidad de red
-  pt-BR: Mapear unidade de rede
-  ja: ネットワーク ドライブの割り当て
-  ru: "Подключение сетевого диска"
-  fr: "Connecter un lecteur réseau"
-  ko: "네트워크 드라이브 연결"
-  th: "แมปไดรฟ์เครือข่าย"
-  vi: Ánh xạ ổ đĩa mạng
-  it: Connetti disco di rete
-  pl: Mapuj dysk sieciowy
-  uk: Під’єднати мережевий диск
-  sk: Pripojiť sieťovú jednotku
-  cs: Připojit síťovou jednotku
 net.map_intro:
   en: "Add a shared folder, with its own drive letter or without one"
   zh-TW: "新增共用資料夾，可指派磁碟機代號，也可以不指派"
   zh-CN: "添加共享文件夹，可分配驱动器号，也可以不分配"
   de: Einen freigegebenen Ordner hinzufügen, mit eigenem Laufwerkbuchstaben oder ohne
-  es: Añada una carpeta compartida, con su propia letra de unidad o sin ella
+  es: Agregue una carpeta compartida, con su propia letra de unidad o sin ella
   pt-BR: Adicione uma pasta compartilhada, com sua própria letra de unidade ou sem ela
   ja: 共有フォルダーを追加します。ドライブ文字は割り当てても割り当てなくてもかまいません
   ru: "Добавьте общую папку с отдельной буквой диска или без неё"
@@ -406,7 +388,7 @@ net.conflict:
   zh-TW: "已經用另一個帳戶連線到這台伺服器，請先中斷該連線再試一次"
   zh-CN: 已使用另一个帐户连接到此服务器，请先断开该连接再试
   de: Dieser Server ist bereits mit einem anderen Konto verbunden. Trennen Sie diese Verbindung zuerst.
-  es: Este servidor ya está conectado con otra cuenta. Desconéctela primero.
+  es: Este servidor ya está conectado con otra cuenta. Desconéctese primero.
   pt-BR: Este servidor já está conectado com outra conta. Desconecte-a primeiro.
   ja: このサーバーは別のアカウントで既に接続されています。先にそちらを切断してください。
   ru: "Этот сервер уже подключен под другой учетной записью. Сначала отключите ее."
@@ -514,7 +496,7 @@ net.smb_unsupported:
   zh-TW: "Arke 目前還不能在這個系統上開啟 SMB 共用。系統已掛載的共用會顯示在「網路」下。"
   zh-CN: "Arke 目前还不能在此系统上打开 SMB 共享。系统已挂载的共享会显示在“网络”下。"
   de: "Arke kann auf diesem System noch keine SMB-Freigaben öffnen. Eine vom System eingebundene Freigabe erscheint unter „Netzwerk“."
-  es: "Arke aún no puede abrir recursos compartidos SMB en este sistema. Un recurso montado por el sistema aparece en «Red»."
+  es: "Arke aún no puede abrir recursos compartidos SMB en este sistema. Un recurso montado por el sistema aparece en “Red”."
   pt-BR: "O Arke ainda não consegue abrir compartilhamentos SMB neste sistema. Um compartilhamento montado pelo sistema aparece em “Rede”."
   ja: "このシステムでは、Arke はまだ SMB 共有を開けません。システムがマウントした共有は「ネットワーク」に表示されます。"
   ru: "Arke пока не может открывать SMB-ресурсы в этой системе. Ресурс, подключённый системой, появится в разделе «Сеть»."
@@ -1108,7 +1090,7 @@ redirect.body:
   zh-TW: "伺服器把「%{name}」轉到 %{host}。前往時不會帶上你的帳號密碼，這個位置之後不會再問。"
   zh-CN: "服务器把「%{name}」转到 %{host}。前往时不会带上你的账号密码，此位置之后不会再问。"
   de: "Der Server leitet „%{name}“ an %{host} weiter. Arke ruft es dort ohne Ihren Benutzernamen und Ihr Kennwort ab und fragt für diesen Ort nicht erneut."
-  es: "El servidor envía «%{name}» a %{host}. Arke irá allí sin su nombre de usuario ni contraseña y no volverá a preguntar para esta ubicación."
+  es: "El servidor redirige “%{name}” a %{host}. Arke irá allí sin su nombre de usuario ni contraseña y no volverá a preguntar para esta ubicación."
   pt-BR: "O servidor encaminha “%{name}” para %{host}. O Arke vai até lá sem seu nome de usuário e senha e não perguntará de novo para este local."
   ja: "サーバーが「%{name}」を %{host} に転送しています。Arke はユーザー名とパスワードを送らずにそこから取得し、この場所では今後確認しません。"
   ru: "Сервер перенаправляет «%{name}» на %{host}. Arke перейдет туда без вашего имени пользователя и пароля и больше не будет спрашивать для этого расположения."
@@ -1126,7 +1108,7 @@ redirect.sign_in_body:
   zh-TW: "這個位置把 Arke 轉到 %{host}。前往時不會帶上你的帳號密碼，這個位置之後不會再問。"
   zh-CN: "此位置把 Arke 转到 %{host}。前往时不会带上你的账号密码，此位置之后不会再问。"
   de: "Dieser Ort leitet Arke an %{host} weiter. Arke wechselt ohne Ihren Benutzernamen und Ihr Kennwort dorthin und fragt für diesen Ort nicht erneut."
-  es: "Esta ubicación envía Arke a %{host}. Arke irá allí sin su nombre de usuario ni contraseña y no volverá a preguntar para esta ubicación."
+  es: "Esta ubicación redirige a Arke a %{host}. Arke irá allí sin su nombre de usuario ni contraseña y no volverá a preguntar para esta ubicación."
   pt-BR: "Este local encaminha o Arke para %{host}. O Arke vai até lá sem seu nome de usuário e senha e não perguntará de novo para este local."
   ja: "この場所は Arke を %{host} に転送しています。Arke はユーザー名とパスワードを送らずにそこへ移動し、この場所では今後確認しません。"
   ru: "Это расположение перенаправляет Arke на %{host}. Arke перейдет туда без вашего имени пользователя и пароля и больше не будет спрашивать для этого расположения."

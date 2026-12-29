@@ -17,7 +17,6 @@ use gpui::{
     InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, Pixels, SharedString,
     Stateful, StatefulInteractiveElement as _, div, point,
 };
-use rust_i18n::t;
 
 use super::{Arrangement, Paint, PieceGhost, SETTLE, SectionsFlip, Stop, change, over, piece_look};
 use crate::a11y::A11yExt as _;

@@ -7,6 +7,7 @@
 
 use std::fmt::Write as _;
 
+use super::kit::{come_to_rest, show_preview_pane};
 use super::*;
 use crate::explorer::{PreviewBody, take_built_rows_for_test};
 use gpui::{point, px};
@@ -14,15 +15,6 @@ use gpui::{point, px};
 /// Most line rows a frame of the pane may build: the lines on screen and a few around them. The
 /// head alone holds thousands of these lines; all of them were laid out before.
 const ON_SCREEN_MAX: usize = 120;
-
-fn show_preview_pane(cx: &mut VisualTestContext) {
-    cx.simulate_resize(gpui::size(px(1500.), px(800.)));
-    cx.update(|_, cx| {
-        crate::settings::SettingsStore::global(cx)
-            .update(cx, |s, cx| s.update(|st| st.preview_pane = true, cx));
-    });
-    cx.run_until_parked();
-}
 
 /// `count` lines `line 0000000` up, joined by line breaks (no break after the last).
 fn numbered(count: usize) -> String {
@@ -127,6 +119,42 @@ fn assert_drawn_inside(cx: &mut VisualTestContext, ix: usize) -> gpui::Bounds<gp
         "line {ix} at {line:?} ends in {frame:?}"
     );
     line
+}
+
+/// #2940: a script in an archive goes on past its head as one on the disk does, and is unpacked
+/// once for it, however often blocks of it are read.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_long_file_in_an_archive_is_shown_to_its_end(cx: &mut TestAppContext) {
+    const LINES: usize = 8_000;
+    const ROOT: &str = "archive://C:/t/pack.zip!";
+    let disk = FakeFs::new();
+    disk.insert_dir(r"C:\t", vec![file("pack.zip", 900)]);
+    let archives = arke_core::archive_fs::fake::FakeArchives::new();
+    let body = numbered(LINES).into_bytes();
+    let script = Path::new(ROOT).join("app.js");
+    archives.insert(ROOT, vec![file("app.js", body.len() as u64)]);
+    archives.files().set_content(&script, body);
+    let remotes = crate::remote_shell::test_remotes();
+    let fs = arke_remote::RoutingFs::new(disk, Arc::clone(&remotes))
+        .with_archives(Arc::clone(&archives) as _);
+    let services = Services {
+        fs: Arc::new(fs),
+        shell: Arc::new(FakeShell::default()),
+        remotes,
+    };
+    let (ws, cx) = setup_workspace_services(cx, services, PathBuf::from(ROOT));
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(ROOT));
+    show_preview_pane(cx);
+    view.update(cx, |v, cx| v.select_index(0, cx));
+    wait_until_app(cx, &view, "the head", |v, cx| text_state(v, cx).is_some());
+    cx.run_until_parked();
+    let reads = || archives.files().read_paths().len();
+    let head = reads();
+    reach_the_end(cx, &view, LINES, "line 0007999");
+    assert_drawn_inside(cx, LINES - 1);
+    assert_eq!(reads(), head + 1, "unpacked once more, for all of it");
 }
 
 /// #951: a JSON file that is one line of 60 KB is as tall as all its rows and scrolls to its end.
@@ -275,4 +303,33 @@ fn long_lines_wrap_in_a_large_text(cx: &mut TestAppContext) {
     cx.run_until_parked();
     scroll_to_end(cx, &view);
     assert_drawn_inside(cx, LINES - 1);
+}
+
+/// Lines that turn out shorter than estimated leave no blank room at the end: the frames that
+/// fill it follow by themselves, with nothing else happening.
+#[gpui::test]
+fn the_end_of_a_text_fills_the_view_by_itself(cx: &mut TestAppContext) {
+    const LINES: usize = 400;
+    // Estimated from its bytes, of which each of these characters takes two.
+    let body = vec!["é".repeat(70); LINES].join("\n");
+    let (view, cx) = previewed(cx, r"C:\accents", "notes.txt", body);
+    come_to_rest(cx);
+    view.update(cx, |v, cx| {
+        v.preview.update(cx, |preview, cx| {
+            let scroll = &preview.previewer.scroll;
+            scroll.set_offset(point(px(0.), -scroll.max_offset().y));
+            cx.notify();
+        });
+    });
+    come_to_rest(cx);
+    let frame = cx.debug_bounds("preview-text").expect("the text is drawn");
+    let last = assert_drawn_inside(cx, LINES - 1);
+    assert!(
+        last.bottom() > frame.bottom() - last.size.height,
+        "the last line {last:?} is at the bottom of {frame:?}"
+    );
+    let top = (0..LINES)
+        .find_map(|ix| line_bounds(cx, ix))
+        .expect("lines are drawn");
+    assert!(top.top() <= frame.top(), "{top:?} starts below {frame:?}");
 }

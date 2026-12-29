@@ -13,7 +13,6 @@
 //! [`SessionState::shelf_hints`]: crate::session_state::SessionState::shelf_hints
 
 use gpui::{AnyElement, App, EntityId, Global, Pixels, Point, Task, Window, div, prelude::*};
-use rust_i18n::t;
 
 use super::Workspace;
 use super::sidebar::Sidebar;

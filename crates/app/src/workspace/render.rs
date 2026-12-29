@@ -9,7 +9,6 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, MouseUpEvent, Window, div,
     prelude::*, px,
 };
-use rust_i18n::t;
 
 use super::sidebar::SidebarAction;
 use super::tooltips::{note_drop, note_menu_open};
@@ -780,31 +779,9 @@ impl Workspace {
                 crate::explorer::ScrollAxis::Horizontal,
                 cx,
             ))
-            // Too many tabs to fit: they scroll sideways (the wheel scrolls them too) instead of
-            // the last ones being cut off.
-            .child(
-                div()
-                    .id("tab-strip-tabs")
-                    .debug_selector(|| part.selector("tab-strip-tabs"))
-                    .flex()
-                    .items_center()
-                    .gap(theme::s_4())
-                    .min_w_0()
-                    // In the title bar, with the strip's width set: what the strip has left.
-                    .when(strip_w.is_some(), gpui::Styled::flex_1)
-                    .overflow_x_scroll()
-                    .track_scroll(scroll)
-                    .children(tabs),
-            )
-            .when(edges.overflow && !in_title, |d| {
-                d.child(Self::strip_scroll_button(part, true, edges.forward, cx))
-                    // Every tab, to pick one without scrolling to it: as in the title bar.
-                    .child(Self::all_tabs_list(part, tabstrip::TitleFold::KEPT, cx))
-            })
-            // After the tabs, so it reads their layout of this frame.
-            .when(in_title, |d| d.child(self.strip_watch(side, edges)))
             // Maximized, the screen's top edge is the pointer's stop: the tabs reach it, where the
             // title row's drag area would take the click and start moving the window (#1095).
+            // Under the tabs' own scroll area, or it would keep the wheel from them.
             .when(in_title && window.is_maximized(), |d| {
                 d.child(
                     div()
@@ -823,6 +800,31 @@ impl Workspace {
                         })),
                 )
             })
+            // Too many tabs to fit: they scroll sideways (the wheel scrolls them too) instead of
+            // the last ones being cut off. As tall as the row, so the wheel also works just above
+            // and below them.
+            .child(
+                div()
+                    .id("tab-strip-tabs")
+                    .debug_selector(|| part.selector("tab-strip-tabs"))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap(theme::s_4())
+                    .min_w_0()
+                    // In the title bar, with the strip's width set: what the strip has left.
+                    .when(strip_w.is_some(), gpui::Styled::flex_1)
+                    .overflow_x_scroll()
+                    .track_scroll(scroll)
+                    .children(tabs),
+            )
+            .when(edges.overflow && !in_title, |d| {
+                d.child(Self::strip_scroll_button(part, true, edges.forward, cx))
+                    // Every tab, to pick one without scrolling to it: as in the title bar.
+                    .child(Self::all_tabs_list(part, tabstrip::TitleFold::KEPT, cx))
+            })
+            // After the tabs, so it reads their layout of this frame.
+            .when(in_title, |d| d.child(self.strip_watch(side, edges)))
             .when(!in_title, |d| {
                 d.children(self.strip_row_end(part, edges, cx))
             })

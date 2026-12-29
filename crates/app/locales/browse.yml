@@ -174,7 +174,7 @@ nav.back_to:
   zh-TW: "返回「%{folder}」"
   zh-CN: "后退到“%{folder}”"
   de: "Zurück zu %{folder}"
-  es: "Atrás a %{folder}"
+  es: "Volver a %{folder}"
   pt-BR: "Voltar para %{folder}"
   ja: "%{folder} に戻る"
   ru: "Назад в «%{folder}»"
@@ -192,7 +192,7 @@ nav.forward_to:
   zh-TW: "前進到「%{folder}」"
   zh-CN: "前进到“%{folder}”"
   de: "Vorwärts zu %{folder}"
-  es: "Adelante a %{folder}"
+  es: "Avanzar a %{folder}"
   pt-BR: "Avançar para %{folder}"
   ja: "%{folder} に進む"
   ru: "Вперед в «%{folder}»"
@@ -534,7 +534,7 @@ scope.keys_hint:
   zh-TW: "方向鍵移動 · Enter 選擇 · Esc 關閉"
   zh-CN: "方向键移动 · Enter 选择 · Esc 关闭"
   de: "Pfeiltasten: bewegen · Eingabe: wählen · Esc: schließen"
-  es: Flechas para mover · Intro para elegir · Esc para cerrar
+  es: Flechas para moverse · Intro para elegir · Esc para cerrar
   pt-BR: Setas para mover · Enter para escolher · Esc para fechar
   ja: 矢印キーで移動 · Enter で選択 · Esc で閉じる
   ru: "Стрелки — перемещение · Enter — выбор · Esc — закрыть"
@@ -696,7 +696,7 @@ scope.building_hint:
   zh-TW: "索引建好後就會顯示結果"
   zh-CN: "索引建好后就会显示结果"
   de: Ergebnisse erscheinen, sobald der Index bereit ist
-  es: Los resultados aparecen cuando el índice esté listo
+  es: Los resultados aparecerán cuando el índice esté listo
   pt-BR: Os resultados aparecem quando o índice estiver pronto
   ja: インデックスの準備ができると結果が表示されます
   ru: "Результаты появятся, когда индекс будет готов"
@@ -786,7 +786,7 @@ scope.contents_unavailable:
   zh-TW: 整台電腦無法搜尋檔案內容
   zh-CN: 整台电脑无法搜索文件内容
   de: Dieser PC kann nicht in Dateien suchen
-  es: Este equipo no puede buscar dentro de los archivos
+  es: En Este equipo no se puede buscar dentro de los archivos
   pt-BR: Este computador não pesquisa dentro de arquivos
   ja: PC ではファイルの中身を検索できません
   ru: "Поиск внутри файлов на этом компьютере недоступен"
@@ -1905,6 +1905,42 @@ sel.created:
   uk: Створено %{date}
   sk: "Vytvorené: %{date}"
   cs: "Vytvořeno: %{date}"
+sel.deleted:
+  en: "Deleted %{date}"
+  zh-TW: 刪除於 %{date}
+  zh-CN: 删除于 %{date}
+  de: "Gelöscht %{date}"
+  es: "Eliminado %{date}"
+  pt-BR: "Excluído %{date}"
+  ja: "削除 %{date}"
+  ru: "Удалён: %{date}"
+  fr: "Supprimé %{date}"
+  ko: "삭제 %{date}"
+  th: "ลบเมื่อ %{date}"
+  vi: Đã xóa %{date}
+  it: Eliminato il %{date}
+  pl: "Usunięto: %{date}"
+  uk: Видалено %{date}
+  sk: "Odstránené: %{date}"
+  cs: "Odstraněno: %{date}"
+sel.was_in:
+  en: "Original location: %{folder}"
+  zh-TW: 原來的位置：%{folder}
+  zh-CN: 原位置：%{folder}
+  de: "Ursprünglicher Ort: %{folder}"
+  es: "Ubicación original: %{folder}"
+  pt-BR: "Local original: %{folder}"
+  ja: "元の場所: %{folder}"
+  ru: "Исходное расположение: %{folder}"
+  fr: "Emplacement d'origine : %{folder}"
+  ko: "원래 위치: %{folder}"
+  th: "ตำแหน่งเดิม: %{folder}"
+  vi: "Vị trí ban đầu: %{folder}"
+  it: "Percorso originale: %{folder}"
+  pl: "Oryginalna lokalizacja: %{folder}"
+  uk: "Початкове розташування: %{folder}"
+  sk: "Pôvodné umiestnenie: %{folder}"
+  cs: "Původní umístění: %{folder}"
 sel.copy_to:
   en: Copy to %{name}
   zh-TW: 複製到 %{name}
@@ -2247,6 +2283,42 @@ info.unreadable_other:
   uk: "Не вдалося прочитати папок: %{count}"
   sk: "Nečitateľné priečinky: %{count}"
   cs: "Složky, které se nepodařilo přečíst: %{count}"
+info.unsearched_one:
+  en: "1 file wasn't searched"
+  zh-TW: "有 %{count} 個檔案沒搜尋"
+  zh-CN: "有 %{count} 个文件未搜索"
+  de: 1 Datei wurde nicht durchsucht
+  es: No se buscó en 1 archivo
+  pt-BR: 1 arquivo não foi pesquisado
+  ja: 1 個のファイルは検索できませんでした
+  ru: "Поиск не выполнен в 1 файле"
+  fr: "1 fichier n'a pas été fouillé"
+  ko: "파일 1개는 검색하지 못했습니다"
+  th: "ไม่ได้ค้นหา 1 ไฟล์"
+  vi: "%{count} tệp chưa được tìm kiếm"
+  it: La ricerca non è stata eseguita in 1 file
+  pl: Nie przeszukano 1 pliku
+  uk: Пошук не виконано в 1 файлі
+  sk: 1 súbor sa neprehľadal
+  cs: 1 soubor nebyl prohledán
+info.unsearched_other:
+  en: "%{count} files weren't searched"
+  zh-TW: "有 %{count} 個檔案沒搜尋"
+  zh-CN: "有 %{count} 个文件未搜索"
+  de: "%{count} Dateien wurden nicht durchsucht"
+  es: No se buscó en %{count} archivos
+  pt-BR: "%{count} arquivos não foram pesquisados"
+  ja: "%{count} 個のファイルは検索できませんでした"
+  ru: "Поиск не выполнен в файлах: %{count}"
+  fr: "%{count} fichiers n'ont pas été fouillés"
+  ko: "파일 %{count}개는 검색하지 못했습니다"
+  th: "ไม่ได้ค้นหา %{count} ไฟล์"
+  vi: "%{count} tệp chưa được tìm kiếm"
+  it: "La ricerca non è stata eseguita in %{count} file"
+  pl: "Nieprzeszukane pliki: %{count}"
+  uk: "Пошук не виконано у файлах: %{count}"
+  sk: "Neprehľadané súbory: %{count}"
+  cs: "Neprohledané soubory: %{count}"
 info.filtered:
   en: "%{shown} of %{total} items match"
   zh-TW: 符合 %{shown} 個，共 %{total} 個項目
@@ -3754,7 +3826,7 @@ list.access_title:
   zh-TW: 需要權限才能開啟「%{name}」
   zh-CN: 需要权限才能打开“%{name}”
   de: "Zum Öffnen von „%{name}“ ist eine Berechtigung nötig"
-  es: "Necesitas permiso para abrir “%{name}”"
+  es: "Necesita permiso para abrir “%{name}”"
   pt-BR: "Você precisa de permissão para abrir “%{name}”"
   ja: "「%{name}」を開くにはアクセス許可が必要です"
   ru: "Нужно разрешение, чтобы открыть «%{name}»"
@@ -3790,7 +3862,7 @@ list.access_body:
   zh-TW: 你目前沒有這個資料夾的存取權限。按「繼續」可以永久取得存取權，Windows 會先要求系統管理員確認。
   zh-CN: 你当前没有此文件夹的访问权限。点击“继续”可以永久获取访问权限，Windows 会先要求管理员确认。
   de: "Sie haben noch keinen Zugriff auf diesen Ordner. Mit „Fortsetzen“ erhalten Sie dauerhaft Zugriff; Windows fragt zuerst nach Administratorrechten."
-  es: "Aún no tienes acceso a esta carpeta. Pulsa Continuar para obtener acceso permanente; Windows pedirá antes permiso de administrador."
+  es: "Aún no tiene acceso a esta carpeta. Haga clic en Continuar para obtener acceso permanente; Windows pedirá antes permiso de administrador."
   pt-BR: "Você ainda não tem acesso a esta pasta. Clique em Continuar para obter acesso permanente; o Windows pede permissão de administrador antes."
   ja: このフォルダーへのアクセス許可がまだありません。[続行] を押すと永続的にアクセスできるようになります。先に Windows が管理者の承認を求めます。
   ru: "У вас пока нет доступа к этой папке. Нажмите «Продолжить», чтобы получить постоянный доступ; сначала Windows запросит права администратора."
@@ -3898,7 +3970,7 @@ preview.more_unknown:
   zh-TW: 還有更多項目沒有列出
   zh-CN: 还有更多项目未列出
   de: Weitere Elemente werden nicht angezeigt
-  es: No se muestran más elementos
+  es: Hay más elementos que no se muestran
   pt-BR: Mais itens não exibidos
   ja: 表示されていない項目がほかにもあります
   ru: "Другие элементы не показаны"
@@ -4199,24 +4271,6 @@ preview.other_types:
   uk: "Інші типи: %{count}"
   sk: "Iné typy: %{count}"
   cs: "Další typy: %{count}"
-preview.too_many:
-  en: Too many to summarize
-  zh-TW: "項目太多，只顯示數量"
-  zh-CN: "项目太多，只显示数量"
-  de: Zu viele für eine Zusammenfassung
-  es: Demasiados para resumir
-  pt-BR: Itens demais para resumir
-  ja: 多すぎて集計できません
-  ru: "Слишком много для сводки"
-  fr: "Trop d'éléments pour un résumé"
-  ko: "너무 많아 요약할 수 없습니다"
-  th: "มีมากเกินกว่าจะสรุปได้"
-  vi: Quá nhiều để tóm tắt
-  it: Troppi elementi da riepilogare
-  pl: Zbyt wiele, aby podsumować
-  uk: Забагато для підсумку
-  sk: Príliš veľa na zhrnutie
-  cs: Příliš mnoho pro shrnutí
 preview.more_items:
   en: "%{count} more"
   zh-TW: 還有 %{count} 項
@@ -6079,7 +6133,7 @@ search.service_busy:
   zh-TW: 等待系統管理員同意…
   zh-CN: 正在等待管理员批准…
   de: Warten auf Administratorgenehmigung…
-  es: Esperando la aprobación de administrador…
+  es: Esperando la aprobación del administrador…
   pt-BR: Aguardando aprovação do administrador…
   ja: 管理者の承認を待っています…
   ru: "Ожидание разрешения администратора…"

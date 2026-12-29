@@ -4,6 +4,7 @@
 
 //! GPUI tests: the sidebar and the Home page.
 
+use super::kit::change as change_settings;
 use super::*;
 
 #[gpui::test]
@@ -215,15 +216,7 @@ fn home_lists_the_ten_most_recent_files(cx: &mut TestAppContext) {
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn activation_reads_the_recent_items_only_when_they_changed(cx: &mut TestAppContext) {
     fn wait(cx: &mut VisualTestContext, what: &str, done: &dyn Fn(&mut VisualTestContext) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            cx.run_until_parked();
-            if done(cx) {
-                return;
-            }
-            assert!(Instant::now() < deadline, "{what}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        super::wait(cx, what, done);
     }
     /// Another program in front, then Arke again; what that started on threads is done.
     fn come_back(cx: &mut VisualTestContext) {
@@ -504,16 +497,6 @@ fn home_lists_phones_with_the_drives_and_follows_them(cx: &mut TestAppContext) {
     });
 }
 
-fn change_settings(
-    cx: &mut VisualTestContext,
-    f: impl FnOnce(&mut crate::settings::Settings) + 'static,
-) {
-    cx.update(|_, cx| {
-        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx));
-    });
-    cx.run_until_parked();
-}
-
 /// What the sidebar's tree lists under `dir` now, once it was listed.
 fn tree_children(
     ws: &Entity<Workspace>,
@@ -605,15 +588,11 @@ fn a_pinned_folder_without_subfolders_has_no_arrow_from_the_start(cx: &mut TestA
     let (a, b) = (PathBuf::from(r"C:\p\a"), PathBuf::from(r"C:\p\b"));
     let pins = vec![a.clone(), b.clone()];
     change_settings(cx, move |st| st.pinned = pins);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !ws.update(cx, |ws, cx| ws.sidebar().read(cx).tree().is_leaf(&a)) {
-        assert!(
-            Instant::now() < deadline,
-            "the pinned folder with only a file in it still has its arrow"
-        );
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(
+        cx,
+        "the pinned folder with only a file in it still has its arrow",
+        |cx| ws.update(cx, |ws, cx| ws.sidebar().read(cx).tree().is_leaf(&a)),
+    );
     assert!(
         !ws.update(cx, |ws, cx| ws.sidebar().read(cx).tree().is_leaf(&b)),
         "a folder with a subfolder keeps it"
@@ -725,12 +704,9 @@ fn a_disc_that_names_a_program_runs_it_from_home(cx: &mut TestAppContext) {
     };
 
     press(cx, "Setup (E:)");
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while shell.discs_run.lock().is_empty() {
-        cx.run_until_parked();
-        assert!(Instant::now() < deadline, "the disc's program was not run");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(cx, "the disc's program was not run", |_| {
+        !shell.discs_run.lock().is_empty()
+    });
     cx.run_until_parked();
     assert!(cx.debug_bounds("home-path-row").is_some(), "Home stays");
 

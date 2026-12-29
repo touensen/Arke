@@ -9,12 +9,11 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, FocusHandle, div, prelude::*, px};
-use rust_i18n::t;
 
 use super::rows::set;
 use crate::a11y::A11yExt as _;
 use crate::components::{SWATCH_RING, swatch_dot, swatch_ring};
-use crate::keynav::KeyStop as _;
+use crate::keynav::{KeyStop as _, step_around};
 use crate::settings::{DarkShade, Settings, ThemeMode};
 use crate::theme;
 
@@ -179,8 +178,8 @@ pub(in crate::workspace) fn radio_group_with(
             let to = match event.keystroke.key.as_str() {
                 // None picked yet (a custom color): the first.
                 "left" | "up" | "right" | "down" if selected.is_none() => 0,
-                "left" | "up" => (at + count - 1) % count,
-                "right" | "down" => (at + 1) % count,
+                "left" | "up" => step_around(Some(at), count, false),
+                "right" | "down" => step_around(Some(at), count, true),
                 "home" => 0,
                 "end" => count - 1,
                 _ => return,

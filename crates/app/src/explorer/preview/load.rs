@@ -18,15 +18,15 @@ use arke_core::site::off_disk;
 use arke_core::text::decode_text;
 use arke_core::{Entry, Fs};
 use gpui::{Context, Pixels, point, px};
-use rust_i18n::t;
 
 use super::super::{AppEvent, spawn_thread};
+use super::markdown::{MdHead, MdView, Page, can_parse};
 use super::office::{SlidesView, WorkbookView, load_office};
 use super::pane::PreviewPane;
 use super::text::{Reader, TextDoc, TextHead, TextSource, TextUpdate};
 use super::{
-    ARCHIVE_ITEMS, FOLDER_ITEMS, GzipInner, IMAGE_SIDE, LOADING_GRACE, MdImage, MdImages,
-    PREVIEW_DELAY, PageTurn, PdfPage, PdfView, Preview, PreviewBody, PreviewData, Saved, TEXT_HEAD,
+    ARCHIVE_ITEMS, FOLDER_ITEMS, GzipInner, IMAGE_SIDE, LOADING_GRACE, MdImage, PREVIEW_DELAY,
+    PageTurn, PdfPage, PdfView, Preview, PreviewBody, PreviewData, Saved, TEXT_HEAD,
     markdown_lines, saved_since, split_lines, turned,
 };
 use crate::shell::Shell;
@@ -423,66 +423,52 @@ pub(super) fn gzip_summary(inner: &GzipInner) -> String {
     }
 }
 
-/// A Markdown file's preview: images show their description, or a localized placeholder (#547).
-pub(super) fn markdown_preview(text: &str) -> PreviewData {
+/// A Markdown file's text laid out: images show their description, or a localized placeholder
+/// (#547).
+pub(super) fn markdown_page(text: &str) -> Page {
     let placeholder = t!("preview.md_image");
-    PreviewData::Markdown(arke_core::markdown::parse_with(
+    Page::new(arke_core::markdown::parse_with(
         &markdown_lines(text),
         &placeholder,
     ))
 }
 
-/// Most pictures read for one Markdown preview (a source used twice is read once).
-pub(super) const MD_IMAGES_MAX: usize = 24;
 /// Long side a Markdown picture is decoded at: the preview shows it no larger than the pane, and
 /// Quick Look's page is narrower than this.
 const MD_IMAGE_SIDE: u32 = 1000;
 
-/// The pictures of a Markdown file in `dir`: each source that [`local_image_path`] accepts, read
-/// and decoded like an image preview (same size limit and decoder, shrunk to [`MD_IMAGE_SIDE`]).
-/// A picture that is missing, too big, damaged, or not really inside `dir` (a link or junction
-/// leading out of it) is left out and shows its description. On a server and in an archive
-/// nothing is read. Background thread.
+/// The picture `src` of a Markdown file in `dir` (`inside` with its links resolved), if
+/// [`local_image_path`] accepts it, read and decoded like an image preview (same size limit and
+/// decoder, shrunk to [`MD_IMAGE_SIDE`]). None when it is missing, too big, damaged, or not really
+/// inside `dir` (a link or junction leading out of it): its description stays. Background thread.
 ///
 /// [`local_image_path`]: arke_core::markdown::local_image_path
-pub(super) fn load_markdown_images(
+pub(super) fn markdown_picture(
     fs: &dyn Fs,
     dir: &Path,
-    sources: &[String],
-) -> Vec<(String, MdImage)> {
-    if off_disk(dir) {
-        return Vec::new();
+    inside: Option<&Path>,
+    src: &str,
+) -> Option<MdImage> {
+    let path = dir.join(arke_core::markdown::local_image_path(src)?);
+    // Resolving links: what a link under the folder points at must be under it too. A path that
+    // doesn't resolve isn't on the disk, and reading it fails (or, for the test file system, is
+    // what the test wants read).
+    if let (Ok(real), Some(inside)) = (std::fs::canonicalize(&path), inside)
+        && !real.starts_with(inside)
+    {
+        return None;
     }
-    let inside = std::fs::canonicalize(dir).ok();
-    sources
-        .iter()
-        .take(MD_IMAGES_MAX)
-        .filter_map(|src| {
-            let path = dir.join(arke_core::markdown::local_image_path(src)?);
-            // Resolving links: what a link under the folder points at must be under it too. A
-            // path that doesn't resolve isn't on the disk, and reading it fails (or, for the
-            // test file system, is what the test wants read).
-            if let (Ok(real), Some(inside)) = (std::fs::canonicalize(&path), inside.as_ref())
-                && !real.starts_with(inside)
-            {
-                return None;
-            }
-            let bytes = fs
-                .read(&path, arke_core::filetype::MAX_THUMBNAIL_SOURCE)
-                .ok()?;
-            let photo = arke_core::thumbs::decode_photo(&bytes, MD_IMAGE_SIDE).ok()?;
-            let (width, height) = (photo.image.width, photo.image.height);
-            let image = crate::media::to_render_image(photo.image)?;
-            Some((
-                src.clone(),
-                MdImage {
-                    image,
-                    width,
-                    height,
-                },
-            ))
-        })
-        .collect()
+    let bytes = fs
+        .read(&path, arke_core::filetype::MAX_THUMBNAIL_SOURCE)
+        .ok()?;
+    let photo = arke_core::thumbs::decode_photo(&bytes, MD_IMAGE_SIDE).ok()?;
+    let (width, height) = (photo.image.width, photo.image.height);
+    let image = crate::media::to_render_image(photo.image)?;
+    Some(MdImage {
+        image,
+        width,
+        height,
+    })
 }
 
 /// A picture that stands for the file (a video's frame, cover art, a design file's thumbnail),
@@ -598,14 +584,12 @@ pub(super) fn shows_pixel_size(path: &Path, entry: &Entry) -> bool {
 
 /// Media details already read, per file as listed (path, modified, size): moving back to a video
 /// shows them at once. `None` values are files with none.
-type MediaDetailsCache = std::collections::HashMap<
+type MediaDetailsCache = arke_core::recent::Recent<
     (PathBuf, Option<std::time::SystemTime>, u64),
     Option<arke_core::media_info::MediaDetails>,
 >;
 static MEDIA_DETAILS: std::sync::LazyLock<parking_lot::Mutex<MediaDetailsCache>> =
-    std::sync::LazyLock::new(parking_lot::Mutex::default);
-/// Forgotten past this many.
-pub(super) const MEDIA_DETAILS_MAX: usize = 512;
+    std::sync::LazyLock::new(|| parking_lot::Mutex::new(MediaDetailsCache::new(256)));
 
 /// A video's or audio file's details (#574), from the shell (Windows: the property system, in the
 /// thumbnail host), cached like the pictures. `None` for other files, files that aren't here
@@ -631,12 +615,7 @@ pub(in crate::explorer) fn media_details_of(
     }
     // The host couldn't be asked: nothing is remembered, so the next look asks again.
     let read = shell.media_details(path).ok()?;
-    let mut known = MEDIA_DETAILS.lock();
-    if known.len() >= MEDIA_DETAILS_MAX {
-        known.clear();
-    }
-    known.insert(key, read);
-    drop(known);
+    MEDIA_DETAILS.lock().insert(key, read);
     read
 }
 
@@ -891,19 +870,26 @@ fn load_text(fs: &dyn Fs, shell: &dyn Shell, path: &Path, entry: &Entry) -> Prev
     let Some((text, encoding)) = decoded else {
         return PreviewData::Nothing;
     };
-    if is_markdown(path) {
-        return markdown_preview(&text);
+    // A file that goes on past its head is read whole once it is scrolled that far.
+    let goes_on = entry.size.max(bytes.len() as u64) > TEXT_HEAD;
+    if is_markdown(path) && (!goes_on || can_parse(entry.size)) {
+        return PreviewData::Markdown(MdHead {
+            page: markdown_page(&text),
+            rest: goes_on.then(|| path.to_path_buf()),
+        });
     }
     let lang = path
         .extension()
         .and_then(|e| e.to_str())
         .and_then(arke_core::highlight::lang_for);
     let marks = lang.map_or_default(|lang| arke_core::highlight::highlight(&text, lang));
-    // A local file may go on past its head: the rest is read as it is scrolled to. A file on a
-    // server or a network share is read only this far, as before: indexing would read all of it
-    // over the network.
-    let more =
-        bytes.len() as u64 >= TEXT_HEAD && !off_disk(path) && !arke_core::fs::is_network_path(path);
+    // A local file may go on past its head, and one in an archive (#2940): the rest is read as it
+    // is scrolled to. A file on a server or a network share is read only this far, as before:
+    // indexing would read all of it over the network.
+    let more = bytes.len() as u64 >= TEXT_HEAD && {
+        let file = arke_core::archive_path::holding_file(path);
+        !off_disk(&file) && !arke_core::fs::is_network_path(&file)
+    };
     PreviewData::Text(TextHead {
         lines: split_lines(&text, &marks),
         encoding,
@@ -1180,12 +1166,6 @@ impl PreviewPane {
                     pdf_target,
                     &svg,
                 );
-                // The pictures a Markdown file shows from its folder (#554) come after its text,
-                // which shows first.
-                let pictures = match &data {
-                    PreviewData::Markdown(doc) => doc.local_images(),
-                    _ => Vec::new(),
-                };
                 let unseen = matches!(data, PreviewData::Nothing);
                 let _ = tx.send(AppEvent::Preview { generation, data });
                 if unseen && let Some(details) = unseen_size(fs.as_ref(), &path, &target) {
@@ -1193,14 +1173,6 @@ impl PreviewPane {
                         generation,
                         details,
                     });
-                }
-                if !pictures.is_empty()
-                    && let Some(dir) = path.parent()
-                {
-                    let images = load_markdown_images(fs.as_ref(), dir, &pictures);
-                    if !images.is_empty() {
-                        let _ = tx.send(AppEvent::PreviewImages { generation, images });
-                    }
                 }
                 if arke_core::filetype::can_read_version(&target)
                     && let Some(program) = shell.program_version(&file)
@@ -1297,11 +1269,11 @@ impl PreviewPane {
                 ..
             }) => view.drop_thumb(cx),
             Some(Preview {
-                body: PreviewBody::Markdown(_, images),
+                body: PreviewBody::Markdown(view),
                 ..
             }) => {
-                for picture in images.values() {
-                    crate::media::drop_image_later(Arc::clone(&picture.image), cx);
+                for image in view.take_pictures() {
+                    crate::media::drop_image_later(image, cx);
                 }
             }
             _ => {}
@@ -1341,6 +1313,11 @@ impl PreviewPane {
         // What was loading is in: the picture kept on the stage meanwhile goes.
         self.release_leaving(cx);
         let folder = matches!(data, PreviewData::Folder { .. });
+        let reader = Reader {
+            fs: Arc::clone(&self.services.fs),
+            shell: Arc::clone(&self.services.shell),
+            tx: self.events_tx.clone(),
+        };
         if let Some(preview) = self.preview.as_mut() {
             preview.body = match data {
                 PreviewData::Image {
@@ -1356,15 +1333,7 @@ impl PreviewPane {
                 },
                 PreviewData::Text(head) => PreviewBody::Text {
                     encoding: head.encoding,
-                    doc: Rc::new(TextDoc::new(
-                        generation,
-                        head,
-                        Some(Reader {
-                            fs: Arc::clone(&self.services.fs),
-                            shell: Arc::clone(&self.services.shell),
-                            tx: self.events_tx.clone(),
-                        }),
-                    )),
+                    doc: Rc::new(TextDoc::new(generation, head, Some(reader))),
                     inner: None,
                 },
                 PreviewData::Gzip { inner, text } => match text {
@@ -1400,9 +1369,12 @@ impl PreviewPane {
                         pane: super::pdf_pane::PanePages::default(),
                     })
                 }
-                PreviewData::Markdown(doc) => {
-                    PreviewBody::Markdown(Arc::new(doc), MdImages::default())
-                }
+                PreviewData::Markdown(head) => PreviewBody::Markdown(Rc::new(MdView::new(
+                    generation,
+                    &preview.path,
+                    head,
+                    reader,
+                ))),
                 PreviewData::Archive(listing) => PreviewBody::Archive(Arc::new(listing)),
                 PreviewData::Folder { entries, total } => PreviewBody::Folder {
                     entries: Arc::new(entries),
@@ -1425,29 +1397,53 @@ impl PreviewPane {
         }
     }
 
-    /// The pictures of the Markdown file on screen, decoded after its text (#554).
-    pub(in crate::explorer) fn handle_preview_images(
-        &mut self,
+    /// The Markdown document on screen, if it is the one of `generation`.
+    fn markdown_shown(&self, generation: u64) -> Option<Rc<MdView>> {
+        match &self.preview.as_ref()?.body {
+            PreviewBody::Markdown(view) if view.generation == generation => Some(Rc::clone(view)),
+            _ => None,
+        }
+    }
+
+    /// A picture of the Markdown file on screen that came into view, decoded (#554).
+    pub(in crate::explorer) fn handle_preview_picture(
+        &self,
         generation: u64,
-        images: Vec<(String, MdImage)>,
+        src: String,
+        picture: MdImage,
         cx: &mut Context<Self>,
     ) {
-        if generation == self.previewer.generation
-            && let Some(Preview {
-                body: PreviewBody::Markdown(_, shown),
-                ..
-            }) = self.preview.as_mut()
-        {
-            *shown = Arc::new(images.into_iter().collect());
-            // The pictures cut the text into other pieces: a selection made before would
-            // point into the wrong ones.
-            self.reset_text_selection();
-            cx.notify();
+        let gone = match self.markdown_shown(generation) {
+            Some(view) => {
+                cx.notify();
+                view.add_picture(src, picture)
+            }
+            None => vec![picture.image],
+        };
+        for image in gone {
+            crate::media::drop_image_later(image, cx);
+        }
+    }
+
+    /// The Markdown file on screen, read whole.
+    pub(in crate::explorer) fn handle_preview_markdown(
+        &self,
+        generation: u64,
+        page: Page,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(view) = self.markdown_shown(generation) else {
             return;
+        };
+        let selects = [&self.previewer.pane_select, &self.previewer.look_select];
+        let last = selects
+            .iter()
+            .filter_map(|s| s.selected())
+            .map(|(_, to)| to.piece);
+        if !view.set_whole(page, last.max()) {
+            self.reset_text_selection();
         }
-        for (_, picture) in images {
-            crate::media::drop_image_later(picture.image, cx);
-        }
+        cx.notify();
     }
 
     /// More of the text on screen, read by its document's reader thread.

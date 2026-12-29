@@ -256,7 +256,8 @@ fn is_gone(hr: HRESULT) -> bool {
     hr == ERROR_FILE_NOT_FOUND.to_hresult() || hr == ERROR_PATH_NOT_FOUND.to_hresult()
 }
 
-fn is_cancel(hr: HRESULT) -> bool {
+/// The user turned down a question Windows asked: nothing went wrong.
+pub(super) fn is_cancel(hr: HRESULT) -> bool {
     hr == ERROR_CANCELLED.to_hresult() || hr == COPYENGINE_E_USER_CANCELLED
 }
 

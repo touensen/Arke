@@ -8,6 +8,7 @@
 use std::fs::File;
 use std::os::windows::fs::OpenOptionsExt as _;
 
+use super::kit::p;
 use super::*;
 use crate::folder_views::{FolderView, FolderViewStore, Picked};
 use crate::json_store;
@@ -15,10 +16,6 @@ use crate::saved_workspaces::WorkspaceStore;
 use crate::search_history::SearchHistory;
 use crate::settings::SettingsStore;
 use crate::shelf::ShelfStore;
-
-fn p(path: &str) -> PathBuf {
-    PathBuf::from(path)
-}
 
 /// Opens the file at `path` as a program that shares it with no one does.
 fn hold(path: &Path) -> File {
@@ -139,11 +136,9 @@ fn a_change_right_before_quitting_is_written(cx: &mut TestAppContext) {
     cx.update(add_new);
     cx.quit();
     // Quitting waits for the writing threads, but not under a test's clock.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !(holds(&shelf, "new.txt") && holds(&views, "new")) {
-        assert!(Instant::now() < deadline, "never written");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_shell("never written", || {
+        holds(&shelf, "new.txt") && holds(&views, "new")
+    });
     assert!(holds(&shelf, "first.txt"));
 }
 

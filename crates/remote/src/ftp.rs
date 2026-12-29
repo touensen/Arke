@@ -44,8 +44,6 @@ const POLL: Duration = Duration::from_millis(100);
 const CHUNK: usize = 64 * 1024;
 /// A multi-line reply with more lines than this is a server gone wrong.
 const MAX_REPLY_LINES: usize = 200;
-/// Items taken from one listing.
-const MAX_ENTRIES: usize = 200_000;
 /// Links of one folder looked into to tell folders from files (each costs a round trip).
 const MAX_LINK_CHECKS: usize = 40;
 /// A connection idle for longer is asked NOOP before it is used again.
@@ -1114,9 +1112,6 @@ impl Session {
                 continue;
             }
             items.push((name, item));
-            if items.len() >= MAX_ENTRIES {
-                break;
-            }
         }
         if !self.features.mlst {
             self.right_times(path, &mut items, cancel)?;

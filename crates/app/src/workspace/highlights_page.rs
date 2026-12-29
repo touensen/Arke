@@ -16,7 +16,6 @@ use gpui::{
     App, Context, Div, Entity, EventEmitter, FocusHandle, MouseButton, MouseDownEvent,
     NavigationDirection, Stateful, Subscription, Window, div, point, prelude::*, px,
 };
-use rust_i18n::t;
 
 use super::Workspace;
 use super::full_page::{self, Layout, Lights, Player};

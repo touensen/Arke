@@ -14,11 +14,12 @@
 //! - Documents are searched through their text: Word, Excel and PowerPoint files (Office Open
 //!   XML, see [`crate::office::search_text`]) paragraph, cell and slide line by line, PDFs
 //!   page by page (see [`crate::pdf_text`]). The old binary Office formats aren't read.
-//! - Files over [`MAX_CONTENT_FILE`] (documents: [`MAX_DOCUMENT_FILE`]) and cloud placeholders
-//!   are never opened (reading an online-only OneDrive file would download it).
+//! - Cloud placeholders are never opened (reading an online-only OneDrive file would download it).
+//! - Every other file is read, however large. [`ContentReader`] leaves the big ones and the
+//!   documents that take long until the rest are done, and counts those that can't be read.
 //!
 //! Callers run this on background threads; `cancel` is checked once per block, and while a
-//! document's text is extracted, which also stops after [`DOCUMENT_TIME`].
+//! document's text is extracted.
 
 use std::io::{self, Read};
 use std::panic::AssertUnwindSafe;
@@ -32,14 +33,15 @@ use memchr::memmem;
 use crate::entry::{Entry, EntryKind};
 use crate::filetype::{FileKind, kind_for_extension};
 use crate::fs::Fs;
-use crate::office::{OfficeKind, office_kind};
+use crate::office::{OfficeKind, Searched, office_kind};
+use crate::pdf_text::At;
 
-/// Files larger than this are not searched.
-pub const MAX_CONTENT_FILE: u64 = 20 * 1024 * 1024;
-/// PDF and Office documents larger than this are not searched.
-pub const MAX_DOCUMENT_FILE: u64 = 50 * 1024 * 1024;
-/// Time spent on one document's text before moving on to the next file.
-pub const DOCUMENT_TIME: Duration = Duration::from_secs(5);
+mod reader;
+pub use reader::{ContentReader, Outcome};
+
+/// Time spent on one document's text before the next file has its turn; when only such documents
+/// are left, on one page of it.
+pub(crate) const DOCUMENT_TIME: Duration = Duration::from_secs(5);
 /// Bytes read per step.
 const BLOCK: usize = 64 * 1024;
 /// Bytes sniffed for NUL to tell binary files.
@@ -66,9 +68,14 @@ fn document_kind(name: &str) -> Option<DocumentKind> {
     })
 }
 
-/// Whether a listed file is worth opening for a content search: a regular local file within the
-/// size cap that is text-like (its extension isn't a known binary format) or a PDF or Office
-/// Open XML document.
+fn kind_of_document(path: &Path) -> Option<DocumentKind> {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .and_then(document_kind)
+}
+
+/// Whether a listed file is worth opening for a content search: a regular local file that is
+/// text-like (its extension isn't a known binary format) or a PDF or Office Open XML document.
 pub fn worth_reading(entry: &Entry) -> bool {
     if entry.kind != EntryKind::File || entry.is_cloud_placeholder() || entry.size == 0 {
         return false;
@@ -77,10 +84,7 @@ pub fn worth_reading(entry: &Entry) -> bool {
         return true;
     }
     if document_kind(&entry.name).is_some() {
-        return entry.size <= MAX_DOCUMENT_FILE;
-    }
-    if entry.size > MAX_CONTENT_FILE {
-        return false;
+        return true;
     }
     let ext = entry.extension();
     match kind_for_extension(ext) {
@@ -184,69 +188,96 @@ impl ContentMatcher {
         })
     }
 
-    /// Searches one file through `fs`. `None` if it doesn't match, can't be read, looks binary
-    /// or the search was cancelled; otherwise the first matching line (for a document, the
-    /// matching paragraph, cell or line of a slide or page).
-    pub fn find_in(&self, fs: &dyn Fs, path: &Path, cancel: &AtomicBool) -> Option<String> {
-        if let Some(kind) = path
+    /// Searches one file through `fs` for its first matching line (for a document, the matching
+    /// paragraph, cell or line of a slide or page). A binary file has nothing. A document is cut
+    /// short after [`DOCUMENT_TIME`]; a search of the `whole` goes on as long as it gets on with
+    /// it. Cancelled, it comes to anything but a match.
+    pub fn search_file(
+        &self,
+        fs: &dyn Fs,
+        path: &Path,
+        whole: bool,
+        cancel: &AtomicBool,
+    ) -> Searched<String> {
+        let searched = if let Some(kind) = path
             .file_name()
             .and_then(|n| n.to_str())
             .and_then(crate::media_meta_text::media_meta_kind)
         {
-            let reader = fs.open(path).ok()?;
-            return self.find_in_media_meta(reader, kind, cancel);
-        }
-        if let Some(kind) = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .and_then(document_kind)
-        {
-            let reader = fs.open(path).ok()?;
-            return self.find_in_document(reader, kind, cancel);
-        }
-        let mut reader = fs.open_sequential(path).ok()?;
-        self.find(&mut reader, cancel).ok().flatten()
+            fs.open(path)
+                .map(|reader| self.search_media_meta(reader, kind, cancel))
+        } else {
+            match kind_of_document(path) {
+                Some(kind) => fs
+                    .open(path)
+                    .map(|reader| self.search_document(reader, kind, whole, cancel)),
+                None => fs
+                    .open_sequential(path)
+                    .and_then(|mut reader| self.find(&mut reader, cancel))
+                    .map(|line| line.map_or(Searched::Nothing, Searched::Found)),
+            }
+        };
+        searched.unwrap_or_else(|err| {
+            // Deleted since it was listed: nothing to search.
+            if err.kind() == io::ErrorKind::NotFound {
+                Searched::Nothing
+            } else {
+                Searched::Broken
+            }
+        })
     }
 
-    fn find_in_media_meta(
+    fn search_media_meta(
         &self,
         reader: Box<dyn crate::fs::ReadSeek>,
         kind: crate::media_meta_text::MediaMetaKind,
         cancel: &AtomicBool,
-    ) -> Option<String> {
+    ) -> Searched<String> {
         let deadline = Instant::now() + DOCUMENT_TIME;
         let mut stop = || cancel.load(Ordering::Relaxed) || Instant::now() >= deadline;
         let mut found = |line: &str| self.match_line(line);
-        std::panic::catch_unwind(AssertUnwindSafe(|| {
+        match std::panic::catch_unwind(AssertUnwindSafe(|| {
             crate::media_meta_text::search_text(reader, kind, &mut stop, &mut found)
-        }))
-        .ok()
-        .flatten()
+        })) {
+            Ok(Some(hit)) => Searched::Found(hit),
+            Ok(None) => Searched::Nothing,
+            Err(_) => Searched::Broken,
+        }
     }
 
-    fn find_in_document(
+    fn search_document(
         &self,
         reader: Box<dyn crate::fs::ReadSeek>,
         kind: DocumentKind,
+        whole: bool,
         cancel: &AtomicBool,
-    ) -> Option<String> {
-        let deadline = Instant::now() + DOCUMENT_TIME;
-        let mut stop = || cancel.load(Ordering::Relaxed) || Instant::now() >= deadline;
+    ) -> Searched<String> {
+        let mut deadline = Instant::now() + DOCUMENT_TIME;
         let mut found = |line: &str| self.match_line(line);
         // Parsers of untrusted files: a panic in one costs that file, not the search.
         std::panic::catch_unwind(AssertUnwindSafe(|| match kind {
             DocumentKind::Office(kind) => {
-                crate::office::search_text(reader, kind, &mut stop, &mut found)
-                    .ok()
-                    .flatten()
+                // It takes no longer than its size does: the whole needs no deadline.
+                let mut stop =
+                    || cancel.load(Ordering::Relaxed) || (!whole && Instant::now() >= deadline);
+                crate::office::search_text(reader, kind, whole, &mut stop, &mut found)
+                    .unwrap_or(Searched::Broken)
             }
-            DocumentKind::Pdf => crate::pdf_text::search_text(reader, &mut stop, &mut found),
+            DocumentKind::Pdf => {
+                let mut stop = |at| {
+                    let now = Instant::now();
+                    if whole && at == At::Step {
+                        deadline = now + DOCUMENT_TIME;
+                    }
+                    cancel.load(Ordering::Relaxed) || now >= deadline
+                };
+                crate::pdf_text::search_text(reader, &mut stop, &mut found)
+            }
         }))
-        .ok()
-        .flatten()
+        .unwrap_or(Searched::Broken)
     }
 
-    /// Searches a stream (see [`Self::find_in`]).
+    /// Searches a stream (see [`Self::search_file`]).
     pub fn find(&self, reader: &mut dyn Read, cancel: &AtomicBool) -> io::Result<Option<String>> {
         self.find_blocks(reader, cancel, BLOCK)
     }
@@ -611,7 +642,8 @@ mod tests {
     fn find(needle: &str, path: &Path) -> Option<String> {
         ContentMatcher::new(needle)
             .unwrap()
-            .find_in(&RealFs, path, &AtomicBool::new(false))
+            .search_file(&RealFs, path, false, &AtomicBool::new(false))
+            .line()
     }
 
     #[test]
@@ -936,7 +968,7 @@ mod tests {
     }
 
     #[test]
-    fn only_local_text_like_files_within_the_cap_are_opened() {
+    fn only_local_text_like_files_are_opened() {
         let file = |name: &str, size: u64, attrs: u32| {
             Entry::new(name, EntryKind::File, size, None, attrs)
         };
@@ -949,7 +981,7 @@ mod tests {
         assert!(worth_reading(&file("logo.svg", 10, 0)));
         assert!(!worth_reading(&file("a.jpg", 10, 0)));
         assert!(!worth_reading(&file("a.zip", 10, 0)));
-        assert!(!worth_reading(&file("big.log", MAX_CONTENT_FILE + 1, 0)));
+        assert!(worth_reading(&file("big.log", u64::MAX, 0)), "however big");
         assert!(!worth_reading(&file("empty.txt", 0, 0)));
         // OneDrive online-only: reading would download it.
         assert!(!worth_reading(&file("cloud.txt", 10, 0x40_0000)));
@@ -957,23 +989,16 @@ mod tests {
         assert!(!worth_reading(&file("offline.txt", 10, 0x1000)));
         let dir = Entry::new("src", EntryKind::Dir, 0, None, 0);
         assert!(!worth_reading(&dir));
-        // Documents have their own, larger cap; the old binary formats aren't read.
+        // Documents too; the old binary formats aren't read.
         for name in ["a.docx", "a.DOCM", "a.xlsx", "a.pptx", "a.pdf"] {
-            assert!(
-                worth_reading(&file(name, MAX_CONTENT_FILE + 1, 0)),
-                "{name}"
-            );
-            assert!(
-                !worth_reading(&file(name, MAX_DOCUMENT_FILE + 1, 0)),
-                "{name}"
-            );
+            assert!(worth_reading(&file(name, u64::MAX, 0)), "{name}");
             assert!(!worth_reading(&file(name, 10, 0x40_0000)), "{name}");
         }
         for name in ["a.doc", "a.xls", "a.ppt", "a.odt"] {
             assert!(!worth_reading(&file(name, 10, 0)), "{name}");
         }
-        assert!(worth_reading(&file("shot.png", MAX_DOCUMENT_FILE + 1, 0)));
-        assert!(worth_reading(&file("clip.MP4", MAX_DOCUMENT_FILE + 1, 0)));
+        assert!(worth_reading(&file("shot.png", u64::MAX, 0)));
+        assert!(worth_reading(&file("clip.MP4", u64::MAX, 0)));
         assert!(!worth_reading(&file("clip.mp4", 10, 0x40_0000)));
         assert!(!worth_reading(&file("a.jpg", 10, 0)));
     }
@@ -1039,11 +1064,10 @@ mod tests {
         assert_eq!(find("needle", &fake), None);
         // Cancelled before it starts.
         let matcher = ContentMatcher::new("total due").unwrap();
-        assert_eq!(matcher.find_in(&RealFs, &pdf, &AtomicBool::new(true)), None);
-        assert_eq!(
-            matcher.find_in(&RealFs, &docx, &AtomicBool::new(true)),
-            None
-        );
+        for path in [&pdf, &docx] {
+            let searched = matcher.search_file(&RealFs, path, true, &AtomicBool::new(true));
+            assert_eq!(searched, Searched::Cut);
+        }
     }
 
     #[test]

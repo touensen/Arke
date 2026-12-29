@@ -5,6 +5,7 @@
 //! GPUI tests: the user's special folders (Desktop, Downloads, Documents, Pictures, Music,
 //! Videos) are drawn with Arke's own icon for them, wherever they are, in every view (#915).
 
+use super::kit::draw;
 use super::*;
 use crate::theme;
 
@@ -23,11 +24,6 @@ fn known_icon(cx: &mut VisualTestContext, name: &str) -> Option<KnownFolder> {
         let id: &'static str = format!("known-icon:{name}:{kind:?}").leak();
         cx.debug_bounds(id).is_some()
     })
-}
-
-fn draw(cx: &mut VisualTestContext) {
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
 }
 
 /// Draws until the item `name` shows `want` (`None`: no known folder icon), or fails.

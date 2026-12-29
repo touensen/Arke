@@ -10,14 +10,13 @@
 //! Directory I/O goes through `DirService`, search through `SearchService`, and Shell calls run
 //! on background threads. Results come back over flume channels and are handled in `handle_event`.
 
-use rust_i18n::t;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arke_core::{
     DirModel, DirService, Entry, Fs, Gen, History, IoEvent, ListTiming, NavKind, NavPage,
-    SearchResults, SearchService, Selection, SortSpec, TypeAhead,
+    SearchResults, SearchService, Selection, SortSpec,
 };
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, Pixels, ScrollStrategy,
@@ -65,16 +64,16 @@ mod frame;
 mod fresh;
 mod get_access;
 pub(crate) mod groups;
+mod header;
 mod held_up;
 mod hover_info;
+pub(crate) use hover_info::{Facts, HoverInfo, HoverList, Spot};
 mod icons;
 mod kept_search;
 mod late_files;
 mod layout;
 mod length;
-mod list_ime;
 mod localized_names;
-mod markdown_view;
 mod marquee;
 mod navigation;
 pub(crate) use navigation::{PlacesTarget, reload_places_of};
@@ -85,6 +84,8 @@ mod paste_data;
 mod path_bar;
 mod path_edit;
 pub(crate) mod photos;
+mod point;
+pub(crate) use point::{HoverPick, PointList, stays_picked};
 mod preview;
 mod program_marks;
 mod reads;
@@ -110,16 +111,20 @@ pub(crate) use sort_flyout::{
     sort_heading, surface,
 };
 mod sortopts;
-pub(crate) use sortopts::{GroupPick, SORT_COLUMNS, group_picks};
+pub(crate) use sortopts::{GroupPick, group_picks};
 mod status_chip;
 mod status_total;
+mod step;
+pub(crate) use step::{Landing, Lines, Step, bind_steps, on_steps};
 pub(crate) mod tagging;
 mod toolbar;
 pub(crate) use toolbar::{FlyoutKeys, ToolbarKeys, ToolbarStop};
 mod top_bar;
 mod tree;
+mod typing;
 #[cfg(test)]
 pub(crate) use sizes::{FolderSize, outdate as outdate_sizes};
+pub(crate) use typing::{ListTyping, TypedList, typed_text};
 mod version_marks;
 mod view;
 mod viewopts;
@@ -139,10 +144,8 @@ pub(crate) use dnd::{
 pub(crate) use facts::fixed_by_path;
 pub(crate) use icons::IconSize;
 // The icon sizes' Ctrl+wheel and pinch steps, which the Recycle Bin's views take too (#1042).
-pub(crate) use icons::{
-    PINCH_PER_STEP, ZoomTarget, lines_per_notch, take_steps, wheel_notches, zoom as icon_zoom,
-};
-pub(crate) use layout::{SharedPreview, shared_preview};
+pub(crate) use icons::{ZoomList, ZoomTarget, zoom as icon_zoom};
+pub(crate) use layout::{SharedPreview, col_gap, shared_preview};
 #[cfg(any(windows, test))]
 pub(crate) use menu::learn_warmed_menu;
 pub(crate) use menu::{Pack, app_name, open_in_file_manager_label};
@@ -152,9 +155,11 @@ pub(crate) use menu::{
 };
 // The access keys of those menus, drawn and told as the file list's menu does.
 pub(crate) use menu::{Cues, access_key_text, access_text, assign_access};
-// The menus of folders and files outside the file list, and the submenus of the window's own
-// menus, which are the file list's menu's.
-pub(crate) use menu::{MenuCommand, PlaceMenu, SideMenu, SideRow, glyph_for, submenu_chevron};
+// The menus of folders and files outside the file list and of a page's items, and the submenus of
+// the window's own menus, which are the file list's menu's.
+pub(crate) use menu::{
+    MenuCommand, PageMenu, PlaceMenu, SideMenu, SideRow, glyph_for, submenu_chevron,
+};
 // The menus Settings › Context menu shows the order of (#1431).
 pub(crate) use menu::{
     Inside, MenuKind, MenuOwner, Shown, ShownButton, ShownRow, action_label, action_name,
@@ -168,7 +173,7 @@ pub(crate) use preview::program_rows;
 pub(crate) use preview::{PreviewBody, PreviewData};
 #[cfg(test)]
 pub(crate) use preview::{Saved, saved_since, take_built_rows_for_test};
-pub(crate) use selection::{OnRelease, press_selection};
+pub(crate) use selection::{OnRelease, press_selection, release_selection};
 pub(crate) use top_bar::{
     AdminAlone, TitleLayout, page_search_row, tabs_in_title_bar, title_name_width,
     title_search_place,
@@ -183,7 +188,11 @@ pub(crate) use conflicts::Answers;
 #[cfg(test)]
 pub(crate) use conflicts::Choice;
 pub(crate) use details::text_width;
-pub(crate) use marquee::{beside_text, marquee_box};
+pub(crate) use header::{ColumnList, Divider, Measure, Resizing, SortedBy, label_cell};
+pub(crate) use marquee::{
+    Ground, ListBounds, Marquee, MarqueeList, Tiles, beside_text, drawn_height, lines_between,
+    lines_on_screen, select_hits,
+};
 pub(crate) use ops::commit_problem;
 pub(crate) use ops::{
     CopyFiles, CutFiles, DeleteFiles, NewFolder, PasteFiles, RedoFileOp, RedoStack, RenameFile,
@@ -197,15 +206,21 @@ pub(crate) use view::buttons::{
 pub(crate) use view::cells::RENAME_MAX_LINES;
 pub(crate) use view::cells::date_cell;
 pub(crate) use view::cells::location_box;
-pub(crate) use view::cells::shown_file_name;
 pub(crate) use view::cells::size_box;
 pub(crate) use view::cells::{
-    arke_icon, entry_icon, entry_visual, file_icon, kind_icon, known_folder_icon, path_icon,
-    system_icon, typed_icon,
+    arke_icon, entry_icon, file_icon, kind_icon, known_folder_icon, path_icon, system_icon,
+    typed_icon,
 };
+pub(crate) use view::cells::{row_wash, shown_file_name, shown_name};
 #[cfg(test)]
 pub(crate) use view::decor::drawn;
+pub(crate) use view::decor::{Decoration, Marks};
 pub(crate) use view::list::grid_columns;
+// What every list of items is built from.
+pub(crate) use view::shells::{
+    has_ring, item_list, row_height, row_shell, scrolled, tile_line, tile_name, tile_shell,
+    tile_visual,
+};
 pub(crate) use view::toasts::{error_toast_keyed, toast_width};
 
 use crate::bench::Bench;
@@ -318,6 +333,7 @@ actions!(
     ]
 );
 
+/// The keys that aren't a command's; the commands' are bound from their list (`commands.rs`).
 pub(crate) fn bind_keys(cx: &mut App) {
     // The confirmation and conflict dialogs' Tab and Enter (the window binds them too).
     crate::components::dialog::bind_keys(cx);
@@ -325,112 +341,19 @@ pub(crate) fn bind_keys(cx: &mut App) {
     view::toasts::bind_keys(cx);
     view::list::bind_failed_keys(cx);
     crate::properties::bind_keys(cx);
+    bind_steps("FileList", cx);
     let list = Some("FileList");
-    let root = Some("Explorer");
-    let filter = Some("FilterBar");
     cx.bind_keys([
-        KeyBinding::new("up", SelectPrev, list),
-        KeyBinding::new("down", SelectNext, list),
-        KeyBinding::new("pageup", SelectPageUp, list),
-        KeyBinding::new("pagedown", SelectPageDown, list),
-        KeyBinding::new("home", SelectFirst, list),
-        KeyBinding::new("end", SelectLast, list),
-        KeyBinding::new("shift-up", ExtendPrev, list),
-        KeyBinding::new("shift-down", ExtendNext, list),
-        KeyBinding::new("shift-left", ExtendLeft, list),
-        KeyBinding::new("shift-right", ExtendRight, list),
-        KeyBinding::new("shift-pageup", ExtendPageUp, list),
-        KeyBinding::new("shift-pagedown", ExtendPageDown, list),
-        KeyBinding::new("shift-home", ExtendFirst, list),
-        KeyBinding::new("shift-end", ExtendLast, list),
-        // Ctrl+PageUp and Ctrl+PageDown stay the tab switch.
-        KeyBinding::new("ctrl-up", CursorPrev, list),
-        KeyBinding::new("ctrl-down", CursorNext, list),
-        KeyBinding::new("ctrl-left", CursorLeft, list),
-        KeyBinding::new("ctrl-right", CursorRight, list),
-        KeyBinding::new("ctrl-home", CursorFirst, list),
-        KeyBinding::new("ctrl-end", CursorLast, list),
-        KeyBinding::new("ctrl-a", SelectAll, list),
-        KeyBinding::new("ctrl-space", ToggleCursor, list),
-        // Where Ctrl+Space turns the Chinese input method on and off (#944).
-        KeyBinding::new("ctrl-alt-space", ToggleCursor, list),
-        KeyBinding::new("space", SpacePreview, list),
-        KeyBinding::new("shift-space", SpacePreview, list),
         KeyBinding::new("escape", Escape, list),
         KeyBinding::new("enter", OpenSelected, list),
-        KeyBinding::new("ctrl-enter", OpenInNewTab, list),
-        KeyBinding::new("alt-enter", ShowProperties, list),
-        // The right Alt, where it is AltGr (`commands.rs` `with_alt_gr`).
-        KeyBinding::new("ctrl-alt-enter", ShowProperties, list),
-        KeyBinding::new("shift-enter", OpenLocation, list),
-        KeyBinding::new("backspace", GoUp, list),
-        // Grid view: move one cell left or right (no-op in details view).
-        // Details view with the folder tree on: expand/collapse.
-        KeyBinding::new("left", MoveLeft, list),
-        KeyBinding::new("right", MoveRight, list),
-        // Dual pane: Alt+C copies and Alt+M moves to the other side (as in OneCommander). Tab and
-        // Shift+Tab reach the other pane as the next and previous stop (`workspace.rs`), so
-        // there is no separate key to switch (`FocusOtherPane` stays as a command).
-        // Total Commander's F5/F6 are avoided on purpose: F5 is refresh on Windows, and a slip
-        // would copy files.
-        // Without a split these keys fall through to other handlers.
-        KeyBinding::new("alt-c", CopyToPeer, list),
-        KeyBinding::new("alt-m", MoveToPeer, list),
         // Only while Quick Look is open; otherwise they pass on.
         KeyBinding::new("ctrl-=", LookZoomIn, list),
         KeyBinding::new("ctrl--", LookZoomOut, list),
         KeyBinding::new("ctrl-0", LookZoomReset, list),
-        // Explorer's Ctrl+numpad plus: the numpad key reports "+", and so does Ctrl+Shift+= (the
-        // shift is taken up by producing the character).
-        KeyBinding::new("ctrl-+", FitColumns, list),
         KeyBinding::new("ctrl-shift-enter", LookOpenWith, list),
         // Down in the filter box moves focus to the list.
-        KeyBinding::new("down", SelectNext, filter),
-        KeyBinding::new("alt-up", GoUp, root),
-        KeyBinding::new("alt-left", GoBack, root),
-        KeyBinding::new("alt-right", GoForward, root),
-        // The Browser Back / Forward keys, and what gesture software sends for them (#472).
-        KeyBinding::new("back", GoBack, root),
-        KeyBinding::new("forward", GoForward, root),
-        KeyBinding::new("f5", Refresh, root),
-        KeyBinding::new("ctrl-r", Refresh, root),
-        KeyBinding::new("ctrl-l", FocusPathBar, root),
-        KeyBinding::new("alt-d", FocusPathBar, root),
-        KeyBinding::new("ctrl-f", FocusFilter, root),
-        KeyBinding::new("ctrl-shift-f", FocusSearch, root),
-        KeyBinding::new("ctrl-k", FocusComputerSearch, root),
-        KeyBinding::new("alt-s", ToggleSearchMode, root),
-        KeyBinding::new("ctrl-h", ToggleHidden, root),
-        KeyBinding::new("ctrl-shift-c", CopyAsPath, root),
-        KeyBinding::new("ctrl-shift-a", AddToShelf, root),
+        KeyBinding::new("down", SelectNext, Some("FilterBar")),
     ]);
-    // Same as Explorer: Ctrl+Shift+6 details, Ctrl+Shift+1/2/3/4 extra large, large, medium and
-    // small icons, Ctrl+Shift+5 list. The photo wall takes Ctrl+Shift+9, which Explorer leaves
-    // free (its 7 and 8 are views Arke doesn't have, and a press there shouldn't land on the
-    // wall).
-    // On Windows Shift+digit produces a symbol (Shift+2 = @). KeyBinding::new doesn't map that, so
-    // KeyBinding::load is needed to apply the platform keyboard mapping or the keys never match.
-    let platform_bindings: Vec<KeyBinding> = [
-        (
-            "ctrl-shift-6",
-            Box::new(ViewDetails) as Box<dyn gpui::Action>,
-        ),
-        ("ctrl-shift-1", Box::new(ViewIconsExtraLarge)),
-        ("ctrl-shift-2", Box::new(ViewIcons)),
-        ("ctrl-shift-3", Box::new(ViewIconsMedium)),
-        ("ctrl-shift-4", Box::new(ViewIconsSmall)),
-        ("ctrl-shift-5", Box::new(ViewList)),
-        ("ctrl-shift-9", Box::new(ViewPhotos)),
-    ]
-    .into_iter()
-    .filter_map(|(keys, action)| {
-        let context = gpui::KeyBindingContextPredicate::parse("Explorer")
-            .ok()
-            .map(std::rc::Rc::new);
-        KeyBinding::load(keys, action, context, false, None, cx).ok()
-    })
-    .collect();
-    cx.bind_keys(platform_bindings);
     scope::bind_keys(cx);
     ops::bind_keys(cx);
     confirm::bind_keys(cx);
@@ -439,9 +362,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
     menu::bind_keys(cx);
 }
 
-/// Up to this many items, filter inline on the UI thread (microseconds) to avoid an extra frame of
-/// flicker. Pages that filter their own items do the same (`page_filter.rs`).
-pub(crate) const INLINE_FILTER_MAX: usize = 3_000;
+/// Items that fit are filtered on the UI thread, which avoids an extra frame of flicker. Pages that
+/// filter their own items do the same (`page_filter.rs`).
+pub(crate) static FILTER_PACE: arke_core::pace::Pace = arke_core::pace::Pace::new(3_000);
 
 /// Button on the error banner.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -460,6 +383,8 @@ pub(crate) enum ErrorAction {
     Unlock(PathBuf),
     /// A drive that can't be read (#1516): try it again, or Format it through Windows' dialog.
     BrokenDrive(PathBuf),
+    /// A disc that can't be listed: try it again, or open it in File Explorer, which burns.
+    UnlistedDisc(PathBuf),
     /// "Get access permanently" to this folder, whose permissions refuse the user, as File
     /// Explorer's Continue does (#1085), then open it. `asking` while the system's permission
     /// prompt is up and the permissions change.
@@ -483,6 +408,11 @@ pub(crate) enum AppEvent {
     Places(Vec<Place>),
     /// Refreshed disk capacity: (root, (free, total)).
     DiskSpace(Vec<(PathBuf, (u64, u64))>),
+    /// Whether the mapped drive `root`, asked for its space, is within reach (#3029).
+    DriveReached {
+        root: PathBuf,
+        reached: bool,
+    },
     /// The drive that failed to open is a locked BitLocker drive (#623).
     DriveLocked(PathBuf),
     /// The drive that failed to open is not locked: the folder the pane stayed on is listed again.
@@ -491,6 +421,11 @@ pub(crate) enum AppEvent {
     DriveBroken {
         root: PathBuf,
         fault: crate::shell::DriveFault,
+    },
+    /// The drive that failed to open holds discs, and whether the one in it is blank.
+    DiscUnlisted {
+        root: PathBuf,
+        blank: bool,
     },
     /// The locked drive can be listed now: it is opened, if it is still what failed.
     DriveUnlocked(PathBuf),
@@ -653,10 +588,16 @@ pub(crate) enum AppEvent {
         generation: u64,
         program: crate::shell::ProgramVersion,
     },
-    /// The pictures a previewed Markdown file shows from its folder (#554), by source as written.
-    PreviewImages {
+    /// A picture a previewed Markdown file shows from its folder (#554), by source as written.
+    PreviewPicture {
         generation: u64,
-        images: Vec<(String, preview::MdImage)>,
+        src: String,
+        image: preview::MdImage,
+    },
+    /// A previewed Markdown file, all of it: what was shown so far is the head.
+    PreviewMarkdown {
+        generation: u64,
+        page: preview::MarkdownPage,
     },
     /// The total size of the previewed folder, worked out or looked up in the background
     /// (`explorer/preview/folder_total.rs`).
@@ -711,6 +652,7 @@ pub(crate) enum AppEvent {
     CloudScan {
         dir: PathBuf,
         version: u64,
+        rows: cloud::ScannedRows,
         scan: crate::shell::CloudScan,
     },
     /// The shell hints that the items of this folder changed (`explorer/cloud.rs`).
@@ -1202,7 +1144,7 @@ pub(crate) struct Explorer {
     /// The path bar: its text box, folder menus and autocomplete (`path_bar.rs` keeps it).
     path_bar: path_bar::PathBar,
     /// Marquee selection in progress.
-    marquee: Option<marquee::Marquee>,
+    marquee: Option<Marquee<usize>>,
     list_bounds: marquee::ListBounds,
     /// What the pane row measured of itself on the last frame (`view.rs` keeps it).
     row_slots: view::RowSlots,
@@ -1236,9 +1178,8 @@ pub(crate) struct Explorer {
     similar: similar::Similar,
     /// The "this PC" query against the index (`scope.rs` keeps it).
     pc_query: scope::PcQuery,
-    typeahead: TypeAhead,
-    /// An input method composing in the list, for the type-ahead (`list_ime.rs` keeps it).
-    list_ime: list_ime::ListIme,
+    /// The name being typed in the list (`typing.rs` keeps it).
+    typing: ListTyping,
     pub(crate) view_mode: ViewMode,
     /// The Icons view's icon size and its zoom (`icons.rs` keeps them); the photo wall's picture
     /// size too.
@@ -1258,7 +1199,7 @@ pub(crate) struct Explorer {
     owner: Option<WindowRef>,
     pub(crate) renaming: Option<ops::Renaming>,
     /// A rename sent and not finished yet, and whether the item was opened meanwhile
-    /// (`ops.rs`).
+    /// (`ops/rename.rs`).
     rename_in_flight: Option<ops::RenameInFlight>,
     /// The context menu: open, made on a right press and waiting for the release, or fading
     /// out (`menu.rs` keeps it).
@@ -1507,9 +1448,8 @@ struct Press {
     /// renames once the double-click time has passed, like Explorer.
     rename: Option<Arc<str>>,
     rename_wait: Option<Task<()>>,
-    /// Single-click mode, point to select: the item the pointer rests on (row, name) and the
-    /// timer that selects it when the system hover time has passed (#46).
-    hover_pick: Option<(usize, Arc<str>, Task<()>)>,
+    /// Single-click mode, point to select: the item the pointer rests on (#46).
+    hover_pick: HoverPick,
 }
 
 impl Press {
@@ -1660,12 +1600,7 @@ impl Explorer {
 
         let list_focus = cx.focus_handle();
         window.focus(&list_focus, cx);
-        // A composition in the list ends with its keyboard (a click elsewhere).
-        subscriptions.push(cx.on_blur(&list_focus, window, |this, _window, cx| {
-            if this.list_ime.clear() {
-                cx.notify();
-            }
-        }));
+        subscriptions.push(cx.on_blur(&list_focus, window, Self::keyboard_left));
         let grid_bench = bench
             .as_ref()
             .is_some_and(|b| b.mode() == crate::bench::BenchMode::ScrollGrid);
@@ -1727,8 +1662,7 @@ impl Explorer {
             search_pick: search_select::SearchPick::default(),
             similar: similar::Similar::new(),
             pc_query: scope::PcQuery::default(),
-            typeahead: TypeAhead::default(),
-            list_ime: list_ime::ListIme::default(),
+            typing: ListTyping::default(),
             // The grid scroll benchmark starts in large icons.
             view_mode: if grid_bench {
                 ViewMode::Icons
@@ -2015,18 +1949,6 @@ impl Explorer {
             || (!self.display.network_thumbnails
                 && self.media.update(cx, |m, _| m.known_remote(dir)))
     }
-}
-
-#[derive(Clone, Copy)]
-enum Step {
-    Prev,
-    Next,
-    Left,
-    Right,
-    PageUp,
-    PageDown,
-    First,
-    Last,
 }
 
 impl Focusable for Explorer {

@@ -4,7 +4,7 @@
 
 //! Reusable controls drawn the way Arke draws them everywhere: buttons, icon buttons, links,
 //! toggles, switches, checkboxes, cards, menu rows, a dropdown's list, dialogs and their buttons,
-//! the segmented control, keycaps and the frames of text boxes.
+//! the segmented control, keycaps, the frames of text boxes and the layer a click outside lands on.
 //!
 //! Each one is built from explicit inputs (its text, icon, state and handlers) and reads nothing
 //! of the app: what it says comes from the caller, in the user's language, and what a click does
@@ -22,6 +22,7 @@
 pub mod button;
 pub mod card;
 pub mod checkbox;
+pub mod click_away;
 pub mod dialog;
 pub mod dialog_buttons;
 pub mod dropdown;
@@ -39,6 +40,7 @@ pub mod toggle;
 pub use button::{Button, ButtonSize, ButtonVariant, uac_shield};
 pub use card::Card;
 pub use checkbox::{CheckState, Checkbox, check_box};
+pub use click_away::click_away;
 pub use dialog::{Dialog, DialogWidth, SnapToDefault, error_line, set_snap_to_default};
 pub use dialog_buttons::DialogButtons;
 pub use dropdown::{Dropdown, DropdownOption, dropdown_button, dropdown_divider};

@@ -10,36 +10,11 @@
 
 use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, point, px};
 
+pub(super) use super::kit::{bounds, change, current, drawn, in_w as p, refresh};
 use super::*;
-use crate::settings::{Settings, SettingsStore};
 
 /// Too long for a tile.
 pub(super) const LONG: &str = "Quarterly reports for the board";
-
-pub(super) fn p(name: &str) -> PathBuf {
-    PathBuf::from(r"C:\w").join(name)
-}
-
-pub(super) fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut Settings) + 'static) {
-    cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx)));
-    cx.run_until_parked();
-}
-
-pub(super) fn current(cx: &mut VisualTestContext) -> Settings {
-    cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.clone())
-}
-
-pub(super) fn refresh(cx: &mut VisualTestContext) {
-    for _ in 0..3 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-    }
-}
-
-pub(super) fn drawn(cx: &mut VisualTestContext, selector: &str) -> bool {
-    let id: &'static str = Box::leak(selector.to_owned().into_boxed_str());
-    cx.debug_bounds(id).is_some()
-}
 
 /// A window on `C:\w`, whose folders `a` to `d` and [`LONG`] can be favorites, and the shell that
 /// would run any file operation.
@@ -95,12 +70,6 @@ fn drop_outside(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     refresh(cx);
     cx.update(|_, cx| assert!(!cx.has_active_drag()));
-}
-
-pub(super) fn bounds(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
-    let id: &'static str = Box::leak(selector.to_owned().into_boxed_str());
-    cx.debug_bounds(id)
-        .unwrap_or_else(|| panic!("{selector} is drawn"))
 }
 
 /// The tiles show a favorite dragged from the list can go up there: the "Move to the tiles" slot

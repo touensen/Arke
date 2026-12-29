@@ -1,0 +1,8 @@
+[package]
+name = "wasm_thread"
+version = "0.3.3"
+edition = "2021"
+
+[features]
+es_modules = []
+keep_worker_alive = []

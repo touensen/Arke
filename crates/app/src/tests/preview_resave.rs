@@ -5,6 +5,7 @@
 //! GPUI tests for a previewed file that is saved again: the preview and the details follow the
 //! file, whichever way the editor saved it (#434).
 
+use super::kit::shown_text;
 use super::*;
 use crate::explorer::{PreviewBody, Saved, saved_since};
 use gpui::px;
@@ -15,11 +16,6 @@ fn at(secs: u64) -> SystemTime {
 
 fn note(size: u64, secs: u64) -> Entry {
     Entry::new("note.txt", EntryKind::File, size, Some(at(secs)), 0)
-}
-
-/// The text the preview shows, once it has loaded.
-fn shown_text(v: &Explorer, cx: &App) -> Option<String> {
-    v.preview.read(cx).shown()?.body.text()
 }
 
 /// The Info list's size, as a screen reader reads it.

@@ -25,7 +25,6 @@ use std::sync::Arc;
 
 use arke_core::NavKind;
 use gpui::Context;
-use rust_i18n::t;
 
 use super::{AppEvent, ErrorAction, Explorer, short_path, spawn_thread};
 use crate::shell::{AccessGrant, FolderAccess, ShellError};

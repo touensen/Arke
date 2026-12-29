@@ -7,15 +7,16 @@
 //! all of them back, like a browser.
 //!
 //! The session is what was open when Arke last quit. Closing one of several windows drops it from
-//! the session; the last window closing keeps it, and Quit in the notification area or Windows
-//! shutting down closes no window one by one, so every window open then stays.
+//! the session, all but its pinned tabs, which come back with the window used last (#2953); the
+//! last window closing keeps it, and Quit in the notification area or Windows shutting down closes
+//! no window one by one, so every window open then stays.
 //!
 //! The windows are kept the one used last first, which is how they come back stacked, each with
 //! its place in the taskbar, the order they opened in, which is how they come back opened (#1730).
 
 use gpui::{AnyWindowHandle, App, Global, WindowId};
 
-use crate::settings::{Session, SessionWindow, SettingsStore, WindowPlace};
+use crate::settings::{Session, SessionTab, SessionWindow, SettingsStore, WindowPlace};
 use crate::workspace::{LastActiveWindow, Workspace};
 
 /// An open window's part of the session.
@@ -27,9 +28,14 @@ struct Open {
     saved: SessionWindow,
 }
 
-/// The open windows' part of the session, the window used last first.
-#[derive(Default)]
-struct OpenWindows(Vec<Open>);
+/// What the session is made of.
+#[derive(Clone, Default, PartialEq)]
+struct OpenWindows {
+    /// The open windows' part, the window used last first.
+    windows: Vec<Open>,
+    /// The pinned tabs of windows closed while others stayed open.
+    left: Vec<SessionTab>,
+}
 
 impl Global for OpenWindows {}
 
@@ -66,7 +72,7 @@ pub(crate) fn save_tabs(
     cx: &mut App,
 ) {
     change(cx, |open| {
-        if let Some(saved) = open.iter_mut().find(|w| w.id == window) {
+        if let Some(saved) = open.windows.iter_mut().find(|w| w.id == window) {
             saved.saved.session = session;
         } else {
             let saved = SessionWindow {
@@ -74,7 +80,7 @@ pub(crate) fn save_tabs(
                 place,
                 taskbar: None,
             };
-            open.insert(
+            open.windows.insert(
                 0,
                 Open {
                     id: window,
@@ -90,7 +96,7 @@ pub(crate) fn save_tabs(
 /// was copies nothing.
 pub(crate) fn save_place(window: WindowId, place: WindowPlace, cx: &mut App) {
     let same = cx.try_global::<OpenWindows>().is_some_and(|open| {
-        open.0
+        open.windows
             .iter()
             .any(|w| w.id == window && w.saved.place.as_ref() == Some(&place))
     });
@@ -98,7 +104,7 @@ pub(crate) fn save_place(window: WindowId, place: WindowPlace, cx: &mut App) {
         return;
     }
     change(cx, |open| {
-        if let Some(saved) = open.iter_mut().find(|w| w.id == window) {
+        if let Some(saved) = open.windows.iter_mut().find(|w| w.id == window) {
             saved.saved.place = Some(place);
         }
     });
@@ -110,11 +116,11 @@ pub(crate) fn activated(handle: AnyWindowHandle, cx: &mut App) {
     cx.set_global(LastActiveWindow(Some(handle)));
     let window = handle.window_id();
     change(cx, |open| {
-        if let Some(ix) = open.iter().position(|w| w.id == window)
+        if let Some(ix) = open.windows.iter().position(|w| w.id == window)
             && ix > 0
         {
-            let entry = open.remove(ix);
-            open.insert(0, entry);
+            let entry = open.windows.remove(ix);
+            open.windows.insert(0, entry);
         }
     });
 }
@@ -124,7 +130,7 @@ pub(crate) fn activated(handle: AnyWindowHandle, cx: &mut App) {
 /// after them.
 pub(crate) fn restored(front_to_back: &[AnyWindowHandle], cx: &mut App) {
     change(cx, |open| {
-        open.sort_by_key(|w| {
+        open.windows.sort_by_key(|w| {
             front_to_back
                 .iter()
                 .position(|h| h.window_id() == w.id)
@@ -137,7 +143,7 @@ pub(crate) fn restored(front_to_back: &[AnyWindowHandle], cx: &mut App) {
 /// all.
 pub(crate) fn keep_all(cx: &mut App) {
     if cx.has_global::<OpenWindows>() {
-        cx.global_mut::<OpenWindows>().0.clear();
+        cx.set_global(OpenWindows::default());
     }
 }
 
@@ -147,43 +153,82 @@ fn closed(cx: &mut App, window: WindowId) {
         .iter()
         .any(|w| w.downcast::<Workspace>().is_some());
     if others {
-        change(cx, |open| open.retain(|w| w.id != window));
+        change(cx, |open| {
+            let Some(ix) = open.windows.iter().position(|w| w.id == window) else {
+                return;
+            };
+            let tabs = open.windows.remove(ix).saved.session.tabs;
+            open.left.extend(tabs.into_iter().filter(|tab| tab.pinned));
+        });
     } else {
         // The last window: the saved session keeps it. The next window to save starts the session
         // anew, so this one isn't saved beside it.
-        cx.global_mut::<OpenWindows>().0.clear();
+        cx.set_global(OpenWindows::default());
     }
     // A window closing is a moment the session is written at (`session_state.rs`).
     crate::session_state::save_soon(cx);
 }
 
-/// The open windows as the session keeps them: the one used last first, each with its place in
-/// the taskbar.
-fn in_session(open: &[Open]) -> Vec<SessionWindow> {
-    let mut numbers: Vec<u64> = open.iter().map(|w| w.number).collect();
-    numbers.sort_unstable();
-    open.iter()
-        .map(|w| SessionWindow {
-            taskbar: numbers
-                .binary_search(&w.number)
-                .ok()
-                .and_then(|ix| u32::try_from(ix).ok()),
-            ..w.saved.clone()
-        })
-        .collect()
+impl OpenWindows {
+    /// Lets go of the pinned tabs left that are pinned in a window again, or twice.
+    fn tidy(&mut self) {
+        let mut left: Vec<SessionTab> = Vec::new();
+        for tab in std::mem::take(&mut self.left) {
+            let pinned = self
+                .windows
+                .iter()
+                .flat_map(|w| &w.saved.session.tabs)
+                .filter(|t| t.pinned)
+                .chain(&left)
+                .any(|t| t.same_pin(&tab));
+            if !pinned {
+                left.push(tab);
+            }
+        }
+        self.left = left;
+    }
+
+    /// The windows as the session keeps them: the one used last first and with the pinned tabs of
+    /// those closed, each with its place in the taskbar.
+    fn in_session(&self) -> Vec<SessionWindow> {
+        let mut numbers: Vec<u64> = self.windows.iter().map(|w| w.number).collect();
+        numbers.sort_unstable();
+        let mut windows: Vec<SessionWindow> = self
+            .windows
+            .iter()
+            .map(|w| SessionWindow {
+                taskbar: numbers
+                    .binary_search(&w.number)
+                    .ok()
+                    .and_then(|ix| u32::try_from(ix).ok()),
+                ..w.saved.clone()
+            })
+            .collect();
+        if let Some(front) = windows.first_mut() {
+            // A page open there already is open once in a window.
+            let there = |tab: &SessionTab| {
+                tab.page.is_some() && front.session.tabs.iter().any(|t| t.page == tab.page)
+            };
+            let left = self.left.iter().filter(|tab| !there(tab)).cloned();
+            let left = left.collect();
+            front.session.put_in_front(left);
+        }
+        windows
+    }
 }
 
 /// Applies `f` to the open windows and puts the session in the session state if that changed
 /// anything. Nothing is written here, and no one is notified.
-fn change(cx: &mut App, f: impl FnOnce(&mut Vec<Open>)) {
+fn change(cx: &mut App, f: impl FnOnce(&mut OpenWindows)) {
     init(cx);
-    let open = &mut cx.global_mut::<OpenWindows>().0;
+    let open = cx.global_mut::<OpenWindows>();
     let before = open.clone();
     f(open);
-    if *open == before || open.is_empty() {
+    open.tidy();
+    if *open == before || open.windows.is_empty() {
         return;
     }
-    let mut windows = in_session(open);
+    let mut windows = open.in_session();
     SettingsStore::global(cx).read(cx).state.change(|st| {
         // Built from what is on screen: keep the unknown keys the saved session had.
         SessionWindow::keep_unknown_keys_of(&mut windows, &st.session_windows);

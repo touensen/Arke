@@ -149,10 +149,22 @@ impl Handler {
         }
     }
 
+    /// Whether the program has the name it is started by. Not when a failed update left it running
+    /// as arke.exe.kept (`exe_follow::take_name_back`): that name goes again, and what is registered
+    /// with it isn't known as Arke's own later.
+    fn has_its_name(&self) -> bool {
+        super::exe_follow::name_before_setup(&self.exe).is_none()
+    }
+
     /// Makes the registry match `wanted`: on registers (or repairs) the handler, Win+E included
     /// only with `win_e`; off restores the previous values when Arke registered anything.
     pub(crate) fn sync(&self, wanted: bool, win_e: bool) {
-        if wanted {
+        if wanted && !self.has_its_name() {
+            log::info!(
+                "folder handler: not registered while this program is {}",
+                self.exe.display()
+            );
+        } else if wanted {
             match self.register(win_e) {
                 Ok(done) if done.dropped > 0 => log::info!(
                     "folder handler: Win+E back to File Explorer ({} values)",
@@ -334,7 +346,7 @@ fn run(mut handler: Handler, rx: &flume::Receiver<Wish>) {
         // anew and every value checked, for the new path. No setting waiting: the one in force.
         let setting = setting.or_else(|| last.filter(|_| was_moved));
         if let Some(wanted) = setting {
-            if (last.is_none() || was_moved) && wanted.0 {
+            if (last.is_none() || was_moved) && wanted.0 && handler.has_its_name() {
                 handler.repair_com_server();
             }
             handler.sync(wanted.0, wanted.1);
@@ -1263,6 +1275,30 @@ mod tests {
             before,
             "the old path wasn't kept as the original"
         );
+    }
+
+    /// A failed update left Arke running as arke.exe.kept (#3043): nothing is registered with that
+    /// name, and folders are Arke's again once the program has its own back.
+    #[gpui::test]
+    fn a_program_set_aside_registers_once_it_has_its_name(cx: &mut TestAppContext) {
+        let reg = Arc::new(MemoryRegistry::default());
+        let backup = Arc::new(MemoryBackup::default());
+        reg.put(DIR_CMD, "DelegateExecute", STOCK_DELEGATE);
+        let (wishes, _store) = start_on(cx, &reg, &backup, r"D:\Arke\arke.exe.kept");
+        wishes.moved(PathBuf::from(r"D:\Arke\arke.exe"));
+        wait_for(cx, "registered", || {
+            reg.text(COM_SERVER, "").as_deref() == Some(r#""D:\Arke\arke.exe""#)
+                && (reg.text(DIR_CMD, "")).is_some_and(|t| t.contains(r"D:\Arke\arke.exe"))
+        });
+        // Asked again with the setting as it is, the name it had for a while does nothing.
+        let registered = reg.snapshot();
+        let aside = Handler::new(
+            Arc::clone(&reg) as Arc<dyn Registry>,
+            Arc::clone(&backup) as Arc<dyn BackupStore>,
+            PathBuf::from(r"D:\Arke\arke.exe.kept"),
+        );
+        aside.sync(true, true);
+        assert_eq!(reg.snapshot(), registered);
     }
 
     /// A copy that wasn't installed quits: folders go back to File Explorer, the setting stays
