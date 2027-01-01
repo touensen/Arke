@@ -185,6 +185,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::sidebar_extend_down))
             .on_action(cx.listener(Self::sidebar_select_all))
             .on_action(cx.listener(Self::sidebar_take_off))
+            .on_action(cx.listener(Self::sidebar_delete_permanent))
             .on_action(cx.listener(Self::focus_next_region))
             .on_action(cx.listener(Self::focus_prev_region))
             .on_action(cx.listener(Self::focus_next_stop))

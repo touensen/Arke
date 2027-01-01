@@ -76,8 +76,11 @@ actions!(
         SidebarExtendDown,
         /// Ctrl+A: every item on the Shelf's card.
         SidebarSelectAll,
-        /// Delete: the selected items leave the Shelf; their files stay.
-        SidebarTakeOff
+        /// Delete: takes selected items off the Shelf, or deletes the focused tree folder to the
+        /// Recycle Bin.
+        SidebarTakeOff,
+        /// Shift+Delete: permanently deletes the focused tree folder.
+        SidebarDeletePermanent
     ]
 );
 
@@ -96,6 +99,7 @@ pub(crate) fn bind_keys(cx: &mut gpui::App) {
         gpui::KeyBinding::new("shift-down", SidebarExtendDown, sidebar),
         gpui::KeyBinding::new("ctrl-a", SidebarSelectAll, sidebar),
         gpui::KeyBinding::new("delete", SidebarTakeOff, sidebar),
+        gpui::KeyBinding::new("shift-delete", SidebarDeletePermanent, sidebar),
         gpui::KeyBinding::new("escape", SidebarLeave, sidebar),
         gpui::KeyBinding::new("shift-f10", SidebarMenu, sidebar),
         gpui::KeyBinding::new("menu", SidebarMenu, sidebar),
@@ -830,9 +834,53 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.on_sidebar_rows(window, cx) || !self.take_off_shelf(cx) {
+        if !self.on_sidebar_rows(window, cx) {
+            cx.propagate();
+            return;
+        }
+        if self.take_off_shelf(cx) {
+            return;
+        }
+        if !self.sidebar_delete_folder(false, window, cx) {
             cx.propagate();
         }
+    }
+
+    pub(super) fn sidebar_delete_permanent(
+        &mut self,
+        _: &SidebarDeletePermanent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.on_sidebar_rows(window, cx)
+            || !self.sidebar_delete_folder(true, window, cx)
+        {
+            cx.propagate();
+        }
+    }
+
+    /// Deletes the focused tree folder (to the Recycle Bin, or permanently when `forever` is
+    /// true) if its context menu allows deleting it.
+    fn sidebar_delete_folder(
+        &mut self,
+        forever: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(menu) = self.sidebar.read(cx).cursor_row().and_then(|r| r.menu) else {
+            return false;
+        };
+        let delete = menu(self, cx).into_iter().find_map(|(_, action)| match action {
+            super::sidebar::SidebarAction::DeleteFolder { path, .. } => {
+                Some(super::sidebar::SidebarAction::DeleteFolder { path, forever })
+            }
+            _ => None,
+        });
+        let Some(action) = delete else {
+            return false;
+        };
+        self.run_sidebar_action(action, window, cx);
+        true
     }
 
     /// The cursor is on a button of the bottom row, where Left and Right go to the one beside it.
